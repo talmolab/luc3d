@@ -31,8 +31,8 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { unionTrackNames } from './track-union.js';
 import { rekeyStoreRows } from '../import-export/detection-labels.js';
+import { unionTrackNames } from './track-union.js';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
