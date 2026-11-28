@@ -109,6 +109,7 @@
   "plane-triangulate-reprojection.mjs": 2.2,
   "plane-views-column.mjs": 3.5,
   "plane-visibility-toggles.mjs": 4.8,
+  "poses-outside-session.mjs": 237.8,
   "points3d-h5-long-recording.mjs": 5.8,
   "progress-delta.mjs": 5.9,
   "project-open-progress.mjs": 7.4,
