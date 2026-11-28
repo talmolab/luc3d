@@ -29,7 +29,7 @@ import {
     Session, Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
 } from '../pose/pose-data.js';
 import {
-    makePlaceholderCamera, hasRealCalibration, ensurePlaceholderCameras,
+    makePlaceholderCamera, hasRealCalibration, ensurePlaceholderCameras, cameraNamesFromVideos, cameraNamesInUse,
 } from '../pose/placeholder-cameras.js';
 
 import { OnDemandVideoDecoder, VideoController, releaseViewsFrames, closeEmbeddedFrames } from './video.js';
@@ -45,6 +45,9 @@ import {
 } from '../import-export/file-io.js';
 
 import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js';
+import {
+    keepOutsideFrames, keepOutsideColumnarFrames, keptOutsideCounts, outsideFramesNote, ownVideoOfColumnar, ownVideoOfFrames,
+} from '../import-export/outside-frames.js';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
@@ -53,7 +56,7 @@ import { isNewerSlpFormatError, slpReadErrorStatus } from './slp-format-check.js
 // Shared SLP grouped-reconstruction (identities + InstanceGroups + nulledNodes/
 // occlusion + 3D points). Circular ESM import (slp-import imports back
 // recomputeUploadedCameras); only invoked inside a function body.
-import { restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups } from '../import-export/slp-import.js';
+import { restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups, handleLoadSlpFile } from '../import-export/slp-import.js';
 import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js';
 import {
     applyMovedGroupIdentities, lazyTrackSlotMap, reconcileSessionIdentities,
@@ -221,6 +224,23 @@ export async function handleLoadCalibration() {
                     }
                 }
             }
+        }
+
+        // 2D still under a name this calibration does not have, with no view to
+        // rename it through: a plain SLEAP file's cameras are named after their
+        // videos, attached or not. A save writes a camera's poses only under its name.
+        if (state.session) {
+            var camsWith2d = cameraNamesInUse(state.session);
+            var freeCameras = cameraNames.filter(function (n) { return camsWith2d.indexOf(n) < 0; });
+            camsWith2d.forEach(function (oldCam) {
+                if (cameraNames.indexOf(oldCam) >= 0) return;
+                if (state.views.some(function (v) { return v.name === oldCam; })) return;
+                var newCam = matchVideoToCamera({ name: oldCam + '.mp4' }, freeCameras);
+                if (!newCam) return;
+                console.log('[calibration] Renaming 2D camera "' + oldCam + '" -> "' + newCam + '"');
+                state.session.renameCameraInAllData(oldCam, newCam);
+                freeCameras.splice(freeCameras.indexOf(newCam), 1);
+            });
         }
 
         // Re-attach interaction handlers with updated view names
@@ -2396,16 +2416,9 @@ export async function handleLoadSessionFolderSingleSlp() {
         if (cameras.length === 0) {
             // No calibration — map video indices to names from SLP metadata for frame loading,
             // but do NOT create Camera objects. No camera assignments or 3D functionality.
-            for (var dvi = 0; dvi < Math.max(slpData.videos.length, 1); dvi++) {
-                var vMeta = slpData.videos[dvi];
-                var dName = vMeta ? (vMeta.sourceFilename || vMeta.filename) : null;
-                if (dName && dName !== '.') {
-                    dName = dName.replace(/\.[^.]+$/, '').split('/').pop().split('\\').pop();
-                } else {
-                    dName = 'cam_' + dvi;
-                }
+            cameraNamesFromVideos(slpData.videos.length > 0 ? slpData.videos : [null]).forEach(function (dName, dvi) {
                 videoIdxToCameraName[dvi] = dName;
-            }
+            });
         } else {
             // Map SLP video indices to calibration camera names
             if (slpData.sessions && slpData.sessions.length > 0) {
@@ -2415,14 +2428,18 @@ export async function handleLoadSessionFolderSingleSlp() {
                     if (cameras[camIdx]) videoIdxToCameraName[camMap[cmk]] = cameras[camIdx].name;
                 }
             }
-            // Fallback: match by video filename
+            // Fallback: match by video filename. Only to a camera no video has:
+            // a second video would merge its poses into that camera's.
+            var camsWithVideo = new Set(Object.values(videoIdxToCameraName));
             for (var vi = 0; vi < slpData.videos.length; vi++) {
                 if (videoIdxToCameraName[vi]) continue;
                 var vfn = slpData.videos[vi] ? (slpData.videos[vi].sourceFilename || slpData.videos[vi].filename || '') : '';
                 var vStem = vfn.replace(/\.[^.]+$/, '').split('/').pop().split('\\').pop().toLowerCase();
                 for (var ci = 0; ci < cameras.length; ci++) {
+                    if (camsWithVideo.has(cameras[ci].name)) continue;
                     if (vStem.indexOf(cameras[ci].name.toLowerCase()) >= 0) {
                         videoIdxToCameraName[vi] = cameras[ci].name;
+                        camsWithVideo.add(cameras[ci].name);
                         break;
                     }
                 }
@@ -2487,6 +2504,9 @@ export async function handleLoadSessionFolderSingleSlp() {
         showLoading('Building session...');
         for (var fri = 0; fri < slpData.frames.length; fri++) {
             var fd = slpData.frames[fri];
+            // A video no camera has (kept aside below) would sit under a camera
+            // key the session does not have, and the writer drops those.
+            if (cameras.length > 0 && !videoIdxToCameraName[fd.videoIdx]) continue;
             var camName = videoIdxToCameraName[fd.videoIdx] || ('cam_' + fd.videoIdx);
             var fg = session.frameGroups.get(fd.frameIdx);
             if (!fg) { fg = new FrameGroup(fd.frameIdx); session.addFrameGroup(fg); }
@@ -2506,6 +2526,12 @@ export async function handleLoadSessionFolderSingleSlp() {
                 if (_nn) inst.nulledNodes = _nn;
                 fg.addInstance(camName, inst);
             }
+        }
+        // Poses on a video no camera has (a video in no session, or a later
+        // session of the file, which this loader does not open): not shown, kept
+        // for the save.
+        if (cameras.length > 0) {
+            keepOutsideFrames(session, slpData, new Set(Object.keys(videoIdxToCameraName).map(Number)));
         }
 
         // Restore the project's saved state from the SLP's sessions_json —
@@ -2704,6 +2730,12 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             finalMsg = 'Loaded session from ' + slpFile.name + ' (' + videoFiles.length + ' videos)';
             finalKind = 'success';
+        }
+        var singleOutsideNote = outsideFramesNote(keptOutsideCounts(session),
+            slpData.sessions ? slpData.sessions.length : 0);
+        if (singleOutsideNote) {
+            finalMsg += ' — ' + singleOutsideNote;
+            if (finalKind === 'success') finalKind = 'warning';
         }
         var campyFinal = withCampyWarnings(finalMsg, finalKind, session.campyRecording);
         campyFinal = withCompactNote(campyFinal.message, campyFinal.kind, session);
@@ -2924,6 +2956,11 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
  * A project `.slp` only references videos by path, so after the data comes up
  * the user is prompted to attach them (`attachVideosForLazyReopen`, skippable —
  * File → Load Videos still works later).
+ *
+ * A `.slp` with no recording session (a plain SLEAP file, routed here by size) gets
+ * a placeholder camera per video and no groups. Eager cannot hold a big one (a real
+ * 8-video file crashes the tab), but it does hold what this store cannot, so a file
+ * like that goes there (`openProjectSlp`'s `eagerReason`), with a warning.
  */
 // ---- The Open project card ----
 // Opening a large project used to show one changing line ("Reading frames",
@@ -3060,6 +3097,18 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
 
         var loader = new SioLazyLoader();
         var opened = await loader.openProjectSlp(slpFile, openProgress.readerStage, openProgress.bytes);
+        if (opened.eagerReason) {
+            var eagerReason = opened.eagerReason;
+            // Let this read's columns go before the eager path reads the file.
+            loader.close();
+            loader = opened = null;
+            if (await handleLoadSlpFile(slpFile)) {
+                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions[0]));
+                setStatus('Opened ' + slpFile.name + ' in full, not on demand: ' + eagerReason
+                    + '. A file this large can run out of memory.' + (inFullNote ? ' ' + inFullNote : ''), 'warning');
+            }
+            return;
+        }
         var labels = opened.labels;
         var typedSession = opened.typedSession;
 
@@ -3078,6 +3127,14 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
                     cd.translation || cd.tvec || [0, 0, 0],
                     cd.size || [640, 480]
                 ));
+            }
+        } else {
+            // No recording session (a plain SLEAP file): a camera per video,
+            // from the loader's video records.
+            for (var pCam of loader.videoIdByCam.keys()) {
+                var pShape = (loader.videos.get(pCam) || {}).shape;
+                cameras.push(pShape ? makePlaceholderCamera(pCam, Number(pShape[2]), Number(pShape[1]))
+                    : makePlaceholderCamera(pCam));
             }
         }
         // Placeholder cameras (a project saved with no calibration) name the
@@ -3156,6 +3213,11 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             identityOf: identityEdits ? identityEdits.identityOf : null,
             labels: labels, // members are read from its lazy store's rows
         });
+        // With nothing grouped, only this says which tracks fill the frames that
+        // are not resident (the Tracks timeline; as the per-camera loader does).
+        if (session.instanceGroups.size === 0 && loader.trackOccupancy.size > 0) {
+            session.trackOccupancy = loader.trackOccupancy;
+        }
         // A LUC3D project that stored only the identities its groups do not
         // imply: rebuild the rest from the groups just restored.
         await readFrameIdentityMetadata(session, lucid, {
@@ -3205,11 +3267,19 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             timeline.setTotalFrames(state.totalFrames);
         }
 
-        // Land on the first grouped frame + render it (hydrates its 2D).
+        // Same as the eager load: predictions a toggle left off would silently not
+        // draw (a plain prediction file then looks empty).
+        var visPredEl = document.getElementById('visPredicted');
+        var predRows = labels._lazyDataStore && labels._lazyDataStore.predPointsData
+            && labels._lazyDataStore.predPointsData.x;
+        if (visPredEl && !visPredEl.checked && predRows && predRows.length > 0) visPredEl.checked = true;
+
+        // Land on the first grouped frame, else the first labeled one, + render
+        // it (hydrates its 2D).
         await openProgress('first');
         var gk = Array.from(session.instanceGroups.keys());
         gk.sort(function (a, b) { return a - b; });
-        var firstFrame = gk.length ? gk[0] : 0;
+        var firstFrame = gk.length ? gk[0] : Math.max(0, loader.firstLabeledFrame);
         state.currentFrame = firstFrame;
         await ensureLazyFrameData(firstFrame);
         // Reveal the reprojection-error section BEFORE drawing — every other
@@ -3240,16 +3310,28 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             hideLoading();
         }
         updateInfoPanel();
+        // This loader opens a file's first session only; the store holds every frame.
+        var lazyOutsideNote = outsideFramesNote(loader.outsideFrameCounts(), (labels.sessions || []).length);
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')
-                + ' grouped frames, ' + state.views.length + ' videos', 'success', session.campyRecording);
+                + ' grouped frames, ' + state.views.length + ' videos'
+                + (lazyOutsideNote ? ' — ' + lazyOutsideNote : ''), lazyOutsideNote ? 'warning' : 'success', session.campyRecording);
             lazyStatus = withCompactNote(lazyStatus.message, lazyStatus.kind, session);
             setStatus(lazyStatus.message, lazyStatus.kind);
         } else {
             var noVideoStatus = withCompactNote('Reopened ' + slpFile.name + ' — ' + session.instanceGroups.size.toLocaleString('en-US')
-                + ' grouped frames, ' + loader.nFrames.toLocaleString('en-US') + ' frames. File → Load Videos to show images.', 'success', session);
+                + ' grouped frames, ' + loader.nFrames.toLocaleString('en-US') + ' frames. File → Load Videos to show images.'
+                + (lazyOutsideNote ? ' ' + lazyOutsideNote : ''), lazyOutsideNote ? 'warning' : 'success', session);
             setStatus(noVideoStatus.message, noVideoStatus.kind);
+        }
+        if (!typedSession) {
+            // A plain SLEAP file: nothing was reopened, and nothing is grouped yet.
+            var plainStatus = withCampyWarnings('Opened ' + slpFile.name + ' — '
+                + session.cameras.length + (session.cameras.length === 1 ? ' video, ' : ' videos, ')
+                + loader.nFrames.toLocaleString('en-US') + (loader.nFrames === 1 ? ' frame' : ' frames')
+                + (videosAttached ? '' : '. File → Load Videos to show images.'), 'success', session.campyRecording);
+            setStatus(plainStatus.message, plainStatus.kind);
         }
     } catch (err) {
         console.error('[load-project-lazy] Error:', err);
@@ -3276,11 +3358,16 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
  * (`unionTrackNames`, `loading/track-union.js`); an index it does not cover is
  * trackless (`remapTrackIdx`), never kept raw — a raw index would name
  * whichever session track happens to sit there.
+ *
+ * `ownVideo` (optional): only that video's frames are this camera's
+ * (`ownVideoOfColumnar`, import-export/outside-frames.js).
  */
-export function addColumnarFramesToSession(session, camName, col, trackRemap) {
+export function addColumnarFramesToSession(session, camName, col, trackRemap, ownVideo) {
     var nn = col.numNodes;
     var stride = nn * 2;
     for (var f = 0; f < col.nFrames; f++) {
+        // Another video's frame in this camera's file is not this camera's.
+        if (ownVideo !== undefined && col.videoIdx && col.videoIdx[f] !== ownVideo) continue;
         var frameIdx = col.frameIdx[f];
         if (!session.frameGroups.has(frameIdx)) {
             session.addFrameGroup(new FrameGroup(frameIdx));
@@ -3857,17 +3944,25 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
 
             var trackRemap = trackUnion.remapByCam.get(camName) || new Int32Array(0);
 
+            // A camera is one video, the first its file lists with frames.
+            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar)
+                : (slpData.frames ? ownVideoOfFrames(slpData.frames) : undefined);
+
             // What this camera's file says about its video, for a save with none loaded.
-            if (slpData.videos && slpData.videos[0] && !slpData.videos[0].embedded) {
+            var ownFileVideo = slpData.videos && slpData.videos[ownVideo !== undefined ? ownVideo : 0];
+            if (ownFileVideo && !ownFileVideo.embedded) {
                 if (!state.session.fileVideos) state.session.fileVideos = new Map();
-                state.session.fileVideos.set(camName, slpData.videos[0]);
+                state.session.fileVideos.set(camName, ownFileVideo);
             }
 
             if (slpData.columnar) {
-                addColumnarFramesToSession(state.session, camName, slpData.columnar, trackRemap);
+                addColumnarFramesToSession(state.session, camName, slpData.columnar, trackRemap, ownVideo);
+                keepOutsideColumnarFrames(state.session, slpData, ownVideo);
             } else if (slpData.frames) {
+                keepOutsideFrames(state.session, slpData, new Set([ownVideo]));
                 for (var fri = 0; fri < slpData.frames.length; fri++) {
                     var frameData = slpData.frames[fri];
+                    if (frameData.videoIdx !== ownVideo) continue;
                     var frameIdx = frameData.frameIdx !== undefined ? frameData.frameIdx : (frameData.frame_idx !== undefined ? frameData.frame_idx : fri);
                     if (!state.session.frameGroups.has(frameIdx)) {
                         state.session.addFrameGroup(new FrameGroup(frameIdx));
@@ -4318,6 +4413,12 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         } else if (slpFailures.length === 0 && staleWarnings.length > 0) {
             statusMsg += ' — newer .slp present but not loaded: ' + staleWarnings.join('; ');
             statusKind = 'warning';
+        }
+        var folderOutsideNote = state.session ? outsideFramesNote(state.session.lazyLoader && state.session.lazyLoader.outsideFrameCounts
+            ? state.session.lazyLoader.outsideFrameCounts() : keptOutsideCounts(state.session)) : '';
+        if (folderOutsideNote) {
+            statusMsg += ' — ' + folderOutsideNote;
+            if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);
         setStatus(campyStatus.message, campyStatus.kind);
