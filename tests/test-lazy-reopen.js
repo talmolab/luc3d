@@ -250,9 +250,9 @@
         it('a file with no recording session: nothing restored, the usual result', async function () {
             const session = buildLucidSession(null);
             const res = await reconstructLazy(session, { typedSession: null }, null);
-            // handleLoadProjectSlpLazy reads movedGroups on this route too.
+            // An empty movedGroups, so a caller reading it never meets undefined.
             assertDeepEqual(res, { restoredGroups: 0, restoredWith3d: 0, movedGroups: [] },
-                'the same result shape as a file with a session');
+                'nothing restored, and no groups moved');
             assertEqual(session.instanceGroups.size, 0, 'nothing grouped');
         });
 
