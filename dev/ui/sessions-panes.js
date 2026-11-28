@@ -28,23 +28,23 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=fb4379568c9b';
-import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=fb4379568c9b';
-import { setPageProject } from './page-title.js?v=fb4379568c9b';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=fb4379568c9b';
+} from './app-state.js?v=ee72e34f11cb';
+import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=ee72e34f11cb';
+import { setPageProject } from './page-title.js?v=ee72e34f11cb';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=ee72e34f11cb';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=fb4379568c9b';
+} from '../pose/triangulation.js?v=ee72e34f11cb';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=fb4379568c9b';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel } from '../loading/video.js?v=fb4379568c9b';
-import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=fb4379568c9b';
+} from '../loading/session-loader.js?v=ee72e34f11cb';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel } from '../loading/video.js?v=ee72e34f11cb';
+import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=ee72e34f11cb';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -52,24 +52,24 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=fb4379568c9b';
+} from './video-filters.js?v=ee72e34f11cb';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=fb4379568c9b';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=ee72e34f11cb';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=fb4379568c9b';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=fb4379568c9b';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=fb4379568c9b';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=fb4379568c9b';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=fb4379568c9b';
+import { setSoloView } from './ui-wiring.js?v=ee72e34f11cb';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=ee72e34f11cb';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=ee72e34f11cb';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=ee72e34f11cb';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=ee72e34f11cb';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=fb4379568c9b';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=fb4379568c9b';
+import { setup3DViewport } from '../pose/initialization.js?v=ee72e34f11cb';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=ee72e34f11cb';
 
 // ============================================
 // Dockview Pane Manager

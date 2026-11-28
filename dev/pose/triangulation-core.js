@@ -16,9 +16,9 @@
  * `options.reprojErrorThreshold` instead.
  */
 
-import { makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d, clearPoint3d, mat3x3Multiply } from './pose-data.js?v=fb4379568c9b';
-import { jacobiEigen } from './plane-fit.js?v=fb4379568c9b';
-import { checkChains, SKELETON_CHECK_DEFAULTS } from './skeleton-check.js?v=fb4379568c9b';
+import { makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d, clearPoint3d, mat3x3Multiply } from './pose-data.js?v=ee72e34f11cb';
+import { jacobiEigen } from './plane-fit.js?v=ee72e34f11cb';
+import { checkChains, SKELETON_CHECK_DEFAULTS } from './skeleton-check.js?v=ee72e34f11cb';
 export { jacobiEigen };
 
 // Settings readers for `triangulateAndReproject` (see the header). Unset means

@@ -8,9 +8,9 @@
 //
 // Extracted from app.js per the consolidated Pass 3 plan, Module 13.
 
-import { noteProgress } from './progress-delta.js?v=fb4379568c9b';
-import { state, viewport3d, timeline, getActiveSession } from './app-state.js?v=fb4379568c9b';
-import { InstanceGroup, UnlinkedInstance, pooledPoints3d } from '../pose/pose-data.js?v=fb4379568c9b';
+import { noteProgress } from './progress-delta.js?v=ee72e34f11cb';
+import { state, viewport3d, timeline, getActiveSession } from './app-state.js?v=ee72e34f11cb';
+import { InstanceGroup, UnlinkedInstance, pooledPoints3d } from '../pose/pose-data.js?v=ee72e34f11cb';
 import {
     triangulateAndReproject,
     frameHasGroupedUserInstances,
@@ -26,14 +26,14 @@ import {
     triangulationSettingsKey,
     triangulationMethodLabel,
     dropAllDerivedTriangulationState,
-} from '../pose/triangulation.js?v=fb4379568c9b';
-import { Viewport3D } from './viewport3d.js?v=fb4379568c9b';
-import { getTrackColor, getGroupColor } from './overlays.js?v=fb4379568c9b';
-import { drawAllOverlays, setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE } from './rendering.js?v=fb4379568c9b';
-import { updateInfoPanel } from './info-panel.js?v=fb4379568c9b';
-import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=fb4379568c9b';
-import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=fb4379568c9b';
-import { createGroupSolver } from '../pose/triangulation-pool.js?v=fb4379568c9b';
+} from '../pose/triangulation.js?v=ee72e34f11cb';
+import { Viewport3D } from './viewport3d.js?v=ee72e34f11cb';
+import { getTrackColor, getGroupColor } from './overlays.js?v=ee72e34f11cb';
+import { drawAllOverlays, setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE } from './rendering.js?v=ee72e34f11cb';
+import { updateInfoPanel } from './info-panel.js?v=ee72e34f11cb';
+import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=ee72e34f11cb';
+import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=ee72e34f11cb';
+import { createGroupSolver } from '../pose/triangulation-pool.js?v=ee72e34f11cb';
 import {
     exportSlpClientSide,
     exportSlpMultiSession,
@@ -45,22 +45,22 @@ import {
     findSkeletonMismatch,
     buildPoints3dH5,
     buildReprojH5,
-} from '../import-export/file-io.js?v=fb4379568c9b';
+} from '../import-export/file-io.js?v=ee72e34f11cb';
 
 // Pass 3i-3: update3DViewport moved to pose/initialization.js.
-import { update3DViewport } from '../pose/initialization.js?v=fb4379568c9b';
-import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=fb4379568c9b';
-import { fileSystemAccessHint } from './browser-hints.js?v=fb4379568c9b';
-import { pickExportFolder } from '../loading/folder-picker-start.js?v=fb4379568c9b';
-import { chooseProofreadSource, proofreadSlpName } from '../loading/percam-slp-choice.js?v=fb4379568c9b';
-import { noteTriangulateRunMarked, markTriangulatedGroups } from '../pose/run-state.js?v=fb4379568c9b';
+import { update3DViewport } from '../pose/initialization.js?v=ee72e34f11cb';
+import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=ee72e34f11cb';
+import { fileSystemAccessHint } from './browser-hints.js?v=ee72e34f11cb';
+import { pickExportFolder } from '../loading/folder-picker-start.js?v=ee72e34f11cb';
+import { chooseProofreadSource, proofreadSlpName } from '../loading/percam-slp-choice.js?v=ee72e34f11cb';
+import { noteTriangulateRunMarked, markTriangulatedGroups } from '../pose/run-state.js?v=ee72e34f11cb';
 // The two video-export modals share ONE set of quality tiers, one bitrate
 // formula, one H.264 level table and one streaming threshold. They used to keep
 // private copies of all four and had silently drifted apart (a 2x bitrate floor
 // gap at the smallest tier, and two disagreeing level tables).
 import {
     RES_PRESETS, bitrateFor, estimatedBytes, h264CodecFor, shouldStreamToDisk,
-} from './overlay-export-layout.js?v=fb4379568c9b';
+} from './overlay-export-layout.js?v=ee72e34f11cb';
 
 // ============================================
 // Group by Track & Triangulate All
