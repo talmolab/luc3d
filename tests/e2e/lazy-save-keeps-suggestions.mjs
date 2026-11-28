@@ -263,7 +263,7 @@ function uv(script, args) {
 }
 
 if (spawnSync('uv', ['--version'], { encoding: 'utf8' }).status !== 0) {
-    console.log('  - skipped: no uv');
+    console.log('SKIP: no uv (Python reads each save)');
     process.exit(0);
 }
 
