@@ -12,18 +12,18 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=64b5d1b0abf0';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=64b5d1b0abf0';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=64b5d1b0abf0';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=64b5d1b0abf0';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=d0e311ecc264';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=d0e311ecc264';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=d0e311ecc264';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=d0e311ecc264';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=64b5d1b0abf0';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=64b5d1b0abf0';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=64b5d1b0abf0';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=64b5d1b0abf0';
-import { writePlaneMetadata } from './plane-metadata.js?v=64b5d1b0abf0';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=64b5d1b0abf0';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=d0e311ecc264';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=d0e311ecc264';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=d0e311ecc264';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=d0e311ecc264';
+import { writePlaneMetadata } from './plane-metadata.js?v=d0e311ecc264';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=d0e311ecc264';
 
 // ============================================
 // Generic file picker
@@ -2630,7 +2630,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=64b5d1b0abf0', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=d0e311ecc264', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4044,7 +4044,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=64b5d1b0abf0', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=d0e311ecc264', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4145,6 +4145,50 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // session's part).
         provenance: labels.provenance || null,
     };
+}
+
+/**
+ * Whether the raw worker can stand in for the typed reader on `file`: not when it holds
+ * what only the typed reader can read (grouping and 3D in `/session_data`, an identity
+ * catalog or labels on detections), and not when that can't be told.
+ */
+async function rawWorkerCanStandIn(file) {
+    var h5;
+    try {
+        h5 = await window.SleapIO.openH5Worker(file, {
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=d0e311ecc264', document.baseURI).href,
+        });
+    } catch (e) {
+        return false;
+    }
+    var keys = h5.keys();
+    h5.close().catch(function () { /* the answer is already in */ });
+    return !['session_data', 'identity', 'categories', 'embeddings'].some(function (k) { return keys.indexOf(k) >= 0; });
+}
+
+/**
+ * Read a `.slp` for a load: `parseSlpViaSleapIO`, and the raw worker (`parseSlpH5`)
+ * only if that throws on a file the raw worker can read in full, e.g. a non-standard
+ * split-field export. Standing in for the typed reader on a saved project, the raw
+ * worker opens the 2D with every group and all the 3D gone (and the labels on
+ * detections, on a file that has them), with nothing said, and the next save writes
+ * that over the project. And when the file could not be read
+ * (`err.failedRead`, LUCID local patch (failed read)), the error is the answer: nothing
+ * is opened, and opening the file again reads it from the start.
+ *
+ * @param {File} file
+ * @param {(msg:string)=>void} [onProgress]
+ * @returns {Promise<Object>} slpData
+ */
+export async function parseSlpWithRawFallback(file, onProgress) {
+    try {
+        return await parseSlpViaSleapIO(file, onProgress);
+    } catch (err) {
+        // Too new for this reader is too new for the raw worker as well.
+        if (isNewerSlpFormatError(err) || (err && err.failedRead) || !(await rawWorkerCanStandIn(file))) throw err;
+        console.warn('[slp-read] sleap-io.js streaming read failed — falling back to the raw h5wasm worker:', err);
+        return await parseSlpH5(file, onProgress);
+    }
 }
 
 /**
