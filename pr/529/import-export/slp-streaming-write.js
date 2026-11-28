@@ -53,13 +53,13 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=8cbe0a90661a';
-import { points3dNodeCount } from '../pose/pose-data.js?v=8cbe0a90661a';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=8cbe0a90661a';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8cbe0a90661a';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=8cbe0a90661a';
-import { writePlaneMetadata } from './plane-metadata.js?v=8cbe0a90661a';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=8cbe0a90661a';
+import { _buildSioPoints } from './file-io.js?v=c9e1bdcdd22c';
+import { points3dNodeCount } from '../pose/pose-data.js?v=c9e1bdcdd22c';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=c9e1bdcdd22c';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c9e1bdcdd22c';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=c9e1bdcdd22c';
+import { writePlaneMetadata } from './plane-metadata.js?v=c9e1bdcdd22c';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=c9e1bdcdd22c';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;

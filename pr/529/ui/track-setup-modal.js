@@ -30,8 +30,8 @@
  * Range collects the count in its own dialog and never reaches this one.
  */
 
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=8cbe0a90661a';
-import { buildBandCountFields } from './identity-marks-modal.js?v=8cbe0a90661a';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=c9e1bdcdd22c';
+import { buildBandCountFields } from './identity-marks-modal.js?v=c9e1bdcdd22c';
 
 /**
  * Show the dialog. Resolves with the answer on Continue / Enter, or `null` on
