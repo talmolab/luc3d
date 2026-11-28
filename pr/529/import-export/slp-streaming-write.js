@@ -53,13 +53,13 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=c337847a449f';
-import { points3dNodeCount } from '../pose/pose-data.js?v=c337847a449f';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=c337847a449f';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c337847a449f';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=c337847a449f';
-import { writePlaneMetadata } from './plane-metadata.js?v=c337847a449f';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=c337847a449f';
+import { _buildSioPoints } from './file-io.js?v=8cbe0a90661a';
+import { points3dNodeCount } from '../pose/pose-data.js?v=8cbe0a90661a';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=8cbe0a90661a';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8cbe0a90661a';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=8cbe0a90661a';
+import { writePlaneMetadata } from './plane-metadata.js?v=8cbe0a90661a';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=8cbe0a90661a';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
@@ -309,6 +309,14 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
             if (views[vi].name === c.name) {
                 vw = views[vi].videoWidth || 0; vh = views[vi].videoHeight || 0;
                 fc = views[vi].frameCount || 0; break;
+            }
+        }
+        if (!fc && videoFiles) {
+            for (var vfi = 0; vfi < videoFiles.length; vfi++) {
+                if (videoFiles[vfi].name === c.name || videoFiles[vfi].assignedCamera === c.name) {
+                    fc = videoFiles[vfi].frameCount || 0;
+                    break;
+                }
             }
         }
         // No attached video (lazily reopened session before File → Load
