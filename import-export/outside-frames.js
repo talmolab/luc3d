@@ -79,6 +79,28 @@ export function headerVideoOfRecord(SIO, record, id) {
 }
 
 /**
+ * What an eager load holds of a video it keeps something on. `record` is the file's
+ * own entry (`slpData.videos[id]`): one object per video per file, so it tells a video
+ * apart where an id cannot, as File ▸ Add SLP brings a second file's ids.
+ *
+ * @param {Object} slpData - `parseSlpViaSleapIO` / `parseSlpH5` result
+ * @param {number} id - the video's id in the file
+ */
+export function keptVideoOf(slpData, id) {
+    var record = (slpData.videos || [])[id] || null;
+    return {
+        id: id,
+        record: record,
+        typed: record && record._typedVideo ? record._typedVideo : null,
+    };
+}
+
+/** The `SIO.Video` a header lists for `keptVideoOf`'s result. */
+export function headerVideoOfKept(SIO, kept) {
+    return kept.typed ? headerVideoForOutsideFrames(SIO, kept.typed, kept.id) : headerVideoOfRecord(SIO, kept.record, kept.id);
+}
+
+/**
  * Eager load: put the frames on videos no opened session reads on `session`, after
  * any it already holds (File ▸ Add SLP can bring more).
  *
@@ -117,14 +139,7 @@ export function keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMa
         if (slot === undefined) {
             slot = kept.videos.length;
             slotOfVideo.set(fd.videoIdx, slot);
-            var record = (slpData.videos || [])[fd.videoIdx] || null;
-            kept.videos.push({
-                id: fd.videoIdx,
-                typed: record && record._typedVideo ? record._typedVideo : null,
-                // Only the raw worker's records lack `_typedVideo`.
-                filename: record && !record.embedded ? record.filename : null,
-                shape: record ? record.shape : null,
-            });
+            kept.videos.push(keptVideoOf(slpData, fd.videoIdx));
         }
         var instances = [];
         for (var ii = 0; ii < fd.instances.length; ii++) {
@@ -211,44 +226,54 @@ export function keepOutsideColumnarFrames(session, slpData, own) {
 }
 
 /**
- * Eager save: `session`'s kept frames as sleap-io.js objects.
+ * Eager save: `session`'s kept frames as sleap-io.js objects. Called before the
+ * session's Labels are built, so a kept suggestion on one of these videos can name its
+ * entry (kept-suggestions.js); the frames need those Labels' skeleton and identities.
  *
  * @param {Session} session
- * @param {Object} skeleton - the `SIO.Skeleton` of this session's Labels
- * @param {Object[]} identities - the `SIO.Identity` list of this session's Labels. An
- *   identity only these poses name is added to it.
- * @returns {{videos: Array, tracks: Array, labeledFrames: Array}|null}
+ * @returns {{videos: Array, tracks: Array, placedVideos: Map<Object, Object>, labeledFramesFor: function(Object, Object[]): Array}|null}
+ *   `placedVideos`: its record in the read (`keptVideoOf`) -> its entry here, for a kept
+ *   suggestion on it (kept-suggestions.js);
+ *   `labeledFramesFor(skeleton, identities)`: the frames, on the `SIO.Skeleton` and the
+ *   `SIO.Identity` list of the session's Labels. An identity only these poses name is
+ *   added to that list.
  */
-export function outsideFramesForSave(session, skeleton, identities) {
+export function outsideFramesForSave(session) {
     var SIO = window.SleapIO;
-    var findIdentity = identityCatalogFinder(SIO, identities);
     // A lazy session on this path (a project mixing lazy and eager sessions): its
     // store holds them, and the eager writer would otherwise leave them behind.
     var loader = session.lazyLoader;
-    if (loader && typeof loader.forEachOutsideRow === 'function') return lazyOutsideFramesForSave(SIO, loader, findIdentity);
+    if (loader && typeof loader.forEachOutsideRow === 'function') return lazyOutsideFramesForSave(SIO, session, loader);
     var kept = session.outsideFrames;
     if (!kept) return null;
+    var placedVideos = new Map();
     var videos = kept.videos.map(function (v) {
-        return !v.typed && v.filename ? newHeaderVideo(SIO, v.filename, v.shape)
-            : headerVideoForOutsideFrames(SIO, v.typed, v.id);
+        var video = headerVideoOfKept(SIO, v);
+        placedVideos.set(v.record, video);
+        return video;
     });
     var tracks = kept.tracks.map(function (name) { return new SIO.Track(name); });
-    var newSioInstance = makePooledSioInstances(SIO, skeleton, session.skeleton.nodes.length);
-    var labeledFrames = kept.frames.map(function (f) {
-        return new SIO.LabeledFrame({
-            video: videos[f.video],
-            frameIdx: f.frameIdx,
-            instances: f.instances.map(function (inst) {
-                var sioInst = newSioInstance(inst, inst.trackIdx >= 0 ? tracks[inst.trackIdx] : null);
-                writeFileLabels(sioInst, inst, findIdentity);
-                return sioInst;
-            }),
-        });
-    });
-    return { videos: videos, tracks: tracks, labeledFrames: labeledFrames };
+    return {
+        videos: videos, tracks: tracks, placedVideos: placedVideos,
+        labeledFramesFor: function (skeleton, identities) {
+            var findIdentity = identityCatalogFinder(SIO, identities);
+            var newSioInstance = makePooledSioInstances(SIO, skeleton, session.skeleton.nodes.length);
+            return kept.frames.map(function (f) {
+                return new SIO.LabeledFrame({
+                    video: videos[f.video],
+                    frameIdx: f.frameIdx,
+                    instances: f.instances.map(function (inst) {
+                        var sioInst = newSioInstance(inst, inst.trackIdx >= 0 ? tracks[inst.trackIdx] : null);
+                        writeFileLabels(sioInst, inst, findIdentity);
+                        return sioInst;
+                    }),
+                });
+            });
+        },
+    };
 }
 
-function lazyOutsideFramesForSave(SIO, loader, findIdentity) {
+function lazyOutsideFramesForSave(SIO, session, loader) {
     var headerVideoOf = new Map();
     var trackByName = new Map();
     var labeledFrames = [];
@@ -258,12 +283,23 @@ function lazyOutsideFramesForSave(SIO, loader, findIdentity) {
         if (!headerVideoOf.has(lf.video)) headerVideoOf.set(lf.video, headerVideoForOutsideFrames(SIO, lf.video, id));
         lf.instances.forEach(function (inst) {
             if (inst.track && !trackByName.has(inst.track.name)) trackByName.set(inst.track.name, inst.track);
-            if (inst.identity) inst.identity = findIdentity(inst.identity);
         });
         labeledFrames.push(new SIO.LabeledFrame({ video: headerVideoOf.get(lf.video), frameIdx: lf.frameIdx, instances: lf.instances }));
     });
     if (labeledFrames.length === 0) return null;
-    return { videos: Array.from(headerVideoOf.values()), tracks: Array.from(trackByName.values()), labeledFrames: labeledFrames };
+    return {
+        videos: Array.from(headerVideoOf.values()), tracks: Array.from(trackByName.values()),
+        placedVideos: headerVideoOf,
+        labeledFramesFor: function (skeleton, identities) {
+            var findIdentity = identityCatalogFinder(SIO, identities);
+            labeledFrames.forEach(function (lf) {
+                lf.instances.forEach(function (inst) {
+                    if (inst.identity) inst.identity = findIdentity(inst.identity);
+                });
+            });
+            return labeledFrames;
+        },
+    };
 }
 
 /**
