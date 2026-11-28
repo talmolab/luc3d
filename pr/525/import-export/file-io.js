@@ -12,18 +12,18 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=89db3d95ff95';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=89db3d95ff95';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=89db3d95ff95';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=89db3d95ff95';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=3a116299b5b2';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=3a116299b5b2';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=3a116299b5b2';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=3a116299b5b2';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=89db3d95ff95';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=89db3d95ff95';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=89db3d95ff95';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=89db3d95ff95';
-import { writePlaneMetadata } from './plane-metadata.js?v=89db3d95ff95';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=89db3d95ff95';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=3a116299b5b2';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=3a116299b5b2';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=3a116299b5b2';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=3a116299b5b2';
+import { writePlaneMetadata } from './plane-metadata.js?v=3a116299b5b2';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=3a116299b5b2';
 
 // ============================================
 // Generic file picker
@@ -2630,7 +2630,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=89db3d95ff95', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=3a116299b5b2', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -3295,7 +3295,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
         sioCameras.push(sioCam);
         lucidCamToSioCam.set(cam.name, sioCam);
 
-        var videoPath = cam.name + '.mp4';
+        var videoPath = null;
         var vw = 0, vh = 0, fc = 0;
         for (var vi = 0; vi < (views || []).length; vi++) {
             var v = views[vi];
@@ -3311,20 +3311,36 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
                 var vf = videoFiles[vfi];
                 if ((vf.name === cam.name || vf.assignedCamera === cam.name) && vf.videoPath) {
                     videoPath = vf.videoPath;
+                    // A view does not always carry it. Without it another app opens this
+                    // video as 0 frames until the video itself is found.
+                    if (!fc) fc = vf.frameCount || 0;
                     break;
                 }
             }
         }
+        // No video loaded (the project was opened without them): the file's own record
+        // of it, so its shape and filename survive the save, as on the streaming writer.
+        var fileVideo = session.fileVideos ? session.fileVideos.get(cam.name) : null;
+        var channels = 1;
+        if (fileVideo) {
+            var fileShape = fileVideo.shape || [];
+            if (!vw && !vh && fileShape[3]) channels = Number(fileShape[3]) || 1;
+            fc = fc || Number(fileShape[0]) || Number(fileVideo.fileFrames) || 0;
+            vh = vh || Number(fileShape[1]) || 0;
+            vw = vw || Number(fileShape[2]) || 0;
+            if (!videoPath && typeof fileVideo.filename === 'string') videoPath = fileVideo.filename;
+        }
+        if (!videoPath) videoPath = cam.name + '.mp4';
         var video = new SIO.Video({
             filename: videoPath,
             backendMetadata: {
                 type: 'MediaVideo',
-                shape: [fc, vh, vw, 1],
+                shape: [fc, vh, vw, channels],
                 filename: videoPath,
             },
             openBackend: false,
         });
-        video.shape = [fc, vh, vw, 1];
+        video.shape = [fc, vh, vw, channels];
         sioVideos.push(video);
     });
 
@@ -4028,7 +4044,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=89db3d95ff95', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=3a116299b5b2', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4074,6 +4090,9 @@ export async function parseSlpViaSleapIO(file, onProgress) {
             sourceFilename: srcName,
             backendType: embedded ? 'HDF5Video' : 'MediaVideo',
             shape: v.shape != null ? v.shape : null,
+            // A file can know a video's frame count but not its size, `[600, 0, 0, 1]`,
+            // which leaves `shape` empty (patch `(video frame count)`).
+            fileFrames: (v.backendMetadata && v.backendMetadata.lucidFileFrames) || 0,
             embedded: embedded,
             dataset: (v.backendMetadata && v.backendMetadata.dataset) != null ? v.backendMetadata.dataset : null,
         };
@@ -4137,7 +4156,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=89db3d95ff95', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=3a116299b5b2', document.baseURI).href,
         });
     } catch (e) {
         return false;

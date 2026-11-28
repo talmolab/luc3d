@@ -36,7 +36,7 @@ import {
   resolveIdentity,
   resolveVideoFilename,
   sessionsReadError
-} from "./chunk-H7G4PJNA.js?v=89db3d95ff95";
+} from "./chunk-H7G4PJNA.js?v=3a116299b5b2";
 import {
   RemoteIOError,
   fetchRetrying,
@@ -48,7 +48,7 @@ import {
   redactedCauseSummary,
   resolveUrl,
   statusToMessage
-} from "./chunk-YS7Q6CO6.js?v=89db3d95ff95";
+} from "./chunk-YS7Q6CO6.js?v=3a116299b5b2";
 
 // src/model/centroid.ts
 var _centroidSkeleton = null;
@@ -12439,6 +12439,7 @@ async function readFromStreamingFile(file, url, filenameHint, openVideos = false
     skeletons,
     identities,
     rawSessions,
+    framesData.frame_idx,
     // LUCID local patch (column reads): /session_data's tables on the pool
     lucidPool
   );
@@ -12650,6 +12651,9 @@ async function readVideosStreaming(file, labelsPath, openVideos = false, formatI
       dataset: datasetPath,
       format,
       shape,
+      // LUCID local patch (video frame count): `shape` needs a size; a file can know the
+      // count without one, and a save with no video loaded should still write it.
+      lucidFileFrames: meta.frameCount,
       fps: meta.fps,
       channel_order: channelOrder
     };
@@ -12880,7 +12884,24 @@ async function readStreamingInstanceIdentity(file) {
     categoryCatalog
   };
 }
-async function readSessionsStreaming(file, videos, skeletons, identities, captureRaw = false, lucidPool = null) {
+// LUCID local patch (session frame numbers): a real SLEAP multi-view file stores no frame
+// number on its frame groups, so each landed on frame 0 and overwrote the last. It comes
+// from the labeled frames its members are on (`frameNumbers`, the `frame_idx` column of
+// `/frames`), as Python's make_frame_group works it out.
+function lucidFrameGroupFrameIdx(group, frameNumbers) {
+  const stored = group.frame_idx ?? group.frameIdx;
+  if (stored !== void 0 && stored !== null) return Number(stored);
+  const instanceGroups = Array.isArray(group.instance_groups) ? group.instance_groups : [];
+  for (const instanceGroup of instanceGroups) {
+    const members = instanceGroup?.camcorder_to_lf_and_inst_idx_map;
+    for (const pair of Object.values(members ?? {})) {
+      const frameIdx = frameNumbers?.[Number(pair[0])];
+      if (frameIdx !== void 0) return Number(frameIdx);
+    }
+  }
+  return 0;
+}
+async function readSessionsStreaming(file, videos, skeletons, identities, captureRaw = false, frameNumbers, lucidPool = null) {
   try {
     const keys = file.keys();
     if (!keys.includes("sessions_json")) return [];
@@ -12951,7 +12972,7 @@ async function readSessionsStreaming(file, videos, skeletons, identities, captur
       const frameGroups = Array.isArray(parsed.frame_group_dicts) ? parsed.frame_group_dicts : [];
       for (const group of frameGroups) {
         const groupRecord = group;
-        const frameIdx = groupRecord.frame_idx ?? groupRecord.frameIdx ?? 0;
+        const frameIdx = lucidFrameGroupFrameIdx(groupRecord, frameNumbers);
         const instanceGroups = [];
         const instanceGroupList = Array.isArray(groupRecord.instance_groups) ? groupRecord.instance_groups : [];
         for (const instanceGroup of instanceGroupList) {
@@ -18758,7 +18779,8 @@ async function readSlp(source, options) {
       skeletons,
       identities,
       options?.rawSessions ?? false,
-      readSessionDataEager(file, emscripten)
+      readSessionDataEager(file, emscripten),
+      framesData.frame_idx
     );
     report(7);
     const allInstances = labeledFrames.flatMap((f) => f.instances);
@@ -18973,7 +18995,8 @@ async function readSlpLazy(source, options) {
       skeletons,
       identities,
       options?.rawSessions ?? false,
-      readSessionDataEager(file, emscripten)
+      readSessionDataEager(file, emscripten),
+      framesData.frame_idx
     );
     report(7);
     const { rois: roiTuples, bboxes: bboxTuples } = readRoisAndBboxes(
@@ -19614,7 +19637,7 @@ function readSessionDataEager(file, emscripten) {
     instanceGroupMeta: meta("instance_group_meta")
   };
 }
-function readSessions(dataset, videos, skeletons, identities, captureRaw = false, sessionData) {
+function readSessions(dataset, videos, skeletons, identities, captureRaw = false, sessionData, frameNumbers) {
   if (!dataset) return [];
   const values = dataset.value ?? [];
   if (values.length === 0) return [];
@@ -19681,7 +19704,7 @@ function readSessions(dataset, videos, skeletons, identities, captureRaw = false
     const frameGroups = Array.isArray(parsed.frame_group_dicts) ? parsed.frame_group_dicts : [];
     for (const group of frameGroups) {
       const groupRecord = asRecord(group);
-      const frameIdx = groupRecord.frame_idx ?? groupRecord.frameIdx ?? 0;
+      const frameIdx = lucidFrameGroupFrameIdx(groupRecord, frameNumbers);
       const instanceGroups = [];
       const instanceGroupList = Array.isArray(groupRecord.instance_groups) ? groupRecord.instance_groups : [];
       for (const instanceGroup of instanceGroupList) {
