@@ -120,6 +120,7 @@
   "run-buttons-blue.mjs": 3.5,
   "save-2d-tables-append.mjs": 2.5,
   "save-golden-digest.mjs": 1.8,
+  "save-keeps-detection-labels.mjs": 12.6,
   "save-multiinstance-ref-integrity.mjs": 3,
   "save-no-inline-dup.mjs": 1.9,
   "save-opens-in-recording-folder.mjs": 20.3,

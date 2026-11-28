@@ -21,8 +21,8 @@
  *   { type: 'error', message: string, name?: string }
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=1ed414c0d6ca';   // local vendored 0.10.3 ESM
-import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=1ed414c0d6ca';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=78262a32f2b9';   // local vendored 0.10.3 ESM
+import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=78262a32f2b9';
 
 var h5wasmReady = false;
 var FS = null;
@@ -341,6 +341,10 @@ async function parseSlp(file) {
         progress('framesData: ' + (framesData ? 'OK (' + framesData.frame_id.length + ' rows)' : 'NULL'));
         progress('instancesData: ' + (instancesData ? 'OK (' + (instancesData.instance_type ? instancesData.instance_type.length : '?') + ' rows)' : 'NULL'));
 
+        // This reader leaves out what only the typed reader keeps; the caller reads such
+        // a file again with that one (import-export/detection-labels.js).
+        var hasDetectionLabels = !!(f.get('identity/links') || f.get('categories/links') || f.get('embeddings'));
+
         var pointsData = readPoints(f, 'points', ['x', 'y', 'visible', 'complete']);
         var predPointsData = readPoints(f, 'pred_points', ['x', 'y', 'visible', 'complete', 'score']);
         progress('pointsData: ' + (pointsData ? 'OK (' + pointsData.x.length + ' rows)' : 'NULL'));
@@ -531,6 +535,7 @@ async function parseSlp(file) {
             identities: identitiesArr,
             // The file's provenance dict, kept through a save (import-export/slp-provenance.js).
             provenance: metadataJson.provenance || null,
+            hasDetectionLabels: hasDetectionLabels,
         };
         if (columnar) {
             resultData.columnar = columnar;
@@ -539,6 +544,7 @@ async function parseSlp(file) {
                 columnar.frameIdx.buffer, columnar.videoIdx.buffer, columnar.instOffsets.buffer,
                 columnar.trackIdx.buffer, columnar.score.buffer, columnar.type.buffer,
                 columnar.xy.buffer, columnar.occluded.buffer, columnar.pointScore.buffer,
+                columnar.trackingScore.buffer,
             ]);
         } else {
             postMessage({ type: 'result', data: resultData });
@@ -1095,6 +1101,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
     var xy = new Float64Array(nInstRows * numNodes * 2);
     var occluded = new Uint8Array(nInstRows * numNodes);
     var pointScore = new Float64Array(nInstRows * numNodes);
+    var trackingScore = new Float64Array(nInstRows);
     xy.fill(NaN);
     pointScore.fill(NaN);
     var nF = 0, nI = 0;
@@ -1125,6 +1132,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
             trackIdx[nI] = Number(instancesData.track[ji]);
             score[nI] = Number(instancesData.score[ji]);
             type[nI] = instType === 1 ? 1 : 0;
+            if (instancesData.tracking_score) trackingScore[nI] = Number(instancesData.tracking_score[ji]) || 0;
             nI++;
         }
         if (nI > first) {
@@ -1142,6 +1150,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
         trackIdx: trackIdx.slice(0, nI), score: score.slice(0, nI), type: type.slice(0, nI),
         xy: xy.slice(0, nI * numNodes * 2), occluded: occluded.slice(0, nI * numNodes),
         pointScore: pointScore.slice(0, nI * numNodes),
+        trackingScore: trackingScore.slice(0, nI),
     };
 }
 

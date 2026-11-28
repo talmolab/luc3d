@@ -12,18 +12,19 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=1ed414c0d6ca';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=1ed414c0d6ca';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=1ed414c0d6ca';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=1ed414c0d6ca';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=78262a32f2b9';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=78262a32f2b9';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=78262a32f2b9';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=78262a32f2b9';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=1ed414c0d6ca';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=1ed414c0d6ca';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=1ed414c0d6ca';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=1ed414c0d6ca';
-import { writePlaneMetadata } from './plane-metadata.js?v=1ed414c0d6ca';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=1ed414c0d6ca';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=78262a32f2b9';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=78262a32f2b9';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=78262a32f2b9';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=78262a32f2b9';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=78262a32f2b9';
+import { writePlaneMetadata } from './plane-metadata.js?v=78262a32f2b9';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=78262a32f2b9';
 
 // ============================================
 // Generic file picker
@@ -2630,7 +2631,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=1ed414c0d6ca', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=78262a32f2b9', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -3273,11 +3274,12 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
     if (session.identities && session.identities.length > 0) {
         for (var iid = 0; iid < session.identities.length; iid++) {
             var lucidId = session.identities[iid];
-            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color });
+            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color, metadata: lucidId.metadata });
             sioIdentities.push(sioId);
             lucidIdToSioId.set(lucidId.id, sioId);
         }
     }
+    var findDetectionIdentity = identityCatalogFinder(SIO, sioIdentities);
 
     // 4. Build sleap-io Cameras and Videos — one per camera
     var sioCameras = [];
@@ -3421,6 +3423,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
             // = undefined leaking into SIO.Instance for trackless instances.
             var track = (inst.trackIdx != null && inst.trackIdx >= 0 && inst.trackIdx < tracks.length) ? tracks[inst.trackIdx] : null;
             var sioInst = newSioInstance(inst, track);
+            writeFileLabels(sioInst, inst, findDetectionIdentity);
             lucidToSio.set(inst, sioInst);
             return sioInst;
         }
@@ -4044,7 +4047,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=1ed414c0d6ca', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=78262a32f2b9', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4133,7 +4136,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // --- identities[] (file-level fallback; per-session lives in
     // sessions[].metadata.lucid.identities, which the importer prefers) ---
     var identities = (labels.identities || []).map(function (id) {
-        return { name: id.name, color: id.color != null ? id.color : undefined };
+        return { name: id.name, color: id.color != null ? id.color : undefined, metadata: id.metadata };
     });
 
     return {
@@ -4158,7 +4161,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=1ed414c0d6ca', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=78262a32f2b9', document.baseURI).href,
         });
     } catch (e) {
         return false;
@@ -4238,6 +4241,8 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         points: points,
         occluded: occluded,
         pointScores: isPred && inst._score ? inst._score : null,
+        trackingScore: inst.trackingScore || 0,
+        fileLabels: typedFileLabels(inst),
     };
 }
 
