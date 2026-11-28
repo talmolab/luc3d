@@ -40,7 +40,7 @@ import { enumerateDirectoryHandle, pickRecordingFolder } from './recording-folde
 
 import {
     pickFiles, pickFolder, pickVideoFiles,
-    parseCalibrationTOML, parseCalibrationJSON, parseSlpH5, parseSlpWithRawFallback, checkSlpFileFormat,
+    parseCalibrationTOML, parseCalibrationJSON, parseSlpH5, parseSlpViaSleapIO, parseSlpWithRawFallback, checkSlpFileFormat,
     loadCalibrationFile,
 } from '../import-export/file-io.js';
 
