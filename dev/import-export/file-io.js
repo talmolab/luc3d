@@ -12,19 +12,19 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=dbd39e48a7ff';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=dbd39e48a7ff';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=dbd39e48a7ff';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=dbd39e48a7ff';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=0f09b59e7e4e';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=0f09b59e7e4e';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=0f09b59e7e4e';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=0f09b59e7e4e';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=dbd39e48a7ff';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=dbd39e48a7ff';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=dbd39e48a7ff';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=dbd39e48a7ff';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=dbd39e48a7ff';
-import { writePlaneMetadata } from './plane-metadata.js?v=dbd39e48a7ff';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=dbd39e48a7ff';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=0f09b59e7e4e';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=0f09b59e7e4e';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=0f09b59e7e4e';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=0f09b59e7e4e';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=0f09b59e7e4e';
+import { writePlaneMetadata } from './plane-metadata.js?v=0f09b59e7e4e';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=0f09b59e7e4e';
 
 // ============================================
 // Generic file picker
@@ -2631,7 +2631,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=dbd39e48a7ff', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=0f09b59e7e4e', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4029,9 +4029,12 @@ export async function checkSlpFileFormat(file) {
  *
  * @param {File} file - The .slp file
  * @param {Function} [onProgress] - Optional progress callback `(msg) => void`
+ * @param {{lazy?: boolean}} [opts] - `lazy`: read the poses as columns and build no
+ *   frames (`frames` is empty, `store` is the file's `LazyDataStore`), for a file whose
+ *   poses go straight into a lazy project's store
  * @returns {Promise<Object>} `slpData` matching parseSlpH5's result shape
  */
-export async function parseSlpViaSleapIO(file, onProgress) {
+export async function parseSlpViaSleapIO(file, onProgress, opts) {
     var SIO = window.SleapIO;
     if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
         throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
@@ -4041,13 +4044,15 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     var report = function (msg) { if (onProgress) onProgress(msg); };
     report('Reading SLP (streaming)...');
 
+    var lazy = !!(opts && opts.lazy);
     var labels = await SIO.readSlpStreaming(file, {
+        lazy: lazy,
         openVideos: false,
         rawSessions: true, // capture verbatim sessions_json (legacy-identity fallback)
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=dbd39e48a7ff', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=0f09b59e7e4e', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4068,7 +4073,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // Only frames that carry at least one pose instance, matching the worker
     // (SI-worker only emits frames with >=1 instance).
     var frames = [];
-    var lfs = labels.labeledFrames || [];
+    var lfs = lazy ? [] : (labels.labeledFrames || []);
     for (var li = 0; li < lfs.length; li++) {
         var lf = lfs[li];
         var lfInsts = lf.instances || [];
@@ -4152,6 +4157,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // The file's whole provenance dict (slp-provenance.js picks each
         // session's part).
         provenance: labels.provenance || null,
+        store: lazy ? labels._lazyDataStore : undefined,
     };
 }
 
@@ -4164,7 +4170,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=dbd39e48a7ff', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=0f09b59e7e4e', document.baseURI).href,
         });
     } catch (e) {
         return false;

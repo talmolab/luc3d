@@ -53,15 +53,15 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=dbd39e48a7ff';
-import { points3dNodeCount } from '../pose/pose-data.js?v=dbd39e48a7ff';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=dbd39e48a7ff';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=dbd39e48a7ff';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=dbd39e48a7ff';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=dbd39e48a7ff';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=dbd39e48a7ff';
-import { writePlaneMetadata } from './plane-metadata.js?v=dbd39e48a7ff';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=dbd39e48a7ff';
+import { _buildSioPoints } from './file-io.js?v=0f09b59e7e4e';
+import { points3dNodeCount } from '../pose/pose-data.js?v=0f09b59e7e4e';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=0f09b59e7e4e';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=0f09b59e7e4e';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=0f09b59e7e4e';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=0f09b59e7e4e';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=0f09b59e7e4e';
+import { writePlaneMetadata } from './plane-metadata.js?v=0f09b59e7e4e';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=0f09b59e7e4e';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;

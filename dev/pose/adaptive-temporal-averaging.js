@@ -54,7 +54,7 @@
  * Depends on: pose/triangulation-core.js
  */
 
-import { projectAndJacobianCameraInto } from './triangulation-core.js?v=dbd39e48a7ff';
+import { projectAndJacobianCameraInto } from './triangulation-core.js?v=0f09b59e7e4e';
 
 /** Gate in standard deviations of the difference (ata3d's default). */
 export const ATA_DEFAULT_K = 3;
