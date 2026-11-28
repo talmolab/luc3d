@@ -42,6 +42,7 @@ import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js
 import { slpHasEmbeddedImages } from './slp-import.js';
 import { handleLoadSlpFile } from './slp-import.js';
 import { outsideFramesForSave } from './outside-frames.js';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
     openProjectWriter, streamSessionIntoWriter, finalizeProjectWriter,
@@ -725,6 +726,7 @@ async function buildSlpBytes(opts) {
     var allIdentities = [];
     var seenSkeletonNames = new Set();
     var seenTrackNames = new Set();
+    var allSuggestions = [];
 
     var sessionsToExport = sessionsToSave();
 
@@ -869,13 +871,17 @@ async function buildSlpBytes(opts) {
             return sess.cameras.some(function (c) { return c.name === vf.assignedCamera; });
         });
 
-        var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
         // Poses on a video no session names go back on their own video.
-        var sessOutside = outsideFramesForSave(sess, sessLabels.skeletons[0], sessLabels.identities);
+        var sessOutside = outsideFramesForSave(sess);
+        // A video only a suggestion names joins this list, so this goes before the
+        // Labels are built.
+        var sessListed = sessOutside || { videos: [], placedVideos: new Map() };
+        var sessSuggestions = suggestionsForSave(sess, sessListed);
+        var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
 
         // Merge into combined Labels
-        allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFrames : []);
-        allVideos = allVideos.concat(sessLabels.videos || [], sessOutside ? sessOutside.videos : []);
+        allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels.skeletons[0], sessLabels.identities) : []);
+        allVideos = allVideos.concat(sessLabels.videos || [], sessListed.videos);
         for (var sk = 0; sk < (sessLabels.skeletons || []).length; sk++) {
             var skel = sessLabels.skeletons[sk];
             if (!seenSkeletonNames.has(skel.name)) {
@@ -893,6 +899,8 @@ async function buildSlpBytes(opts) {
         }
         allIdentities = allIdentities.concat(sessLabels.identities || []);
         allSessions = allSessions.concat(sessLabels.sessions || []);
+        // SLEAP's frames to label next, each on this header's video for it.
+        allSuggestions = allSuggestions.concat(sessSuggestions(sessLabels.videos));
     }
 
     // Re-point every instance's track to the canonical (deduped) Track object
@@ -924,6 +932,7 @@ async function buildSlpBytes(opts) {
         videos: allVideos,
         skeletons: allSkeletons,
         tracks: allTracks,
+        suggestions: suggestionsInFileOrder(allSuggestions),
         identities: allIdentities,
         sessions: allSessions,
         // Keeps the loaded files' provenance (slp-provenance.js).
