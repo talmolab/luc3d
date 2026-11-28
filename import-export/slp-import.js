@@ -20,7 +20,7 @@ import {
 } from './file-io.js';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
-    mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames,
+    mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames, videosClaimedBy,
 } from './slp-merge.js';
 import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js';
 import { embeddedVideoForEntry } from '../loading/slp-package-reader.js';
@@ -48,6 +48,7 @@ import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadat
 import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js';
 import { adoptIdentityMetadata, adoptTypedLabels } from './detection-labels.js';
 import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js';
+import { keepOutsideFrames, keptOutsideCounts, outsideFramesNote } from './outside-frames.js';
 import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js';
 import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js';
 import {
@@ -1190,6 +1191,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var embeddedFrames = null;   // this file's frame worker, once a session needs it
         // Whether the session loaded last — the one left active — has 3D.
         var lastSessionHas3d = false;
+        // Video indices some session reads; frames on any other are kept aside below.
+        var claimedVideos = new Set();
         // Picked videos that matched no camera, per session, for the status.
         var unboundVideoWarn = [];
         for (var slpSessIdx = 0; slpSessIdx < numSlpSessions; slpSessIdx++) {
@@ -1292,6 +1295,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         for (var svk in videoIdxToCameraName) {
             sessVideoIndices.add(parseInt(svk));
         }
+        videosClaimedBy(videoIdxToCameraName, cameras.length).forEach(function (v) { claimedVideos.add(v); });
 
         // Another tool's edits to the tracks (file-edits.js): its names are the file's,
         // and the session's list must know them or its detections read as trackless.
@@ -1359,7 +1363,10 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
             var camName = videoIdxToCameraName[fd2.videoIdx];
             if (!camName && cameras.length > 0) {
-                camName = cameras[fd2.videoIdx % cameras.length].name;
+                // No camera at this index: wrapping round would merge this
+                // video's poses into another camera's. Kept aside after the loop.
+                if (fd2.videoIdx >= cameras.length) continue;
+                camName = cameras[fd2.videoIdx].name;
             }
             if (!camName) camName = 'cam_' + fd2.videoIdx;
 
@@ -1858,6 +1865,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         if (state.sessions.length > 0) {
             state.activeSessionIdx = 0;
             state.session = state.sessions[0];
+            // Poses on a video no session names: not shown, kept for the save.
+            keepOutsideFrames(state.sessions[0], slpData, claimedVideos);
         }
 
         // Create views for the active session only
@@ -1965,6 +1974,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 loadWarn.push(state.sessions.length > 1 ? cs.name + ': ' + w : w);
             });
         });
+        var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions[0]));
+        if (outsideNote) loadWarn.push(outsideNote);
         // Videos that matched no camera (a session whose load failed is gone).
         unboundVideoWarn.forEach(function (u) {
             if (state.sessions.indexOf(u.session) < 0) return;
@@ -2151,6 +2162,11 @@ export async function handleAddSlp() {
 
         // Merge frames (with node reorder map if needed)
         var affectedFrames = mergeSlpFramesIntoSession(state.session, slpData, videoIdxToCameraName, cameras, trackRemap, nodeReorderMap);
+        // Its poses on a video no camera has: not shown, kept for the save. The
+        // lazy writer never writes these, so a lazy session cannot hold them.
+        if (!state.session.lazyLoader) {
+            keepOutsideFrames(state.session, slpData, videosClaimedBy(videoIdxToCameraName, cameras.length), nodeReorderMap);
+        }
 
         // Rebuild instance groups for affected frames
         rebuildInstanceGroupsForFrames(state.session, affectedFrames);
@@ -2427,7 +2443,9 @@ export async function handleAddSlp() {
         hideLoading();
         var dockPanelCount = paneManager.api ? paneManager.api.panels.length : 0;
         console.log('[add-slp] Done. Dock panels: ' + dockPanelCount + ', Views: ' + state.views.length);
-        setStatus('Added SLP: ' + cameras.length + ' camera(s), ' + affectedFrames.length.toLocaleString('en-US') + ' frames merged. Panels: ' + dockPanelCount, 'success');
+        var addOutsideNote = outsideFramesNote(keptOutsideCounts(state.session));
+        setStatus('Added SLP: ' + cameras.length + ' camera(s), ' + affectedFrames.length.toLocaleString('en-US') + ' frames merged. Panels: ' + dockPanelCount
+            + (addOutsideNote ? ' — ' + addOutsideNote : ''), addOutsideNote ? 'warning' : 'success');
     } catch (err) {
         console.error('[add-slp] FATAL:', err);
         hideLoading();

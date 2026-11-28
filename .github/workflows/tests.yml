@@ -111,6 +111,10 @@ jobs:
       # So offline-server.mjs runs instead of skipping.
       - name: Install the offline packages
         run: python3 scripts/offline_deps.py install
+      # So poses-outside-session.mjs reads each save with Python's sleap-io
+      # instead of skipping.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.3
       # Two files at a time on the runner's 4 cores; each failure is rerun
       # alone (with page tracing) before it counts.
       - name: e2e tests, shard ${{ matrix.shard }} of 4
