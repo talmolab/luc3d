@@ -15322,6 +15322,21 @@ next `_getFrameHTML5` seek and by `switchSource`): after playback the picture
 need not match `currentTime`, and skipping the seek on a pause re-decode drew
 the NEXT frame.
 
+**A `<video>` seek is drawn only once its frame is presented
+(`seekVideoFrame(el, time, fps)`, used by `_getFrameHTML5` and `_peekHTML5`).**
+Chrome fires `seeked` before the new frame reaches the element, and a
+`drawImage` in between paints the frame the seek LEFT (Linux CI: about 1 step
+in 60 of `html5-step-mid-frame`, forward and back). It waits for `seeked` AND
+the seek's `requestVideoFrameCallback`, registered before `currentTime` is set;
+a callback before `seeked` more than a frame from the target (a frame still on
+its way from before the seek) is skipped, and Firefox's echoed `mediaTime`
+passes. No frame wait without rVFC, in a hidden page (rVFC runs in rendering
+steps; going hidden mid-wait ends it), or when `currentTime` already equals the
+target (Chrome presents no frame then). A frame that never comes ends the wait
+`HTML5_FRAME_WAIT_MS` (1 s) after `seeked`, with a warning. Resolves `true` once
+`seeked` fired, `false` on a video error or no `seeked` in 5 s (`_peekHTML5`
+then returns null).
+
 **A codec WebCodecs cannot decode drops the backend up front
 (`_mbCannotDecode`).** Firefox demuxes HEVC — `MediaBunnyVideoBackend`
 initializes — but has no WebCodecs HEVC decoder, so every `getFrame` failed
@@ -15687,6 +15702,10 @@ How it behaves:
   `tests/test-release-views-frames.mjs`.
 - `scaledBitmap(src, width)` — an ImageBitmap / VideoFrame / `<video>` as a new
   ImageBitmap `width` px wide, aspect kept (full size when not smaller).
+- `seekVideoFrame(el, time, fps, seekMs?)` — seek a `<video>` and resolve once
+  `drawImage` gives the new frame (`seeked` + the seek's rVFC; see "A `<video>`
+  seek is drawn only once its frame is presented" above); `HTML5_FRAME_WAIT_MS`
+  is its frame-wait cap.
 - `OnDemandVideoDecoder` — class. Selected methods: `init(source)`,
   `getFrame(frameIndex)` (mediabunny: via `_mbGetFrame`),
   `peekFrame(frameIndex, width)` (a caller-owned copy scaled to `width`, for the
@@ -15698,7 +15717,7 @@ How it behaves:
   keyframe — ~40–70 ms on a 1280×1024 60 fps HEVC field recording. No backend
   (or it fails): `_peekHTML5`, a second private `<video>` (`_peekEl`, its
   seeks serialized by `_peekLock`) on the same File / URL, seeked to
-  `html5SeekTime`; re-pointed when `switchSource` changes the file, released
+  `html5SeekTime` through `seekVideoFrame`; re-pointed when `switchSource` changes the file, released
   by `close`. `EmbeddedVideoDecoder.peekFrame` is the same contract over
   `getFrame`, null for a frame not embedded), `releaseStepCursor()`,
   `releaseFrames()` (closes and drops every cached decoded frame — backend cache

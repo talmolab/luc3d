@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=7b35e83508cf';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=7b35e83508cf';
-import { readBlobRange, guardedRangeSource } from './cold-read-guard.js?v=7b35e83508cf';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=1ed414c0d6ca';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=1ed414c0d6ca';
+import { readBlobRange, guardedRangeSource } from './cold-read-guard.js?v=1ed414c0d6ca';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -144,6 +144,94 @@ function mediaEvent(el, type, ms) {
         }
         el.addEventListener(type, ok);
         el.addEventListener("error", bad);
+    });
+}
+
+/** How long seekVideoFrame waits, after `seeked`, for the seek's frame to be presented. */
+export var HTML5_FRAME_WAIT_MS = 1000;
+
+/**
+ * Seek `el` to `time` and resolve once `drawImage(el)` gives the frame there:
+ * after `seeked` AND the seek's `requestVideoFrameCallback`. True once `seeked`
+ * fired; false on a video error or no `seeked` within `seekMs` (5 s).
+ *
+ * `seeked` alone is not enough: Chrome fires it before the new frame reaches the
+ * element's compositor, and a `drawImage` in between paints the frame the seek
+ * LEFT. On Linux CI (Chrome, two test files at a time) html5-step-mid-frame got
+ * the previous frame on about 1 step in 60, forward and back. The seek's
+ * video-frame callback is the moment that frame becomes the one drawn.
+ *
+ * - The callback is registered BEFORE the seek starts, so a frame presented
+ *   before `seeked` still counts. One that comes before `seeked` more than a
+ *   frame from `time` is a frame still on its way from the old position (just
+ *   after playback) and is skipped. Firefox's `mediaTime` echoes the seek
+ *   target, which passes.
+ * - No wait without `requestVideoFrameCallback`, in a hidden page (its callbacks
+ *   run in rendering steps, which a hidden page does not take; the page going
+ *   hidden mid-wait ends it), or when `time` is already `currentTime` (Chrome
+ *   fires `seeked` but presents no frame).
+ * - A frame that never comes ends the wait HTML5_FRAME_WAIT_MS after `seeked`,
+ *   with a warning: long past the few-ms lag behind the stale picture, so the
+ *   fallback does not bring it back. Measured: the callback comes 7–17 ms after
+ *   the seek starts in Chromium on macOS, with and without load, on every seek
+ *   that moves `currentTime`, the same frame's included.
+ */
+export function seekVideoFrame(el, time, fps, seekMs) {
+    return new Promise(function (resolve) {
+        var doc = typeof document !== "undefined" ? document : null;
+        var period = fps > 0 ? 1 / fps : 1 / 30;
+        var waitFrame = typeof el.requestVideoFrameCallback === "function"
+            && !(doc && doc.visibilityState === "hidden")
+            && el.currentTime !== time;
+        var seeked = false, framed = !waitFrame, done = false;
+        var rvfcId = null, frameTimer = null, seekTimer = null;
+        function finish(ok) {
+            if (done) return;
+            done = true;
+            el.removeEventListener("seeked", onSeeked);
+            el.removeEventListener("error", onError);
+            if (doc && waitFrame) doc.removeEventListener("visibilitychange", onVisibility);
+            if (rvfcId != null && typeof el.cancelVideoFrameCallback === "function") el.cancelVideoFrameCallback(rvfcId);
+            clearTimeout(seekTimer);
+            clearTimeout(frameTimer);
+            resolve(ok);
+        }
+        function settle() { if (seeked && framed) finish(true); }
+        function onFrame(now, md) {
+            rvfcId = null;
+            if (done) return;
+            if (seeked || !md || !(Math.abs(md.mediaTime - time) > period)) {
+                framed = true;
+                settle();
+            } else {
+                rvfcId = el.requestVideoFrameCallback(onFrame);
+            }
+        }
+        function onSeeked() {
+            seeked = true;
+            if (!framed) {
+                frameTimer = setTimeout(function () {
+                    videoLog("No video frame " + HTML5_FRAME_WAIT_MS + " ms after the seek to "
+                        + time.toFixed(4) + " s; drawing the <video> anyway", "warn");
+                    finish(true);
+                }, HTML5_FRAME_WAIT_MS);
+            }
+            settle();
+        }
+        function onError() { finish(false); }
+        function onVisibility() {
+            if (doc.visibilityState !== "hidden") return;
+            framed = true;
+            settle();
+        }
+        el.addEventListener("seeked", onSeeked);
+        el.addEventListener("error", onError);
+        if (waitFrame) {
+            rvfcId = el.requestVideoFrameCallback(onFrame);
+            if (doc) doc.addEventListener("visibilitychange", onVisibility);
+        }
+        seekTimer = setTimeout(function () { finish(false); }, seekMs || 5000);
+        el.currentTime = time;
     });
 }
 
@@ -1224,9 +1312,7 @@ export class OnDemandVideoDecoder {
             if (el.readyState < 1) await mediaEvent(el, "loadedmetadata");
             var t = this.html5SeekTime(frameIndex);
             if (el.currentTime !== t || el.readyState < 2) {
-                var seeked = mediaEvent(el, "seeked");
-                el.currentTime = t;
-                await seeked;
+                if (!(await seekVideoFrame(el, t, this._fps))) return null;
             }
             // close() / switchSource() may have run while we waited
             if (el !== this._peekEl || this._peekSource !== source || el.readyState < 2) return null;
@@ -1303,13 +1389,10 @@ export class OnDemandVideoDecoder {
             // one on 1 pause in 10 by skipping the seek (`_html5Moved`).
             var framePeriod = (this._fps > 0) ? (1 / this._fps) : (1 / 30);
             var currentTime = this._videoEl.currentTime;
+            // Draw only once the seek's frame is presented, not at `seeked`:
+            // Chrome can still paint the frame the seek left (seekVideoFrame).
             if (this._html5Moved || Math.abs(currentTime - time) > framePeriod / 2) {
-                var seekPromise = new Promise(function (resolve) {
-                    self._videoEl.addEventListener("seeked", function () { resolve(); }, { once: true });
-                    setTimeout(resolve, 5000);
-                });
-                this._videoEl.currentTime = time;
-                await seekPromise;
+                await seekVideoFrame(this._videoEl, time, this._fps);
                 this._html5Moved = false;
             }
 
