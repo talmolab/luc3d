@@ -36,7 +36,7 @@ import {
   resolveIdentity,
   resolveVideoFilename,
   sessionsReadError
-} from "./chunk-H7G4PJNA.js?v=ee72e34f11cb";
+} from "./chunk-H7G4PJNA.js?v=64b5d1b0abf0";
 import {
   RemoteIOError,
   fetchRetrying,
@@ -48,7 +48,7 @@ import {
   redactedCauseSummary,
   resolveUrl,
   statusToMessage
-} from "./chunk-YS7Q6CO6.js?v=ee72e34f11cb";
+} from "./chunk-YS7Q6CO6.js?v=64b5d1b0abf0";
 
 // src/model/centroid.ts
 var _centroidSkeleton = null;
@@ -12554,6 +12554,9 @@ async function readVideosStreaming(file, labelsPath, openVideos = false, formatI
         dataset: datasetPath,
         format,
         shape,
+        // LUCID local patch (video frame count): `shape` needs a size; a file can know the
+        // count without one, and a save with no video loaded should still write it.
+        lucidFileFrames: meta.frameCount,
         fps: meta.fps,
         channel_order: channelOrder
       };
