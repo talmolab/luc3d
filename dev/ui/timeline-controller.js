@@ -25,7 +25,7 @@
  * the test runner.
  */
 
-import { state, timeline } from './app-state.js?v=d76c380735ef';
+import { state, timeline } from './app-state.js?v=679e3b4c6e1c';
 
 // ----------------------------------------------------------------------------
 // Module-level state

@@ -53,14 +53,14 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=d76c380735ef';
-import { points3dNodeCount } from '../pose/pose-data.js?v=d76c380735ef';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=d76c380735ef';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=d76c380735ef';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=d76c380735ef';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=d76c380735ef';
-import { writePlaneMetadata } from './plane-metadata.js?v=d76c380735ef';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=d76c380735ef';
+import { _buildSioPoints } from './file-io.js?v=679e3b4c6e1c';
+import { points3dNodeCount } from '../pose/pose-data.js?v=679e3b4c6e1c';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=679e3b4c6e1c';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=679e3b4c6e1c';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=679e3b4c6e1c';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=679e3b4c6e1c';
+import { writePlaneMetadata } from './plane-metadata.js?v=679e3b4c6e1c';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=679e3b4c6e1c';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
@@ -153,6 +153,18 @@ function resolveVideoPath(cam, views, videoFiles, lazyVid) {
     }
     if (lazyVid && lazyVid.filename) return lazyVid.filename;
     return cam.name + '.mp4';
+}
+
+/**
+ * The names a store's tracks go in the file under. A rename or a new track in LUC3D changes
+ * only `session.tracks`, whose slots are the store's, so the store's own list would write
+ * the old names and leave the new ones out. A store with more tracks than the session
+ * does not line up with it, and keeps its own.
+ */
+function headerTrackNames(session, labels) {
+    var own = labels.tracks || [];
+    if (own.length > session.tracks.length) return own;
+    return session.tracks.map(function (name) { return { name: name }; });
 }
 
 /**
@@ -372,12 +384,12 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         if (_sharedStore) {
             if (_sharedTrackBase < 0) {
                 _sharedTrackBase = ctx.allTracks.length;
-                var camTracksS = (labels.tracks || []);
+                var camTracksS = headerTrackNames(session, labels);
                 for (var tiS = 0; tiS < camTracksS.length; tiS++) ctx.allTracks.push(new SIO.Track(camTracksS[tiS].name));
             }
             trackBase = _sharedTrackBase;
         } else {
-            var camTracks = (labels.tracks || []);
+            var camTracks = headerTrackNames(session, labels);
             // Name-list signature ('|~|'-joined — a track/identity name
             // containing this exact 3-char sequence is not a realistic
             // concern): if this camera's track list is IDENTICAL (by name,

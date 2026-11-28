@@ -4,78 +4,82 @@
 // - handleAddSlp: additive merge of an SLP into the current session
 // - handleLoadPoints3dH5: overlay reprojected 3D points from an H5 file
 
-import { withCompactNote, compactRoundingOf } from './compact-save.js?v=d76c380735ef';
+import { withCompactNote, compactRoundingOf } from './compact-save.js?v=679e3b4c6e1c';
 import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
     markPoints3dFromFile,
-} from '../pose/pose-data.js?v=d76c380735ef';
+} from '../pose/pose-data.js?v=679e3b4c6e1c';
 import {
     getInstanceGroupsForFrame,
-} from '../pose/triangulation.js?v=d76c380735ef';
-import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=d76c380735ef';
+} from '../pose/triangulation.js?v=679e3b4c6e1c';
+import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=679e3b4c6e1c';
 import {
     parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints, parsePoints3dH5, pickFiles,
-} from './file-io.js?v=d76c380735ef';
+} from './file-io.js?v=679e3b4c6e1c';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
     mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames,
-} from './slp-merge.js?v=d76c380735ef';
-import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=d76c380735ef';
-import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=d76c380735ef';
+} from './slp-merge.js?v=679e3b4c6e1c';
+import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=679e3b4c6e1c';
+import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=679e3b4c6e1c';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController,
-} from '../ui/app-state.js?v=d76c380735ef';
+} from '../ui/app-state.js?v=679e3b4c6e1c';
 import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder, folderPickerStartFor,
     showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells,
     rebuildVideoController, resolveImportTrackIdx, isCalibrationVideoFile,
     adoptCampyRecording,
-} from '../loading/session-loader.js?v=d76c380735ef';
-import { setPageProject } from '../ui/page-title.js?v=d76c380735ef';
+} from '../loading/session-loader.js?v=679e3b4c6e1c';
+import { setPageProject } from '../ui/page-title.js?v=679e3b4c6e1c';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
-} from '../loading/video-file-pick.js?v=d76c380735ef';
+} from '../loading/video-file-pick.js?v=679e3b4c6e1c';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
-} from '../loading/campy-session.js?v=d76c380735ef';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=d76c380735ef';
-import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=d76c380735ef';
-import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=d76c380735ef';
-import { adoptIdentityMetadata, adoptTypedLabels } from './detection-labels.js?v=d76c380735ef';
-import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=d76c380735ef';
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=d76c380735ef';
-import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=d76c380735ef';
+} from '../loading/campy-session.js?v=679e3b4c6e1c';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=679e3b4c6e1c';
+import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=679e3b4c6e1c';
+import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=679e3b4c6e1c';
+import { adoptIdentityMetadata, adoptTypedLabels } from './detection-labels.js?v=679e3b4c6e1c';
+import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=679e3b4c6e1c';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=679e3b4c6e1c';
+import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=679e3b4c6e1c';
+import {
+    applyMovedGroupIdentities, reconcileSessionIdentities, reconcileSessionTracks,
+    remapFrameIdentityTrackSlots, typedSessionGroups,
+} from './file-edits.js?v=679e3b4c6e1c';
 import {
     showLoading, hideLoading, setStatus, clearDirty, ensureNo3dImportBlockingLoad,
-} from './save-load.js?v=d76c380735ef';
+} from './save-load.js?v=679e3b4c6e1c';
 
 // Circular import — these are still defined in app.js for now. They are only
 // invoked inside function bodies, never at module-init time, so live-binding
 // lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=d76c380735ef';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=d76c380735ef';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=d76c380735ef';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=679e3b4c6e1c';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=679e3b4c6e1c';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=679e3b4c6e1c';
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=d76c380735ef';
+import { setup3DViewport } from '../pose/initialization.js?v=679e3b4c6e1c';
 // Pass 3e-1: fitTimelineToData moved to ui-wiring.js.
-import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=d76c380735ef';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=d76c380735ef';
+import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=679e3b4c6e1c';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=679e3b4c6e1c';
 // Block 1 (Prompt 4): keep timeline._uploadedCameras in sync after SLP
 // load so the gutter filters to the cameras that actually have video
 // assignments rather than every calibration camera.
-import { recomputeUploadedCameras } from '../loading/session-loader.js?v=d76c380735ef';
+import { recomputeUploadedCameras } from '../loading/session-loader.js?v=679e3b4c6e1c';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=d76c380735ef';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=d76c380735ef';
-import { readVisibilityMetadata } from './visibility-metadata.js?v=d76c380735ef';
-import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=d76c380735ef';
-import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=d76c380735ef';
-import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=d76c380735ef';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=679e3b4c6e1c';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=679e3b4c6e1c';
+import { readVisibilityMetadata } from './visibility-metadata.js?v=679e3b4c6e1c';
+import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=679e3b4c6e1c';
+import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=679e3b4c6e1c';
+import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=679e3b4c6e1c';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through
@@ -104,7 +108,7 @@ async function parseSlpForImport(file, onProgress) {
  *   videos (`SLPPackageReader.getVideos`), empty when it has none
  */
 function openEmbeddedFrames(slpFile) {
-    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=d76c380735ef', import.meta.url), { type: 'module' });
+    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=679e3b4c6e1c', import.meta.url), { type: 'module' });
     return new Promise(function (resolve, reject) {
         var fail = function (message) {
             frameWorker.terminate();
@@ -401,13 +405,16 @@ function fileIdentityIndex(fileIdentities) {
  *   written by another tool (campy-live-export), never a LUC3D project — lets a
  *   group with neither take its canonical `identity_idx` (`typedIG.identity`), as
  *   `reconstructInstanceGroupsFromSessionLazy` does.
+ *   Exception: `opts.identityOf`, when another tool edited the groups' identities
+ *   (`reconcileSessionIdentities`), decides every group; the groups it moves to a
+ *   different animal come back in `movedGroups`.
  *
  * @param {Session} session - LUCID session whose frameGroups hold pass-1 raw instances
  * @param {Object} typedSession - sleap-io.js RecordingSession (with frameGroups Map)
  * @param {Object|null} rawSession - the verbatim sessions_json dict (legacy identity fallback)
  * @param {string[]} nodeNames - skeleton node names (point-array length)
- * @param {{onProgress?:(msg:string)=>void, batch?:number, fileIdentities?:Array}} [opts]
- * @returns {Promise<{restoredGroups:number, restoredWith3d:number}>}
+ * @param {{onProgress?:(msg:string)=>void, batch?:number, fileIdentities?:Array, identityOf?:function(Object):number}} [opts]
+ * @returns {Promise<{restoredGroups:number, restoredWith3d:number, movedGroups:Array}>}
  */
 export async function reconstructInstanceGroupsFromSession(session, typedSession, rawSession, nodeNames, opts) {
     opts = opts || {};
@@ -415,6 +422,7 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
     var BATCH = opts.batch || 20000;
     var onProgress = opts.onProgress || function () {};
     var restoredGroups = 0, restoredWith3d = 0;
+    var movedGroups = [];
     var fileIdentityIdx = fileIdentityIndex(opts.fileIdentities);
     // For deriving type/trackIdx/score from resolved typed instances when slim
     // metadata (#134) omits them.
@@ -462,7 +470,9 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
             // Per-session identity: prefer metadata.lucid.identityId (5.2+),
             // else the legacy raw dict's identity_idx (both per-session).
             var identityId = -1;
-            if (igLucid.identityId != null) {
+            if (opts.identityOf) {
+                identityId = opts.identityOf(typedIG);
+            } else if (igLucid.identityId != null) {
                 identityId = igLucid.identityId;
             } else {
                 var rawIG = rawFg && rawFg.instance_groups && rawFg.instance_groups[igi];
@@ -572,6 +582,9 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
                 adoptSmoothingSource(session, fgFrameIdx, group, i3d);
             }
 
+            if (opts.identityOf && identityId !== (igLucid.identityId != null ? igLucid.identityId : -1)) {
+                movedGroups.push([fgFrameIdx, group]);
+            }
             groups.push(group);
             restoredGroups++;
         }
@@ -588,7 +601,7 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
             + 'some 2D poses/tracks may be misattributed between animals (#158). If this fires on a freshly-saved '
             + 'file, the write-side fix in slp-streaming-write.js did not fully resolve the issue.');
     }
-    return { restoredGroups: restoredGroups, restoredWith3d: restoredWith3d, refCollisions: _refCollisions };
+    return { restoredGroups: restoredGroups, restoredWith3d: restoredWith3d, refCollisions: _refCollisions, movedGroups: movedGroups };
 }
 
 /**
@@ -621,13 +634,15 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
  * LUC3D: a group without `identityId` then takes its canonical `identity_idx`
  * (`typedIG.identity`) instead. Never pass it for a LUC3D project, whose
  * per-session identity list does not match the file-level catalog's order.
+ * `opts.identityOf`, when another tool edited the groups' identities, decides every
+ * group instead; the groups it moves to a different animal come back in `movedGroups`.
  *
  * @param {Session} session - target session (identities/tracks already set)
  * @param {Object} typedSession - sleap-io.js RecordingSession (mutated: frameGroups drained)
  * @param {SioLazyLoader} loader - the open project loader (for `_rawInstIndex` refs)
  * @param {string[]} nodeNames - skeleton node names
- * @param {{onProgress?:(msg:string)=>void, batch?:number, yieldMs?:number, fileIdentities?:Array}} [opts]
- * @returns {Promise<{restoredGroups:number, restoredWith3d:number}>}
+ * @param {{onProgress?:(msg:string)=>void, batch?:number, yieldMs?:number, fileIdentities?:Array, identityOf?:function(Object):number}} [opts]
+ * @returns {Promise<{restoredGroups:number, restoredWith3d:number, movedGroups:Array}>}
  */
 /**
  * The lazy store behind `labels`, when a group member can be read from its row
@@ -681,6 +696,7 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
     var _SIO = (typeof window !== 'undefined' && window.SleapIO) ? window.SleapIO : null;
     var PredI = _SIO && _SIO.PredictedInstance;
     var restoredGroups = 0, restoredWith3d = 0;
+    var movedGroups = [];
     var fileIdentityIdx = fileIdentityIndex(opts.fileIdentities);
     // Time-based yielding: materializing 108k frames + building ~1.25M member
     // Instances is ~tens of seconds of work; yield every ~40ms so the tab stays
@@ -712,7 +728,8 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
             var instanceMetaMap = igLucid.instanceMeta || {};
 
             var identityId = -1;
-            if (igLucid.identityId != null) identityId = igLucid.identityId;
+            if (opts.identityOf) identityId = opts.identityOf(typedIG);
+            else if (igLucid.identityId != null) identityId = igLucid.identityId;
             else if (fileIdentityIdx && typedIG.identity && fileIdentityIdx.has(typedIG.identity)) {
                 identityId = fileIdentityIdx.get(typedIG.identity);
             }
@@ -790,6 +807,9 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
                 adoptSmoothingSource(session, fgFrameIdx, group, i3d);
             }
 
+            if (opts.identityOf && identityId !== (igLucid.identityId != null ? igLucid.identityId : -1)) {
+                movedGroups.push([fgFrameIdx, group]);
+            }
             groups.push(group);
             restoredGroups++;
         }
@@ -805,7 +825,7 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
         }
     }
     if (opts.onCount) await opts.onCount(fgKeys.length, fgKeys.length);
-    return { restoredGroups: restoredGroups, restoredWith3d: restoredWith3d };
+    return { restoredGroups: restoredGroups, restoredWith3d: restoredWith3d, movedGroups: movedGroups };
 }
 
 // `stampFrameIdentitiesFromGroups` moved to ./frame-identity-metadata.js, beside
@@ -868,6 +888,21 @@ export async function restoreGroupingAndUnlink(session, slpData, slpSessIdx, opt
     var hasSessionData = hasTypedSession
         || !!(_sessData2 && _sessData2.frame_group_dicts && _sessData2.frame_group_dicts.length > 0);
 
+    // Another tool's edits to the identities (file-edits.js). Only on the columnar
+    // layout: an older file's `identity_idx` was per session, so it can look edited.
+    var identityEdits = null;
+    if (hasTypedSession && perSessionIdentities && perSessionIdentities.length > 0
+        && !(_sessData2.frame_group_dicts && _sessData2.frame_group_dicts.length > 0)) {
+        identityEdits = reconcileSessionIdentities(perSessionIdentities,
+            typedSessionGroups(_sessData2._typedSession));
+    }
+    if (identityEdits) {
+        console.log('[load-slp] identities edited outside LUC3D; following the file, session', slpSessIdx);
+        session.identities = identityEdits.identities.map(function (idData, idx) {
+            return new Identity(idx, idData.name || ('id_' + idx), idData.color || null);
+        });
+    }
+
     if (hasSessionData) {
         // === Reconstruct InstanceGroups from sessions_json ===
         var sessData2 = slpData.sessions[slpSessIdx];
@@ -905,6 +940,7 @@ export async function restoreGroupingAndUnlink(session, slpData, slpSessIdx, opt
                 session, sessData2._typedSession, sessData2, nodeNames, {
                     onProgress: onProgress,
                     fileIdentities: identitiesFromFile ? (sessData2._typedIdentities || null) : null,
+                    identityOf: identityEdits ? identityEdits.identityOf : null,
                 });
         } else {
             _recon = await reconstructInstanceGroupsFromDicts(
@@ -917,6 +953,9 @@ export async function restoreGroupingAndUnlink(session, slpData, slpSessIdx, opt
         // rebuild the rest from the groups just restored.
         if (await readFrameIdentityMetadata(session, lucidMeta, { onProgress: onProgress })) {
             console.log('[load-slp] rebuilt', session.frameIdentityMap.size, 'per-frame identities from instance groups');
+        }
+        if (_recon.movedGroups && _recon.movedGroups.length) {
+            applyMovedGroupIdentities(session, _recon.movedGroups);
         }
 
         // A file with the identities only on its groups (no LUC3D identity
@@ -1276,6 +1315,25 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var sessVideoIndices = new Set();
         for (var svk in videoIdxToCameraName) {
             sessVideoIndices.add(parseInt(svk));
+        }
+
+        // Another tool's edits to the tracks (file-edits.js): its names are the file's,
+        // and the session's list must know them or its detections read as trackless.
+        if (hasPerSessionTracks) {
+            var usedFileTracks = new Set();
+            for (var ufi = 0; ufi < totalFrames; ufi++) {
+                var ufd = slpData.frames[ufi];
+                if (sessVideoIndices.size > 0 && !sessVideoIndices.has(ufd.videoIdx)) continue;
+                for (var uii = 0; uii < ufd.instances.length; uii++) {
+                    usedFileTracks.add(ufd.instances[uii].trackIdx);
+                }
+            }
+            var trackEdits = reconcileSessionTracks(sessTracks, slpData.tracks, usedFileTracks);
+            if (trackEdits.edited) {
+                console.log('[load-slp] tracks edited outside LUC3D; following the file, session', slpSessIdx);
+                sessTracks = trackEdits.names.length ? trackEdits.names : ['track_0'];
+                if (trackEdits.slotMap) remapFrameIdentityTrackSlots(earlyMeta.lucid, trackEdits.slotMap);
+            }
         }
 
         // Ensure enough track slots for instances in this session. Only for
