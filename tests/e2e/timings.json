@@ -56,6 +56,7 @@
   "lazy-embedded-calibration.mjs": 2.6,
   "lazy-frame-rematerialize-duplicate.mjs": 2.6,
   "lazy-hydrate-visibility.mjs": 3.1,
+  "lazy-open-plain-slp.mjs": 22.6,
   "lazy-playback-eviction.mjs": 2.4,
   "lazy-reemit-compressed.mjs": 10.3,
   "lazy-reopen-group-identities.mjs": 9.6,
