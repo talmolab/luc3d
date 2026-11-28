@@ -871,7 +871,7 @@ async function buildSlpBytes(opts) {
             return sess.cameras.some(function (c) { return c.name === vf.assignedCamera; });
         });
 
-        // Poses on a video no session names go back on their own video.
+        // Poses LUC3D does not show go back on their own video and skeleton.
         var sessOutside = outsideFramesForSave(sess);
         // A video only a suggestion names joins this list, so this goes before the
         // Labels are built.
@@ -880,7 +880,7 @@ async function buildSlpBytes(opts) {
         var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
 
         // Merge into combined Labels
-        allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels.skeletons[0], sessLabels.identities) : []);
+        allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels) : []);
         allVideos = allVideos.concat(sessLabels.videos || [], sessListed.videos);
         for (var sk = 0; sk < (sessLabels.skeletons || []).length; sk++) {
             var skel = sessLabels.skeletons[sk];
