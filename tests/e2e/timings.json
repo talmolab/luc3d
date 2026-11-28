@@ -1,6 +1,7 @@
 {
  "about": "Seconds per tests/e2e file on a CI runner (GitHub ubuntu-latest, Chrome, 2 at a time). Used only to split the files evenly across CI machines (--shard) and to start slow files first; a wrong or missing entry costs balance, never coverage. Refresh with `node tests/run-e2e-tests.mjs --write-timings` (or from a CI run).",
  "seconds": {
+  "add-slp-lazy-project.mjs": 134,
   "align-views-to-references.mjs": 2.6,
   "alt-wheel-rotate-instance.mjs": 4.7,
   "animal-outlines.mjs": 17.6,
