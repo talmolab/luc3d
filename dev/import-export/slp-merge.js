@@ -5,7 +5,7 @@
  * Used by index.html for the additive merge path in handleAddSlp().
  */
 
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=0f09b59e7e4e';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=a22f03c4d7dc';
 
 /**
  * Validate that incoming skeleton is compatible with existing session skeleton.
@@ -103,6 +103,22 @@ export function videosClaimedBy(videoIdxToCameraName, nCameras) {
     var claimed = new Set(Object.keys(videoIdxToCameraName).map(Number));
     if (claimed.size === 0) for (var i = 0; i < nCameras; i++) claimed.add(i);
     return claimed;
+}
+
+/**
+ * `videoIdxToCameraName`, with the cameras `videosClaimedBy` reads by their own index
+ * when it maps no video.
+ *
+ * @param {Object<string, string>} videoIdxToCameraName
+ * @param {Array<{name: string}>} cameras
+ * @returns {Object<string, string>}
+ */
+export function cameraOfClaimedVideos(videoIdxToCameraName, cameras) {
+    var cameraOf = {};
+    videosClaimedBy(videoIdxToCameraName, cameras.length).forEach(function (id) {
+        cameraOf[id] = videoIdxToCameraName[id] || cameras[id].name;
+    });
+    return cameraOf;
 }
 
 export function mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName, cameras, trackRemap, nodeReorderMap) {

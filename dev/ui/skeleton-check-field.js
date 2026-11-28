@@ -8,9 +8,9 @@
 //
 // Not in Defining Plane Mode's toolbar lock: it is a setting a run reads when it starts, not an action.
 
-import { state } from './app-state.js?v=0f09b59e7e4e';
-import { getSkeletonCheckSettings, setSkeletonCheckSettings, sessionSkeletonChains } from '../pose/skeleton-check-run.js?v=0f09b59e7e4e';
-import { setStatus } from '../import-export/save-load.js?v=0f09b59e7e4e';
+import { state } from './app-state.js?v=a22f03c4d7dc';
+import { getSkeletonCheckSettings, setSkeletonCheckSettings, sessionSkeletonChains } from '../pose/skeleton-check-run.js?v=a22f03c4d7dc';
+import { setStatus } from '../import-export/save-load.js?v=a22f03c4d7dc';
 
 const INFO = 'Skeleton check: after Triangulate, a body part whose bones are far outside their usual lengths ' +
     '(measured on this project\'s own 3D) is repaired with the fewest point changes: each point re-solved from a ' +

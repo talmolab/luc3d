@@ -31,8 +31,8 @@
 import {
     parseModelManifest, modelKeyMaterial, hexOf, packageBaseUrl,
     MODEL_MANIFEST_NAME, MODEL_FP32_PATH, MODEL_FP16_PATH, MODEL_CONFIG_PATH,
-} from '../pose/image-model-manifest.js?v=0f09b59e7e4e';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=0f09b59e7e4e';
+} from '../pose/image-model-manifest.js?v=a22f03c4d7dc';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=a22f03c4d7dc';
 
 /** Repo-id prefix of packages, as transformers.js sees them. */
 export const PACKAGE_REPO_PREFIX = 'lucid-pkg/';
