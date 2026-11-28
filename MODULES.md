@@ -11491,7 +11491,20 @@ Frame Number") keyboard-shortcut installer. Has zero transitive
   it), via `toggleTimeline()` so the height cache and toolbar button match a
   manual collapse. Returns whether it collapsed anything.
 - Opening calls the timeline's `catchUp()` first (rows a refresh skipped while
-  it was collapsed), then restores the height and resizes.
+  it was collapsed), then restores the height. It does not call `resize()`: the
+  Timeline's ResizeObserver resizes the canvas before the first painted frame.
+- `fitTimelineToData()` sets the height to exactly `min(preferred, 30%)`, so it
+  also SHRINKS a timeline left taller by a bigger project or a drag. The load
+  paths call it right after `timeline.setData` (whose own `_fitContainerToData`
+  only grows or caps), in the same task, so only the final height is painted.
+  Callers: every project open — `setupTimeline`, `handleLoadSlpFile`,
+  `handleLoadProjectSlpLazy`, `handleLoadSessionFolderPerCamera`,
+  `handleLoadSessionFolderSingleSlp`, `handleLoadProject` (JSON) — and
+  `toggleTimeline`'s expand when no height is cached. A new project-open path
+  must call it too. Edits to the open project (Add SLP, Load 3D Points, a new
+  empty session, video changes) call `setData` alone, so a height the user
+  dragged stays; session switching restores or fits per session itself
+  (`ui/sessions-panes.js`).
 
 The timeline instance is app-state's live `timeline` binding (`setTimeline`);
 `state.timeline`, which this used to read, was never set, so until 2026-11 the
@@ -11499,9 +11512,11 @@ expand's `fitTimelineToData` and delayed `resize()` never ran.
 
 **Imports from project modules.**
 - `./app-state.js` — `state`, `timeline` (the live binding; `state.timeline` as a fallback).
+  Test: `tests/e2e/timeline-fit-on-load.mjs`.
 
 **Imported by.** `pose/initialization.js`, `pose/tracker.js`
-(`collapseTimeline`, after Track All), `ui/ui-wiring.js`
+(`collapseTimeline`, after Track All), `import-export/save-load.js`
+(`fitTimelineToData`, JSON project open), `ui/ui-wiring.js`
 (re-exports the same surface so legacy `import { toggleTimeline, … } from
 './ui-wiring.js'` keeps working).
 
@@ -17448,6 +17463,8 @@ project save/reload — matching the SLP import path in `slp-import.js`.
   `../ui/loading-overlay.js` (`showLoading`/`hideLoading`, re-exported),
   `../ui/loading-progress-modal.js`,
   `../pose/initialization.js`, `../ui/sessions-panes.js`,
+  `../ui/timeline-controller.js` (`fitTimelineToData`, after the JSON project
+  open's `timeline.setData`),
   `./slp-import.js`, `./visibility-metadata.js`
   (`writeVisibilityMetadata`/`readVisibilityMetadata` for the session-scoped
   settings in the legacy v2/v3 project JSON — same keys and omit-the-defaults

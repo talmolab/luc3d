@@ -40,6 +40,7 @@ import {
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js';
 import { slpHasEmbeddedImages } from './slp-import.js';
+import { fitTimelineToData } from '../ui/timeline-controller.js';
 import { handleLoadSlpFile } from './slp-import.js';
 import { outsideFramesForSave } from './outside-frames.js';
 import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js';
@@ -2088,7 +2089,10 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
         }
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
-        if (timeline) timeline.setData(state.session);
+        if (timeline) {
+            timeline.setData(state.session);
+            fitTimelineToData();
+        }
 
         hideLoading();
 
