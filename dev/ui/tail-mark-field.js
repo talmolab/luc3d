@@ -5,13 +5,13 @@
 // Follows the session the way the Animals field does (`ui/animal-count-field.js`):
 // the listener repaints it on a change, `syncTailMarkField` on a session switch.
 
-import { state } from './app-state.js?v=06f3ea3be785';
-import { setStatus } from '../import-export/save-load.js?v=06f3ea3be785';
+import { state } from './app-state.js?v=dbd39e48a7ff';
+import { setStatus } from '../import-export/save-load.js?v=dbd39e48a7ff';
 import {
     getTailMarkedIdentity, setTailMarkedIdentity, onTailMarkedIdentityChange,
     getIdentityMarks, setIdentityMarks, getTrackerNumAnimals,
-} from '../pose/tracker.js?v=06f3ea3be785';
-import { showIdentityMarksModal } from './identity-marks-modal.js?v=06f3ea3be785';
+} from '../pose/tracker.js?v=dbd39e48a7ff';
+import { showIdentityMarksModal } from './identity-marks-modal.js?v=dbd39e48a7ff';
 
 var _shownSession;
 var _shownValue;
