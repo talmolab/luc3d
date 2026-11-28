@@ -21,8 +21,8 @@
  *   { type: 'error', message: string, name?: string }
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=d0e311ecc264';   // local vendored 0.10.3 ESM
-import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=d0e311ecc264';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=7b35e83508cf';   // local vendored 0.10.3 ESM
+import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=7b35e83508cf';
 
 var h5wasmReady = false;
 var FS = null;
@@ -309,10 +309,13 @@ async function parseSlp(file) {
                         if (isEmbedded && vj.source_video) {
                             sourceFilename = vj.source_video.filename ||
                                 (vj.source_video.backend && vj.source_video.backend.filename) || null;
+                            // An image sequence's name is a list of its images.
+                            if (Array.isArray(sourceFilename)) sourceFilename = sourceFilename[0];
                         }
+                        var videoFilename = backend.filename || vj.filename || null;
                         videos.push({
                             index: vi,
-                            filename: backend.filename || vj.filename || null,
+                            filename: Array.isArray(videoFilename) ? videoFilename[0] : videoFilename,
                             sourceFilename: sourceFilename,
                             backendType: isEmbedded ? 'HDF5Video' : 'MediaVideo',
                             shape: backend.shape || null,

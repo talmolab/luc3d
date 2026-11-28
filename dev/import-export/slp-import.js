@@ -4,76 +4,77 @@
 // - handleAddSlp: additive merge of an SLP into the current session
 // - handleLoadPoints3dH5: overlay reprojected 3D points from an H5 file
 
-import { withCompactNote, compactRoundingOf } from './compact-save.js?v=d0e311ecc264';
+import { withCompactNote, compactRoundingOf } from './compact-save.js?v=7b35e83508cf';
 import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
     markPoints3dFromFile,
-} from '../pose/pose-data.js?v=d0e311ecc264';
+} from '../pose/pose-data.js?v=7b35e83508cf';
 import {
     getInstanceGroupsForFrame,
-} from '../pose/triangulation.js?v=d0e311ecc264';
-import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=d0e311ecc264';
+} from '../pose/triangulation.js?v=7b35e83508cf';
+import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=7b35e83508cf';
 import {
     parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints, parsePoints3dH5, pickFiles,
-} from './file-io.js?v=d0e311ecc264';
+} from './file-io.js?v=7b35e83508cf';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
     mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames,
-} from './slp-merge.js?v=d0e311ecc264';
-import { OnDemandVideoDecoder, EmbeddedVideoDecoder } from '../loading/video.js?v=d0e311ecc264';
+} from './slp-merge.js?v=7b35e83508cf';
+import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=7b35e83508cf';
+import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=7b35e83508cf';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController,
-} from '../ui/app-state.js?v=d0e311ecc264';
+} from '../ui/app-state.js?v=7b35e83508cf';
 import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder, folderPickerStartFor,
     showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells,
     rebuildVideoController, resolveImportTrackIdx, isCalibrationVideoFile,
     adoptCampyRecording,
-} from '../loading/session-loader.js?v=d0e311ecc264';
-import { setPageProject } from '../ui/page-title.js?v=d0e311ecc264';
+} from '../loading/session-loader.js?v=7b35e83508cf';
+import { setPageProject } from '../ui/page-title.js?v=7b35e83508cf';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
-} from '../loading/video-file-pick.js?v=d0e311ecc264';
+} from '../loading/video-file-pick.js?v=7b35e83508cf';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
-} from '../loading/campy-session.js?v=d0e311ecc264';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=d0e311ecc264';
-import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=d0e311ecc264';
-import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=d0e311ecc264';
-import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=d0e311ecc264';
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=d0e311ecc264';
-import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=d0e311ecc264';
+} from '../loading/campy-session.js?v=7b35e83508cf';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=7b35e83508cf';
+import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=7b35e83508cf';
+import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=7b35e83508cf';
+import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=7b35e83508cf';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=7b35e83508cf';
+import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=7b35e83508cf';
 import {
     showLoading, hideLoading, setStatus, clearDirty, ensureNo3dImportBlockingLoad,
-} from './save-load.js?v=d0e311ecc264';
+} from './save-load.js?v=7b35e83508cf';
 
 // Circular import — these are still defined in app.js for now. They are only
 // invoked inside function bodies, never at module-init time, so live-binding
 // lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=d0e311ecc264';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=d0e311ecc264';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=d0e311ecc264';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=7b35e83508cf';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=7b35e83508cf';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=7b35e83508cf';
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=d0e311ecc264';
+import { setup3DViewport } from '../pose/initialization.js?v=7b35e83508cf';
 // Pass 3e-1: fitTimelineToData moved to ui-wiring.js.
-import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=d0e311ecc264';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=d0e311ecc264';
+import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=7b35e83508cf';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=7b35e83508cf';
 // Block 1 (Prompt 4): keep timeline._uploadedCameras in sync after SLP
 // load so the gutter filters to the cameras that actually have video
 // assignments rather than every calibration camera.
-import { recomputeUploadedCameras } from '../loading/session-loader.js?v=d0e311ecc264';
+import { recomputeUploadedCameras } from '../loading/session-loader.js?v=7b35e83508cf';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=d0e311ecc264';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=d0e311ecc264';
-import { readVisibilityMetadata } from './visibility-metadata.js?v=d0e311ecc264';
-import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=d0e311ecc264';
-import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=d0e311ecc264';
-import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=d0e311ecc264';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=7b35e83508cf';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=7b35e83508cf';
+import { readVisibilityMetadata } from './visibility-metadata.js?v=7b35e83508cf';
+import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=7b35e83508cf';
+import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=7b35e83508cf';
+import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=7b35e83508cf';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through
@@ -90,6 +91,93 @@ import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=d0e311ecc26
 async function parseSlpForImport(file, onProgress) {
     if (/\.slp$/i.test(file.name || '')) return await parseSlpWithRawFallback(file, onProgress);
     return await parseSlpH5(file, onProgress);
+}
+
+/**
+ * Start a frame worker on a `.slp` file. For a file with embedded images, the
+ * worker then stays open as long as the project does (add it to
+ * `state.frameWorkers`): it reads each frame when it is asked for.
+ *
+ * @param {File} slpFile
+ * @returns {Promise<{worker: Worker, videos: Array}>} `videos`: the file's embedded
+ *   videos (`SLPPackageReader.getVideos`), empty when it has none
+ */
+function openEmbeddedFrames(slpFile) {
+    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=7b35e83508cf', import.meta.url), { type: 'module' });
+    return new Promise(function (resolve, reject) {
+        var fail = function (message) {
+            frameWorker.terminate();
+            reject(new Error(message));
+        };
+        frameWorker.onmessage = function (e) {
+            var msg = e.data;
+            if (msg.type === 'ready') {
+                frameWorker.postMessage({ type: 'loadFile', file: slpFile });
+            } else if (msg.type === 'loaded') {
+                resolve({ worker: frameWorker, videos: msg.videos || [] });
+            } else if (msg.type === 'error') {
+                fail(msg.error || 'Frame worker error');
+            }
+        };
+        frameWorker.onerror = function (err) {
+            fail('Frame worker failed: ' + (err.message || 'unknown'));
+        };
+    });
+}
+
+/**
+ * Give a file's videos a camera each, for a file with no sessions: each camera, one
+ * per video in list order, has its list position added when an earlier one has its
+ * name. Every video with no source file is named after the `.slp`, and campy names
+ * every video `0.mp4`. Two videos on one camera would put both's poses on it, and
+ * leave one with no view.
+ *
+ * @param {Camera[]} cameras
+ * @param {Object} videoIdxToCameraName - list position to camera name
+ */
+function makeCameraNamesUnique(cameras, videoIdxToCameraName) {
+    cameras.forEach(function (camera, listIdx) {
+        var taken = cameras.slice(0, listIdx).some(function (c) { return c.name === camera.name; });
+        if (!taken) return;
+        camera.name = camera.name + '_' + listIdx;
+        videoIdxToCameraName[listIdx] = camera.name;
+    });
+}
+
+/**
+ * Whether a `.slp` file holds embedded images. Costs one worker start and a
+ * metadata read. A file that cannot be read says no: the real read reports it.
+ *
+ * @param {File} slpFile
+ * @returns {Promise<boolean>}
+ */
+export async function slpHasEmbeddedImages(slpFile) {
+    try {
+        var opened = await openEmbeddedFrames(slpFile);
+        opened.worker.terminate();
+        return opened.videos.length > 0;
+    } catch (err) {
+        return false;
+    }
+}
+
+/**
+ * The frame to open a session of embedded images on: its first labeled frame with
+ * an image, else its first image. A `.slp` holds images of only some frames, so
+ * its first labeled frame, or frame 0, can leave every view empty.
+ *
+ * @param {number[]} frameIndices - the session's labeled frames, sorted
+ * @param {EmbeddedVideoDecoder[]} decoders - its videos
+ * @returns {number}
+ */
+function embeddedFrameToOpenOn(frameIndices, decoders) {
+    for (var fi = 0; fi < frameIndices.length; fi++) {
+        var labeled = frameIndices[fi];
+        if (decoders.some(function (d) { return d.hasFrame(labeled); })) return labeled;
+    }
+    var firsts = decoders.map(function (d) { return d.firstFrame; })
+        .filter(function (f) { return f !== null; });
+    return firsts.length > 0 ? Math.min.apply(null, firsts) : 0;
 }
 
 /**
@@ -1011,6 +1099,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             if (state.isPlaying) videoController.pause();
             setVideoController(null);
         }
+        closeEmbeddedFrames(state);
         state.views = [];
         state.videoFiles = [];
         state.sessions = [];
@@ -1071,6 +1160,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             });
         }
 
+        var embeddedFrames = null;   // this file's frame worker, once a session needs it
         // Whether the session loaded last — the one left active — has 3D.
         var lastSessionHas3d = false;
         // Picked videos that matched no camera, per session, for the status.
@@ -1137,6 +1227,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                     [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));
                 videoIdxToCameraName[dvi] = dName;
             }
+            makeCameraNamesUnique(cameras, videoIdxToCameraName);
         }
 
         // Use per-session skeleton/tracks from lucid metadata if available,
@@ -1318,28 +1409,23 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             // --- Embedded videos: use frame-worker for on-demand extraction ---
             showLoading('Loading embedded video frames...');
 
-            var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=d0e311ecc264', import.meta.url), { type: 'module' });
-            var embeddedVideoInfos = await new Promise(function (resolve, reject) {
-                frameWorker.onmessage = function (e) {
-                    var msg = e.data;
-                    if (msg.type === 'ready') {
-                        frameWorker.postMessage({ type: 'loadFile', file: slpFile });
-                    } else if (msg.type === 'loaded') {
-                        resolve(msg.videos || []);
-                    } else if (msg.type === 'error') {
-                        reject(new Error(msg.error || 'Frame worker error'));
-                    }
-                };
-                frameWorker.onerror = function (err) {
-                    reject(new Error('Frame worker failed: ' + (err.message || 'unknown')));
-                };
-            });
+            // One worker for the load: every session's images are in this file.
+            if (!embeddedFrames) {
+                embeddedFrames = await openEmbeddedFrames(slpFile);
+                state.frameWorkers.push(embeddedFrames.worker);
+            }
+            var frameWorker = embeddedFrames.worker;
+            var sessEmbeddedDecoders = [];
 
-            console.log('[load-slp] Frame worker loaded, embedded videos:', embeddedVideoInfos.length);
+            console.log('[load-slp] Frame worker loaded, embedded videos:', embeddedFrames.videos.length);
 
-            for (var evi = 0; evi < embeddedVideoInfos.length; evi++) {
-                var evInfo = embeddedVideoInfos[evi];
-                var evCamName = videoIdxToCameraName[evInfo.idx] || ('cam_' + evInfo.idx);
+            for (var evi = 0; evi < slpData.videos.length; evi++) {
+                // This session's videos, each on the camera its frames went to above.
+                if (sessVideoIndices.size > 0 && !sessVideoIndices.has(evi)) continue;
+                var evInfo = embeddedVideoForEntry(embeddedFrames.videos, slpData.videos[evi], evi);
+                if (!evInfo) continue;
+                var evCamName = videoIdxToCameraName[evi]
+                    || (cameras.length > 0 ? cameras[evi % cameras.length].name : 'cam_' + evi);
                 var evWidth = evInfo.width || 0;
                 var evHeight = evInfo.height || 0;
 
@@ -1370,17 +1456,20 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                     }
                 }
 
+                var evLabeled = session.frameIndices;
                 var decoder = new EmbeddedVideoDecoder({
                     worker: frameWorker,
                     videoInfo: evInfo,
                     cacheSize: 60,
+                    minFrames: evLabeled.length > 0 ? evLabeled[evLabeled.length - 1] + 1 : 0,
                 });
                 if (evWidth && evHeight) {
                     decoder.videoTrack.video.width = evWidth;
                     decoder.videoTrack.video.height = evHeight;
                 }
+                sessEmbeddedDecoders.push(decoder);
 
-                var evSlpVideo = slpData.videos[evInfo.idx];
+                var evSlpVideo = slpData.videos[evi];
                 var evVideoPath = evSlpVideo
                     ? (evSlpVideo.sourceFilename || evSlpVideo.filename || null)
                     : null;
@@ -1399,14 +1488,12 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                     // case).
                     slpFilename: null,
                     videoPath: evVideoPath || (evCamName + '.mp4'),
+                    sessionIdx: slpSessIdx,
                 });
             }
 
-            state._frameWorker = frameWorker;
-
-            for (var evi2 = 0; evi2 < state.videoFiles.length; evi2++) {
-                createViewForVideoFile(state.videoFiles[evi2]);
-            }
+            // Views are created after the session loop, for the active session only.
+            session.lastFrame = embeddedFrameToOpenOn(session.frameIndices, sessEmbeddedDecoders);
         } else {
             // --- No embedded videos: prompt for session folder ---
             hideLoading();
@@ -1756,7 +1843,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         if (videoController && state.views.length > 0 && state.session) {
             var firstFrame = 0;
             var sortedFrames = state.session.frameIndices;
-            if (sortedFrames.length > 0) firstFrame = sortedFrames[0];
+            if (hasEmbedded) firstFrame = state.session.lastFrame;
+            else if (sortedFrames.length > 0) firstFrame = sortedFrames[0];
             state.currentFrame = firstFrame;
             await videoController.seekToFrame(firstFrame);
         }
@@ -1975,6 +2063,7 @@ export async function handleAddSlp() {
                     [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));
                 videoIdxToCameraName[dvi] = dName;
             }
+            makeCameraNamesUnique(cameras, videoIdxToCameraName);
         }
 
         var tracks = slpData.tracks.length > 0 ? slpData.tracks : ['track_0'];
@@ -2039,26 +2128,20 @@ export async function handleAddSlp() {
         if (hasEmbedded) {
             showLoading('Loading embedded video frames...');
 
-            var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=d0e311ecc264', import.meta.url), { type: 'module' });
-            var embeddedVideoInfos = await new Promise(function (resolve, reject) {
-                frameWorker.onmessage = function (e) {
-                    var msg = e.data;
-                    if (msg.type === 'ready') {
-                        frameWorker.postMessage({ type: 'loadFile', file: slpFile });
-                    } else if (msg.type === 'loaded') {
-                        resolve(msg.videos || []);
-                    } else if (msg.type === 'error') {
-                        reject(new Error(msg.error || 'Frame worker error'));
-                    }
-                };
-                frameWorker.onerror = function (err) {
-                    reject(new Error('Frame worker failed: ' + (err.message || 'unknown')));
-                };
-            });
+            var addedFrames = await openEmbeddedFrames(slpFile);
+            state.frameWorkers.push(addedFrames.worker);
+            var frameWorker = addedFrames.worker;
+            var addCamerasMapped = Object.keys(videoIdxToCameraName).length > 0;
 
-            for (var mevi = 0; mevi < embeddedVideoInfos.length; mevi++) {
-                var mevInfo = embeddedVideoInfos[mevi];
-                var mevCamName = videoIdxToCameraName[mevInfo.idx] || ('cam_' + mevInfo.idx);
+            for (var mevi = 0; mevi < slpData.videos.length; mevi++) {
+                // Each on the camera its frames were merged onto (`mergeSlpFramesIntoSession`).
+                // With a session's camera map, that session's videos only: an
+                // added file brings its first session's cameras.
+                if (addCamerasMapped && !videoIdxToCameraName[mevi]) continue;
+                var mevInfo = embeddedVideoForEntry(addedFrames.videos, slpData.videos[mevi], mevi);
+                if (!mevInfo) continue;
+                var mevCamName = videoIdxToCameraName[mevi]
+                    || (cameras.length > 0 ? cameras[mevi % cameras.length].name : 'cam_' + mevi);
                 var mevWidth = mevInfo.width || 0;
                 var mevHeight = mevInfo.height || 0;
 
@@ -2088,17 +2171,19 @@ export async function handleAddSlp() {
                     }
                 }
 
+                var mLabeled = state.session.frameIndices;
                 var mDecoder = new EmbeddedVideoDecoder({
                     worker: frameWorker,
                     videoInfo: mevInfo,
                     cacheSize: 60,
+                    minFrames: mLabeled.length > 0 ? mLabeled[mLabeled.length - 1] + 1 : 0,
                 });
                 if (mevWidth && mevHeight) {
                     mDecoder.videoTrack.video.width = mevWidth;
                     mDecoder.videoTrack.video.height = mevHeight;
                 }
 
-                var mevSlpVideo = slpData.videos[mevInfo.idx];
+                var mevSlpVideo = slpData.videos[mevi];
                 var mevVideoPath = mevSlpVideo
                     ? (mevSlpVideo.sourceFilename || mevSlpVideo.filename || null)
                     : null;
