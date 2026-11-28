@@ -40,7 +40,7 @@ import { enumerateDirectoryHandle, pickRecordingFolder } from './recording-folde
 
 import {
     pickFiles, pickFolder, pickVideoFiles,
-    parseCalibrationTOML, parseCalibrationJSON, parseSlpH5, parseSlpWithRawFallback, checkSlpFileFormat,
+    parseCalibrationTOML, parseCalibrationJSON, parseSlpH5, parseSlpViaSleapIO, parseSlpWithRawFallback, checkSlpFileFormat,
     loadCalibrationFile,
 } from '../import-export/file-io.js';
 
@@ -55,8 +55,13 @@ import { isNewerSlpFormatError, slpReadErrorStatus } from './slp-format-check.js
 // recomputeUploadedCameras); only invoked inside a function body.
 import { restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups } from '../import-export/slp-import.js';
 import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js';
+import {
+    applyMovedGroupIdentities, lazyTrackSlotMap, reconcileSessionIdentities,
+    remapFrameIdentityTrackSlots, typedSessionGroups,
+} from '../import-export/file-edits.js';
 import { REBASED_CALIBRATION_NAME, pickCalibrationFile } from './calibration-pick.js';
 import { parseCampyCage } from '../pose/cage-mirrors.js';
+import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
     isVideoFileName,
@@ -2454,6 +2459,10 @@ export async function handleLoadSessionFolderSingleSlp() {
         // (`planeMetadataConflict`), where it would land on the wrong nodes.
         var sessLucid = (slpData.sessions && slpData.sessions[0] && slpData.sessions[0].metadata
             && slpData.sessions[0].metadata.lucid) || {};
+        // This session's tracks are the file's own: keys written against LUC3D's copy may
+        // need to follow another tool's edits (file-edits.js).
+        var folderTrackSlots = sessLucid.tracks ? lazyTrackSlotMap(sessLucid.tracks, tracks) : null;
+        if (folderTrackSlots) remapFrameIdentityTrackSlots(sessLucid, folderTrackSlots);
         var startsProject = state.sessions.length === 0;
         if (startsProject) resetPlaneState();
         if (startsProject) setPageProject(folderName);
@@ -2487,6 +2496,8 @@ export async function handleLoadSessionFolderSingleSlp() {
                 var inst = new Instance(instData.points, resolvedTrackIdx, instData.type || 'user', instData.score || 0);
                 if (instData.occluded) inst.setOccludedFrom(instData.occluded);
                 if (instData.pointScores) inst.setPointScores(instData.pointScores);
+                if (instData.trackingScore) inst.trackingScore = instData.trackingScore;
+                if (instData.fileLabels) inst.fileLabels = instData.fileLabels;
                 // Restore the occlusion flag for an unlinked user label (its
                 // occluded node was saved finite-xy + not-visible; the
                 // nulledNodes flag itself isn't persisted for ungrouped
@@ -3078,6 +3089,10 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
 
         var lucid = ((labels.rawSessionsJson || [])[0] || {}).metadata;
         lucid = (lucid && lucid.lucid) || {};
+        // This project's tracks are the file's own, so another tool's edits already
+        // show. Only the keys written against LUC3D's copy may need to follow them.
+        var trackSlots = lucid.tracks ? lazyTrackSlotMap(lucid.tracks, tracks) : null;
+        if (trackSlots) remapFrameIdentityTrackSlots(lucid, trackSlots);
         var sessName = lucid.sessionName || slpFile.name.replace(/\.slp$/i, '');
         var session = new Session(cameras, skeleton, tracks, sessName);
         // The file's provenance (e.g. campy-live-export's records), written back on save.
@@ -3098,6 +3113,19 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             });
             identitiesFromFile = true;
         }
+        // Another tool's edits to the identities (file-edits.js), as on the eager path.
+        var identityEdits = null;
+        var rawSessionForIds = (labels.rawSessionsJson || [])[0] || {};
+        if (typedSession && typedSession.frameGroups && lucid.identities && lucid.identities.length
+            && !(rawSessionForIds.frame_group_dicts && rawSessionForIds.frame_group_dicts.length)) {
+            identityEdits = reconcileSessionIdentities(lucid.identities, typedSessionGroups(typedSession));
+        }
+        if (identityEdits) {
+            console.log('[load-slp] identities edited outside LUC3D; following the file');
+            session.identities = identityEdits.identities.map(function (id, i) {
+                return new Identity(i, id.name || ('id_' + i), id.color || null);
+            });
+        }
         if (lucid.frameIdentityMap) session.ingestFrameIdentityEntries(lucid.frameIdentityMap);
         if (lucid.trustTracks != null) session.trustTracks = lucid.trustTracks;
         // Session-scoped Visibility-panel state — the lazy-reopen mirror of the
@@ -3113,6 +3141,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             var cam = typedSession && labels.videos[vi] ? typedSession.getCamera(labels.videos[vi]) : null;
             return cam && cam.name ? cam.name : null;
         });
+        adoptIdentityMetadata(session.identities, labels.identities);
 
         session.lazyLoader = loader;
         session._lazyReopened = true;
@@ -3121,9 +3150,10 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         var nodeNames = skeleton.nodes.map(function (n) { return typeof n === 'string' ? n : (n.name || ''); });
         var nGroupFrames = typedSession && typedSession.frameGroups ? typedSession.frameGroups.size : 0;
         if (nGroupFrames > 0) await openProgress('groups', 0, nGroupFrames);
-        await reconstructInstanceGroupsFromSessionLazy(session, typedSession, loader, nodeNames, {
+        var lazyRecon = await reconstructInstanceGroupsFromSessionLazy(session, typedSession, loader, nodeNames, {
             onCount: function (done, total) { return openProgress('groups', done, total); },
             fileIdentities: identitiesFromFile ? labels.identities : null,
+            identityOf: identityEdits ? identityEdits.identityOf : null,
             labels: labels, // members are read from its lazy store's rows
         });
         // A LUC3D project that stored only the identities its groups do not
@@ -3131,6 +3161,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         await readFrameIdentityMetadata(session, lucid, {
             onCount: function (done, total) { return openProgress('identities', done, total); },
         });
+        if (lazyRecon.movedGroups.length) applyMovedGroupIdentities(session, lazyRecon.movedGroups);
         // Group-only identities → the per-detection map the Identity timeline
         // and colour-by-identity read (LUC3D projects bring their own map).
         if (identitiesFromFile && !lucid.frameIdentityMap && !lucid.trackIdentityMap) {
@@ -3264,6 +3295,7 @@ export function addColumnarFramesToSession(session, camName, col, trackRemap) {
                 trackIdx, instType, col.score[i] || 1.0);
             instance.setOccludedFrom(col.occluded.subarray(i * nn, (i + 1) * nn));
             if (col.pointScore && instType === 'predicted') instance.setPointScores(col.pointScore, i * nn);
+            if (col.trackingScore && col.trackingScore[i]) instance.trackingScore = col.trackingScore[i];
             fg.addInstance(camName, instance);
         }
     }
@@ -3686,7 +3718,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                     file: choice.file,
                     // Columnar: flat transferred typed arrays, consumed by the
                     // build loop below — not ~1.6M structured-cloned [x, y] arrays.
-                    promise: parseSlpH5(choice.file, null, { columnar: true }).catch((function (job) {
+                    promise: parseSlpH5(choice.file, null, { columnar: true }).then((function (file) {
+                        // Identities and categories on detections: only the typed reader has them.
+                        return function (r) { return r && r.hasDetectionLabels ? parseSlpViaSleapIO(file) : r; };
+                    })(choice.file)).catch((function (job) {
                         return function (e) {
                             // Record instead of discarding: a `null` here used to
                             // `continue` past the camera, leaving that view empty
@@ -3848,6 +3883,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                             var instance = new Instance(inst.points || [], trackIdx, instType, inst.score || 1.0);
                             if (inst.occluded) instance.setOccludedFrom(inst.occluded);
                             if (inst.pointScores) instance.setPointScores(inst.pointScores);
+                            if (inst.trackingScore) instance.trackingScore = inst.trackingScore;
+                            if (inst.fileLabels) instance.fileLabels = inst.fileLabels;
                             fg.addInstance(camName, instance);
                         }
                     }

@@ -20,6 +20,7 @@ import { createDemoSkeleton } from '../demo-data.js';
 import {
     pickFiles, parseCalibrationJSON, buildSlpLabelsAllViews,
 } from './file-io.js';
+import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
@@ -962,14 +963,22 @@ async function buildSlpBytes(opts) {
  * the largest part of a store — are still evicted with the loader. A shared
  * project store (`openProjectSlp`) maps every camera to the same two objects.
  *
- * @returns {Map<string, {framesData: Object, instancesData: Object}>|null}
+ * What else a store keys by instance row (`STORE_ROW_KEYED_FIELDS`) goes along, as it was
+ * compacted with them.
+ *
+ * @returns {Map<string, {framesData: Object, instancesData: Object, rowKeyed: Object}>|null}
  */
 function keepEditedStoreColumns(loader) {
     if (!loader || !loader._storeEditedInMemory) return null;
     var kept = new Map();
     for (var camName of loader.labelsByCam.keys()) {
         var store = loader.labelsByCam.get(camName)._lazyDataStore;
-        if (store) kept.set(camName, { framesData: store.framesData, instancesData: store.instancesData });
+        if (!store) continue;
+        var rowKeyed = {};
+        for (var f = 0; f < STORE_ROW_KEYED_FIELDS.length; f++) {
+            rowKeyed[STORE_ROW_KEYED_FIELDS[f]] = store[STORE_ROW_KEYED_FIELDS[f]];
+        }
+        kept.set(camName, { framesData: store.framesData, instancesData: store.instancesData, rowKeyed: rowKeyed });
     }
     return kept;
 }
@@ -1007,6 +1016,7 @@ function restoreEditedStoreColumns(loader, kept) {
         }
         store.framesData = cols.framesData;
         store.instancesData = cols.instancesData;
+        Object.assign(store, cols.rowKeyed);
     }
 }
 
@@ -1275,8 +1285,8 @@ export async function quickSave(previousFile) {
 
 /**
  * Build the project file and write it to `handle`; returns the bytes written.
- * Shared by Save and Save Compact Copy. On a cancelled save the swap file is
- * discarded (abort), never closed: close() would overwrite the file at `handle`
+ * Shared by Save and Save Compact Copy. On a failed or cancelled save the swap file
+ * is discarded (abort), never closed: close() would overwrite the file at `handle`
  * with a partial or empty one. Rethrows, for the caller's status.
  */
 async function writeProjectToHandle(handle, title) {
@@ -1324,7 +1334,9 @@ async function writeProjectToHandle(handle, title) {
             bytesWritten = bytes.byteLength;
         }
     } catch (err) {
-        if (err && err.name === 'SaveCancelledError' && typeof writable.abort === 'function') {
+        // Any failure, not only a cancel: abort() discards the swap file and leaves the
+        // file at `handle` as it was. Left open, the swap file stays behind.
+        if (typeof writable.abort === 'function') {
             try { await writable.abort(); } catch (e) { /* best effort */ }
         }
         throw err;
