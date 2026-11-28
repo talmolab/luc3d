@@ -53,16 +53,16 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=6800bc953b9e';
-import { points3dNodeCount } from '../pose/pose-data.js?v=6800bc953b9e';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=6800bc953b9e';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=6800bc953b9e';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=6800bc953b9e';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=6800bc953b9e';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=6800bc953b9e';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=6800bc953b9e';
-import { writePlaneMetadata } from './plane-metadata.js?v=6800bc953b9e';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=6800bc953b9e';
+import { _buildSioPoints } from './file-io.js?v=45a2aaf53fd9';
+import { points3dNodeCount } from '../pose/pose-data.js?v=45a2aaf53fd9';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=45a2aaf53fd9';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=45a2aaf53fd9';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=45a2aaf53fd9';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=45a2aaf53fd9';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=45a2aaf53fd9';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=45a2aaf53fd9';
+import { writePlaneMetadata } from './plane-metadata.js?v=45a2aaf53fd9';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=45a2aaf53fd9';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;

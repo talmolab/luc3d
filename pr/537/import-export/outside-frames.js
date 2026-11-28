@@ -39,9 +39,9 @@
  * byte-identically (`tests/e2e/save-golden-digest.mjs`).
  */
 
-import { Instance } from '../pose/pose-data.js?v=6800bc953b9e';
-import { makePooledSioInstances } from './file-io.js?v=6800bc953b9e';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=6800bc953b9e';
+import { Instance } from '../pose/pose-data.js?v=45a2aaf53fd9';
+import { makePooledSioInstances } from './file-io.js?v=45a2aaf53fd9';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=45a2aaf53fd9';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
