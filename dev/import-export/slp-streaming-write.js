@@ -53,14 +53,14 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=78262a32f2b9';
-import { points3dNodeCount } from '../pose/pose-data.js?v=78262a32f2b9';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=78262a32f2b9';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=78262a32f2b9';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=78262a32f2b9';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=78262a32f2b9';
-import { writePlaneMetadata } from './plane-metadata.js?v=78262a32f2b9';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=78262a32f2b9';
+import { _buildSioPoints } from './file-io.js?v=d76c380735ef';
+import { points3dNodeCount } from '../pose/pose-data.js?v=d76c380735ef';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=d76c380735ef';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=d76c380735ef';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=d76c380735ef';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=d76c380735ef';
+import { writePlaneMetadata } from './plane-metadata.js?v=d76c380735ef';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=d76c380735ef';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
