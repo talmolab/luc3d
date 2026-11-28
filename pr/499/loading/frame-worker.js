@@ -5,8 +5,8 @@
  * This worker handles all HDF5 operations, keeping the main thread free for rendering.
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=d1209a99fb3e';   // local vendored 0.10.3 ESM
-import { SLPPackageReader } from './slp-package-reader.js?v=d1209a99fb3e';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=27cccaea91f1';   // local vendored 0.10.3 ESM
+import { SLPPackageReader } from './slp-package-reader.js?v=27cccaea91f1';
 
 let h5wasmReady = false;
 let reader = null;
@@ -129,7 +129,14 @@ function handleGetVideos() {
 function handleGetFrame(videoKey, embeddedIdx) {
     const startTime = performance.now();
 
-    const result = reader.getFrame(videoKey, embeddedIdx);
+    let result;
+    try {
+        result = reader.getFrame(videoKey, embeddedIdx);
+    } catch (err) {
+        // Answer the request: whoever asked for this frame is waiting for it.
+        postMessage({ type: 'frame', videoKey, embeddedIdx, error: err.message });
+        return;
+    }
 
     const extractTime = performance.now() - startTime;
 

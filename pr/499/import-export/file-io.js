@@ -12,19 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=d1209a99fb3e';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=d1209a99fb3e';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=d1209a99fb3e';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=d1209a99fb3e';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=27cccaea91f1';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=27cccaea91f1';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=27cccaea91f1';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=27cccaea91f1';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=d1209a99fb3e';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=d1209a99fb3e';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=d1209a99fb3e';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=d1209a99fb3e';
-import { writePlaneMetadata } from './plane-metadata.js?v=d1209a99fb3e';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=d1209a99fb3e';
-import { suggestionEntriesFromLabels } from './suggestions-io.js?v=d1209a99fb3e';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=27cccaea91f1';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=27cccaea91f1';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=27cccaea91f1';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=27cccaea91f1';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=27cccaea91f1';
+import { writePlaneMetadata } from './plane-metadata.js?v=27cccaea91f1';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=27cccaea91f1';
+import { suggestionEntriesFromLabels } from './suggestions-io.js?v=27cccaea91f1';
 
 // ============================================
 // Generic file picker
@@ -2631,7 +2632,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=d1209a99fb3e', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=27cccaea91f1', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -3274,11 +3275,12 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
     if (session.identities && session.identities.length > 0) {
         for (var iid = 0; iid < session.identities.length; iid++) {
             var lucidId = session.identities[iid];
-            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color });
+            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color, metadata: lucidId.metadata });
             sioIdentities.push(sioId);
             lucidIdToSioId.set(lucidId.id, sioId);
         }
     }
+    var findDetectionIdentity = identityCatalogFinder(SIO, sioIdentities);
 
     // 4. Build sleap-io Cameras and Videos — one per camera
     var sioCameras = [];
@@ -3296,7 +3298,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
         sioCameras.push(sioCam);
         lucidCamToSioCam.set(cam.name, sioCam);
 
-        var videoPath = cam.name + '.mp4';
+        var videoPath = null;
         var vw = 0, vh = 0, fc = 0;
         for (var vi = 0; vi < (views || []).length; vi++) {
             var v = views[vi];
@@ -3312,20 +3314,36 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
                 var vf = videoFiles[vfi];
                 if ((vf.name === cam.name || vf.assignedCamera === cam.name) && vf.videoPath) {
                     videoPath = vf.videoPath;
+                    // A view does not always carry it. Without it another app opens this
+                    // video as 0 frames until the video itself is found.
+                    if (!fc) fc = vf.frameCount || 0;
                     break;
                 }
             }
         }
+        // No video loaded (the project was opened without them): the file's own record
+        // of it, so its shape and filename survive the save, as on the streaming writer.
+        var fileVideo = session.fileVideos ? session.fileVideos.get(cam.name) : null;
+        var channels = 1;
+        if (fileVideo) {
+            var fileShape = fileVideo.shape || [];
+            if (!vw && !vh && fileShape[3]) channels = Number(fileShape[3]) || 1;
+            fc = fc || Number(fileShape[0]) || Number(fileVideo.fileFrames) || 0;
+            vh = vh || Number(fileShape[1]) || 0;
+            vw = vw || Number(fileShape[2]) || 0;
+            if (!videoPath && typeof fileVideo.filename === 'string') videoPath = fileVideo.filename;
+        }
+        if (!videoPath) videoPath = cam.name + '.mp4';
         var video = new SIO.Video({
             filename: videoPath,
             backendMetadata: {
                 type: 'MediaVideo',
-                shape: [fc, vh, vw, 1],
+                shape: [fc, vh, vw, channels],
                 filename: videoPath,
             },
             openBackend: false,
         });
-        video.shape = [fc, vh, vw, 1];
+        video.shape = [fc, vh, vw, channels];
         sioVideos.push(video);
     });
 
@@ -3406,6 +3424,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
             // = undefined leaking into SIO.Instance for trackless instances.
             var track = (inst.trackIdx != null && inst.trackIdx >= 0 && inst.trackIdx < tracks.length) ? tracks[inst.trackIdx] : null;
             var sioInst = newSioInstance(inst, track);
+            writeFileLabels(sioInst, inst, findDetectionIdentity);
             lucidToSio.set(inst, sioInst);
             return sioInst;
         }
@@ -4029,7 +4048,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=d1209a99fb3e', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=27cccaea91f1', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4065,16 +4084,21 @@ export async function parseSlpViaSleapIO(file, onProgress) {
 
     // --- videos[] ---
     var videos = (labels.videos || []).map(function (v, i) {
+        // A name is one string below, but an image sequence's is a list of its images.
+        var oneName = function (name) { return Array.isArray(name) ? name[0] : name; };
         var srcName = null;
-        if (v.sourceVideo && v.sourceVideo.filename) srcName = v.sourceVideo.filename;
+        if (v.sourceVideo && v.sourceVideo.filename) srcName = oneName(v.sourceVideo.filename);
         else if (v.backendMetadata && v.backendMetadata.source_filename) srcName = v.backendMetadata.source_filename;
         var embedded = !!v.hasEmbeddedImages;
         return {
             index: i,
-            filename: v.filename != null ? v.filename : null,
+            filename: v.filename != null ? oneName(v.filename) : null,
             sourceFilename: srcName,
             backendType: embedded ? 'HDF5Video' : 'MediaVideo',
             shape: v.shape != null ? v.shape : null,
+            // A file can know a video's frame count but not its size, `[600, 0, 0, 1]`,
+            // which leaves `shape` empty (patch `(video frame count)`).
+            fileFrames: (v.backendMetadata && v.backendMetadata.lucidFileFrames) || 0,
             embedded: embedded,
             dataset: (v.backendMetadata && v.backendMetadata.dataset) != null ? v.backendMetadata.dataset : null,
         };
@@ -4113,7 +4137,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // --- identities[] (file-level fallback; per-session lives in
     // sessions[].metadata.lucid.identities, which the importer prefers) ---
     var identities = (labels.identities || []).map(function (id) {
-        return { name: id.name, color: id.color != null ? id.color : undefined };
+        return { name: id.name, color: id.color != null ? id.color : undefined, metadata: id.metadata };
     });
 
     return {
@@ -4129,6 +4153,50 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         // `suggestions_json`, keyed by video index (suggestions-io.js).
         suggestions: suggestionEntriesFromLabels(labels),
     };
+}
+
+/**
+ * Whether the raw worker can stand in for the typed reader on `file`: not when it holds
+ * what only the typed reader can read (grouping and 3D in `/session_data`, an identity
+ * catalog or labels on detections), and not when that can't be told.
+ */
+async function rawWorkerCanStandIn(file) {
+    var h5;
+    try {
+        h5 = await window.SleapIO.openH5Worker(file, {
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=27cccaea91f1', document.baseURI).href,
+        });
+    } catch (e) {
+        return false;
+    }
+    var keys = h5.keys();
+    h5.close().catch(function () { /* the answer is already in */ });
+    return !['session_data', 'identity', 'categories', 'embeddings'].some(function (k) { return keys.indexOf(k) >= 0; });
+}
+
+/**
+ * Read a `.slp` for a load: `parseSlpViaSleapIO`, and the raw worker (`parseSlpH5`)
+ * only if that throws on a file the raw worker can read in full, e.g. a non-standard
+ * split-field export. Standing in for the typed reader on a saved project, the raw
+ * worker opens the 2D with every group and all the 3D gone (and the labels on
+ * detections, on a file that has them), with nothing said, and the next save writes
+ * that over the project. And when the file could not be read
+ * (`err.failedRead`, LUCID local patch (failed read)), the error is the answer: nothing
+ * is opened, and opening the file again reads it from the start.
+ *
+ * @param {File} file
+ * @param {(msg:string)=>void} [onProgress]
+ * @returns {Promise<Object>} slpData
+ */
+export async function parseSlpWithRawFallback(file, onProgress) {
+    try {
+        return await parseSlpViaSleapIO(file, onProgress);
+    } catch (err) {
+        // Too new for this reader is too new for the raw worker as well.
+        if (isNewerSlpFormatError(err) || (err && err.failedRead) || !(await rawWorkerCanStandIn(file))) throw err;
+        console.warn('[slp-read] sleap-io.js streaming read failed — falling back to the raw h5wasm worker:', err);
+        return await parseSlpH5(file, onProgress);
+    }
 }
 
 /**
@@ -4176,6 +4244,8 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         points: points,
         occluded: occluded,
         pointScores: isPred && inst._score ? inst._score : null,
+        trackingScore: inst.trackingScore || 0,
+        fileLabels: typedFileLabels(inst),
     };
 }
 
