@@ -86,6 +86,7 @@
   "offline-server.mjs": 2.9,
   "origin-picks-any-node.mjs": 2.7,
   "origin-rebase-slp-diff.mjs": 4.3,
+  "other-tool-edits.mjs": 36.8,
   "overlay-export-display-settings.mjs": 17,
   "overlay-export-modal.mjs": 50.3,
   "overlay-export-node-labels.mjs": 10.8,
