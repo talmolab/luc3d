@@ -38,6 +38,7 @@ import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
 } from './frame-counters.js';
+import { modelCheckQuietsLabels } from './model-check-highlight.js';
 
 // ============================================
 // Reproj/Error visibility
@@ -710,6 +711,9 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             }
         }
 
+        // The selected Model Check entry's view and frame: no node names but the mark's own.
+        var quietLabels = modelCheckQuietsLabels(view, vFrameGroup ? vFrameGroup.frameIdx : frameIdx);
+
         // A windowed canvas is drawn through a transform from the full virtual
         // canvas; the context is put back to identity after the planes, so
         // anything else clearing it (`loading/video.js`) clears the real canvas.
@@ -732,9 +736,9 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             showErrors: vis.showErrors,
             showSymmetryEdges: vis.showSymmetryEdges,
             symmetryEdgeWeight: vis.symmetryEdgeWeight,
-            userOpts: vis.userOpts,
+            userOpts: quietLabels ? Object.assign({}, vis.userOpts, { showLabels: false }) : vis.userOpts,
             predictedOpts: vis.predictedOpts,
-            reprojOpts: vis.reprojOpts,
+            reprojOpts: quietLabels ? Object.assign({}, vis.reprojOpts, { showLabels: false }) : vis.reprojOpts,
             videoWidth: view.videoWidth,
             videoHeight: view.videoHeight,
             // The FULL virtual canvas, not the (possibly windowed) element.
