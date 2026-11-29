@@ -16,37 +16,37 @@ import {
     reprojectPoints,
     computeInstanceDistanceTo,
     hungarianAlgorithm
-} from './triangulation.js?v=3eb03de1aeb5';
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=3eb03de1aeb5';
-import { InstanceGroup, points3dNodeCount, hasPoint3d, readPoint3d, pooledPoints3d } from './pose-data.js?v=3eb03de1aeb5';
+} from './triangulation.js?v=766a60599fe2';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=766a60599fe2';
+import { InstanceGroup, points3dNodeCount, hasPoint3d, readPoint3d, pooledPoints3d } from './pose-data.js?v=766a60599fe2';
 
 // Pass 3i-1: tracker UI/integration (was in app.js)
-import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js?v=3eb03de1aeb5';
+import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js?v=766a60599fe2';
 import {
     getNodeWeightArray, getNodeWeight, updateNodeWeights,
     getTrackingThresholds, getTrackingThreshold, isCameraTracked,
     getTrackingThresholdDefs, updateTrackingThresholds,
-} from '../ui/settings.js?v=3eb03de1aeb5';
-import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js?v=3eb03de1aeb5';
-import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js?v=3eb03de1aeb5';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js?v=3eb03de1aeb5';
-import { startTrackerWorker } from './tracker-pool.js?v=3eb03de1aeb5';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=3eb03de1aeb5';
-import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js?v=3eb03de1aeb5';
-import { hasRealCalibration } from './placeholder-cameras.js?v=3eb03de1aeb5';
-import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js?v=3eb03de1aeb5';
-import { updateInfoPanel } from '../ui/info-panel.js?v=3eb03de1aeb5';
-import { setColorByIdentity } from '../ui/color-by.js?v=3eb03de1aeb5';
-import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js?v=3eb03de1aeb5';
-import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js?v=3eb03de1aeb5';
-import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js?v=3eb03de1aeb5';
-import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js?v=3eb03de1aeb5';
-import { collapseTimeline } from '../ui/timeline-controller.js?v=3eb03de1aeb5';
-import { collapseViewport3D } from '../ui/panel-visibility.js?v=3eb03de1aeb5';
-import { noteTrackRun } from './run-state.js?v=3eb03de1aeb5';
-import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js?v=3eb03de1aeb5';
-import { resolveIdentityCues } from './identity-cues.js?v=3eb03de1aeb5';
-import { createTailMarkReader } from '../ui/tail-mark-reader.js?v=3eb03de1aeb5';
+} from '../ui/settings.js?v=766a60599fe2';
+import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js?v=766a60599fe2';
+import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js?v=766a60599fe2';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js?v=766a60599fe2';
+import { startTrackerWorker } from './tracker-pool.js?v=766a60599fe2';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=766a60599fe2';
+import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js?v=766a60599fe2';
+import { hasRealCalibration } from './placeholder-cameras.js?v=766a60599fe2';
+import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js?v=766a60599fe2';
+import { updateInfoPanel } from '../ui/info-panel.js?v=766a60599fe2';
+import { setColorByIdentity } from '../ui/color-by.js?v=766a60599fe2';
+import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js?v=766a60599fe2';
+import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js?v=766a60599fe2';
+import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js?v=766a60599fe2';
+import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js?v=766a60599fe2';
+import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=766a60599fe2';
+import { collapseViewport3D } from '../ui/panel-visibility.js?v=766a60599fe2';
+import { noteTrackRun } from './run-state.js?v=766a60599fe2';
+import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js?v=766a60599fe2';
+import { resolveIdentityCues } from './identity-cues.js?v=766a60599fe2';
+import { createTailMarkReader } from '../ui/tail-mark-reader.js?v=766a60599fe2';
 
 /**
  * A frame index as the USER sees it: 1-based.
@@ -1805,6 +1805,13 @@ async function runTrackingPass(range) {
         var switchedToIds = false, predOnly = false, trailsOn = false;
         holdOverlayDraws(function () {
             switchedToIds = lres.numIdentities > 0 && setColorByIdentity(state, true);
+            // ...and, after Track All, the timeline's rows from Tracks to IDs (its
+            // Tracks / IDs / Both toggle) for the same reason. IDs or Both already
+            // show them, so those stay; so does a range, inspected on the timeline
+            // as the user left it. The rows are rebuilt once, by refreshTracks below.
+            if (!isRange && lres.numIdentities > 0 && getTimelineDisplayMode() === 'tracks') {
+                setTimelineDisplayMode('identities', { refresh: false });
+            }
             // ...and only the predictions (User, Reproj, Errors off), the layer tracking produced.
             predOnly = lres.numIdentities > 0 && showPredictedOnly();
             // ...and, after Track All, node trails at ¼ s if they are off: each
