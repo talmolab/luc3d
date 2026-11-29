@@ -185,8 +185,8 @@ function parseTOMLSection(body) {
     const lines = body.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#') || line.startsWith('[')) continue;
+        const line = stripTOMLComment(lines[i]).trim();
+        if (!line || line.startsWith('[')) continue;
 
         const eqIdx = line.indexOf('=');
         if (eqIdx === -1) continue;
@@ -197,7 +197,7 @@ function parseTOMLSection(body) {
         // A multi-line array (as tomli_w writes long rows) continues on the
         // following lines until its brackets balance
         while (value.startsWith('[') && bracketDepth(value) > 0 && i + 1 < lines.length) {
-            value += ' ' + lines[++i].trim();
+            value += ' ' + stripTOMLComment(lines[++i]).trim();
         }
 
         // Remove quotes for string values
@@ -220,6 +220,20 @@ function parseTOMLSection(body) {
     }
 
     return result;
+}
+
+/** A TOML line without its `# comment`; a '#' inside a "basic" or 'literal' string stays. */
+function stripTOMLComment(line) {
+    let quote = null;
+    for (let k = 0; k < line.length; k++) {
+        const ch = line[k];
+        if (quote) {
+            if (ch === '\\' && quote === '"') k++;
+            else if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#') return line.substring(0, k);
+    }
+    return line;
 }
 
 /** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */

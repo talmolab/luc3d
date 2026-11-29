@@ -17295,7 +17295,9 @@ session's resident/total) rather than truncate silently. Covered by
   `handleLoadCalibration` hash it for a campy recording),
   `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
   array that spans several lines (tomli_w's layout) until its brackets balance
-  (`tests/test-calibration-toml-multiline.mjs`).
+  (`tests/test-calibration-toml-multiline.mjs`), and drops an end-of-line
+  `# comment` outside strings (`stripTOMLComment`;
+  `tests/test-calibration-toml-comments.mjs`).
 - Video matching: `matchVideosToCameras`, `buildVideoGrid`.
 - SLP build: `buildSlpExportData`, `buildPerCameraSlpJson`,
   `buildSlpLabels`, `buildSlpLabelsAllViews`,
