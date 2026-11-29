@@ -53,17 +53,17 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=a32c554c20e4';
-import { points3dNodeCount } from '../pose/pose-data.js?v=a32c554c20e4';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=a32c554c20e4';
-import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=a32c554c20e4';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=a32c554c20e4';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=a32c554c20e4';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=a32c554c20e4';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=a32c554c20e4';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=a32c554c20e4';
-import { writePlaneMetadata } from './plane-metadata.js?v=a32c554c20e4';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=a32c554c20e4';
+import { _buildSioPoints } from './file-io.js?v=f0d7fa67db72';
+import { points3dNodeCount } from '../pose/pose-data.js?v=f0d7fa67db72';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=f0d7fa67db72';
+import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=f0d7fa67db72';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=f0d7fa67db72';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=f0d7fa67db72';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=f0d7fa67db72';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=f0d7fa67db72';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=f0d7fa67db72';
+import { writePlaneMetadata } from './plane-metadata.js?v=f0d7fa67db72';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=f0d7fa67db72';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
