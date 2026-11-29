@@ -37,19 +37,19 @@
  * Seeking and focusing a view are handed in by `setupSuggestionsPanel`
  * (`pose/initialization.js`), like `setupPanelRail`'s `toggleInfoPanel`.
  */
-import { state, interactionManager } from './app-state.js?v=44219bf6270e';
-import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=44219bf6270e';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=44219bf6270e';
-import { formatFrameNumber } from './frame-readout.js?v=44219bf6270e';
-import { frameUserCountInView } from './frame-counters.js?v=44219bf6270e';
-import { showPlaneDialog } from './plane-dialog.js?v=44219bf6270e';
-import { isPlaneModeActive } from './plane-definition.js?v=44219bf6270e';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=44219bf6270e';
+import { state, interactionManager } from './app-state.js?v=84708a0e8675';
+import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=84708a0e8675';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=84708a0e8675';
+import { formatFrameNumber } from './frame-readout.js?v=84708a0e8675';
+import { frameUserCountInView } from './frame-counters.js?v=84708a0e8675';
+import { showPlaneDialog } from './plane-dialog.js?v=84708a0e8675';
+import { isPlaneModeActive } from './plane-definition.js?v=84708a0e8675';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=84708a0e8675';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
     suggestionExists, labeledSummary, groupSuggestionsByView, stepSuggestion,
-} from '../pose/suggestions.js?v=44219bf6270e';
+} from '../pose/suggestions.js?v=84708a0e8675';
 
 const TAB = 'tabSuggestions';
 

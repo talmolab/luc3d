@@ -28,23 +28,23 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=44219bf6270e';
-import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=44219bf6270e';
-import { setPageProject } from './page-title.js?v=44219bf6270e';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=44219bf6270e';
+} from './app-state.js?v=84708a0e8675';
+import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=84708a0e8675';
+import { setPageProject } from './page-title.js?v=84708a0e8675';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=84708a0e8675';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=44219bf6270e';
+} from '../pose/triangulation.js?v=84708a0e8675';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=44219bf6270e';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel } from '../loading/video.js?v=44219bf6270e';
-import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=44219bf6270e';
+} from '../loading/session-loader.js?v=84708a0e8675';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=84708a0e8675';
+import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=84708a0e8675';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -52,25 +52,25 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=44219bf6270e';
+} from './video-filters.js?v=84708a0e8675';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=44219bf6270e';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=84708a0e8675';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=44219bf6270e';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=44219bf6270e';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=44219bf6270e';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=44219bf6270e';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=44219bf6270e';
+import { setSoloView } from './ui-wiring.js?v=84708a0e8675';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=84708a0e8675';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=84708a0e8675';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=84708a0e8675';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=84708a0e8675';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=44219bf6270e';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=44219bf6270e';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=44219bf6270e';
+import { setup3DViewport } from '../pose/initialization.js?v=84708a0e8675';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=84708a0e8675';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=84708a0e8675';
 
 // ============================================
 // Dockview Pane Manager
@@ -1135,7 +1135,7 @@ export function populateViewStrip() {
 
             // Render first frame directly from decoder to thumbnail
             if (view.decoder) {
-                view.decoder.getFrame(0).then(function (frame) {
+                view.decoder.getFrame(view.decoder.firstFrame || 0).then(function (frame) {
                     if (frame && thumbCanvas) {
                         var ctx = thumbCanvas.getContext('2d');
                         ctx.drawImage(frame, 0, 0, thumbCanvas.width, thumbCanvas.height);
@@ -1724,6 +1724,7 @@ export function removeSession(idx) {
         state.slpFileHandle = null;
         state.triangulationResults = new Map();
         state.views = [];
+        closeEmbeddedFrames(state);
         state.videoFiles = [];
         state.keypoints3d = null;
         state.lastUserPoints = new Map();
@@ -1817,7 +1818,9 @@ export function removeSession(idx) {
         var rmVi = 0;
         for (var nvi = 0; nvi < state.session.videoFileIndices.length; nvi++) {
             var vf = state.videoFiles[state.session.videoFileIndices[nvi]];
-            if (vf && vf.file && rmVi < state.decoderPool.length) {
+            if (vf && !vf.file && vf.decoder) {
+                createViewForVideoFile(vf);   // embedded in the .slp: its own decoder
+            } else if (vf && vf.file && rmVi < state.decoderPool.length) {
                 vf.decoder = state.decoderPool[rmVi];
                 rmVi++;
                 createViewForVideoFile(vf);
@@ -1992,10 +1995,13 @@ export async function switchSession(newIdx) {
         videoController.stopPlayback();
     }
 
-    // Null out old session's decoder references (decoders stay in pool)
+    // Null out old session's decoder references (decoders stay in pool). A video
+    // embedded in the .slp has no file to reopen and its decoder is not pooled,
+    // so it keeps it, without its decoded frames.
     for (var ovi = 0; ovi < oldSession.videoFileIndices.length; ovi++) {
         var oldVf = state.videoFiles[oldSession.videoFileIndices[ovi]];
-        if (oldVf) oldVf.decoder = null;
+        if (oldVf && oldVf.file) oldVf.decoder = null;
+        else if (oldVf && oldVf.decoder && oldVf.decoder.releaseFrames) oldVf.decoder.releaseFrames();
     }
 
     // Switch active session
@@ -2160,9 +2166,11 @@ export async function switchSession(newIdx) {
     rebuildVideoController();
 
     var targetFrame = newSession.lastFrame || 0;
+    // Before the refresh, which seeks to the current frame: at the old session's
+    // frame number, that seek can finish last and leave the wrong picture up.
+    state.currentFrame = targetFrame;
     fitCanvasesToCells();
     refreshPaneInteractions();
-    state.currentFrame = targetFrame;
     // Keep the showLoading('Loading videos…') overlay up until the first
     // frame has actually painted (seekToFrame resolves after each pane's
     // decoder has decoded the target frame AND drawImage'd it). This
@@ -2323,7 +2331,7 @@ function updateViewStripThumbnail(view, thumbCanvas) {
     if (!thumbCanvas) return;
     // Prefer decoding first frame directly from decoder
     if (view.decoder) {
-        view.decoder.getFrame(0).then(function (frame) {
+        view.decoder.getFrame(view.decoder.firstFrame || 0).then(function (frame) {
             if (frame) {
                 var ctx = thumbCanvas.getContext('2d');
                 ctx.drawImage(frame, 0, 0, thumbCanvas.width, thumbCanvas.height);
