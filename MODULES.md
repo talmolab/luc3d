@@ -14267,6 +14267,10 @@ TDZ for whichever side initializes second.
   (no cameras); it is never a candidate, and the picked file's own cage
   (`<its name without extension>.cage.json`) comes back as `cage` (none for a
   re-based calibration: the original's cage is in another frame).
+  A macOS AppleDouble sidecar (`._calibration.toml`, written beside files on
+  exFAT/FAT drives and SMB shares) sorts first too and parses to no cameras: it
+  is dropped before anything else, so it is no candidate, no cage, and not in
+  `ambiguous`.
 
 **Why it exists.** With two matches, last-scanned-wins depends on an
 enumeration order neither the File System Access API nor `webkitdirectory`
