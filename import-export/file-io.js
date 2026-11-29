@@ -194,6 +194,12 @@ function parseTOMLSection(body) {
         const key = line.substring(0, eqIdx).trim();
         let value = line.substring(eqIdx + 1).trim();
 
+        // A multi-line array (as tomli_w writes long rows) continues on the
+        // following lines until its brackets balance
+        while (value.startsWith('[') && bracketDepth(value) > 0 && i + 1 < lines.length) {
+            value += ' ' + lines[++i].trim();
+        }
+
         // Remove quotes for string values
         if (value.startsWith('"') && value.endsWith('"')) {
             result[key] = value.slice(1, -1);
@@ -214,6 +220,21 @@ function parseTOMLSection(body) {
     }
 
     return result;
+}
+
+/** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */
+function bracketDepth(text) {
+    let depth = 0, inString = false;
+    for (let k = 0; k < text.length; k++) {
+        const ch = text[k];
+        if (inString) {
+            if (ch === '\\') k++;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[') depth++;
+        else if (ch === ']') depth--;
+    }
+    return depth;
 }
 
 // ============================================
