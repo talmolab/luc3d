@@ -17295,7 +17295,11 @@ session's resident/total) rather than truncate silently. Covered by
   `handleLoadCalibration` hash it for a campy recording),
   `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
   array that spans several lines (tomli_w's layout) until its brackets balance
-  (`tests/test-calibration-toml-multiline.mjs`).
+  (`tests/test-calibration-toml-multiline.mjs`). A camera field the file
+  holds but that is not numbers of its shape (size 2, matrix 3x3, distortions,
+  rotation 3 or 3x3, translation 3; e.g. a file cut off mid-array) throws,
+  naming the `[cam_N]` section and field (`checkCalibrationFields`); an absent
+  field keeps its default (`tests/test-calibration-toml-unreadable-field.mjs`).
 - Video matching: `matchVideosToCameras`, `buildVideoGrid`.
 - SLP build: `buildSlpExportData`, `buildPerCameraSlpJson`,
   `buildSlpLabels`, `buildSlpLabelsAllViews`,

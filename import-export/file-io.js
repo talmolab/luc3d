@@ -160,6 +160,9 @@ export function parseCalibrationTOML(text) {
         // Parse key-value pairs from the section body
         const props = parseTOMLSection(body);
 
+        // A field the file leaves out keeps its default; one it holds must be
+        // numbers of the right shape (a truncated file ends mid-array)
+        checkCalibrationFields(props, section.name);
         const name = props.name || section.name;
         const size = props.size || [640, 480];
         const matrix = props.matrix || [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -171,6 +174,26 @@ export function parseCalibrationTOML(text) {
     }
 
     return cameras;
+}
+
+const isNumberRow = (v, n) => Array.isArray(v) && (n === undefined || v.length === n)
+    && v.every(x => typeof x === 'number' && Number.isFinite(x));
+const isMatrix3 = v => Array.isArray(v) && v.length === 3 && v.every(r => isNumberRow(r, 3));
+
+/** Throw, naming the section and field, on a camera field present but not numbers of its shape. */
+function checkCalibrationFields(props, sectionName) {
+    const rules = {
+        size: [v => isNumberRow(v, 2), '2 numbers'],
+        matrix: [isMatrix3, 'a 3x3 matrix of numbers'],
+        distortions: [v => isNumberRow(v), 'an array of numbers'],
+        rotation: [v => isNumberRow(v, 3) || isMatrix3(v), '3 numbers or a 3x3 matrix'],
+        translation: [v => isNumberRow(v, 3), '3 numbers'],
+    };
+    for (const [key, [ok, want]] of Object.entries(rules)) {
+        if (!(key in props) || ok(props[key])) continue;
+        const shown = String(JSON.stringify(props[key])).replace(/(\\u0000)+/g, '…').slice(0, 60);
+        throw new Error(`Calibration [${sectionName}] ${key} is not ${want} (reads ${shown}); is the file complete?`);
+    }
 }
 
 /**
