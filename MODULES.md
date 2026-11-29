@@ -953,6 +953,21 @@ against it. Each difference gets a `kind`:
 (`ui/calibration-notice.js`) does NOT branch on it — it lists only which
 sessions differ; the classification is for the console log and the tests.
 
+`folderCalibrationNote(fileName, fileCameras, slpName, embeddedCalibration)` —
+the note a folder loader appends to its FINAL status when the folder's
+calibration FILE (which it uses) and the calibration EMBEDDED in its `.slp`
+(the raw `sessions_json` dict) disagree, else `''`. Set as New Calibration
+writes `calibration-rebased.toml` before the project's auto-save, so a save
+that never lands (a killed tab; a project with no file handle never saved)
+leaves the new frame's calibration beside 3D still in the old one, and the
+folder used to reopen every reprojection off with no word. It never changes
+which calibration is used; it names both sources and the kind of difference
+(origin with its distance, cameras, lenses, camera placement). Agreement is
+`compareSessionCalibrations`' own, so a re-saved identical calibration or
+doubles printed differently say nothing; silent too when either side has no
+real calibration (none, or placeholders), and a lens field the `.slp` lacks
+(`size` written as `""`, no distortion) is left out on both sides.
+
 **Three deliberate details.** A session with NO calibration — no cameras, or
 only placeholders (`hasRealCalibration` false: every camera has all-zero
 extrinsics, which is what a folder loaded with no `.toml` now gets) — is excluded
@@ -968,9 +983,12 @@ frame solve: a re-focused camera's extrinsics are not a statement about the orig
 `rotationAboutAxis` the vector and its own magnitude; `./placeholder-cameras.js`
 (`hasRealCalibration`). DOM-free.
 
-**Imported by.** `ui/calibration-notice.js`.
+**Imported by.** `ui/calibration-notice.js`, `loading/session-loader.js`
+(`folderCalibrationNote`).
 
-**Tests.** `tests/test-calibration-compare.mjs` (re-based fixtures built with the
+**Tests.** `tests/test-folder-calibration-note.mjs` (`folderCalibrationNote`, and
+that both folder loaders put it in their final status),
+`tests/test-calibration-compare.mjs` (re-based fixtures built with the
 app's own `buildOriginFrame` + `rebaseExtrinsics`, so the detector and the
 re-base cannot drift apart silently) and
 `tests/e2e/multi-session-calibration-notice.mjs` (the real calibrations off disk).
@@ -15060,6 +15078,10 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `../ui/rendering.js` (`drawAllOverlays`, `setReprojErrorVisible`),
   `../ui/info-panel.js` (`updateInfoPanel`, `promptImportSkeletonForAllSessions`),
   `../ui/calibration-notice.js` (`noteSessionCalibrationDivergence`),
+  `../pose/calibration-compare.js` (`folderCalibrationNote`: both folder loaders
+  compare the calibration file they use with the `.slp`'s embedded one — the
+  single-`.slp` loader with `slpData.sessions[0].calibration`, the per-camera
+  loader with `lazyLoader.calibration` — and put a disagreement on the final status),
   `../ui/frame-readout.js` (`refreshReadoutTotals`, wherever the loaders set
   `state.totalFrames` / `state.fps`),
   `../import-export/skeleton-json.js` (`parseSkeletonJSON`),
@@ -15173,6 +15195,10 @@ synchronous.
   shows both. `firstLabeledFrame`: the lowest frame with an instance.
 - `renameCamera(oldName, newName)` — every per-camera map, keeping its order, and
   `hiddenCameras`; no-op when `newName` is already a camera.
+- `calibration` / `camcorderToVideoMap` — the embedded calibration of the first
+  opened file that carries one; `calibrationFile` is that file's name (`open`
+  only), which the per-camera folder loader names when the folder's calibration
+  file disagrees with it (`folderCalibrationNote`).
   `Session.renameCameraInAllData` calls it.
   `cameraRenames` lists them in order, for the multi-session save's pass 2, which
   reads the project file again (`reopenSessionLazyLoader`) and repeats them.

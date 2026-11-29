@@ -266,6 +266,7 @@ Test: `tests/e2e/triangulation-frame-invariant.mjs`.
 Set Origin (`ui/origin-definition.js`, `pose/origin-frame.js`) changes only what is drawn. Never re-bake points, cameras or plane nodes. Any node of a fitted plane can be the origin; UI text says "node", not "corner".
 - **Export New Calibration** writes `REBASED_CALIBRATION_NAME` via `rebaseExtrinsics`. **`t_new` comes from `frame.origin`, NOT `frame.translation`**; using translation gives an almost-correct calibration. Set as New Calibration writes the same name with byte-identical TOML (same writer). Intrinsics and camera order stay unchanged.
 - **`pickCalibrationFile`** (`loading/calibration-pick.js`; keep it import-free so Node tests can load it) prefers the rebased name, otherwise the lexicographically first. It returns the ignored names so the loader can warn. Never rely on scan order.
+- **A folder whose calibration file and `.slp` disagree says so** (`folderCalibrationNote`, `pose/calibration-compare.js`, on both folder loaders' final status): the calibration file is written before the auto-save, so a save that never lands leaves it beside 3D in the old frame. The file is still the one used; agreeing ones, or only one of the two, stay silent. Test: `tests/test-folder-calibration-note.mjs`.
 
 **Set as New Calibration** (`pose/origin-rebase.js`, `ui/origin-rebase.js`):
 - 3D points, plane normals (rotation only), plane nodes (locked ones too) and cameras all move together (`p' = R·p + t`; cameras `R_cam·Rᵀ`, `R_cam·origin + t_cam`), so no pixel moves.

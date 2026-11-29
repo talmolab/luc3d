@@ -243,6 +243,9 @@ export class SioLazyLoader {
         // builder when the folder has no separate calibration.toml.
         this.calibration = null;
         this.camcorderToVideoMap = null;
+        // The name of the file `calibration` came from, for the folder loader's
+        // note when the folder's calibration file disagrees with it (`open` only).
+        this.calibrationFile = null;
         // camName → native store video id (only set by openProjectSlp; the
         // per-camera open() path has one single-video store per camera).
         this.videoIdByCam = null;
@@ -319,6 +322,7 @@ export class SioLazyLoader {
                 if (calKeys.length > 0) {
                     this.calibration = rawSess.calibration;
                     this.camcorderToVideoMap = rawSess.camcorder_to_video_idx_map || null;
+                    this.calibrationFile = file.name;
                 }
             }
         }
