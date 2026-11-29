@@ -42,7 +42,7 @@ import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js
 import { slpHasEmbeddedImages } from './slp-import.js';
 import { fitTimelineToData } from '../ui/timeline-controller.js';
 import { handleLoadSlpFile } from './slp-import.js';
-import { outsideFramesForSave } from './outside-frames.js';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js';
 import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
@@ -59,6 +59,7 @@ import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-f
 import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js';
 import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js';
 import { buildSaveProvenance } from './slp-provenance.js';
+import { withUnopenedSessions } from './unopened-sessions.js';
 import { withCompactSave } from './compact-save.js';
 import { showCompactSaveModal } from '../ui/compact-save-modal.js';
 import { fileSystemAccessHint } from '../ui/browser-hints.js';
@@ -806,7 +807,7 @@ async function buildSlpBytes(opts) {
             console.log('[save-slp] lazy session → streaming writer (', lazySess.lazyLoader.nFrames, 'frames ×',
                 lazySess.cameras.length, 'cameras )');
             return await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles,
-                { sink: opts.sink || undefined, chunkBytes: opts.chunkBytes, provenance: buildSaveProvenance([lazySess]), onProgress: onProgress });
+                { sink: opts.sink || undefined, chunkBytes: opts.chunkBytes, provenance: buildSaveProvenance(withUnopenedSessions([lazySess])), onProgress: onProgress });
         }
         return await saveAllSessionsStreaming(sessionsToExport, { sink: opts.sink, chunkBytes: opts.chunkBytes, onProgress: onProgress });
     }
@@ -880,6 +881,8 @@ async function buildSlpBytes(opts) {
         var sessSuggestions = suggestionsForSave(sess, sessListed);
         var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
 
+        var sessOutsideBase = allLabeledFrames.length + (sessLabels.labeledFrames || []).length;
+
         // Merge into combined Labels
         allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels) : []);
         allVideos = allVideos.concat(sessLabels.videos || [], sessListed.videos);
@@ -902,6 +905,10 @@ async function buildSlpBytes(opts) {
         allSessions = allSessions.concat(sessLabels.sessions || []);
         // SLEAP's frames to label next, each on this header's video for it.
         allSuggestions = allSuggestions.concat(sessSuggestions(sessLabels.videos));
+        // The sessions of this session's file that nobody opened go right after it.
+        if (sess.unopenedSessions) {
+            allSessions = allSessions.concat(unopenedSessionsForEagerSave(SIO, sess, sessLabels, sessOutside, sessOutsideBase, allVideos, allIdentities));
+        }
     }
 
     // Re-point every instance's track to the canonical (deduped) Track object
@@ -937,7 +944,7 @@ async function buildSlpBytes(opts) {
         identities: allIdentities,
         sessions: allSessions,
         // Keeps the loaded files' provenance (slp-provenance.js).
-        provenance: buildSaveProvenance(sessionsToExport),
+        provenance: buildSaveProvenance(withUnopenedSessions(sessionsToExport)),
     });
 
     // PR 5.2: export sleap-io.js's canonical bytes directly. The typed graph
@@ -1167,8 +1174,10 @@ export async function finalizeMultiSessionSave(handle, opts) {
     // same stages, with the 2D step counted over sessions.
     var onProgress = (opts && opts.onProgress) || null;
     if (onProgress) await onProgress('header');
-    var writer = await openProjectWriter(handle.ctx, handle.pending.map(function (p) { return p.refGraph.sioSession; }),
-        buildSaveProvenance(handle.pending.map(function (p) { return p.session; })));
+    var writerSessions = [];
+    handle.pending.forEach(function (p) { writerSessions.push.apply(writerSessions, [p.refGraph.sioSession].concat(p.refGraph.unopened)); });
+    var writer = await openProjectWriter(handle.ctx, writerSessions,
+        buildSaveProvenance(withUnopenedSessions(handle.pending.map(function (p) { return p.session; }))));
     _lap('openProjectWriter (writes /session_data + sessions_json)');
     try {
         for (var j = 0; j < handle.pending.length; j++) {
