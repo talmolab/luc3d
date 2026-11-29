@@ -30,29 +30,29 @@
  * import-export/save-load.js (setStatus).
  */
 
-import { noteProgress } from './progress-delta.js?v=b37e376d771e';
-import { state, getActiveSession } from './app-state.js?v=b37e376d771e';
-import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=b37e376d771e';
-import { showPanelTab } from './panel-rail.js?v=b37e376d771e';
-import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=b37e376d771e';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=b37e376d771e';
-import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=b37e376d771e';
-import { getTrackingThreshold } from './settings.js?v=b37e376d771e';
-import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js?v=b37e376d771e';
-import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=b37e376d771e';
-import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js?v=b37e376d771e';
-import { formatFrameNumber } from './frame-readout.js?v=b37e376d771e';
+import { noteProgress } from './progress-delta.js?v=b840de8712f1';
+import { state, getActiveSession } from './app-state.js?v=b840de8712f1';
+import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=b840de8712f1';
+import { showPanelTab } from './panel-rail.js?v=b840de8712f1';
+import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=b840de8712f1';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=b840de8712f1';
+import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=b840de8712f1';
+import { getTrackingThreshold } from './settings.js?v=b840de8712f1';
+import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js?v=b840de8712f1';
+import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=b840de8712f1';
+import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js?v=b840de8712f1';
+import { formatFrameNumber } from './frame-readout.js?v=b840de8712f1';
 import { createImageEmbedder, IMAGE_MODEL_MB, formatEmbedTiming, formatEmbedDevice, formatEmbedCpu,
-         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=b37e376d771e';
-import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine, wireTrainingPrompt } from './image-model-dialog.js?v=b37e376d771e';
-import { prejudgeFor, prejudgeSettings, PREJUDGE_DEFAULTS, PREJUDGE_BUILTIN } from '../pose/image-prejudge.js?v=b37e376d771e';
-import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores } from './load-graph.js?v=b37e376d771e';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=b37e376d771e';
-import { createBrightnessSampler } from './brightness-sampler.js?v=b37e376d771e';
+         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=b840de8712f1';
+import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine, wireTrainingPrompt } from './image-model-dialog.js?v=b840de8712f1';
+import { prejudgeFor, prejudgeSettings, PREJUDGE_DEFAULTS, PREJUDGE_BUILTIN } from '../pose/image-prejudge.js?v=b840de8712f1';
+import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=b840de8712f1';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=b840de8712f1';
+import { createBrightnessSampler } from './brightness-sampler.js?v=b840de8712f1';
 import { idSwitchRowKey as rowKey, idSwitchPrimary as primaryOf, idSwitchMarkers as markersOf, idSwitchOnsets as countOnsets,
          idSwitchEncounterCount as encounterCount, linkIdSwitchResults as tagAndLink,
          idSwitchFixPlan, idSwitchFixFor, idSwitchRenameForFix, ID_SWITCH_CUES, idSwitchIsSecondary,
-         idSwitchPlaceOf, idSwitchPrevPlaceEnd } from './id-switch-review.js?v=b37e376d771e';
+         idSwitchPlaceOf, idSwitchPrevPlaceEnd } from './id-switch-review.js?v=b840de8712f1';
 
 const CUE_LABEL = { size: 'body size', image: 'images', brightness: 'coat brightness', review: 'review list' };
 
@@ -357,7 +357,7 @@ async function runImage(session, rate, inject, reviewRows) {
     var threshold = pkg ? pkg.threshold : getTrackingThreshold('imageChangeThreshold');
     // No GPU is not a reason to skip: the embedder then runs on the CPU, slowly, and the dialog says so
     var prog = openProgressDialog(pkg ? 'Checking ID switches (images, ' + pkg.name + ')' : 'Checking ID switches (images)');
-    var t0 = 0, ticker = null, cropTicker = null, embedder = null;
+    var t0 = 0, ticker = null, cropTicker = null, embedder = null, pressure = null;
     try {
         embedder = await (inject.createEmbedder || createImageEmbedder)(session, { onStatus: function (t) { prog.update(t, 0); }, imageModel: pkg,
             maxViewsPerAnimal: getTrackingThreshold('imageCheckMaxViews'),
@@ -366,17 +366,20 @@ async function runImage(session, rate, inject, reviewRows) {
             webnn: getTrackingThreshold('imageCheckWebNN') > 0 });
         // What runs the model, and — once embedding starts, every second — how busy the check keeps the CPU and
         // the GPU, as two lines and a graph. The CPU's busy time is the embedder's threads plus the fit, which runs
-        // on the main thread between progress calls (fitMs, timed below); it is shared by all the cores.
+        // on the main thread between progress calls (fitMs, timed below); it is shared by all the cores. It counts
+        // computing only, never a wait on the decoder or the GPU. The whole machine's CPU pressure (Compute Pressure
+        // API, where the browser has it) goes beside it, other apps included.
         var meter = createLoadMeter(), cpuMeter = createLoadMeter(), fitMs = 0, fitFrom = 0;
         var cores = cpuCores();
         var hasCpu = typeof embedder.cpuBusyMs === 'function';
         if (hasCpu) prog.braveHint(cores);
+        if (hasCpu) pressure = (inject.createPressureWatch || createPressureWatch)();
         var showDevice = function () {
             if (typeof embedder.device !== 'function' && !hasCpu) return;
             var now = performance.now();
             var load = ticker && typeof embedder.busyMs === 'function' ? meter(now, embedder.busyMs()) : null;
             var cpuLoad = ticker && hasCpu ? cpuMeter(now, (embedder.cpuBusyMs() + fitMs) / Math.max(1, cores)) : null;
-            var cpu = hasCpu ? formatEmbedCpu(cores, cpuLoad) : null;
+            var cpu = hasCpu ? formatEmbedCpu(cores, cpuLoad, pressure && pressure.state()) : null;
             var gpu = formatEmbedDevice(typeof embedder.device === 'function' ? embedder.device() : null, load);
             prog.hardware(cpu, gpu);
             if (ticker) prog.sample(cpu && cpu.load, gpu.load);
@@ -450,6 +453,7 @@ async function runImage(session, rate, inject, reviewRows) {
         throw e;
     } finally {
         clearInterval(ticker); clearInterval(cropTicker);
+        if (pressure) pressure.stop();
         // checkImageSwitches releases it too, but not when it fails before its first frame — and the CPU
         // workers hold ~600 MB each. Releasing twice is harmless.
         if (embedder && typeof embedder.releaseFrames === 'function') { try { embedder.releaseFrames(); } catch (e) { /* ignore */ } }

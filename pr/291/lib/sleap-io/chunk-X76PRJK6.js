@@ -36,7 +36,7 @@ import {
   resolveIdentity,
   resolveVideoFilename,
   sessionsReadError
-} from "./chunk-H7G4PJNA.js?v=b37e376d771e";
+} from "./chunk-H7G4PJNA.js?v=b840de8712f1";
 import {
   RemoteIOError,
   fetchRetrying,
@@ -48,7 +48,7 @@ import {
   redactedCauseSummary,
   resolveUrl,
   statusToMessage
-} from "./chunk-YS7Q6CO6.js?v=b37e376d771e";
+} from "./chunk-YS7Q6CO6.js?v=b840de8712f1";
 
 // src/model/centroid.ts
 var _centroidSkeleton = null;
@@ -9370,31 +9370,33 @@ var StreamingHdf5VideoBackend = class {
    * dataset attrs. Idempotent — the first getFrame() triggers it. Afterwards
    * `shape[0]` reflects the real source frame count, so the seekbar spans the
    * whole video (not just the embedded/labeled frames). No-op when not deferred.
+   *
+   * LUCID local patch (failed read): a failed read is thrown, and the next call reads
+   * again. Going on without frame_numbers would address frames by the wrong index.
    */
   async ensureLoaded() {
     if (this.loaded) return;
     if (this.loadPromise) return this.loadPromise;
     this.loadPromise = (async () => {
       const groupPath = this.datasetPath.endsWith("/video") ? this.datasetPath.slice(0, -6) : this.datasetPath;
-      try {
-        const keys = await this.h5file.getKeys(groupPath);
-        if (keys.includes("frame_numbers")) {
-          const fn = await this.h5file.getDatasetValue(
-            `${groupPath}/frame_numbers`
-          );
-          const nums = toNumberArray(fn.value);
-          this.frameNumbers = nums;
-          this.frameNumberToIndex = new Map(nums.map((num, idx) => [num, idx]));
-        }
-        if (keys.includes("frame_sizes")) {
-          const fs = await this.h5file.getDatasetValue(
-            `${groupPath}/frame_sizes`
-          );
-          this.frameSizes = toNumberArray(fs.value);
-        }
-      } catch {
+      // Without these, frame maps stay empty and getFrame uses a direct index.
+      const keys = await hasPath(this.h5file, groupPath) ? await this.h5file.getKeys(groupPath) : [];
+      if (keys.includes("frame_numbers")) {
+        const fn = await this.h5file.getDatasetValue(
+          `${groupPath}/frame_numbers`
+        );
+        const nums = toNumberArray(fn.value);
+        this.frameNumbers = nums;
+        this.frameNumberToIndex = new Map(nums.map((num, idx) => [num, idx]));
       }
-      try {
+      if (keys.includes("frame_sizes")) {
+        const fs = await this.h5file.getDatasetValue(
+          `${groupPath}/frame_sizes`
+        );
+        this.frameSizes = toNumberArray(fs.value);
+      }
+      // Without a dataset, keep the JSON-seeded shape.
+      if (await hasPath(this.h5file, this.datasetPath)) {
         const attrs = await this.h5file.getAttrs(this.datasetPath);
         const fmt = attrToStr(attrs.format);
         if (fmt) this.format = fmt;
@@ -9413,14 +9415,21 @@ var StreamingHdf5VideoBackend = class {
         if (count > 0 && h > 0 && w > 0) {
           this.shape = [count, h, w, c];
         }
-      } catch {
       }
       this.loaded = true;
-    })();
+    })().catch((err) => {
+      this.loadPromise = null;
+      throw err;
+    });
     return this.loadPromise;
   }
   async getFrame(frameIndex) {
-    if (!this.loaded) await this.ensureLoaded();
+    // LUCID local patch (failed read)
+    try {
+      await this.ensureLoaded();
+    } catch {
+      return null;
+    }
     const index = this.frameNumberToIndex.size > 0 ? this.frameNumberToIndex.get(frameIndex) : frameIndex;
     if (index === void 0) return null;
     let rawBytes;
@@ -9448,7 +9457,12 @@ var StreamingHdf5VideoBackend = class {
     return this.channelOrder;
   }
   async getFrameBuffer(frameNumber) {
-    if (!this.loaded) await this.ensureLoaded();
+    // LUCID local patch (failed read)
+    try {
+      await this.ensureLoaded();
+    } catch {
+      return null;
+    }
     const index = this.frameNumberToIndex.size > 0 ? this.frameNumberToIndex.get(frameNumber) : frameNumber;
     if (index === void 0) return null;
     try {
@@ -10596,10 +10610,30 @@ let rangeControl = null;
 let rangeData = null;
 let rangeMaxChunk = 0;
 
+// LUCID local patch (failed read): the first read of a file that failed, on any
+// device. It leaves HDF5 stopped mid-call, holding state for bytes that never came
+// (its buffers read as zeros afterwards, so the same read tried again would succeed
+// with the wrong data) and h5wasm freeing pointers from a buffer that was never
+// filled. So nothing more comes out of this worker: every answer from here on is
+// this error, whatever became of the request. See initH5Wasm.
+let failedRead = null;
+
+function errorText(error) {
+  // Robustly extract error message from various error types
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object') {
+    // Handle Emscripten errors which may be objects with various properties
+    return error.message || error.error || error.reason || JSON.stringify(error);
+  }
+  return 'Unknown error';
+}
+
 self.onmessage = async function(e) {
   const { type, payload, id } = e.data;
 
   try {
+    if (failedRead && type !== 'close') throw failedRead; // LUCID local patch (failed read)
     switch (type) {
       case 'init':
         await initH5Wasm(payload?.h5wasmUrl);
@@ -10680,30 +10714,28 @@ self.onmessage = async function(e) {
         break;
 
       case 'close':
-        closeFile();
-        respond(id, { success: true });
+        // LUCID local patch (failed read): not after a failed read. Closing would have
+        // HDF5 flush what it holds, and the caller ends this worker next, which
+        // releases everything.
+        if (!failedRead) closeFile();
+        self.postMessage({ id, success: true });
         break;
 
       default:
         respond(id, { success: false, error: 'Unknown message type: ' + type });
     }
   } catch (error) {
-    // Robustly extract error message from various error types
-    let errorMessage = 'Unknown error';
-    if (error instanceof Error) {
-      errorMessage = error.message;
-    } else if (typeof error === 'string') {
-      errorMessage = error;
-    } else if (error && typeof error === 'object') {
-      // Handle Emscripten errors which may be objects with various properties
-      errorMessage = error.message || error.error || error.reason || JSON.stringify(error);
-    }
-    respond(id, { success: false, error: errorMessage });
+    // LUCID local patch (failed status): error.failedRead is set by guardH5StatusWorker.
+    respond(id, { success: false, error: errorText(error), failedRead: !!(error && error.failedRead) });
   }
 };
 
 function respond(id, data, transferables) {
-  if (transferables) {
+  if (failedRead) {
+    // LUCID local patch (failed read): failedRead tells the caller the file could not
+    // be read, as opposed to it being a file this reader cannot make sense of.
+    self.postMessage({ id, success: false, error: errorText(failedRead), failedRead: true });
+  } else if (transferables) {
     self.postMessage({ id, ...data }, transferables);
   } else {
     self.postMessage({ id, ...data });
@@ -10724,6 +10756,58 @@ async function initH5Wasm(h5wasmUrl) {
   h5wasmModule = h5wasm;
   // FS is exposed directly on h5wasm module after ready
   FS = h5wasm.FS;
+  guardH5StatusWorker(h5wasm); // LUCID local patch (failed status)
+  // LUCID local patch (failed read): every device's reads pass through here. HDF5 and
+  // h5wasm can each swallow what a read throws, and h5wasm ignores a failed H5Dread,
+  // so a read has to be caught at this end. A re-read by the h5wasm cold-read patch
+  // that throws lands here too: the bytes it was checking are not known to be right.
+  const read = FS.read;
+  FS.read = function() {
+    try {
+      return read.apply(this, arguments);
+    } catch (error) {
+      failedRead = failedRead || error;
+      throw error;
+    }
+  };
+}
+
+// LUCID local patch (failed status): same as guardH5Status on the main thread, which this
+// worker code can't import (keep them in lockstep), but for reads only: this worker opens
+// every file 'r'. Make h5wasm's reads throw when HDF5 says they failed. Unlike a failed
+// read of the file's bytes (failedRead above) this doesn't stop HDF5 mid-call, so the rest
+// of the file can still be read, and a damaged frame of a video reads as nothing while the
+// others still read. error.failedRead tells parseSlpWithRawFallback not to read it again.
+function guardH5StatusWorker(h5) {
+  var calls = h5.Module;
+  // A build that doesn't expose these has nothing here to guard.
+  if (!calls || !h5.File) return;
+  // A read that doesn't finish leaves its buffer as malloc did, and h5wasm then goes on to
+  // free the strings it takes to be in there.
+  var unfilled = null;
+  function guardRead(name, what) {
+    var read = calls[name];
+    calls[name] = function() {
+      unfilled = arguments[arguments.length - 1];
+      var status = read.apply(this, arguments);
+      if (status < 0) {
+        var error = new Error('Could not read ' + what(arguments) + ' from the file. Part of it may be damaged.');
+        error.failedRead = true;
+        throw error;
+      }
+      unfilled = null;
+      return status;
+    };
+  }
+  guardRead('get_dataset_data', function(args) { return String(args[1]); });
+  guardRead('get_attribute_data', function(args) { return 'the ' + args[2] + ' attribute of ' + args[1]; });
+  ['reclaim_vlen_memory', 'reclaim_vlen_memory_count'].forEach(function(name) {
+    var reclaim = calls[name];
+    calls[name] = function() {
+      if (arguments[3] === unfilled) return 0;
+      return reclaim.apply(this, arguments);
+    };
+  });
 }
 
 async function openRemoteFile(url, filename = 'data.h5', headers) {
@@ -10850,16 +10934,34 @@ async function openBufferFile(buffer, filename = 'data.h5') {
   };
 }
 
+// LUCID local patch (failed read): BLOCK until the main thread has answered the
+// request in STATE. In a loop, because a wake-up can belong to the last request: the
+// main thread sets READY, then notifies, and this thread may not have needed that
+// notify, and be waiting on its next request by the time it comes. Taking that for an
+// answer would read the last request's bytes.
+function waitForBridge(state) {
+  while (Atomics.load(rangeControl, 0) === state) {
+    Atomics.wait(rangeControl, 0, state);
+  }
+}
+
 // B-seam: request [offset, offset+want) from the main thread and BLOCK the worker
 // until it writes the bytes back into the shared data area and wakes us. Returns a
 // view over the shared data area (valid only until the next bridgeRead) \u2014 callers
 // copy immediately. \`want\` is capped to the data area size; the device loops.
+//
+// LUCID local patch (failed read): every caller asks only for bytes inside the file, so
+// getting none back is a failure, reported or not. A short read would look like the end
+// of the file, and HDF5 fills that in with zeros, so the data would read as zeros.
 function bridgeRead(offset, length) {
   var want = length < rangeMaxChunk ? length : rangeMaxChunk;
   Atomics.store(rangeControl, 0, 1);                                  // STATE = REQUEST
   self.postMessage({ type: 'rangeRequest', offset: offset, length: want });
-  Atomics.wait(rangeControl, 0, 1);                                  // block until STATE != REQUEST
+  waitForBridge(1);
   var got = Atomics.load(rangeControl, 1);                           // RETLEN (acquire)
+  if (got <= 0) {
+    throw new Error('Could not read ' + want + ' bytes at offset ' + offset + ' of the file.');
+  }
   return rangeData.subarray(0, got);
 }
 
@@ -10886,7 +10988,6 @@ function createRangeFile(parent, name, size) {
     var pos = position;
     while (pos < end) {
       var chunk = bridgeRead(pos, end - pos);
-      if (chunk.length === 0) break;                                  // short read / EOF
       buffer.set(chunk, offset + got);
       got += chunk.length;
       pos += chunk.length;
@@ -11319,11 +11420,27 @@ async function serviceRangeBridge(control, dataArea, reader, offset, length) {
     Atomics.store(control, 0, 2);
     Atomics.notify(control, 0);
   } catch (err) {
-    Atomics.store(control, 1, 0);
+    // LUCID local patch (failed read): RETLEN = failed, so the Worker fails the read
+    // instead of hanging (0 would read as the end of the file, and so as zeros).
+    Atomics.store(control, 1, -1);
     Atomics.store(control, 0, 2);
     Atomics.notify(control, 0);
     console.error("[StreamingH5File] readRange failed:", err);
   }
+}
+// LUCID local patch (failed read): whether a path exists. Each level is looked up in a
+// listing of its parent, so a failed read is thrown, not taken for a path that isn't
+// there. `file.keys()` lists only the root, so a root-level name costs nothing, and a
+// nested one costs a listing per level, without reading any data.
+async function hasPath(file, path) {
+  const [root, ...rest] = path.split("/").filter(Boolean);
+  if (!file.keys().includes(root)) return false;
+  let parent = root;
+  for (const part of rest) {
+    if (!(await file.getKeys(parent)).includes(part)) return false;
+    parent = `${parent}/${part}`;
+  }
+  return true;
 }
 function reconstructValue(data) {
   if (data && typeof data === "object" && "type" in data) {
@@ -11398,7 +11515,9 @@ var StreamingH5File = class {
         } else if (data.error && typeof data.error === "object") {
           errorMessage = JSON.stringify(data.error);
         }
-        pending.reject(new Error(errorMessage));
+        const error = new Error(errorMessage);
+        if (data.failedRead) error.failedRead = true; // LUCID local patch (failed read)
+        pending.reject(error);
       }
     }
   }
@@ -11653,7 +11772,15 @@ async function openH5Worker(source, options) {
     throw new Error("Web Worker HDF5 access requires Worker/Blob/URL support");
   }
   const file = new StreamingH5File();
-  await file.openAny(source, options);
+  try {
+    await file.openAny(source, options);
+  } catch (e) {
+    // LUCID local patch (failed read): nothing will use this worker now. Don't wait for
+    // it to end, or let that fail: the caller needs this error.
+    file.close().catch(() => {
+    });
+    throw e;
+  }
   return file;
 }
 
@@ -11695,11 +11822,108 @@ async function getH5Module() {
     modulePromise = (async () => {
       const module = await import("h5wasm");
       await module.ready;
+      guardH5Status(module); // LUCID local patch (failed status)
       return module;
     })();
   }
   return modulePromise;
 }
+// LUCID local patch (failed status): a read that HDF5 says failed, as opposed to data this
+// library can't make sense of. `failedRead` is the same flag the worker's errors carry
+// (LUCID local patch (failed read)).
+var FailedH5Read = class extends Error {
+  failedRead = true;
+};
+/**
+ * LUCID local patch (failed status): make h5wasm's calls throw when HDF5 says they failed.
+ * h5wasm drops what they return, so a read HDF5 gave up on (a damaged compressed chunk,
+ * say) hands back whatever was in the buffer, and a write it couldn't finish looks done.
+ *
+ * Status alone doesn't cover writes. What `create_dataset` and `create_attribute` return
+ * is their last cleanup's status, and `set_dataset_data`'s leaves out the H5Dclose that
+ * writes the chunks it has cached. On a real save with h5wasm's heap nearly full, those
+ * came back as success with 65,533 values of `/instances` wrong. But HDF5 prints the error
+ * stack of any API call that fails (to fd 2, and only then), so a write call fails if that
+ * happened during it. This goes further than the fork, whose `guardH5Status` is status
+ * alone.
+ *
+ * Worker code can't import this; `guardH5StatusWorker` in H5_WORKER_CODE is the same for
+ * reads (keep them in lockstep), and so is `guardH5Status` in loading/h5-status-guard.js,
+ * for the h5wasm LUC3D's own code uses.
+ */
+function guardH5Status(module) {
+  const calls = module.Module;
+  // A build that doesn't expose these has nothing here to guard.
+  if (!calls || !module.File) return;
+  // A read that doesn't finish leaves its buffer as malloc did, and h5wasm then goes on to
+  // free the strings it takes to be in there.
+  let unfilled = null;
+  const guardRead = (name, what) => {
+    const read = calls[name];
+    calls[name] = function(...args) {
+      unfilled = args[args.length - 1];
+      const status = read.apply(this, args);
+      if (status < 0) {
+        throw new FailedH5Read(
+          `Could not read ${what(args)} from the file. Part of it may be damaged.`
+        );
+      }
+      unfilled = null;
+      return status;
+    };
+  };
+  guardRead("get_dataset_data", (args) => String(args[1]));
+  guardRead(
+    "get_attribute_data",
+    (args) => `the ${args[2]} attribute of ${args[1]}`
+  );
+  // reclaim_vlen_memory_count is h5wasm 0.10.3's, for a hyperslab read of strings.
+  for (const name of ["reclaim_vlen_memory", "reclaim_vlen_memory_count"]) {
+    const reclaim = calls[name];
+    calls[name] = function(...args) {
+      if (args[3] === unfilled) return 0;
+      return reclaim.apply(this, args);
+    };
+  }
+  let reported = false;
+  if (module.FS) {
+    const fsWrite = module.FS.write;
+    module.FS.write = function(stream) {
+      if (stream && stream.fd === 2) reported = true;
+      return fsWrite.apply(this, arguments);
+    };
+  }
+  for (const name of H5_WRITE_CALLS) {
+    const write = calls[name];
+    if (!write) continue;
+    calls[name] = function(...args) {
+      reported = false;
+      const status = write.apply(this, args);
+      if (status < 0 || reported) throw new Error(FAILED_WRITE_MESSAGE);
+      return status;
+    };
+  }
+  const prototype = module.File.prototype;
+  const close = prototype.close;
+  prototype.close = function() {
+    reported = false;
+    const status = close.call(this);
+    // Nothing is at stake on a file opened for reading.
+    if ((status < 0 || reported) && this.mode !== "r") throw new Error(FAILED_WRITE_MESSAGE);
+    return status;
+  };
+}
+var H5_WRITE_CALLS = [
+  "create_dataset",
+  "create_vlen_str_dataset",
+  "create_attribute",
+  "create_vlen_str_attribute",
+  "create_group",
+  "set_dataset_data",
+  "resize_dataset",
+  "flush"
+];
+var FAILED_WRITE_MESSAGE = "Could not finish writing the file: HDF5 reported a failed write, so it may be incomplete.";
 async function getH5EmscriptenModule() {
   const ns = await getH5Module();
   return ns.Module ?? null;
@@ -12138,6 +12362,28 @@ function resolveSourceFrameCount(opts) {
 }
 
 // src/codecs/slp/read-streaming.ts
+// LUCID local patch (luc3d newer-format): refuse a `.slp` newer than this reader
+// can read. Format 3.0 (Python sleap-io 0.10's default) stores every table as a
+// group of columns; read with this 2.x code it opens as 0 frames with no error.
+// The rule and the wording match loading/slp-format-check.js, the raw import
+// worker's check (tests/e2e/slp-newer-format.mjs compares the two messages).
+var LUCID_SLP_FORMAT_ID_LIMIT = 3;
+var UnsupportedSlpFormatError = class extends Error {
+  constructor(formatId, labelsPath) {
+    const name = labelsPath && isUrl(labelsPath) ? redactUrl(labelsPath) : labelsPath;
+    const version = Number.isInteger(formatId) ? formatId.toFixed(1) : String(formatId);
+    super(
+      `${name || "This file"} uses SLP format ${version}, which is newer than this version of LUC3D supports (max ${LUCID_SLP_FORMAT_ID_LIMIT - 1}.x). Update LUC3D to read it, or re-save the file from Python sleap-io with \`legacy_format=True\`.`
+    );
+    this.name = "UnsupportedSlpFormatError";
+    this.formatId = formatId;
+  }
+};
+function lucidCheckFormatId(formatId, labelsPath) {
+  if (formatId >= LUCID_SLP_FORMAT_ID_LIMIT) {
+    throw new UnsupportedSlpFormatError(formatId, labelsPath);
+  }
+}
 async function readSlpStreaming(source, options) {
   if (!isStreamingSupported()) {
     throw new Error(
@@ -12158,8 +12404,9 @@ async function readSlpStreaming(source, options) {
   // Opened while the metadata and the first tables are read, so the helpers
   // are ready when a big table or /session_data needs them.
   if (lucidPool) lucidPool.warm();
+  let labels;
   try {
-    return await readFromStreamingFile(
+    labels = await readFromStreamingFile(
       file,
       sourcePath,
       options?.filenameHint,
@@ -12172,12 +12419,21 @@ async function readSlpStreaming(source, options) {
       options?.onReadBytes,
       lucidPool
     );
-  } finally {
-    if (lucidPool) await lucidPool.close();
-    if (!openVideos && !lazyVideoMetadata) {
-      await file.close();
-    }
+  } catch (e) {
+    // LUCID local patch (failed read): nothing will read this file now, so end its
+    // worker, whatever the options. Don't wait for that or let it fail: the caller
+    // needs this error, and a stuck worker never answers. (The column reads' pool
+    // helpers likewise.)
+    if (lucidPool) lucidPool.close().catch(() => {
+    });
+    file.close().catch(() => {
+    });
+    throw e;
   }
+  if (!openVideos && !lazyVideoMetadata) {
+    await file.close();
+  }
+  return labels;
 }
 async function readFromStreamingFile(file, url, filenameHint, openVideos = false, onProgress, rawSessions = false, lazy = false, lazyVideoMetadata = false, onReadBytes = void 0, lucidPool = null) {
   const STAGES = [
@@ -12209,12 +12465,16 @@ async function readFromStreamingFile(file, url, filenameHint, openVideos = false
   let metadataAttrs;
   try {
     metadataAttrs = await file.getAttrs("metadata");
-  } catch {
+  } catch (err) {
+    // LUCID local patch (failed read): a failed read says nothing about the file, so
+    // don't call it corrupt.
+    if (!String(err?.message).startsWith("Path not found")) throw err;
     throw missingMetadataJsonError(labelsPath);
   }
   const formatId = Number(
     metadataAttrs["format_id"]?.value ?? metadataAttrs["format_id"] ?? 1
   );
+  lucidCheckFormatId(formatId, labelsPath); // LUCID local patch (luc3d newer-format)
   const metadataJson = parseMetadataJson(
     metadataAttrs["json"],
     labelsPath
@@ -12316,6 +12576,7 @@ async function readFromStreamingFile(file, url, filenameHint, openVideos = false
     skeletons,
     identities,
     rawSessions,
+    framesData.frame_idx,
     // LUCID local patch (column reads): /session_data's tables on the pool
     lucidPool
   );
@@ -12337,23 +12598,23 @@ async function readFromStreamingFile(file, url, filenameHint, openVideos = false
   injectSessionFrameResolver(labels);
   return labels;
 }
+// LUCID local patch (failed read): the readers from here to readSuggestionsStreaming,
+// readIdentitiesStreaming, readStreamingInstanceIdentity and readStructDatasetStreaming
+// took a failed read of something the file has for something it doesn't, so the project
+// opened without it and the next save made the loss permanent. What exists comes from a
+// listing of its parent (`file.keys()`, `hasPath`), so a path that isn't there still
+// reads as empty and a failed read is thrown.
 async function readTracksStreaming(file) {
-  try {
-    const keys = file.keys();
-    if (!keys.includes("tracks_json")) return [];
-    const data = await file.getDatasetValue("tracks_json");
-    const values = normalizeDatasetArray(data.value);
-    return parseTracks(values);
-  } catch {
-    return [];
-  }
+  if (!file.keys().includes("tracks_json")) return [];
+  const data = await file.getDatasetValue("tracks_json");
+  const values = normalizeDatasetArray(data.value);
+  return parseTracks(values);
 }
 async function readVideoCropsStreaming(file) {
   const out = /* @__PURE__ */ new Map();
+  if (!file.keys().includes("video_crops")) return out;
+  const data = await file.getDatasetValue("video_crops");
   try {
-    const keys = file.keys();
-    if (!keys.includes("video_crops")) return out;
-    const data = await file.getDatasetValue("video_crops");
     let raw = data.value;
     if (Array.isArray(raw)) raw = raw[0];
     let json;
@@ -12390,25 +12651,26 @@ async function readVideoCropsStreaming(file) {
 }
 async function readSourceVideoGroupJsonStreaming(file, groupPath) {
   const svPath = `${groupPath}/source_video`;
+  if (!await hasPath(file, svPath)) return null;
   let raw;
-  try {
-    const keys = await file.getKeys(svPath);
-    if (keys.includes("json")) {
-      try {
-        const { value } = await file.getDatasetValue(`${svPath}/json`);
-        raw = datasetValueToString(value);
-      } catch {
-        raw = void 0;
-      }
+  let failedRead;
+  if ((await file.getKeys(svPath)).includes("json")) {
+    try {
+      const { value } = await file.getDatasetValue(`${svPath}/json`);
+      raw = datasetValueToString(value);
+    } catch (err) {
+      failedRead = err;
     }
-    if (raw === void 0) {
-      const attrs = await file.getAttrs(svPath);
-      raw = attrToString(attrs.json);
-    }
-  } catch {
+  }
+  if (raw === void 0) {
+    const attrs = await file.getAttrs(svPath);
+    raw = attrToString(attrs.json);
+  }
+  if (raw === void 0) {
+    // With no attribute to fall back on, the next save would drop the lineage.
+    if (failedRead !== void 0) throw failedRead;
     return null;
   }
-  if (raw === void 0) return null;
   try {
     return JSON.parse(raw);
   } catch {
@@ -12416,378 +12678,328 @@ async function readSourceVideoGroupJsonStreaming(file, groupPath) {
   }
 }
 async function readVideosStreaming(file, labelsPath, openVideos = false, formatId = 1, videoCrops, onVideoProgress, lazyVideoMetadata = false) {
-  try {
-    const keys = file.keys();
-    if (!keys.includes("videos_json")) return [];
-    const data = await file.getDatasetValue("videos_json");
-    const values = normalizeDatasetArray(data.value);
-    const metadataList = parseVideosMetadata(values, labelsPath);
-    const videos = [];
-    for (let videoIndex = 0; videoIndex < metadataList.length; videoIndex++) {
-      onVideoProgress?.(videoIndex + 1, metadataList.length);
-      const meta = metadataList[videoIndex];
-      if (lazyVideoMetadata && meta.embedded) {
-        const datasetPath2 = meta.dataset ?? `video${videoIndex}/video`;
-        const frameCount2 = resolveSourceFrameCount({
-          jsonFrameCount: meta.frameCount
-        });
-        const shape2 = meta.height && meta.width && meta.channels ? [frameCount2 ?? 0, meta.height, meta.width, meta.channels] : void 0;
-        const channelOrder2 = meta.channelOrder ?? (formatId < 1.4 ? "BGR" : "RGB");
-        const backend2 = new StreamingHdf5VideoBackend({
-          filename: Array.isArray(meta.filename) ? meta.filename[0] ?? "" : meta.filename,
-          h5file: file,
-          datasetPath: datasetPath2,
-          format: meta.format ?? "png",
-          channelOrder: channelOrder2,
-          shape: shape2,
-          fps: meta.fps,
-          deferred: true
-        });
-        const sourceVideo2 = meta.sourceVideo ? buildSourceVideoFromDict(meta.sourceVideo, labelsPath) : null;
-        videos.push(
-          new Video({
-            filename: meta.filename,
-            backend: backend2,
-            backendMetadata: {
-              dataset: datasetPath2,
-              format: meta.format,
-              shape: shape2,
-              fps: meta.fps,
-              channel_order: channelOrder2
-            },
-            sourceVideo: sourceVideo2,
-            openBackend: false,
-            embedded: meta.embedded
-          })
-        );
-        continue;
-      }
-      let datasetPath = meta.dataset;
-      if (meta.embedded && !datasetPath) {
-        datasetPath = await findVideoDatasetStreaming(file, videoIndex) ?? void 0;
-      }
-      let format = meta.format;
-      let channelOrderFromAttrs;
-      let frameCountFromAttrs;
-      if (datasetPath) {
-        try {
-          const attrs = await file.getAttrs(datasetPath);
-          if (!format) {
-            format = attrToString(attrs.format);
-          }
-          channelOrderFromAttrs = attrToString(attrs.channel_order);
-          const framesNum = attrToNumber(attrs.frames);
-          if (framesNum !== void 0 && framesNum > 0) {
-            frameCountFromAttrs = framesNum;
-          }
-          const readNumAttr = (attr) => {
-            if (attr === void 0 || attr === null) return void 0;
-            const v = typeof attr === "object" && attr !== null && "value" in attr ? attr.value : attr;
-            const n = Number(v);
-            return Number.isFinite(n) && n > 0 ? n : void 0;
-          };
-          if (!meta.height) meta.height = readNumAttr(attrs.height);
-          if (!meta.width) meta.width = readNumAttr(attrs.width);
-          if (!meta.channels) meta.channels = readNumAttr(attrs.channels);
-        } catch {
-        }
-      }
-      let frameNumbers = [];
-      let frameSizes;
-      if (openVideos && meta.embedded && datasetPath) {
-        frameNumbers = await readFrameNumbersStreaming(file, datasetPath);
-        frameSizes = await readFrameSizesStreaming(file, datasetPath);
-      }
-      const frameCount = resolveSourceFrameCount({
-        framesAttr: frameCountFromAttrs,
-        jsonFrameCount: meta.frameCount,
-        frameNumbers
+  if (!file.keys().includes("videos_json")) return [];
+  const data = await file.getDatasetValue("videos_json");
+  const values = normalizeDatasetArray(data.value);
+  const metadataList = parseVideosMetadata(values, labelsPath);
+  const videos = [];
+  for (let videoIndex = 0; videoIndex < metadataList.length; videoIndex++) {
+    onVideoProgress?.(videoIndex + 1, metadataList.length);
+    const meta = metadataList[videoIndex];
+    if (lazyVideoMetadata && meta.embedded) {
+      const datasetPath2 = meta.dataset ?? `video${videoIndex}/video`;
+      const frameCount2 = resolveSourceFrameCount({
+        jsonFrameCount: meta.frameCount
       });
-      const shape = meta.height && meta.width && meta.channels ? [frameCount ?? 0, meta.height, meta.width, meta.channels] : void 0;
-      const channelOrder = meta.channelOrder ?? channelOrderFromAttrs ?? (formatId < 1.4 ? "BGR" : "RGB");
-      let backend = null;
-      if (openVideos && meta.embedded && datasetPath) {
-        backend = new StreamingHdf5VideoBackend({
-          // Embedded videos always carry a single string filename (the labels
-          // path); the array form is only for image sequences, which never
-          // reach this embedded branch. Narrow for the type checker.
-          filename: Array.isArray(meta.filename) ? meta.filename[0] ?? "" : meta.filename,
-          h5file: file,
-          datasetPath,
-          frameNumbers,
-          frameSizes,
-          format: format ?? "png",
-          channelOrder,
-          shape,
-          fps: meta.fps
-        });
-        if (!shape || shape[0] === 0) {
-          await backend.probeShape(frameCount ?? void 0);
-        }
-      }
-      let videoBackend = backend;
-      const backendMetadata = {
-        dataset: datasetPath,
-        format,
-        shape,
+      const shape2 = meta.height && meta.width && meta.channels ? [frameCount2 ?? 0, meta.height, meta.width, meta.channels] : void 0;
+      const channelOrder2 = meta.channelOrder ?? (formatId < 1.4 ? "BGR" : "RGB");
+      const backend2 = new StreamingHdf5VideoBackend({
+        filename: Array.isArray(meta.filename) ? meta.filename[0] ?? "" : meta.filename,
+        h5file: file,
+        datasetPath: datasetPath2,
+        format: meta.format ?? "png",
+        channelOrder: channelOrder2,
+        shape: shape2,
         fps: meta.fps,
-        channel_order: channelOrder
-      };
-      const cropEntry = videoCrops?.get(videoIndex);
-      if (cropEntry) {
-        const [cx1, cy1, cx2, cy2] = cropEntry.crop;
-        if (openVideos && videoBackend) {
-          videoBackend = CropVideoBackend.wrap({
-            inner: videoBackend,
-            crop: cropEntry.crop,
-            fill: cropEntry.fill
-            // ownsInner: true (default) — see comment above.
-          });
-        }
-        if (shape && shape.length === 4) {
-          backendMetadata.source_shape = [...shape];
-          backendMetadata.shape = [shape[0], cy2 - cy1, cx2 - cx1, shape[3]];
-        }
-        backendMetadata.crop = [...cropEntry.crop];
-        backendMetadata.crop_fill = cropEntry.fill;
-      }
-      let sourceVideo = null;
-      if (meta.embedded && datasetPath) {
-        const groupPath = datasetPath.endsWith("/video") ? datasetPath.slice(0, -6) : datasetPath;
-        const svDict = await readSourceVideoGroupJsonStreaming(file, groupPath);
-        if (svDict) sourceVideo = buildSourceVideoFromDict(svDict, labelsPath);
-      }
-      if (!sourceVideo && meta.sourceVideo) {
-        sourceVideo = buildSourceVideoFromDict(meta.sourceVideo, labelsPath);
-      }
+        deferred: true
+      });
+      const sourceVideo2 = meta.sourceVideo ? buildSourceVideoFromDict(meta.sourceVideo, labelsPath) : null;
       videos.push(
         new Video({
           filename: meta.filename,
-          backend: videoBackend,
-          backendMetadata,
-          sourceVideo,
-          openBackend: openVideos && meta.embedded,
+          backend: backend2,
+          backendMetadata: {
+            dataset: datasetPath2,
+            format: meta.format,
+            shape: shape2,
+            fps: meta.fps,
+            channel_order: channelOrder2
+          },
+          sourceVideo: sourceVideo2,
+          openBackend: false,
           embedded: meta.embedded
         })
       );
+      continue;
     }
-    return videos;
-  } catch {
-    return [];
-  }
-}
-async function readFrameNumbersStreaming(file, datasetPath) {
-  try {
-    const groupPath = datasetPath.endsWith("/video") ? datasetPath.slice(0, -6) : datasetPath;
-    const frameNumbersPath = `${groupPath}/frame_numbers`;
-    const groupKeys = await file.getKeys(groupPath);
-    if (!groupKeys.includes("frame_numbers")) {
-      return [];
+    let datasetPath = meta.dataset;
+    if (meta.embedded && !datasetPath) {
+      datasetPath = await findVideoDatasetStreaming(file, videoIndex) ?? void 0;
     }
-    const data = await file.getDatasetValue(frameNumbersPath);
-    const values = data.value;
-    if (Array.isArray(values)) {
-      return values.map((v) => Number(v));
-    }
-    if (ArrayBuffer.isView(values)) {
-      return Array.from(values).map(Number);
-    }
-    return [];
-  } catch {
-    return [];
-  }
-}
-async function readFrameSizesStreaming(file, datasetPath) {
-  try {
-    const groupPath = datasetPath.endsWith("/video") ? datasetPath.slice(0, -6) : datasetPath;
-    const groupKeys = await file.getKeys(groupPath);
-    if (!groupKeys.includes("frame_sizes")) {
-      return void 0;
-    }
-    const data = await file.getDatasetValue(`${groupPath}/frame_sizes`);
-    const values = data.value;
-    if (Array.isArray(values)) {
-      return values.map((v) => Number(v));
-    }
-    if (ArrayBuffer.isView(values)) {
-      return Array.from(values).map(Number);
-    }
-    return void 0;
-  } catch {
-    return void 0;
-  }
-}
-async function findVideoDatasetStreaming(file, videoIndex) {
-  try {
-    const explicitPath = `video${videoIndex}/video`;
-    const explicitGroupPath = `video${videoIndex}`;
-    try {
-      const groupKeys = await file.getKeys(explicitGroupPath);
-      if (groupKeys.includes("video")) {
-        return explicitPath;
+    let format = meta.format;
+    let channelOrderFromAttrs;
+    let frameCountFromAttrs;
+    // An external video's dataset lives in its own file, not this one.
+    if (datasetPath && await hasPath(file, datasetPath)) {
+      const attrs = await file.getAttrs(datasetPath);
+      if (!format) {
+        format = attrToString(attrs.format);
       }
-    } catch {
-    }
-    const rootKeys = file.keys();
-    for (const key of rootKeys) {
-      if (key.startsWith("video")) {
-        try {
-          const groupKeys = await file.getKeys(key);
-          if (groupKeys.includes("video")) {
-            const candidatePath = `${key}/video`;
-            if (videoIndex === 0) {
-              return candidatePath;
-            }
-            const keyIndex = parseInt(key.slice(5), 10);
-            if (!isNaN(keyIndex) && keyIndex === videoIndex) {
-              return candidatePath;
-            }
-          }
-        } catch {
-        }
+      channelOrderFromAttrs = attrToString(attrs.channel_order);
+      const framesNum = attrToNumber(attrs.frames);
+      if (framesNum !== void 0 && framesNum > 0) {
+        frameCountFromAttrs = framesNum;
       }
+      const readNumAttr = (attr) => {
+        if (attr === void 0 || attr === null) return void 0;
+        const v = typeof attr === "object" && attr !== null && "value" in attr ? attr.value : attr;
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? n : void 0;
+      };
+      if (!meta.height) meta.height = readNumAttr(attrs.height);
+      if (!meta.width) meta.width = readNumAttr(attrs.width);
+      if (!meta.channels) meta.channels = readNumAttr(attrs.channels);
     }
-    return null;
-  } catch {
-    return null;
-  }
-}
-async function readSuggestionsStreaming(file, videos) {
-  try {
-    const keys = file.keys();
-    if (!keys.includes("suggestions_json")) return [];
-    const data = await file.getDatasetValue("suggestions_json");
-    const values = normalizeDatasetArray(data.value);
-    const metadataList = parseSuggestions(values);
-    return metadataList.map((meta) => {
-      const video = videos[meta.video];
-      if (!video) return null;
-      return new SuggestionFrame({
-        video,
-        frameIdx: meta.frameIdx,
-        metadata: meta.metadata
+    let frameNumbers = [];
+    let frameSizes;
+    if (openVideos && meta.embedded && datasetPath) {
+      frameNumbers = await readFrameNumbersStreaming(file, datasetPath);
+      frameSizes = await readFrameSizesStreaming(file, datasetPath);
+    }
+    const frameCount = resolveSourceFrameCount({
+      framesAttr: frameCountFromAttrs,
+      jsonFrameCount: meta.frameCount,
+      frameNumbers
+    });
+    const shape = meta.height && meta.width && meta.channels ? [frameCount ?? 0, meta.height, meta.width, meta.channels] : void 0;
+    const channelOrder = meta.channelOrder ?? channelOrderFromAttrs ?? (formatId < 1.4 ? "BGR" : "RGB");
+    let backend = null;
+    if (openVideos && meta.embedded && datasetPath) {
+      backend = new StreamingHdf5VideoBackend({
+        // Embedded videos always carry a single string filename (the labels
+        // path); the array form is only for image sequences, which never
+        // reach this embedded branch. Narrow for the type checker.
+        filename: Array.isArray(meta.filename) ? meta.filename[0] ?? "" : meta.filename,
+        h5file: file,
+        datasetPath,
+        frameNumbers,
+        frameSizes,
+        format: format ?? "png",
+        channelOrder,
+        shape,
+        fps: meta.fps
       });
-    }).filter((s) => s !== null);
-  } catch {
-    return [];
-  }
-}
-async function readIdentitiesStreaming(file) {
-  try {
-    const keys = file.keys();
-    if (keys.includes("identities_json")) {
-      const data = await file.getDatasetValue("identities_json");
-      const values = normalizeDatasetArray(data.value);
-      const identities = [];
-      for (const entry of values) {
-        const parsed = parseJsonEntry(entry);
-        const { name, color, ...rest } = parsed;
-        identities.push(
-          new Identity({
-            name: name ?? "",
-            color,
-            metadata: rest
-          })
-        );
+      if (!shape || shape[0] === 0) {
+        await backend.probeShape(frameCount ?? void 0);
       }
-      return identities;
     }
-    if (keys.includes("identity")) {
-      const children = await file.getKeys("identity");
-      if (children.includes("name")) {
-        const names = normalizeDatasetArray(
-          (await file.getDatasetValue("identity/name")).value
-        ).map((n) => decodeEntryText(n) ?? "");
-        const metadata = names.map(() => ({}));
-        if (children.includes("meta_owner")) {
-          const owners = normalizeDatasetArray(
-            (await file.getDatasetValue("identity/meta_owner")).value
-          ).map(Number);
-          const mkeys = normalizeDatasetArray(
-            (await file.getDatasetValue("identity/meta_key")).value
-          ).map((k) => decodeEntryText(k) ?? "");
-          const mvals = normalizeDatasetArray(
-            (await file.getDatasetValue("identity/meta_val")).value
-          ).map((v) => decodeEntryText(v) ?? "");
-          owners.forEach((o, i) => {
-            if (metadata[o]) metadata[o][mkeys[i]] = mvals[i];
-          });
-        }
-        return names.map((name, i) => {
-          const m = metadata[i];
-          const color = typeof m.color === "string" ? m.color : void 0;
-          const { color: _color, ...rest } = m;
-          return new Identity({ name, color, metadata: rest });
+    let videoBackend = backend;
+    const backendMetadata = {
+      dataset: datasetPath,
+      format,
+      shape,
+      // LUCID local patch (video frame count): `shape` needs a size; a file can know the
+      // count without one, and a save with no video loaded should still write it.
+      lucidFileFrames: meta.frameCount,
+      fps: meta.fps,
+      channel_order: channelOrder
+    };
+    const cropEntry = videoCrops?.get(videoIndex);
+    if (cropEntry) {
+      const [cx1, cy1, cx2, cy2] = cropEntry.crop;
+      if (openVideos && videoBackend) {
+        videoBackend = CropVideoBackend.wrap({
+          inner: videoBackend,
+          crop: cropEntry.crop,
+          fill: cropEntry.fill
+          // ownsInner: true (default) — see comment above.
         });
       }
+      if (shape && shape.length === 4) {
+        backendMetadata.source_shape = [...shape];
+        backendMetadata.shape = [shape[0], cy2 - cy1, cx2 - cx1, shape[3]];
+      }
+      backendMetadata.crop = [...cropEntry.crop];
+      backendMetadata.crop_fill = cropEntry.fill;
     }
-    return [];
-  } catch {
+    let sourceVideo = null;
+    if (meta.embedded && datasetPath) {
+      const groupPath = datasetPath.endsWith("/video") ? datasetPath.slice(0, -6) : datasetPath;
+      const svDict = await readSourceVideoGroupJsonStreaming(file, groupPath);
+      if (svDict) sourceVideo = buildSourceVideoFromDict(svDict, labelsPath);
+    }
+    if (!sourceVideo && meta.sourceVideo) {
+      sourceVideo = buildSourceVideoFromDict(meta.sourceVideo, labelsPath);
+    }
+    videos.push(
+      new Video({
+        filename: meta.filename,
+        backend: videoBackend,
+        backendMetadata,
+        sourceVideo,
+        openBackend: openVideos && meta.embedded,
+        embedded: meta.embedded
+      })
+    );
+  }
+  return videos;
+}
+async function readFrameNumbersStreaming(file, datasetPath) {
+  const groupPath = datasetPath.endsWith("/video") ? datasetPath.slice(0, -6) : datasetPath;
+  const frameNumbersPath = `${groupPath}/frame_numbers`;
+  if (!await hasPath(file, frameNumbersPath)) {
     return [];
   }
+  const data = await file.getDatasetValue(frameNumbersPath);
+  const values = data.value;
+  if (Array.isArray(values)) {
+    return values.map((v) => Number(v));
+  }
+  if (ArrayBuffer.isView(values)) {
+    return Array.from(values).map(Number);
+  }
+  return [];
+}
+async function readFrameSizesStreaming(file, datasetPath) {
+  const groupPath = datasetPath.endsWith("/video") ? datasetPath.slice(0, -6) : datasetPath;
+  if (!await hasPath(file, `${groupPath}/frame_sizes`)) {
+    return void 0;
+  }
+  const data = await file.getDatasetValue(`${groupPath}/frame_sizes`);
+  const values = data.value;
+  if (Array.isArray(values)) {
+    return values.map((v) => Number(v));
+  }
+  if (ArrayBuffer.isView(values)) {
+    return Array.from(values).map(Number);
+  }
+  return void 0;
+}
+async function findVideoDatasetStreaming(file, videoIndex) {
+  const explicitPath = `video${videoIndex}/video`;
+  if (await hasPath(file, explicitPath)) {
+    return explicitPath;
+  }
+  const rootKeys = file.keys();
+  for (const key of rootKeys) {
+    if (key.startsWith("video")) {
+      const groupKeys = await file.getKeys(key);
+      if (groupKeys.includes("video")) {
+        const candidatePath = `${key}/video`;
+        if (videoIndex === 0) {
+          return candidatePath;
+        }
+        const keyIndex = parseInt(key.slice(5), 10);
+        if (!isNaN(keyIndex) && keyIndex === videoIndex) {
+          return candidatePath;
+        }
+      }
+    }
+  }
+  return null;
+}
+async function readSuggestionsStreaming(file, videos) {
+  if (!file.keys().includes("suggestions_json")) return [];
+  const data = await file.getDatasetValue("suggestions_json");
+  const values = normalizeDatasetArray(data.value);
+  const metadataList = parseSuggestions(values);
+  return metadataList.map((meta) => {
+    const video = videos[meta.video];
+    if (!video) return null;
+    return new SuggestionFrame({
+      video,
+      frameIdx: meta.frameIdx,
+      metadata: meta.metadata
+    });
+  }).filter((s) => s !== null);
+}
+async function readIdentitiesStreaming(file) {
+  const keys = file.keys();
+  if (keys.includes("identities_json")) {
+    const data = await file.getDatasetValue("identities_json");
+    const values = normalizeDatasetArray(data.value);
+    const identities = [];
+    for (const entry of values) {
+      const parsed = parseJsonEntry(entry);
+      const { name, color, ...rest } = parsed;
+      identities.push(
+        new Identity({
+          name: name ?? "",
+          color,
+          metadata: rest
+        })
+      );
+    }
+    return identities;
+  }
+  if (keys.includes("identity")) {
+    const children = await file.getKeys("identity");
+    if (children.includes("name")) {
+      const strings = async (name) => children.includes(name) ? normalizeDatasetArray(
+        (await file.getDatasetValue(`identity/${name}`)).value
+      ).map((entry) => decodeEntryText(entry) ?? "") : [];
+      const names = await strings("name");
+      const metadata = names.map(() => ({}));
+      if (children.includes("meta_owner")) {
+        const owners = normalizeDatasetArray(
+          (await file.getDatasetValue("identity/meta_owner")).value
+        ).map(Number);
+        const mkeys = await strings("meta_key");
+        const mvals = await strings("meta_val");
+        owners.forEach((o, i) => {
+          if (metadata[o]) metadata[o][mkeys[i]] = mvals[i];
+        });
+      }
+      return names.map((name, i) => {
+        const m = metadata[i];
+        const color = typeof m.color === "string" ? m.color : void 0;
+        const { color: _color, ...rest } = m;
+        return new Identity({ name, color, metadata: rest });
+      });
+    }
+  }
+  return [];
 }
 async function readStreamingInstanceIdentity(file) {
   const rootKeys = file.keys();
   const readOwnerInstanceLinks = async (group, idxField, scoreField) => {
     const out = /* @__PURE__ */ new Map();
-    try {
-      if (!rootKeys.includes(group)) return out;
-      if (!(await file.getKeys(group)).includes("links")) return out;
-      const cols = await readStructDatasetStreaming(
-        file,
-        `${group}/links`,
-        true
-      );
-      const ot = cols.owner_type ?? [];
-      const oid = cols.owner_id ?? [];
-      const idx = cols[idxField] ?? [];
-      const sc = cols[scoreField] ?? [];
-      for (let i = 0; i < ot.length; i += 1) {
-        if (Number(ot[i]) !== 0) continue;
-        const score = Number(sc[i]);
-        out.set(Number(oid[i]), [
-          Number(idx[i]),
-          Number.isNaN(score) ? null : score
-        ]);
-      }
-    } catch {
+    if (!await hasPath(file, `${group}/links`)) return out;
+    const cols = await readStructDatasetStreaming(
+      file,
+      `${group}/links`,
+      true
+    );
+    const ot = cols.owner_type ?? [];
+    const oid = cols.owner_id ?? [];
+    const idx = cols[idxField] ?? [];
+    const sc = cols[scoreField] ?? [];
+    for (let i = 0; i < ot.length; i += 1) {
+      if (Number(ot[i]) !== 0) continue;
+      const score = Number(sc[i]);
+      out.set(Number(oid[i]), [
+        Number(idx[i]),
+        Number.isNaN(score) ? null : score
+      ]);
     }
     return out;
   };
   const readOwnerInstanceEmbs = async (vecName, otName, oidName) => {
     const out = /* @__PURE__ */ new Map();
-    try {
-      if (!rootKeys.includes("embeddings")) return out;
-      if (!(await file.getKeys("embeddings")).includes(vecName)) return out;
-      const vd = await file.getDatasetValue(`embeddings/${vecName}`);
-      const flat = vd.value;
-      const rows = vd.shape?.[0] ?? 0;
-      const dim = vd.shape && vd.shape.length >= 2 ? vd.shape[1] : 0;
-      if (!rows || !dim) return out;
-      const ot = normalizeDatasetArray(
-        (await file.getDatasetValue(`embeddings/${otName}`)).value
-      );
-      const oid = normalizeDatasetArray(
-        (await file.getDatasetValue(`embeddings/${oidName}`)).value
-      );
-      for (let i = 0; i < rows; i += 1) {
-        if (Number(ot[i]) !== 0) continue;
-        const vec = new Array(dim);
-        for (let j = 0; j < dim; j += 1) vec[j] = Number(flat[i * dim + j]);
-        out.set(Number(oid[i]), new Embedding(vec));
-      }
-    } catch {
+    if (!await hasPath(file, `embeddings/${vecName}`)) return out;
+    const vd = await file.getDatasetValue(`embeddings/${vecName}`);
+    const flat = vd.value;
+    const rows = vd.shape?.[0] ?? 0;
+    const dim = vd.shape && vd.shape.length >= 2 ? vd.shape[1] : 0;
+    if (!rows || !dim) return out;
+    const column = async (name) => await hasPath(file, `embeddings/${name}`) ? normalizeDatasetArray(
+      (await file.getDatasetValue(`embeddings/${name}`)).value
+    ) : [];
+    const ot = await column(otName);
+    const oid = await column(oidName);
+    for (let i = 0; i < rows; i += 1) {
+      if (Number(ot[i]) !== 0) continue;
+      const vec = new Array(dim);
+      for (let j = 0; j < dim; j += 1) vec[j] = Number(flat[i * dim + j]);
+      out.set(Number(oid[i]), new Embedding(vec));
     }
     return out;
   };
   let categoryCatalog = [];
-  try {
-    if (rootKeys.includes("categories") && (await file.getKeys("categories")).includes("name")) {
-      categoryCatalog = normalizeDatasetArray(
-        (await file.getDatasetValue("categories/name")).value
-      ).map((n) => decodeEntryText(n) ?? "");
-    }
-  } catch {
+  if (await hasPath(file, "categories/name")) {
+    categoryCatalog = normalizeDatasetArray(
+      (await file.getDatasetValue("categories/name")).value
+    ).map((n) => decodeEntryText(n) ?? "");
   }
   return {
     links: await readOwnerInstanceLinks(
@@ -12809,7 +13021,24 @@ async function readStreamingInstanceIdentity(file) {
     categoryCatalog
   };
 }
-async function readSessionsStreaming(file, videos, skeletons, identities, captureRaw = false, lucidPool = null) {
+// LUCID local patch (session frame numbers): a real SLEAP multi-view file stores no frame
+// number on its frame groups, so each landed on frame 0 and overwrote the last. It comes
+// from the labeled frames its members are on (`frameNumbers`, the `frame_idx` column of
+// `/frames`), as Python's make_frame_group works it out.
+function lucidFrameGroupFrameIdx(group, frameNumbers) {
+  const stored = group.frame_idx ?? group.frameIdx;
+  if (stored !== void 0 && stored !== null) return Number(stored);
+  const instanceGroups = Array.isArray(group.instance_groups) ? group.instance_groups : [];
+  for (const instanceGroup of instanceGroups) {
+    const members = instanceGroup?.camcorder_to_lf_and_inst_idx_map;
+    for (const pair of Object.values(members ?? {})) {
+      const frameIdx = frameNumbers?.[Number(pair[0])];
+      if (frameIdx !== void 0) return Number(frameIdx);
+    }
+  }
+  return 0;
+}
+async function readSessionsStreaming(file, videos, skeletons, identities, captureRaw = false, frameNumbers, lucidPool = null) {
   try {
     const keys = file.keys();
     if (!keys.includes("sessions_json")) return [];
@@ -12880,7 +13109,7 @@ async function readSessionsStreaming(file, videos, skeletons, identities, captur
       const frameGroups = Array.isArray(parsed.frame_group_dicts) ? parsed.frame_group_dicts : [];
       for (const group of frameGroups) {
         const groupRecord = group;
-        const frameIdx = groupRecord.frame_idx ?? groupRecord.frameIdx ?? 0;
+        const frameIdx = lucidFrameGroupFrameIdx(groupRecord, frameNumbers);
         const instanceGroups = [];
         const instanceGroupList = Array.isArray(groupRecord.instance_groups) ? groupRecord.instance_groups : [];
         for (const instanceGroup of instanceGroupList) {
@@ -13098,9 +13327,12 @@ async function lucidReadSessionDataPooled(file, children, readers, pool) {
     meta("instance_group_meta")
   ]);
   const v = settled.map((r) => r.status === "fulfilled" ? r.value : null);
-  if (!v[0] || !v[1] || !v[2]) return null;
+  // LUCID local patch (failed read): a failed read is thrown first, a group table
+  // too, as in the one-worker read (readStructDatasetStreaming throws there); only
+  // a group table the file doesn't have gives null.
   const failed = settled.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
+  if (!v[0] || !v[1] || !v[2]) return null;
   return {
     frameGroups: v[0],
     instanceGroups: v[1],
@@ -13201,15 +13433,12 @@ async function lucidPlanTableReads(file, paths, onReadBytes) {
   const sizes = /* @__PURE__ */ new Map();
   let total = 0;
   for (const p of paths) {
-    try {
-      if (!file.keys().includes(p)) continue;
-      const meta = await file.getDatasetMeta(p);
-      const n = (meta.shape || []).reduce((a, b) => a * Number(b), 1);
-      const bytes = n * Number(meta.metadata && meta.metadata.size || 8);
-      sizes.set(p, bytes);
-      total += bytes;
-    } catch {
-    }
+    if (!file.keys().includes(p)) continue;
+    const meta = await file.getDatasetMeta(p);
+    const n = (meta.shape || []).reduce((a, b) => a * Number(b), 1);
+    const bytes = n * Number(meta.metadata && meta.metadata.size || 8);
+    sizes.set(p, bytes);
+    total += bytes;
   }
   // LUCID local patch (column reads): the count reported never goes down (a
   // failed column read re-counts its table from the start through the rows).
@@ -13345,113 +13574,113 @@ async function lucidReadRowBlocksAsColumns(file, path, meta, names, plan, pool, 
   for (let c = 0; c < cols; c++) result[names[c]] = outs[c];
   return result;
 }
+// LUCID local patch (failed read): a table the file doesn't have reads as no columns, but
+// a failed read is thrown. It would otherwise open the file with rows missing (this fed
+// the four 2D tables and /session_data, so every session's grouping and 3D with it), for
+// the next save to make permanent. `file.keys()` lists only the root, so a caller that
+// reads a nested table and has already found it passes `assumePresent`.
 async function readStructDatasetStreaming(file, path, assumePresent = false, lucidRead = null, lucidPool = null, lucidPoolMin = null) {
-  try {
-    if (!assumePresent && !file.keys().includes(path)) return {};
-    const meta = await file.getDatasetMeta(path);
-    // LUCID local patch (open progress): a flat 2-D table (LUCID's layout:
-    // `field_names` attr, no compound members) is read in counted row slices
-    // when a byte plan is given; anything else is one whole read, counted at
-    // its end. Same values either way.
-    const lucidFlat2d = meta.shape && meta.shape.length === 2 && Number(meta.shape[0]) > 0 &&
-        getFieldNamesFromMeta(meta).length === 0 && !(meta.metadata && meta.metadata.vlen);
-    // LUCID local patch (column reads): a flat 2-D table stored in one-column
-    // chunks (every big table LUCID writes) is read a column at a time in the
-    // worker, which narrows each column and hands it over: no row-major
-    // matrix, no transpose here. Same columns as the row read below.
-    if (lucidFlat2d && lucidColumnChunked(meta) && typeof file.lucidReadColumn === "function" &&
-        !(typeof globalThis !== "undefined" && globalThis.__lucidColumnReads === false)) {
-      const names = await readFieldNamesAttrStreaming(file, path);
-      if (names.length === Number(meta.shape[1])) {
-        const doneBefore = lucidRead ? lucidRead.done : 0;
-        try {
-          return await lucidReadTableColumns(file, path, meta, names, lucidRead, lucidPool, lucidPoolMin);
-        } catch (e) {
-          console.warn(`[sleap-io] column read of ${path} failed, reading rows instead:`, e);
-          // The row read counts this table again from where it started (the
-          // plan never reports a count below one it already reported).
-          if (lucidRead) lucidRead.done = doneBefore;
-        }
-      }
-    }
-    let data = null;
-    // LUCID local patch (column reads): a big flat table in another layout
-    // (whole-row chunks or contiguous: projects saved before the column chunks)
-    // is read in row blocks on the pool, side by side, each block split into
-    // narrowed columns by its worker (lucidReadRowBlocksAsColumns): the
-    // columns normalizeStructData would build from the rows. Where that cannot
-    // run (no field names for every column), the pool reads row blocks and
-    // the rows are split here, as below.
-    let lucidPoolFailed = false;
-    if (lucidFlat2d && lucidPool) {
-      const names = await readFieldNamesAttrStreaming(file, path);
-      if (names.length === Number(meta.shape[1])) {
-        const doneBefore = lucidRead ? lucidRead.done : 0;
-        try {
-          const cols = await lucidReadRowBlocksAsColumns(file, path, meta, names, lucidRead, lucidPool, lucidPoolMin);
-          if (cols) return cols;
-        } catch (e) {
-          console.warn(`[sleap-io] pooled row read of ${path} failed, reading on one worker instead:`, e);
-          if (lucidRead) lucidRead.done = doneBefore;
-          lucidPoolFailed = true;
-        }
-      }
-    }
-    if (lucidFlat2d && lucidPool && !lucidPoolFailed) {
+  if (!assumePresent && !file.keys().includes(path)) return {};
+  const meta = await file.getDatasetMeta(path);
+  // LUCID local patch (open progress): a flat 2-D table (LUCID's layout:
+  // `field_names` attr, no compound members) is read in counted row slices
+  // when a byte plan is given; anything else is one whole read, counted at
+  // its end. Same values either way.
+  const lucidFlat2d = meta.shape && meta.shape.length === 2 && Number(meta.shape[0]) > 0 &&
+      getFieldNamesFromMeta(meta).length === 0 && !(meta.metadata && meta.metadata.vlen);
+  // LUCID local patch (column reads): a flat 2-D table stored in one-column
+  // chunks (every big table LUCID writes) is read a column at a time in the
+  // worker, which narrows each column and hands it over: no row-major
+  // matrix, no transpose here. Same columns as the row read below.
+  if (lucidFlat2d && lucidColumnChunked(meta) && typeof file.lucidReadColumn === "function" &&
+      !(typeof globalThis !== "undefined" && globalThis.__lucidColumnReads === false)) {
+    const names = await readFieldNamesAttrStreaming(file, path);
+    if (names.length === Number(meta.shape[1])) {
       const doneBefore = lucidRead ? lucidRead.done : 0;
       try {
-        data = await lucidReadRowsPooled(file, path, meta, lucidRead, lucidPool, lucidPoolMin);
+        return await lucidReadTableColumns(file, path, meta, names, lucidRead, lucidPool, lucidPoolMin);
+      } catch (e) {
+        console.warn(`[sleap-io] column read of ${path} failed, reading rows instead:`, e);
+        // The row read counts this table again from where it started (the
+        // plan never reports a count below one it already reported).
+        if (lucidRead) lucidRead.done = doneBefore;
+      }
+    }
+  }
+  let data = null;
+  // LUCID local patch (column reads): a big flat table in another layout
+  // (whole-row chunks or contiguous: projects saved before the column chunks)
+  // is read in row blocks on the pool, side by side, each block split into
+  // narrowed columns by its worker (lucidReadRowBlocksAsColumns): the
+  // columns normalizeStructData would build from the rows. Where that cannot
+  // run (no field names for every column), the pool reads row blocks and
+  // the rows are split here, as below.
+  let lucidPoolFailed = false;
+  if (lucidFlat2d && lucidPool) {
+    const names = await readFieldNamesAttrStreaming(file, path);
+    if (names.length === Number(meta.shape[1])) {
+      const doneBefore = lucidRead ? lucidRead.done : 0;
+      try {
+        const cols = await lucidReadRowBlocksAsColumns(file, path, meta, names, lucidRead, lucidPool, lucidPoolMin);
+        if (cols) return cols;
       } catch (e) {
         console.warn(`[sleap-io] pooled row read of ${path} failed, reading on one worker instead:`, e);
         if (lucidRead) lucidRead.done = doneBefore;
-        data = null;
+        lucidPoolFailed = true;
       }
     }
-    if (!data && lucidRead && lucidFlat2d) {
-      data = await lucidReadRowsChunked(file, path, meta.shape, lucidRead);
-    }
-    if (!data) {
-      data = await file.getDatasetValue(path);
-      if (lucidRead) {
-        lucidRead.done += lucidRead.sizes.get(path) || 0;
-        await lucidRead.onReadBytes(Math.round(Math.min(lucidRead.done, lucidRead.total)), lucidRead.total);
-      }
-    }
-    let fieldNames = getFieldNamesFromMeta(meta);
-    if (fieldNames.length === 0) {
-      fieldNames = await readFieldNamesAttrStreaming(file, path);
-    }
-    return normalizeStructData(data.value, data.shape, fieldNames);
-  } catch {
-    return {};
   }
+  if (lucidFlat2d && lucidPool && !lucidPoolFailed) {
+    const doneBefore = lucidRead ? lucidRead.done : 0;
+    try {
+      data = await lucidReadRowsPooled(file, path, meta, lucidRead, lucidPool, lucidPoolMin);
+    } catch (e) {
+      console.warn(`[sleap-io] pooled row read of ${path} failed, reading on one worker instead:`, e);
+      if (lucidRead) lucidRead.done = doneBefore;
+      data = null;
+    }
+  }
+  if (!data && lucidRead && lucidFlat2d) {
+    data = await lucidReadRowsChunked(file, path, meta.shape, lucidRead);
+  }
+  if (!data) {
+    data = await file.getDatasetValue(path);
+    if (lucidRead) {
+      lucidRead.done += lucidRead.sizes.get(path) || 0;
+      await lucidRead.onReadBytes(Math.round(Math.min(lucidRead.done, lucidRead.total)), lucidRead.total);
+    }
+  }
+  let fieldNames = getFieldNamesFromMeta(meta);
+  if (fieldNames.length === 0) {
+    fieldNames = await readFieldNamesAttrStreaming(file, path);
+  }
+  return normalizeStructData(data.value, data.shape, fieldNames);
 }
 // A flat table's `field_names` attribute (LUCID's layout); [] when absent.
 // (LUCID local patch (column reads): moved out of readStructDatasetStreaming
 // unchanged, to be read before the table.)
+// LUCID local patch (failed read): a failed read of the attributes is thrown, as in
+// readStructDatasetStreaming: unnamed columns would open the table empty.
 async function readFieldNamesAttrStreaming(file, path) {
-  try {
-    const attrs = await file.getAttrs(path);
-    const fnAttr = attrs.field_names ?? attrs.fieldNames;
-    if (fnAttr) {
-      let raw = Array.isArray(fnAttr) ? fnAttr : fnAttr?.value ?? fnAttr;
-      if (typeof raw === "string") {
-        try {
-          raw = JSON.parse(raw);
-        } catch {
-        }
-      }
-      if (raw instanceof Uint8Array) {
-        try {
-          raw = JSON.parse(new TextDecoder().decode(raw));
-        } catch {
-        }
-      }
-      if (Array.isArray(raw)) {
-        return raw.map(String);
+  const attrs = await file.getAttrs(path);
+  const fnAttr = attrs.field_names ?? attrs.fieldNames;
+  if (fnAttr) {
+    let raw = Array.isArray(fnAttr) ? fnAttr : fnAttr?.value ?? fnAttr;
+    if (typeof raw === "string") {
+      try {
+        raw = JSON.parse(raw);
+      } catch {
       }
     }
-  } catch {
+    if (raw instanceof Uint8Array) {
+      try {
+        raw = JSON.parse(new TextDecoder().decode(raw));
+      } catch {
+      }
+    }
+    if (Array.isArray(raw)) {
+      return raw.map(String);
+    }
   }
   return [];
 }
@@ -13710,10 +13939,7 @@ function normalizeStructData(value, shape, fieldNames) {
         // stores them as Uint32Array, which is exact; never as f32.)
         //
         // A BigInt cannot be assigned into a typed number array — it throws
-        // TypeError, and this whole function sits inside
-        // `readStructDatasetStreaming`'s catch-all, which would SWALLOW that
-        // and hand back `{}`: a silently EMPTY store rather than a visible
-        // failure. LUCID writes `frames` with dtype "<i8", so whether this
+        // TypeError. LUCID writes `frames` with dtype "<i8", so whether this
         // is live depends purely on how h5wasm chooses to surface 64-bit
         // ints. `lucidNarrowColumn` converts explicitly (`isBig`). Exact for
         // every id/index column (well under 2^53).
@@ -14395,6 +14621,10 @@ var SlpStreamWriter = class {
   // `_instanceIdx` passes through (correct single-store; may be off in a
   // multi-store merge — a niche edge, tracked on #207).
   pendingLabelImages = { anns: [], ctx: [] };
+  // LUCID local patch (detection labels): identity, category and embeddings of each
+  // written instance row that has any, kept from the stores and written at finalize.
+  // Without this a lazy project's save drops what its stores hold.
+  lucidDetections = [];
   /** @internal — use {@link openSlpWriter}. */
   constructor(module, file, memPath, header) {
     this.module = module;
@@ -14403,6 +14633,7 @@ var SlpStreamWriter = class {
     this.videos = header.videos;
     this.skeletons = header.skeletons;
     this.tracks = header.tracks;
+    this.identities = header.identities ?? [];
   }
   /**
    * Append every frame of `store` (in windows), rebasing its ids onto the
@@ -14417,7 +14648,9 @@ var SlpStreamWriter = class {
    * instance / point ids are assigned from running OUTPUT counters (not the
    * store's positions), so skips leave no gaps; cross-references
    * (`from_predicted`, annotation instance links) are remapped through the
-   * skipped ranges. `store` must not itself contain duplicate `(video, frameIdx)`.
+   * skipped ranges. LUCID local patch (unopened sessions): a `(video, frameIdx)`
+   * this store lists twice is written twice, as the file had it. Only an EARLIER
+   * append shadows a row, so a caller can count every row it did not overlay.
    */
   appendStore(store, opts) {
     // LUCID local patch (save progress): the body is `_lucidAppendStoreSteps`,
@@ -14483,6 +14716,8 @@ var SlpStreamWriter = class {
     let outInsts = 0;
     let userWritten = 0;
     let predWritten = 0;
+    // LUCID local patch (unopened sessions): keys go in once this store is done.
+    const lucidKeysWritten = [];
     try {
       for (let wStart = 0; wStart < nFrames; wStart += windowFrames) {
         const wEnd = Math.min(wStart + windowFrames, nFrames);
@@ -14564,7 +14799,7 @@ var SlpStreamWriter = class {
             instFlat[ii++] = numAt(idn.tracking_score, j);
             outInsts++;
           }
-          this.writtenFrames.add(key);
+          lucidKeysWritten.push(key);
         }
         const emFrames = fi / 5;
         const emInsts = ii / 10;
@@ -14609,6 +14844,7 @@ var SlpStreamWriter = class {
         // LUCID local patch (save progress): a break between windows
         yield { done: wEnd, total: nFrames };
       }
+      for (const lucidKey of lucidKeysWritten) this.writtenFrames.add(lucidKey);
       this.collectStoreAnnotations(
         store,
         vOff,
@@ -14616,6 +14852,7 @@ var SlpStreamWriter = class {
         outIdxOf,
         skippedKeys
       );
+      this._lucidCollectDetectionLabels(store, instBase, outIdxOf, opts);
     } catch (e) {
       this.dispose();
       throw e;
@@ -14709,6 +14946,10 @@ var SlpStreamWriter = class {
           const skeletonId = Math.max(0, this.skeletons.indexOf(inst.skeleton));
           const trackId = inst.track ? this.tracks.indexOf(inst.track) : -1;
           const trackingScore = inst.trackingScore ?? 0;
+          // LUCID local patch (detection labels): see `lucidDetections`.
+          if (inst.identity || inst.identityEmbedding || inst.category || inst.categoryEmbedding) {
+            this.lucidDetections[instBase + localInstId] = inst;
+          }
           let type = 0;
           let score = 0;
           let ptStart = 0;
@@ -14964,17 +15205,72 @@ var SlpStreamWriter = class {
   /**
    * LUCID local patch (row divert): true when finalizing would add nothing but
    * the four tables' rows to the file opened from this header (no annotations,
-   * no `negative_frames`), so an empty writer's file plus the diverted rows is
-   * the whole file.
+   * no `negative_frames`, no detection labels), so an empty writer's file plus
+   * the diverted rows is the whole file.
    */
   lucidOnlyTableRows() {
     const b = [this.pendingRois, this.pendingMasks, this.pendingBboxes, this.pendingCentroids, this.pendingLabelImages];
-    return this.negativeFrames.size === 0 && b.every((x) => !x || x.anns.length === 0);
+    // LUCID local patch (detection labels): written at finalize too (`_lucidWriteDetectionLabels`).
+    return this.negativeFrames.size === 0 && b.every((x) => !x || x.anns.length === 0) &&
+      this.lucidDetections.length === 0;
   }
   /** Write pending `negative_frames` and close the HDF5 file (shared finalize). */
+  // LUCID local patch (detection labels): see `lucidDetections`. A store's identities go
+  // onto the header's by name, through `opts.identityByName` for this session's entries.
+  _lucidCollectDetectionLabels(store, instBase, outIdxOf, opts) {
+    const row = (idx) => {
+      const out = outIdxOf(idx);
+      if (out === null) return null;
+      return this.lucidDetections[instBase + out] ??= {};
+    };
+    for (const [idx, [identityIdx, score]] of store._instanceIdentityLinks ?? []) {
+      const src = store.identities?.[identityIdx];
+      const identity = src && (opts?.identityByName?.get(src.name) ?? this.identities.find((i) => i.name === src.name));
+      const det = identity && row(idx);
+      if (det) {
+        det.identity = identity;
+        det.identityScore = score;
+      }
+    }
+    for (const [idx, emb] of store._instanceEmbeddings ?? []) {
+      const det = row(idx);
+      if (det) det.identityEmbedding = emb;
+    }
+    for (const [idx, [categoryIdx, score]] of store._instanceCategoryLinks ?? []) {
+      const category = store.categoryCatalog?.[categoryIdx];
+      const det = category && row(idx);
+      if (det) {
+        det.category = category;
+        det.categoryScore = score;
+      }
+    }
+    for (const [idx, emb] of store._instanceCategoryEmbeddings ?? []) {
+      const det = row(idx);
+      if (det) det.categoryEmbedding = emb;
+    }
+  }
+  _lucidWriteDetectionLabels() {
+    if (!this.lucidDetections.length) return;
+    const none = {};
+    const instance = Array.from({ length: this.instRows }, (_, i) => this.lucidDetections[i] ?? none);
+    const c = { instance, centroid: [], mask: [], bbox: [], roi: [] };
+    writeIdentityLinks(this.file, this.identities, c);
+    writeCategoryLinks(this.file, c);
+    writeEmbeddings(this.file, c);
+    const metadata = this.file.get("metadata");
+    const was = Number(metadata.attrs.format_id?.value ?? 0);
+    let now = was;
+    if (instance.some((d) => d.identity || d.identityEmbedding)) now = Math.max(now, 2.5);
+    if (instance.some((d) => d.category || d.categoryEmbedding)) now = Math.max(now, 2.7);
+    if (now !== was) {
+      metadata.delete_attribute("format_id");
+      metadata.create_attribute("format_id", now);
+    }
+  }
   finalizeFile() {
     lucidFlushCarries(this.file); // LUCID local patch (column chunks)
     this.writePendingAnnotations();
+    this._lucidWriteDetectionLabels();
     if (this.negativeFrames.size > 0) {
       const rows = [];
       for (const key of this.negativeFrames) {
@@ -14992,11 +15288,22 @@ var SlpStreamWriter = class {
     }
     this.file.close();
   }
+  // LUCID local patch (failed status): `finalizeFile`, releasing the file if that fails. A
+  // `dispose()` after this would do nothing, and the file would stay in memory until a
+  // reload. (The same as the fork's fix/save-links-and-video-ids.)
+  finalize() {
+    try {
+      this.finalizeFile();
+    } catch (e) {
+      this.dispose();
+      throw e;
+    }
+    this.closed = true;
+  }
   /** Finalize the file (writes `negative_frames` if any) and return its bytes. */
   close() {
     if (this.closed) throw new Error("SlpStreamWriter is already closed");
-    this.closed = true;
-    this.finalizeFile();
+    this.finalize();
     const fs = getH5FileSystem(this.module);
     const bytes = fs.readFile(this.memPath);
     fs.unlink(this.memPath);
@@ -15013,8 +15320,7 @@ var SlpStreamWriter = class {
    */
   async writeToSink(sink, opts) {
     if (this.closed) throw new Error("SlpStreamWriter is already closed");
-    this.closed = true;
-    this.finalizeFile();
+    this.finalize(); // LUCID local patch (failed status)
     const fs = getH5FileSystem(this.module);
     const cfs = fs;
     const chunkBytes = Math.max(
@@ -15123,7 +15429,8 @@ async function openSlpWriter(header) {
   return new SlpStreamWriter(module, file, memPath, {
     videos: header.videos,
     skeletons: header.skeletons,
-    tracks: header.tracks ?? []
+    tracks: header.tracks ?? [],
+    identities: header.identities ?? []
   });
 }
 function skeletonSignature(skeletons) {
@@ -15212,18 +15519,24 @@ async function saveSlpToBytes(labels, options) {
         const module2 = await getH5Module();
         ensureH5StagingDir(module2);
         const memPath2 = `/tmp/sleap_output_${Date.now()}_${Math.random().toString(16).slice(2)}.slp`;
+        const fs2 = getH5FileSystem(module2);
         const file2 = new module2.File(memPath2, "w");
         lucidDeferredTables = Array.isArray(options?.lucidDeferTables) ? options.lucidDeferTables : null;
+        // LUCID local patch (failed status): a close that throws leaves no temporary file.
         try {
-          writeSlpToFileLazy(file2, lazyWriteLabels);
+          try {
+            writeSlpToFileLazy(file2, lazyWriteLabels);
+          } finally {
+            lucidDeferredTables = null;
+            file2.close();
+          }
+          return fs2.readFile(memPath2);
         } finally {
-          lucidDeferredTables = null;
-          file2.close();
+          try {
+            fs2.unlink(memPath2);
+          } catch {
+          }
         }
-        const fs2 = getH5FileSystem(module2);
-        const bytes = fs2.readFile(memPath2);
-        fs2.unlink(memPath2);
-        return bytes;
       }
     }
   }
@@ -15713,9 +16026,15 @@ var SESSION_INSTANCE_GROUP_FIELDS = [
 ];
 var SESSION_INSTANCE_GROUP_MEMBER_FIELDS = ["camera", "lf", "inst"];
 function sessionsHaveFrameGroups(sessions) {
-  return sessions.some(
-    (s) => [...s.frameGroups.values()].some((fg) => fg.instanceGroups.length > 0)
-  );
+  // LUCID local patch (unopened sessions): stops at the first group found. A kept
+  // session builds its frame groups as they are walked, so a spread here would
+  // build every one of them just to look at the first.
+  for (const s of sessions) {
+    for (const fg of s.frameGroups.values()) {
+      if (fg.instanceGroups.length > 0) return true;
+    }
+  }
+  return false;
 }
 function coerce3dRow(row, width) {
   const out = new Array(width);
@@ -16348,7 +16667,12 @@ function writeSessions(file, sessions, videos, labeledFrames, identities) {
       );
     }
     const fgEnd = fgTable.total;
+    // LUCID local patch (unopened sessions): a session LUC3D read but did not open
+    // goes back with the file's own dict (JSON text: calibration with any extra
+    // camera key, metadata, every other key), plus this file's video map and range.
+    const lucidKept = session.lucidFileDictJson;
     sessionsJson.push(
+      lucidKept ? `{"camcorder_to_video_idx_map":${JSON.stringify(camcorder_to_video_idx_map)},"fg_start":${fgStart},"fg_end":${fgEnd}${lucidKept === "{}" ? "" : "," + lucidKept.slice(1, -1)}}` :
       JSON.stringify({
         calibration,
         camcorder_to_video_idx_map,
@@ -18038,6 +18362,13 @@ async function writeLabelsToBytes(labels, options) {
   ensureH5StagingDir(module);
   const memPath = `/tmp/analysis_${Date.now()}_${Math.random().toString(16).slice(2)}.h5`;
   const f = new module.File(memPath, "w");
+  // LUCID local patch (failed status): whatever fails, the temporary file doesn't stay.
+  let failed = false;
+  let failure;
+  const fail = (err) => {
+    if (!failed) failure = err;
+    failed = true;
+  };
   try {
     const writeNumeric = (name, data, shape, dimNames) => {
       const canCompress = shape.length > 0 && shape.every((d) => d > 0);
@@ -18125,10 +18456,20 @@ async function writeLabelsToBytes(labels, options) {
         JSON.stringify(video.backendMetadata ?? {})
       );
     }
+  } catch (err) {
+    fail(err);
   } finally {
-    f.close();
+    try {
+      f.close();
+    } catch (err) {
+      fail(err);
+    }
   }
   const fsModule = getH5FileSystem(module);
+  if (failed) {
+    fsModule.unlink(memPath);
+    throw failure;
+  }
   const bytes = fsModule.readFile(memPath);
   fsModule.unlink(memPath);
   return bytes;
@@ -18591,6 +18932,18 @@ function readCompoundColumnsManual(module, dataset) {
 // src/codecs/slp/read.ts
 import { inflate } from "pako";
 var textDecoder2 = new TextDecoder();
+// LUCID local patch (failed status): unpack bytes the file holds already compressed. HDF5
+// sees plain data, so only this can tell they're damaged, and pako says so with a bare
+// string, which has no `message`.
+function inflateStored(compressed, what) {
+  try {
+    return inflate(compressed);
+  } catch (err) {
+    throw new Error(
+      `Could not unpack ${what} from the file (${err}). Part of it may be damaged.`
+    );
+  }
+}
 var EAGER_STAGES = [
   "Reading metadata",
   "Reading tracks",
@@ -18620,6 +18973,7 @@ async function readSlp(source, options) {
     const formatId = Number(
       metadataAttrs["format_id"]?.value ?? metadataAttrs["format_id"] ?? 1
     );
+    lucidCheckFormatId(formatId, labelsPath); // LUCID local patch (luc3d newer-format)
     const metadataJson = parseMetadataJson(
       metadataAttrs["json"],
       labelsPath
@@ -18689,7 +19043,8 @@ async function readSlp(source, options) {
       skeletons,
       identities,
       options?.rawSessions ?? false,
-      readSessionDataEager(file, emscripten)
+      readSessionDataEager(file, emscripten),
+      framesData.frame_idx
     );
     report(7);
     const allInstances = labeledFrames.flatMap((f) => f.instances);
@@ -18838,6 +19193,7 @@ async function readSlpLazy(source, options) {
     const formatId = Number(
       metadataAttrs["format_id"]?.value ?? metadataAttrs["format_id"] ?? 1
     );
+    lucidCheckFormatId(formatId, labelsPath); // LUCID local patch (luc3d newer-format)
     const metadataJson = parseMetadataJson(
       metadataAttrs["json"],
       labelsPath
@@ -18903,7 +19259,8 @@ async function readSlpLazy(source, options) {
       skeletons,
       identities,
       options?.rawSessions ?? false,
-      readSessionDataEager(file, emscripten)
+      readSessionDataEager(file, emscripten),
+      framesData.frame_idx
     );
     report(7);
     const { rois: roiTuples, bboxes: bboxTuples } = readRoisAndBboxes(
@@ -19060,7 +19417,8 @@ function readVideoCrops(file) {
   let json;
   try {
     json = datasetValueToString(ds.value);
-  } catch {
+  } catch (err) {
+    if (err instanceof FailedH5Read) throw err; // LUCID local patch (failed status)
     json = void 0;
   }
   if (json === void 0) return out;
@@ -19092,16 +19450,22 @@ function readSourceVideoGroupJson(file, groupPath) {
   const grp = file.get(`${groupPath}/source_video`);
   if (!grp) return null;
   let raw;
+  let failedRead; // LUCID local patch (failed status)
   try {
     const ds = file.get(`${groupPath}/source_video/json`);
     if (ds) raw = datasetValueToString(ds.value);
-  } catch {
+  } catch (err) {
+    if (err instanceof FailedH5Read) failedRead = err;
     raw = void 0;
   }
   if (raw === void 0) {
     raw = attrToString((grp.attrs ?? {}).json);
   }
-  if (raw === void 0) return null;
+  if (raw === void 0) {
+    // With no attribute to fall back on, the next save would drop the lineage.
+    if (failedRead) throw failedRead;
+    return null;
+  }
   try {
     return JSON.parse(raw);
   } catch {
@@ -19544,7 +19908,7 @@ function readSessionDataEager(file, emscripten) {
     instanceGroupMeta: meta("instance_group_meta")
   };
 }
-function readSessions(dataset, videos, skeletons, identities, captureRaw = false, sessionData) {
+function readSessions(dataset, videos, skeletons, identities, captureRaw = false, sessionData, frameNumbers) {
   if (!dataset) return [];
   const values = dataset.value ?? [];
   if (values.length === 0) return [];
@@ -19611,7 +19975,7 @@ function readSessions(dataset, videos, skeletons, identities, captureRaw = false
     const frameGroups = Array.isArray(parsed.frame_group_dicts) ? parsed.frame_group_dicts : [];
     for (const group of frameGroups) {
       const groupRecord = asRecord(group);
-      const frameIdx = groupRecord.frame_idx ?? groupRecord.frameIdx ?? 0;
+      const frameIdx = lucidFrameGroupFrameIdx(groupRecord, frameNumbers);
       const instanceGroups = [];
       const instanceGroupList = Array.isArray(groupRecord.instance_groups) ? groupRecord.instance_groups : [];
       for (const instanceGroup of instanceGroupList) {
@@ -19990,7 +20354,7 @@ function readScoreMaps(file, indexPath, dataPath) {
     const h = Number(smHeights[i]);
     const w = Number(smWidths[i]);
     const compressed = dataFlat.slice(start, end);
-    const decompressed = inflate(compressed);
+    const decompressed = inflateStored(compressed, "a score map");
     const expectedBytes = h * w * 4;
     if (decompressed.byteLength !== expectedBytes) {
       throw new Error(
@@ -20207,7 +20571,7 @@ function readLabelImages(file, _videos, tracks, instances) {
       const dataStart = Number(dataStarts[i]);
       const dataEnd = Number(dataEnds[i]);
       const compressed = dataFlat.slice(dataStart, dataEnd);
-      const decompressed = inflate(compressed);
+      const decompressed = inflateStored(compressed, "a label image");
       pixelData = new Int32Array(
         decompressed.buffer.slice(
           decompressed.byteOffset,
@@ -20572,7 +20936,9 @@ async function loadSlp(source, options) {
           lazy
         });
       } catch (e) {
-        if (streamMode === "auto") {
+        // LUCID local patch (luc3d newer-format): every reader refuses it, and
+        // reading a picked File on the main thread aborts h5wasm before the check.
+        if (streamMode === "auto" && !(e instanceof UnsupportedSlpFormatError)) {
           console.warn(
             "[sleap-io] Worker-based loading failed, falling back to main thread:",
             redactedCauseSummary(e)

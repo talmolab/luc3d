@@ -5,8 +5,9 @@
  * This worker handles all HDF5 operations, keeping the main thread free for rendering.
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=b37e376d771e';   // local vendored 0.10.3 ESM
-import { SLPPackageReader } from './slp-package-reader.js?v=b37e376d771e';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=b840de8712f1';   // local vendored 0.10.3 ESM
+import { SLPPackageReader } from './slp-package-reader.js?v=b840de8712f1';
+import { guardH5Status } from './h5-status-guard.js?v=b840de8712f1';
 
 let h5wasmReady = false;
 let reader = null;
@@ -15,6 +16,9 @@ let reader = null;
 (async () => {
     try {
         await h5wasm.ready;
+        // A damaged chunk of the frames is an error here, not what was in memory (and on a
+        // table of frames, h5wasm freeing pointers from a buffer that was never filled).
+        guardH5Status(h5wasm);
         h5wasmReady = true;
         reader = new SLPPackageReader({ FS: h5wasm.FS, h5wasm: h5wasm });
         postMessage({ type: 'ready' });
@@ -129,7 +133,14 @@ function handleGetVideos() {
 function handleGetFrame(videoKey, embeddedIdx) {
     const startTime = performance.now();
 
-    const result = reader.getFrame(videoKey, embeddedIdx);
+    let result;
+    try {
+        result = reader.getFrame(videoKey, embeddedIdx);
+    } catch (err) {
+        // Answer the request: whoever asked for this frame is waiting for it.
+        postMessage({ type: 'frame', videoKey, embeddedIdx, error: err.message });
+        return;
+    }
 
     const extractTime = performance.now() - startTime;
 
