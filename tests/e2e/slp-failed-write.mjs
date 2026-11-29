@@ -524,7 +524,9 @@ try {
     const m = await multiSave({ atClose: true });
     check(m.fired > 0 && !m.wrote && /^Save failed: Could not finish writing the file/.test(m.status), 'a multi-session save: a write that fails while the file closes: "Save failed", no file', m);
     const m2 = await multiSave();
-    check(!m2.wrote && /Cannot save/.test(m2.status), 'and the next Save refuses, as after any multi-session save', m2);
+    // A save keeps every session loaded (`keepLoaded`), so a save that failed released
+    // nothing and the next one writes the project.
+    check(m2.wrote && m2.fired === 0 && /^Project saved/.test(m2.status), 'and the next Save writes the project: the failed one released nothing', m2);
 
     // ================================================================= 5
     console.log('\n-- 5. the app\'s own writer: the 3D points export --');

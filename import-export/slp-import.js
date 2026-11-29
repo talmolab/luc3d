@@ -49,7 +49,7 @@ import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js';
 import { adoptIdentityMetadata, adoptTypedLabels } from './detection-labels.js';
 import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js';
 import {
-    fileSkeletons, groupsAcrossSkeletonsRefusal, headerVideoOfRecord, keepOtherSkeletonFrames, keepOutsideFrames,
+    fileSkeletons, groupLinksPoseNotShown, groupsAcrossSkeletonsRefusal, headerVideoOfRecord, keepGroupAside, keepOtherSkeletonFrames, keepOutsideFrames,
     keptOutsideCounts, noteVideoReaders, outsideFramesNote, sessionSkeletonEntry,
 } from './outside-frames.js';
 import { keepSuggestions } from './kept-suggestions.js';
@@ -84,7 +84,7 @@ import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js
 import { getLoadingProgressModal } from '../ui/loading-progress-modal.js';
 import { readVisibilityMetadata } from './visibility-metadata.js';
 import { readOutlineFlagsMetadata } from './outline-flags-metadata.js';
-import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js';
+import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from './plane-metadata.js';
 import { slpReadErrorStatus } from '../loading/slp-format-check.js';
 
 /**
@@ -97,11 +97,12 @@ import { slpReadErrorStatus } from '../loading/slp-format-check.js';
  *
  * @param {File} file
  * @param {(msg:string)=>void} onProgress
+ * @param {{poseDetail?: boolean}} [opts] - see `parseSlpViaSleapIO`
  * @returns {Promise<Object>} slpData
  */
-async function parseSlpForImport(file, onProgress) {
-    if (/\.slp$/i.test(file.name || '')) return await parseSlpWithRawFallback(file, onProgress);
-    return await parseSlpH5(file, onProgress);
+export async function parseSlpForImport(file, onProgress, opts) {
+    if (/\.slp$/i.test(file.name || '')) return await parseSlpWithRawFallback(file, onProgress, opts);
+    return await parseSlpH5(file, onProgress, opts);
 }
 
 /**
@@ -713,6 +714,12 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
         var groups = [];
         for (var igi = 0; igi < typedIGs.length; igi++) {
             var typedIG = typedIGs[igi];
+            // A member on a skeleton this session does not show: the group stays
+            // whole, out of the session, and goes back as it was.
+            if (groupLinksPoseNotShown(typedIG, loader)) {
+                keepGroupAside(session, fgFrameIdx, typedIG, loader);
+                continue;
+            }
             var igLucid = (typedIG.metadata && typedIG.metadata.lucid) || {};
             var instanceMetaMap = igLucid.instanceMeta || {};
 
@@ -802,7 +809,7 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
             groups.push(group);
             restoredGroups++;
         }
-        session.instanceGroups.set(fgFrameIdx, groups);
+        if (groups.length > 0 || typedIGs.length === 0) session.instanceGroups.set(fgFrameIdx, groups);
         typedSession.frameGroups.delete(fgKeys[fki]); // release typed group as we consume it
 
         if (_now() - _ty > _yieldMs) {
@@ -1206,6 +1213,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var lastSessionHas3d = false;
         // Video indices some session reads; frames on any other are kept aside below.
         var claimedVideos = new Set();
+        var planeConflictSessions = [];   // sessions whose planes are not the project's
         // Who reads each of them, for the poses on another skeleton (kept aside too).
         var videoReaders = new Map();
         // Each session with its cameras' videos, for its suggestions below.
@@ -1374,8 +1382,17 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         // Temporal Smoothing's last run (the groups' sources come with the 3D).
         readSmoothingMetadata(session, earlyVisibility);
         // Define Planes state — pool/planes/origin from the first session that
-        // carries them, this session's per-view 2D onto this session.
-        readPlaneMetadata(session, earlyVisibility);
+        // carries them, this session's per-view 2D onto this session. A session
+        // with other planes (one a save kept whole from a file added to this
+        // project) names other nodes by the same ids: its 2D would land on them.
+        var sessPlaneConflict = planeMetadataConflict(earlyVisibility);
+        if (sessPlaneConflict) {
+            console.warn('[load-slp] not reading the plane state of session "' + sessName + '" — ' + sessPlaneConflict);
+            session.planePlacements = new Map();
+            planeConflictSessions.push(sessName);
+        } else {
+            readPlaneMetadata(session, earlyVisibility);
+        }
 
         // Populate FrameGroups from worker's frames array (yield every 20K for UI)
         var BATCH = 20000;
@@ -2006,6 +2023,9 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         });
         var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
         if (outsideNote) loadWarn.push(outsideNote);
+        if (planeConflictSessions.length) {
+            loadWarn.push('the planes of ' + planeConflictSessions.join(', ') + ' are not this project\'s, so they are not open and a save replaces them');
+        }
         // Videos that matched no camera (a session whose load failed is gone).
         unboundVideoWarn.forEach(function (u) {
             if (state.sessions.indexOf(u.session) < 0) return;
