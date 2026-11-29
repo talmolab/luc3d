@@ -16894,7 +16894,7 @@ nodes; this module holds them for the eager path, on
 `loading/session-loader.js`.
 
 **Tests.** `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs`,
-`tests/e2e/poses-camera-other-skeleton.mjs`.
+`tests/e2e/poses-other-skeleton-lazy.mjs`, `tests/e2e/poses-camera-other-skeleton.mjs`.
 
 ### import-export/unopened-sessions.js
 

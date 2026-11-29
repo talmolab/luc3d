@@ -213,7 +213,7 @@ A `.slp` can hold frames on a video no session's camera map lists, and a loader 
   - An analysis `.h5` opened lazily on other nodes is the one refusal (`settleCameraSkeletons`, in the status): it has no store to keep poses in.
   - A skeleton a folder declares is never applied by position, so a `skeleton.json` on nodes no camera has hides them all and says so. A later folder's skeleton joins the project only if every other session shows the same nodes (`adoptFolderSkeleton`).
 
-Test: `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs`, `tests/e2e/poses-camera-other-skeleton.mjs`, `tests/e2e/track-all-camera-other-skeleton.mjs` (all need uv: only Python reads each pose on the skeleton the file says), `tests/test-folder-skeleton.mjs`.
+Test: `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs` and `poses-other-skeleton-lazy.mjs` (its lazy sections), `tests/e2e/poses-camera-other-skeleton.mjs`, `tests/e2e/track-all-camera-other-skeleton.mjs` (all need uv: only Python reads each pose on the skeleton the file says), `tests/test-folder-skeleton.mjs`.
 
 A file's suggestions (`suggestions_json`) stay on their own videos the same way, `import-export/kept-suggestions.js`. A new loader that builds a Session from a `.slp` must call `keepSuggestions`, or they silently go. Never hand a reader's `SuggestionFrame` to a writer: `writeSuggestions` finds its video by object and writes -1 for one the header lacks, which Python reads as the LAST video, with no error. Go through `suggestionsForSave`. Tests: e2e `eager-save-keeps-suggestions`, `lazy-save-keeps-suggestions`.
 
