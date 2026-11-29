@@ -69,7 +69,7 @@ import {
     applyMovedGroupIdentities, lazyTrackSlotMap, reconcileSessionIdentities,
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
-import { REBASED_CALIBRATION_NAME, pickCalibrationFile } from './calibration-pick.js';
+import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
 import { parseCampyCage } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
@@ -2387,8 +2387,11 @@ export async function handleLoadSessionFolderSingleSlp() {
                 hasCalibration = cameras.length > 0;
             } catch (e) {
                 console.error('[single-slp] Calibration parse error:', e);
+                var calibError = e;
             }
         }
+        // A present calibration file that gave no cameras is said in the final status.
+        var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // No calibration.toml? Recover the calibration EMBEDDED in the project
         // .slp's sessions_json (#134). A LUCID project .slp carries its full
@@ -2786,6 +2789,10 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             finalMsg = 'Loaded session from ' + slpFile.name + ' (' + videoFiles.length + ' videos)';
             finalKind = 'success';
+        }
+        if (calibNote) {
+            finalMsg += ' — ' + calibNote;
+            if (finalKind === 'success') finalKind = 'warning';
         }
         var singleOutsideNote = keepsOtherSessions ? unopenedSessionsNote(slpData.sessions.length)
             : outsideFramesNote(keptOutsideCounts(session), slpData.sessions ? slpData.sessions.length : 0);
@@ -3683,10 +3690,13 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             } catch (calibErr) {
                 console.error('[session-folder] Calibration parse error:', calibErr);
                 setStatus('Warning: calibration parse failed — load separately later', 'warning');
+                var calibError = calibErr;
             }
         } else {
             console.log('[session-folder] No calibration file found — can be loaded separately');
         }
+        // A present calibration file that gave no cameras is said in the final status.
+        var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // 2. Match camera dirs to calibration cameras
         var matchedCameraDirs = [];  // { dirName, camName, videos, slps }
@@ -4566,6 +4576,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         var folderOutsideNote = state.session ? outsideFramesNote(keptOutsideCounts(state.session)) : '';
         if (onOtherNodesNote || folderOutsideNote) {
             statusMsg += ' — ' + (onOtherNodesNote ? onOtherNodesNote + ' ' : '') + folderOutsideNote;
+            if (statusKind === 'success') statusKind = 'warning';
+        }
+        if (calibNote) {
+            statusMsg += ' — ' + calibNote;
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);

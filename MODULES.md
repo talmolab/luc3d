@@ -14267,6 +14267,13 @@ TDZ for whichever side initializes second.
   (no cameras); it is never a candidate, and the picked file's own cage
   (`<its name without extension>.cage.json`) comes back as `cage` (none for a
   re-based calibration: the original's cage is in another frame).
+- `calibrationReadNote(fileName, cameraCount, error, text)` → the note both
+  folder loaders append to their FINAL status when the picked calibration file
+  gave no cameras (a parse that threw, or one that found none: a UTF-16
+  `calibration.toml` from PowerShell 5.1 reads as 0 cameras with no error, and
+  says to save it as UTF-8), else `''`. A folder with no calibration file
+  (`fileName` null) stays silent. Before it, such a file made the session
+  uncalibrated with no word.
 
 **Why it exists.** With two matches, last-scanned-wins depends on an
 enumeration order neither the File System Access API nor `webkitdirectory`
@@ -14277,7 +14284,7 @@ and every reprojection is wrong.
 `ui/origin-rebase.js`, `ui/origin-definition.js`. (`loading/video-file-pick.js`
 only cites it in a comment.)
 
-**Tests.** `tests/test-calibration-file-pick.mjs`.
+**Tests.** `tests/test-calibration-file-pick.mjs`, `tests/test-calibration-read-note.mjs`.
 
 ### loading/recording-folder.js
 
@@ -15026,7 +15033,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   read, `session.unopenedSessions`, the status sentence),
 - `../import-export/kept-suggestions.js` (`keepSuggestions`: the single-`.slp` and
   per-camera folder loaders keep a file's suggestions),
-- `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`),
+- `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`,
+  `calibrationReadNote`: a present calibration file with no cameras goes on the final status),
   `./folder-picker-start.js` (`projectFolderStart`),
   `./percam-slp-choice.js` (`chooseCameraSlp`), `./video-file-pick.js`,
   `./video-codec-diagnosis.js` (`videoLoadFailureText`),
