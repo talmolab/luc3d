@@ -46,7 +46,7 @@
  * so it saves byte-identically (`tests/e2e/save-golden-digest.mjs`).
  */
 
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=40826cf256d4';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=693017ba9a97';
 
 // Per-group flags.
 var HAS_3D = 1;         // this group has 3D; without it, `instance3d` stays undefined
