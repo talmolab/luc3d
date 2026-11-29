@@ -48,11 +48,11 @@
  * The other sessions themselves (cameras, groups, 3D) are `unopened-sessions.js`.
  */
 
-import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=203b8e7f50af';
-import { makePooledSioInstances } from './file-io.js?v=203b8e7f50af';
-import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=203b8e7f50af';
-import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=203b8e7f50af';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=203b8e7f50af';
+import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=8c14f2d3fbc2';
+import { makePooledSioInstances } from './file-io.js?v=8c14f2d3fbc2';
+import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=8c14f2d3fbc2';
+import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=8c14f2d3fbc2';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=8c14f2d3fbc2';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
@@ -68,8 +68,8 @@ function newHeaderVideo(SIO, filename, shape) {
 /**
  * The video a header lists for frames outside a session. The file's own record when
  * it has a usable one, so the filename, shape and everything else LUC3D does not
- * read survive. A save does not copy embedded images, so such a video is replaced by
- * its source video. A video the file does not list at all (`id` past the end of
+ * read survive. A save copies the images of a session's cameras only (`slp-image-save.js`),
+ * so such a video is replaced by its source video. A video the file does not list at all (`id` past the end of
  * `videos_json`, as older LUC3D saves left it) gets a placeholder, so the poses stay
  * apart from every other video's and Python can open the file.
  *

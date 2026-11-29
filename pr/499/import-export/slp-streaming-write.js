@@ -60,17 +60,17 @@
  * them (`SioLazyLoader.posesNotShownAt`), each on its own skeleton.
  */
 
-import { _buildSioPoints } from './file-io.js?v=203b8e7f50af';
-import { points3dNodeCount } from '../pose/pose-data.js?v=203b8e7f50af';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=203b8e7f50af';
-import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=203b8e7f50af';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=203b8e7f50af';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=203b8e7f50af';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=203b8e7f50af';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=203b8e7f50af';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=203b8e7f50af';
-import { writePlaneMetadata } from './plane-metadata.js?v=203b8e7f50af';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=203b8e7f50af';
+import { _buildSioPoints } from './file-io.js?v=8c14f2d3fbc2';
+import { points3dNodeCount } from '../pose/pose-data.js?v=8c14f2d3fbc2';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=8c14f2d3fbc2';
+import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=8c14f2d3fbc2';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=8c14f2d3fbc2';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=8c14f2d3fbc2';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8c14f2d3fbc2';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=8c14f2d3fbc2';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=8c14f2d3fbc2';
+import { writePlaneMetadata } from './plane-metadata.js?v=8c14f2d3fbc2';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=8c14f2d3fbc2';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
@@ -1357,6 +1357,9 @@ function sinkReportingTotal(writer, sink) {
  *                               resolves to null; otherwise resolves to the
  *                               Uint8Array.
  *
+ * `opts.beforeWriting(ctx, [{session, refGraph}])`, when given, runs once the videos are
+ * known and before anything is written (`buildSlpBytes`: embedded images).
+ *
  * `opts.onProgress(stage, done, total)` drives the Save progress card
  * (`import-export/save-load.js`), in order: `'refs'` (counted, over grouped
  * frames — `buildSessionRefGraph`), `'header'` (the 3D groups and points,
@@ -1386,6 +1389,7 @@ export async function buildSessionSlpBytesStreaming(session, views, videoFiles, 
     var ctx = createProjectWriterContext();
     var refGraph = await buildSessionRefGraph(session, views, videoFiles, ctx, onProgress);
     _lap('1/4 buildSessionRefGraph');
+    if (opts && opts.beforeWriting) opts.beforeWriting(ctx, [{ session: session, refGraph: refGraph }]);
     if (onProgress) await onProgress('header');
     var writer = await openProjectWriter(ctx, [refGraph.sioSession].concat(refGraph.unopened), (opts || {}).provenance);
     _lap('2/4 openProjectWriter (writes /session_data + sessions_json)');

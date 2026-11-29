@@ -9,62 +9,64 @@ import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     toBoxedPoints3d, someValidPoint3d, pooledPoints3d,
-} from '../pose/pose-data.js?v=203b8e7f50af';
-import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=203b8e7f50af';
+} from '../pose/pose-data.js?v=8c14f2d3fbc2';
+import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=8c14f2d3fbc2';
 import {
     getInstanceGroupsForFrame, storeReprojectedInstances, reprojectPoints,
-} from '../pose/triangulation.js?v=203b8e7f50af';
-import { OnDemandVideoDecoder, hasEmbeddedVideos, closeEmbeddedFrames } from '../loading/video.js?v=203b8e7f50af';
-import { readBlobRange } from '../loading/cold-read-guard.js?v=203b8e7f50af';
-import { createDemoSkeleton } from '../demo-data.js?v=203b8e7f50af';
+} from '../pose/triangulation.js?v=8c14f2d3fbc2';
+import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=8c14f2d3fbc2';
+import { readBlobRange } from '../loading/cold-read-guard.js?v=8c14f2d3fbc2';
+import { createDemoSkeleton } from '../demo-data.js?v=8c14f2d3fbc2';
 import {
     pickFiles, parseCalibrationJSON, buildSlpLabelsAllViews,
-} from './file-io.js?v=203b8e7f50af';
-import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=203b8e7f50af';
+} from './file-io.js?v=8c14f2d3fbc2';
+import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=8c14f2d3fbc2';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setInteractionManager,
-} from '../ui/app-state.js?v=203b8e7f50af';
+} from '../ui/app-state.js?v=8c14f2d3fbc2';
 import {
     autoAssignVideosToCameras, forceVideoSelection, showParentDirMatchSummary,
     forceVideoSelectionWithFolder, folderPickerStartFor, createViewForVideoFile, updateTotalFrames,
     adoptLabeledFrameCount, rebuildVideoController, fitCanvasesToCells,
-} from '../loading/session-loader.js?v=203b8e7f50af';
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=203b8e7f50af';
-import { updateInfoPanel } from '../ui/info-panel.js?v=203b8e7f50af';
+} from '../loading/session-loader.js?v=8c14f2d3fbc2';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=8c14f2d3fbc2';
+import { updateInfoPanel } from '../ui/info-panel.js?v=8c14f2d3fbc2';
 // Pass 3i-3: setupInteraction / setup3DViewport / hideWelcomeOverlay moved to pose/initialization.js.
 import {
     setupInteraction, setup3DViewport, hideWelcomeOverlay,
-} from '../pose/initialization.js?v=203b8e7f50af';
+} from '../pose/initialization.js?v=8c14f2d3fbc2';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=203b8e7f50af';
-import { slpHasEmbeddedImages } from './slp-import.js?v=203b8e7f50af';
-import { fitTimelineToData } from '../ui/timeline-controller.js?v=203b8e7f50af';
-import { handleLoadSlpFile } from './slp-import.js?v=203b8e7f50af';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=203b8e7f50af';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=203b8e7f50af';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=8c14f2d3fbc2';
+import { slpHasEmbeddedImages } from './slp-import.js?v=8c14f2d3fbc2';
+import { fitTimelineToData } from '../ui/timeline-controller.js?v=8c14f2d3fbc2';
+import { handleLoadSlpFile } from './slp-import.js?v=8c14f2d3fbc2';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=8c14f2d3fbc2';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=8c14f2d3fbc2';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
     openProjectWriter, streamSessionIntoWriter, finalizeProjectWriter,
-} from './slp-streaming-write.js?v=203b8e7f50af';
-import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=203b8e7f50af';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=203b8e7f50af';
+} from './slp-streaming-write.js?v=8c14f2d3fbc2';
+import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=8c14f2d3fbc2';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=8c14f2d3fbc2';
 import {
     showLoading, hideLoading, showLoadingProgress, createProgressPacer, yieldToPaint,
-} from '../ui/loading-overlay.js?v=203b8e7f50af';
-import { clearReadout } from '../ui/frame-readout.js?v=203b8e7f50af';
-import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=203b8e7f50af';
-import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=203b8e7f50af';
-import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=203b8e7f50af';
-import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=203b8e7f50af';
-import { buildSaveProvenance } from './slp-provenance.js?v=203b8e7f50af';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=203b8e7f50af';
-import { withCompactSave } from './compact-save.js?v=203b8e7f50af';
-import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=203b8e7f50af';
-import { fileSystemAccessHint } from '../ui/browser-hints.js?v=203b8e7f50af';
-import { saveStartFolder } from '../loading/recording-folder.js?v=203b8e7f50af';
-import { setPageDirty, setPageProject } from '../ui/page-title.js?v=203b8e7f50af';
+} from '../ui/loading-overlay.js?v=8c14f2d3fbc2';
+import { clearReadout } from '../ui/frame-readout.js?v=8c14f2d3fbc2';
+import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=8c14f2d3fbc2';
+import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8c14f2d3fbc2';
+import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=8c14f2d3fbc2';
+import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=8c14f2d3fbc2';
+import { buildSaveProvenance } from './slp-provenance.js?v=8c14f2d3fbc2';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=8c14f2d3fbc2';
+import { withCompactSave } from './compact-save.js?v=8c14f2d3fbc2';
+import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=8c14f2d3fbc2';
+import { fileSystemAccessHint } from '../ui/browser-hints.js?v=8c14f2d3fbc2';
+import { readImagesFromSavedFile } from './slp-import.js?v=8c14f2d3fbc2';
+import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js?v=8c14f2d3fbc2';
+import { saveStartFolder } from '../loading/recording-folder.js?v=8c14f2d3fbc2';
+import { setPageDirty, setPageProject } from '../ui/page-title.js?v=8c14f2d3fbc2';
 
 /**
  * Confirmation modal shown when the user starts loading a real session while
@@ -390,7 +392,7 @@ function serializeSessionFrames(session) {
 async function ensureSleapIO() {
     if (window.SleapIO) return window.SleapIO;
     // Relative to THIS module (import-export/), not the page — hence `../`.
-    var mod = await import('../lib/sleap-io/index.browser.js?v=203b8e7f50af');
+    var mod = await import('../lib/sleap-io/index.browser.js?v=8c14f2d3fbc2');
     window.SleapIO = mod;
     return mod;
 }
@@ -698,6 +700,7 @@ var SAVE_STEP_LABELS = {
     refs: 'Collecting 3D groups',          // counted, over grouped frames
     header: 'Writing 3D groups and points',
     frames: 'Writing 2D poses',
+    images: 'Copying images',              // counted, over images
     finish: 'Finishing the file',
     eager: 'Writing the file',
     download: 'Opening the save dialog',
@@ -705,12 +708,29 @@ var SAVE_STEP_LABELS = {
 
 /**
  * The step list a save will report, in order: the streaming path's four stages
- * or the eager path's one, plus Brave's download hand-off.
+ * or the eager path's one, then copying a project's embedded images into the file,
+ * plus Brave's download hand-off.
  */
-function saveSteps(streaming, download) {
-    var steps = streaming ? ['refs', 'header', 'frames', 'finish'] : ['eager'];
+function saveSteps(streaming, download, images) {
+    var steps = streaming ? ['refs', 'header', 'frames'] : ['eager'];
+    if (images) steps.push('images');
+    if (streaming || images) steps.push('finish');
     if (download) steps.push('download');
     return steps;
+}
+
+/** Whether the project being saved holds embedded images, which a save copies into the file. */
+function projectHasImages() {
+    return sessionsToSave().some(function (s) { return s && anyEmbeddedVideo(sessionVideoFilesForSave(s)); });
+}
+
+/** A file name for a save: SLEAP's name for a file with its images in it, when this one has them. */
+function suggestedSaveName() {
+    var stem = 'project';
+    if (state.sessions.length === 1 && state.session.name) {
+        stem = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+    }
+    return stem + (projectHasImages() ? '.pkg.slp' : '.slp');
 }
 
 /**
@@ -828,6 +848,27 @@ async function buildSlpBytes(opts) {
         }
     }
 
+    // A project with embedded images: each path below writes the labels as usual, to
+    // bytes rather than the sink, then the images go in (`slp-image-save.js`). The plan
+    // is left in `opts.images`: the caller has the project read them from the saved file.
+    var hasImages = projectHasImages();
+    var imagePlan = opts.images || [];
+    var withImages = function (labelsBytes) {
+        return addImagesToSlp(labelsBytes, imagePlan, {
+            sink: opts.sink, onProgress: onProgress, scratch: globalThis.__lucidSaveScratch || null,
+        });
+    };
+    // The labels' own last step: finishing comes after the images.
+    var labelsProgress = hasImages && onProgress
+        ? function (stage, done, total, unit) { return stage === 'finish' ? null : onProgress(stage, done, total, unit); }
+        : onProgress;
+    var noteStreamedImages = function (ctx, written) {
+        written.forEach(function (w) {
+            noteEmbeddedVideos(w.refGraph.sioSession, sessionVideoFilesForSave(w.session), imagePlan);
+        });
+        adoptEmbeddedVideos(SIO, imagePlan, ctx.allVideos);
+    };
+
     // Large lazy prediction sessions: build the file INCREMENTALLY via sleap-io.js's
     // streaming writer so the whole ~108k×N-frame graph is never resident and no
     // unvisited frame is dropped (the eager path below iterates only the resident
@@ -870,11 +911,24 @@ async function buildSlpBytes(opts) {
             });
             console.log('[save-slp] lazy session → streaming writer (', lazySess.lazyLoader.nFrames, 'frames ×',
                 lazySess.cameras.length, 'cameras )');
-            return await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles,
-                { sink: opts.sink || undefined, chunkBytes: opts.chunkBytes, provenance: buildSaveProvenance(withUnopenedSessions([lazySess])), onProgress: onProgress });
+            var streamedOne = await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles, {
+                sink: hasImages ? undefined : (opts.sink || undefined),
+                chunkBytes: opts.chunkBytes,
+                provenance: buildSaveProvenance(withUnopenedSessions([lazySess])),
+                onProgress: labelsProgress,
+                beforeWriting: hasImages ? noteStreamedImages : undefined,
+            });
+            return imagePlan.length > 0 ? await withImages(streamedOne) : streamedOne;
         }
-        // The project goes on being worked on after a save: keep every session loaded.
-        return await saveAllSessionsStreaming(sessionsToExport, { sink: opts.sink, chunkBytes: opts.chunkBytes, onProgress: onProgress, keepLoaded: true });
+        var streamed = await saveAllSessionsStreaming(sessionsToExport, {
+            sink: hasImages ? undefined : opts.sink,
+            chunkBytes: opts.chunkBytes,
+            onProgress: labelsProgress,
+            beforeWriting: hasImages ? noteStreamedImages : undefined,
+            // The project goes on being worked on after a save: keep every session loaded.
+            keepLoaded: true,
+        });
+        return imagePlan.length > 0 ? await withImages(streamed) : streamed;
     }
 
     // The eager writer below runs without a break: show its one step first.
@@ -917,6 +971,7 @@ async function buildSlpBytes(opts) {
         // Merge into combined Labels
         allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels) : []);
         allVideos = allVideos.concat(sessLabels.videos || [], sessListed.videos);
+        if (hasImages) noteEmbeddedVideos(sessLabels.sessions[0], sessionVideoFilesForSave(sess), imagePlan);
         for (var sk = 0; sk < (sessLabels.skeletons || []).length; sk++) {
             var skel = sessLabels.skeletons[sk];
             if (!seenSkeletonNames.has(skel.name)) {
@@ -966,6 +1021,8 @@ async function buildSlpBytes(opts) {
         }
     }
 
+    adoptEmbeddedVideos(SIO, imagePlan, allVideos);
+
     var labels = new SIO.Labels({
         labeledFrames: allLabeledFrames,
         videos: allVideos,
@@ -985,7 +1042,8 @@ async function buildSlpBytes(opts) {
     // typed importer round-trips. The old v0.6-compat post-pass (hand-rolled
     // sessions_json + flat→compound rewrite + format_id 1.4) is gone; SLEAP >=
     // 1.6 (sleap-io >= 0.7) reads the raw flat-matrix output natively.
-    return await SIO.saveSlpToBytes(labels);
+    var labelsBytes = await SIO.saveSlpToBytes(labels);
+    return imagePlan.length > 0 ? await withImages(labelsBytes) : labelsBytes;
 }
 
 /**
@@ -1220,6 +1278,9 @@ export async function finalizeMultiSessionSave(handle, opts) {
     // The Save progress card's hook (see `buildSessionSlpBytesStreaming`): the
     // same stages, with the 2D step counted over sessions.
     var onProgress = (opts && opts.onProgress) || null;
+    if (opts && opts.beforeWriting) {
+        opts.beforeWriting(handle.ctx, handle.pending.map(function (p) { return { session: p.session, refGraph: p.refGraph }; }));
+    }
     if (onProgress) await onProgress('header');
     var writerSessions = [];
     handle.pending.forEach(function (p) { writerSessions.push.apply(writerSessions, [p.refGraph.sioSession].concat(p.refGraph.unopened)); });
@@ -1291,14 +1352,30 @@ export async function saveAllSessionsStreaming(sessions, opts) {
 }
 
 /**
- * What a save leaves out of a project with images embedded in its `.slp`. A save
- * writes the poses and each video's name, not the images, so the menus never make
- * that `.slp` the save target (`ui/ui-wiring.js`), and the status says so here.
+ * What a save leaves out: images in the opened `.slp` that no session holds. The menus
+ * do not make that file the save target (`ui/ui-wiring.js`), so they are still in it.
  */
-function embeddedImagesSaveNote() {
-    return hasEmbeddedVideos(state)
-        ? '. Labels only: the images are still in the file you opened, not in this one'
+function imagesLeftOutNote() {
+    var n = state.embeddedImagesLeftOut;
+    return n > 0
+        ? '. Not in this file: ' + n.toLocaleString('en-US') + ' video(s) in the file you opened that are in no session'
         : '';
+}
+
+/**
+ * Have the project read its images from the file just saved, which may have replaced the
+ * one they were read from. The save itself is done either way: returns what to tell the user.
+ */
+async function readImagesFromSaved(fileHandle, plan) {
+    try {
+        await readImagesFromSavedFile(await fileHandle.getFile(), plan);
+        // A frame on its way when the workers changed came back empty.
+        if (videoController && !state.isPlaying) await videoController.seekToFrame(state.currentFrame);
+        return '';
+    } catch (err) {
+        console.error('Could not read the images back from the saved file:', err);
+        return '. Its images could not be read back from it: ' + err.message;
+    }
 }
 
 export async function quickSave(previousFile) {
@@ -1320,12 +1397,8 @@ export async function quickSave(previousFile) {
                 await saveProjectSlp();
                 return;
             }
-            var filename = 'project.slp';
-            if (state.sessions.length === 1 && state.session.name) {
-                filename = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.slp';
-            }
             var pickOpts = {
-                suggestedName: filename,
+                suggestedName: suggestedSaveName(),
                 types: [{
                     description: 'SLEAP Labels',
                     accept: { 'application/x-hdf5': ['.slp'] }
@@ -1349,14 +1422,16 @@ export async function quickSave(previousFile) {
 
         state.isSaving = true;
         setStatus('Saving...', 'warning');
-        var bytesWritten = await writeProjectToHandle(state.slpFileHandle, 'Save');
+        var written = await writeProjectToHandle(state.slpFileHandle, 'Save', { readImagesBack: true });
+        var bytesWritten = written.bytesWritten;
+        var imagesNote = written.imagesNote + imagesLeftOutNote();
         state.isSaving = false;
         hideLoading();
         clearDirty();
         // The project is now the file it was saved to (Save As retitles the tab).
         if (state.slpFileHandle && state.slpFileHandle.name) setPageProject(state.slpFileHandle.name);
         var sizeMB = (bytesWritten / 1024 / 1024).toFixed(1);
-        setStatus('Saved (' + sizeMB + ' MB)' + embeddedImagesSaveNote(), hasEmbeddedVideos(state) ? 'warning' : 'success');
+        setStatus('Saved (' + sizeMB + ' MB)' + imagesNote, imagesNote ? 'warning' : 'success');
     } catch (err) {
         state.isSaving = false;
         hideLoading();
@@ -1372,16 +1447,25 @@ export async function quickSave(previousFile) {
 }
 
 /**
- * Build the project file and write it to `handle`; returns the bytes written.
- * Shared by Save and Save Compact Copy. On a failed or cancelled save the swap file
- * is discarded (abort), never closed: close() would overwrite the file at `handle`
- * with a partial or empty one. Rethrows, for the caller's status.
+ * Build the project file and write it to `handle`. Shared by Save and Save Compact
+ * Copy. A project's embedded images go into the file too (`slp-image-save.js`). On a
+ * failed or cancelled save the swap file is discarded (abort), never closed: close()
+ * would overwrite the file at `handle` with a partial or empty one, and that file may
+ * be the one the project's images are read from. Rethrows, for the caller's status.
+ *
+ * @param {FileSystemFileHandle} handle
+ * @param {string} title - the progress card's
+ * @param {{readImagesBack?: boolean}} [opts] - Save: afterwards the project reads its
+ *   images from the file just written, which may have replaced the one they came from.
+ *   A copy leaves the project reading its own file.
+ * @returns {Promise<{bytesWritten: number, imagesNote: string}>} `imagesNote` is for
+ *   the status: empty unless the images could not be read back
  */
-async function writeProjectToHandle(handle, title) {
+async function writeProjectToHandle(handle, title, opts) {
     // The progress card goes up only AFTER the picker: it needs the click's
     // user activation, which an awaited paint first could lose.
     await ensureSleapIO();
-    var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), false));
+    var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), false, projectHasImages()));
     showLoading('Preparing to save…', { title: title });
 
     // Stream straight to the file handle when the streaming path is used
@@ -1395,9 +1479,10 @@ async function writeProjectToHandle(handle, title) {
     var bytesWritten = 0;
     var sink = {
         setTotalBytes: function (n) { progress.diskTotal(n); },
+        // A chunk is bytes, or a Blob when a project's images come from a file on disk.
         write: async function (chunk) {
             await writable.write(chunk);
-            bytesWritten += chunk.byteLength;
+            bytesWritten += chunk.byteLength !== undefined ? chunk.byteLength : chunk.size;
             await progress.disk(bytesWritten);
         },
         close: async function () {
@@ -1409,7 +1494,8 @@ async function writeProjectToHandle(handle, title) {
         // `__lucidSaveChunkBytes` (tests only) shrinks the write chunks so a
         // small file still reaches the disk in several writes.
         var chunkBytes = globalThis.__lucidSaveChunkBytes || DISK_CHUNK_BYTES;
-        var bytes = await buildSlpBytes({ sink: sink, onProgress: progress, chunkBytes: chunkBytes });
+        var images = [];
+        var bytes = await buildSlpBytes({ sink: sink, onProgress: progress, chunkBytes: chunkBytes, images: images });
         if (bytes) {
             // Eager (non-streaming) path returned bytes directly instead of
             // using the sink — write them out now, in chunks, so the disk
@@ -1429,7 +1515,8 @@ async function writeProjectToHandle(handle, title) {
         }
         throw err;
     }
-    return bytesWritten;
+    var imagesNote = images.length > 0 && opts && opts.readImagesBack ? await readImagesFromSaved(handle, images) : '';
+    return { bytesWritten: bytesWritten, imagesNote: imagesNote };
 }
 
 /**
@@ -1457,7 +1544,7 @@ export async function saveCompactCopy(opts) {
     state.isSaving = true;
     setStatus('Saving a compact copy...', 'warning');
     try {
-        var bytesWritten = await withCompactSave(function () { return writeProjectToHandle(handle, 'Save compact copy'); });
+        var bytesWritten = (await withCompactSave(function () { return writeProjectToHandle(handle, 'Save compact copy'); })).bytesWritten;
         state.isSaving = false;
         hideLoading();
         setStatus('Saved a compact copy, ' + (bytesWritten / 1024 / 1024).toFixed(1) + ' MB, as ' + (handle.name || 'the chosen file') +
@@ -1503,30 +1590,26 @@ export async function saveProjectSlp() {
             : 'Building SLP...', 'warning');
         showLoading('Preparing to save…', { title: 'Save' });
         await ensureSleapIO();
-        var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), true));
+        var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), true, projectHasImages()));
 
         var bytes = await buildSlpBytes({ onProgress: progress });
         await progress('download');
         var blob = new Blob([bytes], { type: 'application/x-hdf5' });
         bytes = null;   // the Blob holds its own copy: let this one go before the download
 
-        var filename = 'project.slp';
-        if (state.sessions.length === 1 && state.session.name) {
-            filename = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.slp';
-        }
-
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = filename;
+        a.download = suggestedSaveName();
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 
+        var leftOut = imagesLeftOutNote();
         setStatus('Project saved as SLP (' + (blob.size / 1024 / 1024).toFixed(1) + ' MB)' +
-            (fsaHint ? ' — downloaded, not saved in place. ' + fsaHint : '') + embeddedImagesSaveNote(),
-            hasEmbeddedVideos(state) ? 'warning' : 'success');
+            (fsaHint ? ' — downloaded, not saved in place. ' + fsaHint : '') + leftOut,
+            leftOut ? 'warning' : 'success');
     } catch (err) {
         if (err && err.name === 'SaveCancelledError') {
             setStatus('Save cancelled', 'warning');
@@ -1789,7 +1872,7 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
             // and only the eager path shows them.
             if (ext === 'slp' && file.size > LARGE_SLP_BYTES && !(await slpHasEmbeddedImages(file))) {
                 // Dynamic import avoids a session-loader ↔ save-load import cycle.
-                var _sl = await import('../loading/session-loader.js?v=203b8e7f50af');
+                var _sl = await import('../loading/session-loader.js?v=8c14f2d3fbc2');
                 if (_sl && typeof _sl.handleLoadProjectSlpLazy === 'function') {
                     return _sl.handleLoadProjectSlpLazy(file, { fileHandle: fileHandle });
                 }
