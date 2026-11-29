@@ -23,7 +23,7 @@ import {
     countDetectionFilters,
     detectionHistograms,
     flagOutlierCameras,
-} from '../pose/detection-filter-stats.js?v=60f0b991ec5c';
+} from '../pose/detection-filter-stats.js?v=00bb77fbb731';
 
 const HIST_BINS = 10;
 
