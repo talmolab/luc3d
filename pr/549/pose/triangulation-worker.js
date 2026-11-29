@@ -20,8 +20,8 @@
  *     `triangulationSummary(result)` when the job's options say `summaryOnly`)
  *   { type: 'error', id, message }
  */
-import { Camera, Instance } from './pose-data.js?v=6cf6f2cf2133';
-import { triangulateAndReproject, triangulationSummary } from './triangulation-core.js?v=6cf6f2cf2133';
+import { Camera, Instance } from './pose-data.js?v=3ff66ce29d56';
+import { triangulateAndReproject, triangulationSummary } from './triangulation-core.js?v=3ff66ce29d56';
 
 let cameras = new Map();
 
