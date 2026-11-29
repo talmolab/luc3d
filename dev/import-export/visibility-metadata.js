@@ -51,10 +51,10 @@ import {
     serializeVideoContrast, ingestVideoContrast,
     serializeVideoBrightness, ingestVideoBrightness,
     serializeVideoRotation, ingestVideoRotation,
-} from '../ui/video-filters.js?v=693017ba9a97';
-import { serializeHiddenSets, ingestHiddenSets } from '../ui/timeline-visibility.js?v=693017ba9a97';
-import { serializeIdSwitchReview, ingestIdSwitchReview } from '../ui/id-switch-review.js?v=693017ba9a97';
-import { ingestModelChoice } from '../pose/image-model-manifest.js?v=693017ba9a97';
+} from '../ui/video-filters.js?v=feabbedd042b';
+import { serializeHiddenSets, ingestHiddenSets } from '../ui/timeline-visibility.js?v=feabbedd042b';
+import { serializeIdSwitchReview, ingestIdSwitchReview } from '../ui/id-switch-review.js?v=feabbedd042b';
+import { ingestModelChoice } from '../pose/image-model-manifest.js?v=feabbedd042b';
 
 /**
  * Every `metadata.lucid` key this module may write. Exported so tests (and the
