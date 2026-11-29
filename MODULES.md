@@ -9015,7 +9015,11 @@ the user points at the file once per active session (`calibHandles`, a
 WeakMap keyed by `state.session`, not persisted; `resetCalibrationHandle()` is
 the test seam): another project or session opened in the same tab is asked
 again, never written into the first one's file
-(`tests/test-rebase-calibration-target-per-project.mjs`). Without the File System
+(`tests/test-rebase-calibration-target-per-project.mjs`). A failed write
+forgets that session's handle and its status says the next run asks again: a
+file moved or deleted since it was picked fails every write (`NotFoundError`),
+so a kept handle failed every retry until a reload
+(`tests/test-rebase-failed-write-asks-again.mjs`). Without the File System
 Access API it degrades to a plain download. Only the ACTIVE session's cameras go
 into the file, and the dialog says so.
 
