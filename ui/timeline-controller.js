@@ -19,10 +19,11 @@
  *                   via the test accessors `getCachedTimelineHeight()` /
  *                   `setCachedTimelineHeight(px)`.
  *
- * The module reads the Timeline instance via `state.timeline` from
- * `ui/app-state.js`. That module is intentionally lightweight — it does not
- * transitively import `app.js` — so this module can be safely bridged into
- * the test runner.
+ * The module reads the Timeline instance through the live `timeline` export
+ * of `ui/app-state.js` (set by `setTimeline()`), with `state.timeline` as a
+ * fallback for callers that set it.
+ * That module is intentionally lightweight — it does not transitively import
+ * `app.js` — so this module can be safely bridged into the test runner.
  */
 
 import { state, timeline } from './app-state.js';
@@ -67,7 +68,6 @@ export function toggleTimeline() {
     var container = _getContainer();
     if (!container) return;
 
-    var timeline = _getTimeline();
     var willCollapse = !container.classList.contains('collapsed');
 
     if (willCollapse) {
@@ -99,12 +99,8 @@ export function toggleTimeline() {
         } else {
             fitTimelineToData();
         }
-        if (timeline && typeof timeline.resize === 'function') {
-            setTimeout(function () {
-                var tl = _getTimeline();
-                if (tl && typeof tl.resize === 'function') tl.resize();
-            }, 16);
-        }
+        // No resize call here: the Timeline's own ResizeObserver resizes
+        // the canvas before the expanded timeline is first painted.
     }
 
     syncTimelineToggleButton();
