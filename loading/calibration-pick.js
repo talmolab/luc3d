@@ -59,6 +59,11 @@ export const REBASED_CALIBRATION_NAME = 'calibration-rebased.toml';
  * `cage`; a cage made with another calibration (the original beside a
  * re-based one) is in another frame, and none comes back.
  *
+ * A macOS AppleDouble sidecar (`._<name>`, which macOS writes beside every
+ * file with extended attributes on exFAT/FAT drives and SMB shares) matches
+ * too and sorts first ('.' before 'c'): it is binary, parses to no cameras,
+ * and is never a candidate or a cage, nor named in `ambiguous`.
+ *
  * Does not mutate its argument: the loaders keep scanning afterwards, and
  * re-ordering their list under them would be a nasty thing to debug.
  *
@@ -70,6 +75,7 @@ export const REBASED_CALIBRATION_NAME = 'calibration-rebased.toml';
  */
 export function pickCalibrationFile(matches) {
     if (!matches || !matches.length) return { file: null, ambiguous: [], cage: null };
+    matches = matches.filter(function (f) { return String(f && f.name || '').indexOf('._') !== 0; });
     var isCage = function (f) { return /\.cage\.json$/i.test(String(f && f.name || '')); };
     var cages = matches.filter(isCage);
     matches = matches.filter(function (f) { return !isCage(f); });
