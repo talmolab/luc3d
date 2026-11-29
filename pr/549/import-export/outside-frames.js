@@ -48,11 +48,11 @@
  * The other sessions themselves (cameras, groups, 3D) are `unopened-sessions.js`.
  */
 
-import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=10bb72062567';
-import { makePooledSioInstances } from './file-io.js?v=10bb72062567';
-import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=10bb72062567';
-import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=10bb72062567';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=10bb72062567';
+import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=26410ed8beec';
+import { makePooledSioInstances } from './file-io.js?v=26410ed8beec';
+import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=26410ed8beec';
+import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=26410ed8beec';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=26410ed8beec';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
@@ -316,8 +316,11 @@ function keptVideoSlot(kept, slpData, videoIdx, camera) {
  * @param {Set<number>} claimedVideos - video indices some opened session reads
  * @param {number[]|null} [nodeReorderMap] - reorderMap[fileNodeIdx] = sessionNodeIdx,
  *   when the file's skeleton lists the session's nodes in another order
+ * @param {{ownFile?: boolean}} [opts] - `ownFile`: `slpData` is the file whose other
+ *   sessions `session` carries, so their group members name these frames' file rows
  */
-export function keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMap) {
+export function keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMap, opts) {
+    var ownFile = !!(opts && opts.ownFile);
     function inSessionOrder(values, blank) {
         if (!values || !nodeReorderMap) return values;
         var out = new Array(nodeReorderMap.length).fill(blank);
@@ -342,6 +345,7 @@ export function keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMa
         if (claimedVideos.has(fd.videoIdx)) continue;
         if (!kept) kept = session.outsideFrames = emptyOutsideFrames();
         var slot = keptVideoSlot(kept, slpData, fd.videoIdx, null);
+        if (ownFile) kept.videos[slot].ownFile = true;
         var instances = [];
         for (var ii = 0; ii < fd.instances.length; ii++) {
             var d = fd.instances[ii];
@@ -352,7 +356,9 @@ export function keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMa
             if (d.fileLabels) inst.fileLabels = d.fileLabels;
             instances.push(inst);
         }
-        kept.frames.push({ video: slot, frameIdx: fd.frameIdx, instances: instances });
+        var keptFrame = { video: slot, frameIdx: fd.frameIdx, instances: instances };
+        if (ownFile) keptFrame.fileRow = fd.fileRow;
+        kept.frames.push(keptFrame);
     }
 }
 
@@ -625,8 +631,9 @@ function skeletonSignature(skeleton) {
  *   cameras; `placedVideos`: its record in the read (`keptVideoOf`) -> its entry here, for a
  *   kept suggestion on it (kept-suggestions.js); `labeledFramesFor(labels)`: the frames
  *   the session's Labels lack. An identity only these poses name is added to
- *   `labels.identities`. `rowAt`/`videoOfId`, lazy sessions only: store row -> place in
- *   those frames, store video id -> its header video.
+ *   `labels.identities`. `rowAt`/`videoOfId`, for a session carrying its file's other
+ *   sessions: file row -> place in those frames, video id -> its header video. A lazy
+ *   session's are its store's.
  */
 export function outsideFramesForSave(session) {
     var SIO = window.SleapIO;
@@ -634,7 +641,8 @@ export function outsideFramesForSave(session) {
     // store holds them, and the eager writer would otherwise leave them behind.
     var loader = session.lazyLoader;
     if (loader && typeof loader.forEachOutsideRow === 'function') return lazyOutsideFramesForSave(SIO, session, loader);
-    var kept = session.outsideFrames;
+    var closed = session.unopenedSessions && session.unopenedSessions.eager ? session.unopenedSessions : null;
+    var kept = session.outsideFrames || (closed ? emptyOutsideFrames() : null);
     if (!kept) return null;
     var placedVideos = new Map();
     var videos = [];
@@ -656,7 +664,7 @@ export function outsideFramesForSave(session) {
             }
         });
     });
-    return {
+    var out = {
         videos: videos, tracks: tracks, placedVideos: placedVideos,
         labeledFramesFor: function (labels) {
             var findIdentity = identityCatalogFinder(SIO, labels.identities);
@@ -706,6 +714,33 @@ export function outsideFramesForSave(session) {
             return labeledFrames;
         },
     };
+    if (closed) listClosedSessionVideos(SIO, closed, kept, out, entryOfSlot);
+    return out;
+}
+
+/**
+ * After an eager read: what a save of the session's closed sessions needs from its kept
+ * frames (`unopenedSessionsForEagerSave`), and an entry for each video they name that has
+ * none yet. A closed session's video has its entry here even with no frame, so a
+ * suggestion on it goes on the entry that session names. A camera's video is listed by
+ * the session's Labels.
+ */
+function listClosedSessionVideos(SIO, closed, kept, out, entryOfSlot) {
+    var readRecords = closed.eager.readRecords || [];
+    out.rowAt = new Map();
+    out.videoOfId = new Map();
+    kept.videos.forEach(function (v, i) { if (v.ownFile) out.videoOfId.set(v.id, entryOfSlot[i]); });
+    kept.frames.forEach(function (f, i) { if (f.fileRow !== undefined) out.rowAt.set(f.fileRow, i); });
+    var cameraIds = new Set(closed.eager.videoIdByCam.values());
+    closed.sessions.forEach(function (record) {
+        record.videos.forEach(function (v) {
+            if (cameraIds.has(v.id) || out.videoOfId.has(v.id)) return;
+            var video = headerVideoForOutsideFrames(SIO, v.video, v.id);
+            out.videos.push(video);
+            out.videoOfId.set(v.id, video);
+            if (readRecords[v.id]) out.placedVideos.set(readRecords[v.id], video);
+        });
+    });
 }
 
 function lazyOutsideFramesForSave(SIO, session, loader) {
@@ -758,11 +793,15 @@ function lazyOutsideFramesForSave(SIO, session, loader) {
 }
 
 /**
- * Eager save of a lazy session (a project mixing lazy and eager sessions): the file's
- * sessions nobody opened, as `unopenedSessionsForSave` gives them. Their poses are
- * `outside`'s frames, so that is where their members go. A member on a video the open
- * session has too cannot be placed: this writer lists that frame's instances in its own
- * order. Then nothing is saved, rather than a session losing its links with no word.
+ * The eager writer's save of a session carrying its file's other sessions, as
+ * `unopenedSessionsForSave` gives them. Their poses are `outside`'s frames, so that is
+ * where their members go.
+ *
+ * This writer lists a frame's instances in its own order. A member on a video the open
+ * session has too holds its pose after an eager read (`kept.eager`), and `places` says
+ * where that pose went; a pose no longer in the project takes the member with it. A lazy
+ * session (a project mixing lazy and eager sessions) has no such pose, so then nothing
+ * is saved, rather than a session losing its links with no word.
  *
  * @param {Object} SIO - window.SleapIO
  * @param {Session} session - its `unopenedSessions` is set
@@ -771,16 +810,18 @@ function lazyOutsideFramesForSave(SIO, session, loader) {
  * @param {number} outsideBase - where `outside.labeledFramesFor`'s frames start in the file
  * @param {Array} videos - the file's video list (appended to)
  * @param {Array} identities - the file's identity list (appended to)
+ * @param {Map<Object, (number[]|null)>|null} [places] - `instancePlacesForSave`, as
+ *   `buildSlpLabelsAllViews` filled it in
  * @returns {Array} `RecordingSession`s
  */
-export function unopenedSessionsForEagerSave(SIO, session, labels, outside, outsideBase, videos, identities) {
+export function unopenedSessionsForEagerSave(SIO, session, labels, outside, outsideBase, videos, identities, places) {
     var kept = session.unopenedSessions;
     var loader = session.lazyLoader;
-    if (!loader) {
+    if (!kept.eager && !loader) {
         throw new Error('Cannot save: "' + session.name + '" is no longer loaded, and its file holds ' +
             kept.sessions.length + ' more session(s) that only it can write back. Open the file again, then save.');
     }
-    if (hasMembersOnOpenVideos(kept)) {
+    if (!kept.eager && hasMembersOnOpenVideos(kept)) {
         throw new Error('Cannot save: this project mixes lazily-loaded and fully-loaded sessions, and a session in the file of "' +
             session.name + '" shares a video with it. Save that file on its own.');
     }
@@ -788,9 +829,11 @@ export function unopenedSessionsForEagerSave(SIO, session, labels, outside, outs
     var listed = session.identities || [];
     listed.forEach(function (identity, i) { headerOf.set(identity.id, labels.identities[i]); });
     var headerVideoOfId = new Map(outside ? outside.videoOfId : []);
+    var videoIdByCam = kept.eager ? kept.eager.videoIdByCam : loader.videoIdByCam;
     session.cameras.forEach(function (c, i) {
-        if (loader.videoIdByCam && loader.videoIdByCam.has(c.name)) headerVideoOfId.set(loader.videoIdByCam.get(c.name), labels.videos[i]);
+        if (videoIdByCam && videoIdByCam.has(c.name)) headerVideoOfId.set(videoIdByCam.get(c.name), labels.videos[i]);
     });
+    var sessionBase = outsideBase - labels.labeledFrames.length;
     return unopenedSessionsForSave(kept, {
         SIO: SIO,
         identities: identities,
@@ -811,6 +854,11 @@ export function unopenedSessionsForEagerSave(SIO, session, labels, outside, outs
             var at = outside ? outside.rowAt.get(row) : undefined;
             return at === undefined ? undefined : outsideBase + at;
         },
+        movedRef: places ? function (row, inst) {
+            var poses = kept.eager.posesOfRows.get(row);
+            var place = poses && poses[inst] ? places.get(poses[inst]) : null;
+            return place ? [sessionBase + place[0], place[1]] : null;
+        } : null,
     });
 }
 
@@ -892,7 +940,8 @@ function placeLazyPosesNotShown(SIO, session, loader, labels, notShown, labeledF
  *   and videos outside the opened sessions; poses on a camera's video kept for being on
  *   another skeleton; groups kept aside for linking one (`keepGroupAside`)
  * @param {number} [fileSessions] - sessions in the file, for a loader that opens only
- *   the first and keeps only the others' poses (the single-`.slp` folder loader)
+ *   the first and keeps only the others' poses (the single-`.slp` folder loader, when
+ *   `readKeepsUnopenedSessions` says it cannot keep them whole)
  * @returns {string}
  */
 export function outsideFramesNote(counts, fileSessions) {
