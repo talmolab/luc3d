@@ -1302,6 +1302,8 @@ export async function quickSave(previousFile) {
     } catch (err) {
         state.isSaving = false;
         hideLoading();
+        // The write (if it got that far) was aborted in `writeProjectToHandle`,
+        // which leaves the file at `state.slpFileHandle` as it was.
         if (err && err.name === 'SaveCancelledError') {
             setStatus('Save cancelled', 'warning');
             return;
