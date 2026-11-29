@@ -4,7 +4,7 @@
 // owns the download / file-picker wrappers) so the round-trip logic is unit
 // testable without a browser.
 
-import { Skeleton } from '../pose/pose-data.js?v=7c05e0c8a332';
+import { Skeleton } from '../pose/pose-data.js?v=c28781fefa71';
 
 /**
  * Build the SLEAP-compatible jsonpickle skeleton object for `skeleton`.
