@@ -31,13 +31,15 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=b5a4cbb3508f';
-import { unionTrackNames } from './track-union.js?v=b5a4cbb3508f';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=b5a4cbb3508f';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=203b8e7f50af';
+import { unionTrackNames } from './track-union.js?v=203b8e7f50af';
+import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=203b8e7f50af';
+import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=203b8e7f50af';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=203b8e7f50af';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=b5a4cbb3508f';
+} from './lazy-store-rows.js?v=203b8e7f50af';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -201,8 +203,25 @@ export class SioLazyLoader {
          * it; `openProjectSlp`'s one shared store already has one list.
          */
         this._trackSourceByCam = new Map();
-        /** camName -> skeleton dict, so `skeleton` is chosen by camera name, not by I/O timing. */
+        /**
+         * camName -> the skeleton its file shows (`_chooseShownSkeleton`): `{ name, nodes,
+         * edges, hasPoses, fileOtherIds }`, `nodes` in the order its store's rows hold them
+         * now. Every camera here is weighed each time, so `skeleton` does not depend on I/O
+         * timing.
+         */
         this._skeletonByCam = new Map();
+        /** camName -> its last labeled frame, so `nFrames` follows the cameras shown. */
+        this._lastFrameByCam = new Map();
+        /** `declareSkeleton`: what the session must show, whatever the cameras are on. */
+        this._declaredSkeleton = null;
+        /**
+         * The cameras whose whole file is on other nodes than the session's
+         * (`loading/folder-skeleton.js`). Every row of such a store is flagged
+         * (`loading/poses-not-shown.js`), so nothing reads it by position, and a save writes
+         * them on their own skeletons, on this camera's video. Its store keeps its file's
+         * own track list, out of the session's (`_unifyTracks`).
+         */
+        this.hiddenCameras = new Set();
         /**
          * True once a store has been edited IN MEMORY (`remapTracksFromIdentity`,
          * `deleteInstanceRows`) — i.e. the columns no longer match the source
@@ -239,6 +258,9 @@ export class SioLazyLoader {
         // loader's cameras have: `deleteInstanceRows` calls it before renumbering
         // (`renumberUnopenedMembers`, import-export/unopened-sessions.js).
         this.onInstanceRowsDeleted = null;
+        // labels -> the store skeleton ids whose poses this session does not show;
+        // absent when it shows them all (`_chooseShownSkeleton`).
+        this._otherSkeletonIds = new Map();
         // The lowest video frame with an instance (openProjectSlp only).
         this.firstLabeledFrame = -1;
         // [old, new] camera names, in order (`renameCamera`): what a fresh open of
@@ -253,11 +275,11 @@ export class SioLazyLoader {
     /**
      * Open one camera's `.slp` lazily and record its metadata. Callers open
      * every camera in PARALLEL, so nothing here may depend on which open
-     * finishes first: the skeleton is the one of the first camera BY NAME that
-     * has one, and `trackNames` is the union of every opened camera's tracks,
-     * with each camera's store re-indexed into it (`_unifyTracks`). The result
-     * is the same for any resolution order — including a later re-open of the
-     * same files (`reopenSessionLazyLoader`, the multi-session save's pass 2).
+     * finishes first: the skeleton is settled over every camera opened so far
+     * (`_settleSkeletons`), and `trackNames` is the union of every shown camera's
+     * tracks, with each camera's store re-indexed into it (`_unifyTracks`). The
+     * result is the same for any resolution order — including a later re-open of
+     * the same files (`reopenSessionLazyLoader`, the multi-session save's pass 2).
      */
     async open(cameraName, file, onProgress) {
         var SIO = window.SleapIO;
@@ -266,7 +288,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=b5a4cbb3508f', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=203b8e7f50af', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -307,24 +329,11 @@ export class SioLazyLoader {
         // frame. Replaces the old manual reach-in into `labels._lazyFrameList.cache`.
         try { labels.frameCacheLimit = this.internalFrameCacheLimit; } catch (e) { /* older bundle */ }
 
-        var skel = labels.skeletons && labels.skeletons[0];
-        this._skeletonByCam.set(cameraName, skel ? {
-            name: skel.name || 'skeleton',
-            nodes: skel.nodeNames,
-            edges: skel.edgeIndices,
-        } : null);
-        this.skeleton = null;
-        var skelCams = Array.from(this._skeletonByCam.keys()).sort();
-        for (var sci = 0; sci < skelCams.length && !this.skeleton; sci++) {
-            this.skeleton = this._skeletonByCam.get(skelCams[sci]);
-        }
-        this.numNodesByCam.set(cameraName, skel ? skel.nodeNames.length : 0);
-
+        var store = labels._lazyDataStore;
         // Build videoFrameIdx -> store-row map from the columnar frame_idx column,
         // so the app's video frame number resolves to the correct lazy-frame row
         // even if the labeled frames are sparse (unlabeled video frames map to
         // nothing → an empty frame).
-        var store = labels._lazyDataStore;
         var frameIdxCol = (store && store.framesData && store.framesData.frame_idx) || [];
         // A camera is one video. A file with frames on more is read as the first
         // it lists that has any; the others' rows stay in the store, out of this
@@ -339,6 +348,18 @@ export class SioLazyLoader {
             else if (rowVideo !== ownVideo) otherVideos = true;
         }
         if (videoCol.length > 0 && (otherVideos || ownVideo !== 0)) this._ownVideoByCam.set(cameraName, ownVideo);
+        var ownRawSess = (labels.rawSessionsJson && labels.rawSessionsJson[0]) || null;
+        var skel = this._chooseShownSkeleton(labels, ownRawSess && ownRawSess.metadata && ownRawSess.metadata.lucid && ownRawSess.metadata.lucid.skeleton,
+            function (v) { return v === ownVideo; });
+        var instanceCol = store && store.instancesData && (store.instancesData.instance_type || store.instancesData.point_id_start);
+        this._skeletonByCam.set(cameraName, skel ? {
+            name: skel.name || 'skeleton',
+            nodes: skel.nodeNames,
+            edges: skel.edgeIndices,
+            hasPoses: !!instanceCol && instanceCol.length > 0,
+            fileOtherIds: this._otherSkeletonIds.get(labels) || null,
+        } : null);
+        this.numNodesByCam.set(cameraName, skel ? skel.nodeNames.length : 0);
         var rowMap = new Map();
         var maxFrameIdx = -1;
         for (var r = 0; r < frameIdxCol.length; r++) {
@@ -348,7 +369,8 @@ export class SioLazyLoader {
             if (fi > maxFrameIdx) maxFrameIdx = fi;
         }
         this.frameRowByCam.set(cameraName, rowMap);
-        if (maxFrameIdx + 1 > this.nFrames) this.nFrames = maxFrameIdx + 1;
+        this._lastFrameByCam.set(cameraName, maxFrameIdx);
+        var shownAgain = this._settleSkeletons();
 
         // This camera's own tracks, then re-index every camera into the union.
         // The store still holds this file's own indices, so its map starts as
@@ -359,7 +381,7 @@ export class SioLazyLoader {
         var ownToSession = new Int32Array(ownNames.length);
         for (var oi = 0; oi < ownToSession.length; oi++) ownToSession[oi] = oi;
         this._trackSourceByCam.set(cameraName, { names: ownNames, toSession: ownToSession });
-        this._unifyTracks(cameraName);
+        this._unifyTracks(cameraName, shownAgain);
 
         var ownVideoIdx = this._ownVideoByCam.has(cameraName) && store && typeof store.videoIndexFor === 'function'
             ? store.videoIndexFor(ownVideo) : 0;
@@ -374,6 +396,128 @@ export class SioLazyLoader {
             nFrames: this.nFrames,
             videos: [this.videos.get(cameraName)],
         };
+    }
+
+    /**
+     * The skeleton this session must show, for a folder that declares one
+     * (`skeleton.json`). Call it before `open()`. A copy: the session's own skeleton
+     * can be edited later, and a re-open must decide as the first load did.
+     *
+     * @param {{name: string, nodes: string[], edges: number[][]}|null} skeleton
+     */
+    declareSkeleton(skeleton) {
+        this._declaredSkeleton = skeleton ? { name: skeleton.name, nodes: skeleton.nodes.slice(), edges: (skeleton.edges || []).slice() } : null;
+    }
+
+    /** The skeleton a fresh loader must be told to decide as this one did. */
+    get declaredSkeleton() {
+        return this._declaredSkeleton;
+    }
+
+    /**
+     * Decide, over every camera opened so far, which skeleton the session shows and what
+     * each camera does about it (`loading/folder-skeleton.js`): as it is, in the session's
+     * node order, or hidden. Run after each `open()`, so a later camera can change it: the
+     * result depends only on which files are open, as with `_unifyTracks`.
+     *
+     * @returns {Set<string>} cameras that were hidden and now show
+     */
+    _settleSkeletons() {
+        var self = this;
+        var cams = Array.from(this._skeletonByCam.keys());
+        var shown = chooseFolderSkeleton(cams.map(function (c) {
+            var entry = self._skeletonByCam.get(c);
+            return { camName: c, skeleton: entry, hasPoses: !!entry && entry.hasPoses };
+        }), this._declaredSkeleton);
+        this.skeleton = shown;
+        var shownAgain = new Set();
+        cams.forEach(function (c) {
+            var entry = self._skeletonByCam.get(c);
+            var fit = cameraSkeletonFit(shown, entry);
+            // A file with no pose has nothing to hide.
+            var hide = fit.onOtherNodes && entry.hasPoses;
+            var wasHidden = self.hiddenCameras.has(c);
+            if (hide && !wasHidden) {
+                var labels = self.labelsByCam.get(c);
+                self.hiddenCameras.add(c);
+                markAllRowsNotShown(labels._lazyDataStore);
+                self._otherSkeletonIds.set(labels, new Set((labels.skeletons || []).map(function (s, id) { return id; })));
+                self.trackOccupancy.delete(c);
+                self._dropFrameCaches();
+            } else if (!hide && wasHidden) {
+                self.hiddenCameras.delete(c);
+                self._flagFileOtherSkeletons(self.labelsByCam.get(c), entry.fileOtherIds);
+                self._dropFrameCaches();
+                shownAgain.add(c);
+            }
+            if (!hide && fit.reorderMap) self._putCameraInSessionOrder(c, entry, shown, fit.reorderMap);
+        });
+        var last = -1;
+        for (var shownCam of this.labelsByCam.keys()) {
+            if (!this.hiddenCameras.has(shownCam) && this._lastFrameByCam.get(shownCam) > last) last = this._lastFrameByCam.get(shownCam);
+        }
+        this.nFrames = last + 1;
+        return shownAgain;
+    }
+
+    /**
+     * Back to what the file alone says: only its rows on `otherIds` are flagged. For a
+     * camera a later `open()` shows after all.
+     *
+     * @param {Object} labels
+     * @param {Set<number>|null} otherIds - `fileOtherIds`; null when it shows them all
+     */
+    _flagFileOtherSkeletons(labels, otherIds) {
+        var store = labels._lazyDataStore;
+        clearRowsNotShown(store);
+        if (!otherIds) {
+            this._otherSkeletonIds.delete(labels);
+            return;
+        }
+        this._otherSkeletonIds.set(labels, otherIds);
+        var skeletonCol = store.instancesData.skeleton;
+        var skeletons = labels.skeletons || [];
+        for (var row = 0, n = skeletonCol.length; row < n; row++) {
+            var id = Number(skeletonCol[row]);
+            if (otherIds.has(skeletons[id] ? id : 0)) markRowNotShown(store, row);
+        }
+    }
+
+    /**
+     * Same nodes, another order: rewrite this camera's point rows into the session's, in
+     * memory, so hydration can read them by position and a save writes them on the
+     * session's skeleton, each value under its own name. The store's skeleton goes with
+     * them, because `materializeFrame` and `predictedPointScore` name points by it. A
+     * re-open repeats this from the file.
+     */
+    _putCameraInSessionOrder(camName, entry, shown, reorderMap) {
+        var labels = this.labelsByCam.get(camName);
+        var store = labels._lazyDataStore;
+        var SIO = window.SleapIO;
+        var ids = new Set();
+        (store.skeletons || []).forEach(function (s, id) { if (!entry.fileOtherIds || !entry.fileOtherIds.has(id)) ids.add(id); });
+        reorderStoreNodes(store, ids, reorderMap);
+        ids.forEach(function (id) {
+            var old = store.skeletons[id];
+            var moved = new SIO.Skeleton({
+                nodes: shown.nodes.slice(),
+                edges: old.edgeIndices.map(function (e) { return [reorderMap[e[0]], reorderMap[e[1]]]; }),
+                symmetries: old.symmetryNames,
+                name: old.name,
+            });
+            store.skeletons[id] = moved;
+            var inLabels = (labels.skeletons || []).indexOf(old);
+            if (inLabels >= 0) labels.skeletons[inLabels] = moved;
+        });
+        entry.nodes = shown.nodes.slice();
+        entry.edges = entry.edges.map(function (e) { return [reorderMap[e[0]], reorderMap[e[1]]]; });
+        if (labels._lazyFrameList && typeof labels._lazyFrameList.clearCache === 'function') labels._lazyFrameList.clearCache();
+        this._dropFrameCaches();
+    }
+
+    _dropFrameCaches() {
+        this.cache.clear();
+        this.cacheOrder = [];
     }
 
     /**
@@ -405,12 +549,16 @@ export class SioLazyLoader {
      * name-signature dedup (`buildSessionRefGraph`) write the tracks ONCE,
      * rather than one copy per camera.
      *
+     * A hidden camera (`hiddenCameras`) is left out of the union and keeps its file's own
+     * list: the session's track list is about what it shows.
+     *
      * @param {string} [newCam] - the camera just opened
+     * @param {Set<string>} [shownAgain] - `_settleSkeletons`: they have no occupancy yet
      */
-    _unifyTracks(newCam) {
+    _unifyTracks(newCam, shownAgain) {
         var self = this;
         var cams = Array.from(this._trackSourceByCam.keys());
-        var union = unionTrackNames(cams.map(function (c) {
+        var union = unionTrackNames(cams.filter(function (c) { return !self.hiddenCameras.has(c); }).map(function (c) {
             return { camName: c, names: self._trackSourceByCam.get(c).names };
         }));
         var TrackCtor = window.SleapIO && window.SleapIO.Track;
@@ -418,7 +566,9 @@ export class SioLazyLoader {
         for (var ci = 0; ci < cams.length; ci++) {
             var cam = cams[ci];
             var src = this._trackSourceByCam.get(cam);
-            var next = union.remapByCam.get(cam);
+            var hidden = this.hiddenCameras.has(cam);
+            var next = hidden ? Int32Array.from(src.names.keys()) : union.remapByCam.get(cam);
+            var listNames = hidden ? src.names : union.names;
             var labels = this.labelsByCam.get(cam);
             var store = labels && labels._lazyDataStore;
             var tracks = labels && labels.tracks;
@@ -445,13 +595,13 @@ export class SioLazyLoader {
             }
 
             // 2. labels.tracks -> the union, in place, reusing this camera's Track objects.
-            var rebuilt = new Array(union.names.length);
+            var rebuilt = new Array(listNames.length);
             for (var ti = 0; ti < next.length; ti++) {
                 var own = src.toSession[ti] < tracks.length ? tracks[src.toSession[ti]] : null;
                 if (own) rebuilt[next[ti]] = own;
             }
             for (var ui = 0; ui < rebuilt.length; ui++) {
-                if (!rebuilt[ui]) rebuilt[ui] = TrackCtor ? new TrackCtor(union.names[ui]) : { name: union.names[ui] };
+                if (!rebuilt[ui]) rebuilt[ui] = TrackCtor ? new TrackCtor(listNames[ui]) : { name: listNames[ui] };
             }
             tracks.length = 0;
             for (var pi = 0; pi < rebuilt.length; pi++) tracks.push(rebuilt[pi]);
@@ -459,7 +609,9 @@ export class SioLazyLoader {
 
             // 3. Occupancy, keyed by session index.
             var occ = this.trackOccupancy.get(cam);
-            if (cam === newCam || rewritten > 0) {
+            if (hidden) {
+                // Shows nothing, so no bars.
+            } else if (cam === newCam || rewritten > 0 || (shownAgain && shownAgain.has(cam))) {
                 try {
                     var nf = 0;
                     var rm = this.frameRowByCam.get(cam);
@@ -484,6 +636,65 @@ export class SioLazyLoader {
         }
         if (cacheStale) { this.cache.clear(); this.cacheOrder = []; }
         this.trackNames = union.names;
+    }
+
+    /**
+     * The one skeleton this session shows of a file's, and flag the rows on the others
+     * so nothing reads them by position (loading/poses-not-shown.js). The rule is the
+     * eager reader's (`parseSlpViaSleapIO`): a duplicate by `Skeleton.matches` with
+     * `requireSameOrder` is the same skeleton, because its points line up; an unused
+     * skeleton is never first. A file with one pays for nothing here.
+     *
+     * @param {Object} labels - lazy sleap-io.js Labels
+     * @param {Object|null|undefined} record - its session's `metadata.lucid.skeleton`
+     * @param {(videoId: number) => boolean} isSessionVideo
+     * @returns {Object|null} the sleap-io.js skeleton shown
+     */
+    _chooseShownSkeleton(labels, record, isSessionVideo) {
+        var skeletons = labels.skeletons || [];
+        if (skeletons.length <= 1) return skeletons[0] || null;
+        var entries = [];
+        var entryOfId = skeletons.map(function (s) {
+            var entry = entries.find(function (e) { return s.matches(e.typed, { requireSameOrder: true }); });
+            if (!entry) {
+                entry = { nodes: s.nodeNames, edges: s.edgeIndices, typed: s, hasPose: false, onSessionVideos: false };
+                entries.push(entry);
+            }
+            return entry;
+        });
+        var store = labels._lazyDataStore;
+        var fd = (store && store.framesData) || {};
+        var skeletonCol = store && store.instancesData && store.instancesData.skeleton;
+        if (entries.length === 1 || !skeletonCol || !fd.video) return skeletons[0];
+        // `materializeFrame` reads an id past the end as skeleton 0.
+        var idOf = function (j) { var id = Number(skeletonCol[j]); return skeletons[id] ? id : 0; };
+        for (var r = 0; r < fd.video.length; r++) {
+            var onSession = isSessionVideo(Number(fd.video[r]));
+            for (var j = Number(fd.instance_id_start[r]) || 0, end = Number(fd.instance_id_end[r]) || 0; j < end; j++) {
+                var entry = entryOfId[idOf(j)];
+                entry.hasPose = true;
+                if (onSession) entry.onSessionVideos = true;
+            }
+        }
+        var firstWithPose = entries.findIndex(function (e) { return e.hasPose; });
+        if (firstWithPose > 0) entries.unshift(entries.splice(firstWithPose, 1)[0]);
+        var shown = shownSkeletonEntry(entries, record, function (e) { return e.onSessionVideos; });
+
+        var otherIds = new Set();
+        entryOfId.forEach(function (e, id) { if (e !== shown) otherIds.add(id); });
+        this._otherSkeletonIds.set(labels, otherIds);
+        for (var row = 0, n = skeletonCol.length; row < n; row++) {
+            if (otherIds.has(idOf(row))) markRowNotShown(store, row);
+        }
+        return shown.typed;
+    }
+
+    /**
+     * The store skeleton ids of `labels` whose poses this session does not show.
+     * @returns {Set<number>|null} null when it shows them all
+     */
+    otherSkeletonIds(labels) {
+        return this._otherSkeletonIds.get(labels) || null;
     }
 
     /**
@@ -522,7 +733,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=b5a4cbb3508f', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=203b8e7f50af', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -546,13 +757,6 @@ export class SioLazyLoader {
         // `streamSessionIntoWriter` in slp-streaming-write.js.
         this._sharedStore = true;
         try { labels.frameCacheLimit = this.internalFrameCacheLimit; } catch (e) { /* older bundle */ }
-
-        var skel = labels.skeletons && labels.skeletons[0];
-        if (skel) {
-            this.skeleton = { name: skel.name || 'skeleton', nodes: skel.nodeNames, edges: skel.edgeIndices };
-            this.trackNames = (labels.tracks || []).map(function (t) { return t.name; });
-        }
-        var numNodes = skel ? skel.nodeNames.length : 0;
 
         // Embedded calibration (raw dict + camcorder→video map), same as open().
         var rawSess = (labels.rawSessionsJson && labels.rawSessionsJson[0]) || null;
@@ -612,6 +816,14 @@ export class SioLazyLoader {
         // project .slp from Python sleap-io) — see `streamSessionIntoWriter`.
         this.videoIdByCam = camToVid;
 
+        var skel = this._chooseShownSkeleton(labels, rawSess && rawSess.metadata && rawSess.metadata.lucid && rawSess.metadata.lucid.skeleton,
+            function (v) { return vidToCam.size === 0 || vidToCam.has(v); });
+        if (skel) {
+            this.skeleton = { name: skel.name || 'skeleton', nodes: skel.nodeNames, edges: skel.edgeIndices };
+            this.trackNames = (labels.tracks || []).map(function (t) { return t.name; });
+        }
+        var numNodes = skel ? skel.nodeNames.length : 0;
+
         // Split the interleaved store into per-camera videoFrameIdx→storeRow maps.
         var store = labels._lazyDataStore;
         var fd = (store && store.framesData) || {};
@@ -646,21 +858,7 @@ export class SioLazyLoader {
         }
         this.nFrames = maxFrameIdx + 1;
 
-        // Sparse per-track occupancy for the timeline's presence bars — same
-        // as open()'s per-camera call, but every camera here shares ONE
-        // interleaved store, so each needs its OWN rowMap passed to scope the
-        // scan to just its rows (see _computeSparseOccupancy's doc). Missing
-        // entirely until now: reopening an already-saved project via
-        // openProjectSlp left the Tracks Timeline with no occupancy data at
-        // all for any camera, unlike the per-camera open() path. Best-effort,
-        // never blocks the load.
-        for (var occCamName of this.labelsByCam.keys()) {
-            try {
-                var occRowMap = this.frameRowByCam.get(occCamName);
-                var occ = this._computeSparseOccupancy(labels, this.nFrames, occRowMap);
-                if (occ) this.trackOccupancy.set(occCamName, occ);
-            } catch (e) { /* occupancy is optional; ignore */ }
-        }
+        this.refreshProjectOccupancy();
 
         // A file from another tool can hold what this one store cannot show or save:
         // hydration reads only the first row of a repeated frame, and the header has
@@ -685,6 +883,28 @@ export class SioLazyLoader {
     }
 
     /**
+     * Sparse per-track occupancy for the timeline's presence bars — same as
+     * open()'s per-camera call, but every camera here shares ONE interleaved store,
+     * so each needs its OWN rowMap passed to scope the scan to just its rows (see
+     * _computeSparseOccupancy's doc). Missing entirely until now: reopening an
+     * already-saved project via openProjectSlp left the Tracks Timeline with no
+     * occupancy data at all for any camera, unlike the per-camera open() path.
+     * Best-effort, never blocks the load. The load runs it again once a group kept
+     * aside has flagged more poses as not shown.
+     */
+    refreshProjectOccupancy() {
+        var labels = this._projectLabels;
+        for (var occCamName of this.labelsByCam.keys()) {
+            try {
+                var occRowMap = this.frameRowByCam.get(occCamName);
+                var occ = this._computeSparseOccupancy(labels, this.nFrames, occRowMap);
+                if (occ) this.trackOccupancy.set(occCamName, occ);
+                else this.trackOccupancy.delete(occCamName);
+            } catch (e) { /* occupancy is optional; ignore */ }
+        }
+    }
+
+    /**
      * Rename a camera in every per-camera map, so that hydration and the save
      * find it under its new name (`Session.renameCameraInAllData`, which a
      * calibration loaded later goes through: a plain file's cameras are named
@@ -695,13 +915,14 @@ export class SioLazyLoader {
         [
             this.labelsByCam, this.sourceFiles, this.frameRowByCam, this.numNodesByCam, this.videos,
             this.videoIdByCam, this.trackOccupancy, this._trackSourceByCam, this._skeletonByCam,
-            this._ownVideoByCam,
+            this._ownVideoByCam, this._lastFrameByCam,
         ].forEach(function (byCam) {
             if (!byCam || !byCam.has(oldName)) return;
             var entries = Array.from(byCam);
             byCam.clear();
             entries.forEach(function (e) { byCam.set(e[0] === oldName ? newName : e[0], e[1]); });
         });
+        if (this.hiddenCameras.delete(oldName)) this.hiddenCameras.add(newName);
         this.cameraRenames.push([oldName, newName]);
         this.cache.clear();
         this.cacheOrder = [];
@@ -738,6 +959,7 @@ export class SioLazyLoader {
         var startCol = fd.instance_id_start || [];
         var endCol = fd.instance_id_end || [];
         var trackCol = idn.track || [];
+        var notShown = notShownRows(store);
         // Tracks only rows on a video no camera names use are not the session's.
         var nTracks = (labels.tracks || []).length - (this._tracksPastSession.get(labels) || 0);
         // Row source: either every row in the table (single-camera store) or
@@ -780,6 +1002,7 @@ export class SioLazyLoader {
             var s = Number(startCol[r]) || 0;
             var e = Number(endCol[r]) || 0;
             for (var j = s; j < e; j++) {
+                if (notShown && notShown[j]) continue;
                 var trk = Number(trackCol[j]);
                 if (!(trk >= 0)) continue;
                 var o = open.get(trk);
@@ -811,10 +1034,15 @@ export class SioLazyLoader {
         return { sparse: true, nTracks: nTracks, nFrames: nFrames, segments: segments, counts: counts };
     }
 
-    /** Materialize one camera's instances for a video frame index (synchronous). */
+    /**
+     * Materialize one camera's instances for a video frame index (synchronous). Entry
+     * `k` is the pose at position `k` in the file's frame, the row an
+     * `Instance._rawInstIndex` of `k` names; a pose the session does not show leaves a
+     * `null` there, so the poses after it keep their positions.
+     */
     _extractCamFrame(cameraName, videoFrameIdx) {
         var labels = this.labelsByCam.get(cameraName);
-        if (!labels) return [];
+        if (!labels || this.hiddenCameras.has(cameraName)) return [];
         var rowMap = this.frameRowByCam.get(cameraName);
         var row = rowMap ? rowMap.get(videoFrameIdx) : undefined;
         if (row === undefined) return [];
@@ -823,9 +1051,12 @@ export class SioLazyLoader {
         var PredictedInstance = window.SleapIO && window.SleapIO.PredictedInstance;
         var typedTracks = labels.tracks || [];
         var numNodes = this.numNodesByCam.get(cameraName) || (this.skeleton ? this.skeleton.nodes.length : 0);
+        var store = labels._lazyDataStore;
+        var notShown = notShownRows(store);
+        var iStart = notShown ? Number(store.framesData.instance_id_start[row]) || 0 : 0;
         var out = [];
         for (var i = 0; i < lf.instances.length; i++) {
-            out.push(adaptTypedInstance(lf.instances[i], typedTracks, numNodes, PredictedInstance));
+            out.push(notShown && notShown[iStart + i] ? null : adaptTypedInstance(lf.instances[i], typedTracks, numNodes, PredictedInstance));
         }
         return out;
     }
@@ -920,7 +1151,8 @@ export class SioLazyLoader {
      * in the WHOLE project, straight from each camera's columnar store
      * (`labels._lazyDataStore.framesData`/`.instancesData`) — no frame or
      * instance object materialization, independent of what's currently
-     * resident/cached. Used by project-wide identity/track propagation
+     * resident/cached. A pose the session does not show is not visited, and the
+     * poses after it keep their true `offsetInFrame`. Used by project-wide identity/track propagation
      * (`Session.propagateTracksToIdentities`, pose/pose-data.js) so it isn't
      * limited to whatever's in `session.frameGroups` (a lazy session's small
      * resident window).
@@ -951,10 +1183,12 @@ export class SioLazyLoader {
             if (!store || !rowMap) continue;
             var fd = store.framesData || {};
             var idn = store.instancesData || {};
+            var notShown = notShownRows(store);
             var visitFrame = function (frameIdx, frameRow) {
                 var iStart = Number(fd.instance_id_start ? fd.instance_id_start[frameRow] : 0) || 0;
                 var iEnd = Number(fd.instance_id_end ? fd.instance_id_end[frameRow] : 0) || 0;
                 for (var j = iStart; j < iEnd; j++) {
+                    if (notShown && notShown[j]) continue;
                     var trk = idn.track ? Number(idn.track[j]) : -1;
                     if (!Number.isFinite(trk)) trk = -1;
                     visitFn(camName, frameIdx, trk, {
@@ -988,6 +1222,8 @@ export class SioLazyLoader {
      *   - `trackIdx[k]`: the session track index, or -1 for trackless. A track
      *     id with no `Track` behind it is trackless there too.
      *   - `predicted[k]`: 1 unless `instance_type` is 0 (a user instance).
+     *   - `hidden[k]`: 1 for a pose the session does not show, which hydration
+     *     skips; `hidden` is null when there is none, and `nHidden` counts them.
      *   - `occludedNodes(k)`: the nodes hydration marks occluded (placed, not
      *     visible), ascending, or null for none. A function, read only when a
      *     caller asks (`pose/lazy-residency.js` compares it with an instance's
@@ -996,6 +1232,7 @@ export class SioLazyLoader {
      * @param {string} camName
      * @param {number} frameIdx - video frame index
      * @returns {{count: number, trackIdx: Int32Array, predicted: Uint8Array,
+     *   hidden: (Uint8Array|null), nHidden: number,
      *   occludedNodes: function(number): (number[]|null)}|null}
      *   null when this loader does not back `camName` at all (the caller must
      *   then treat that camera's data as NOT rebuildable). A camera with no row
@@ -1007,7 +1244,7 @@ export class SioLazyLoader {
         var store = labels && labels._lazyDataStore;
         if (!store || !rowMap) return null;
         var row = rowMap.get(frameIdx);
-        if (row === undefined) return { count: 0, trackIdx: new Int32Array(0), predicted: new Uint8Array(0), occludedNodes: noOccludedNodes };
+        if (row === undefined) return { count: 0, trackIdx: new Int32Array(0), predicted: new Uint8Array(0), hidden: null, nHidden: 0, occludedNodes: noOccludedNodes };
         var fd = store.framesData || {};
         var idn = store.instancesData || {};
         var iStart = Number(fd.instance_id_start ? fd.instance_id_start[row] : 0) || 0;
@@ -1023,8 +1260,15 @@ export class SioLazyLoader {
         var sameList = storeTracks === labelTracks;
         var trackIdx = new Int32Array(n);
         var predicted = new Uint8Array(n);
+        var notShown = notShownRows(store);
+        var hidden = null, nHidden = 0;
         for (var k = 0; k < n; k++) {
             var j = iStart + k;
+            if (notShown && notShown[j]) {
+                if (!hidden) hidden = new Uint8Array(n);
+                hidden[k] = 1;
+                nHidden++;
+            }
             // Same defaults as `materializeFrame`: an absent track is -1, an
             // absent type is 0 (a user instance).
             var rawTrack = idn.track ? idn.track[j] : undefined;
@@ -1039,7 +1283,7 @@ export class SioLazyLoader {
             if (!(k >= 0 && k < n)) return null;
             return storeRowOccludedNodes(store, iStart + k, numNodes);
         };
-        return { count: n, trackIdx: trackIdx, predicted: predicted, occludedNodes: occludedNodes };
+        return { count: n, trackIdx: trackIdx, predicted: predicted, hidden: hidden, nHidden: nHidden, occludedNodes: occludedNodes };
     }
 
     /**
@@ -1245,6 +1489,7 @@ export class SioLazyLoader {
             var fd = store.framesData || {};
             var idn = store.instancesData || {};
             if (!idn.track) continue;
+            var notShown = notShownRows(store);
             // Per-camera diagnostic counters (see the note above this method) —
             // logged after this camera's loop so a scan of the console
             // immediately shows whether coverage suspiciously drops to ~0 for
@@ -1256,6 +1501,7 @@ export class SioLazyLoader {
                 var iStart = Number(fd.instance_id_start ? fd.instance_id_start[frameRow] : 0) || 0;
                 var iEnd = Number(fd.instance_id_end ? fd.instance_id_end[frameRow] : 0) || 0;
                 for (var j = iStart; j < iEnd; j++) {
+                    if (notShown && notShown[j]) continue;   // `_keepOutsideRowTracks` has these
                     camRowsVisited++;
                     // Isolated per-row: one malformed row/frame must not abort
                     // the remap for every frame after it (see the diagnostic
@@ -1366,11 +1612,11 @@ export class SioLazyLoader {
     }
 
     /**
-     * The store rows on a video no camera names keep their track NAME when
-     * `remapTracksFromIdentity` replaces the store's track list: the session's
-     * track edits are not about them, and `appendStore` writes them with
-     * whatever their id then indexes — another track's name, or (past the end of
-     * the shorter list) a file Python cannot open.
+     * The store rows on a video no camera names, and the poses the session does not
+     * show on any video, keep their track NAME when `remapTracksFromIdentity` replaces
+     * the store's track list: the session's track edits are not about them, and
+     * `appendStore` writes them with whatever their id then indexes — another track's
+     * name, or (past the end of the shorter list) a file Python cannot open.
      *
      * Rewrites those rows' track ids for the new list, in place, so it must run
      * BEFORE the list is rebuilt.
@@ -1387,13 +1633,16 @@ export class SioLazyLoader {
         var startCol = (store.framesData || {}).instance_id_start;
         var endCol = (store.framesData || {}).instance_id_end;
         var trackCol = (store.instancesData || {}).track;
-        if (!owned || !videoCol || !startCol || !endCol || !trackCol) return kept;
+        var notShown = notShownRows(store);
+        if ((!owned && !notShown) || !videoCol || !startCol || !endCol || !trackCol) return kept;
         var oldTracks = store.tracks || [];
         var names = newTrackNames.map(String);
         var slotByOld = new Map();
         for (var r = 0; r < videoCol.length; r++) {
-            if (owned.has(Number(videoCol[r]))) continue;
+            var onCamera = !owned || owned.has(Number(videoCol[r]));
+            if (onCamera && !notShown) continue;
             for (var j = Number(startCol[r]) || 0, end = Number(endCol[r]) || 0; j < end; j++) {
+                if (onCamera && !notShown[j]) continue;
                 var old = Number(trackCol[j]);
                 if (!(old >= 0)) continue;
                 var slot = slotByOld.get(old);
@@ -1454,13 +1703,14 @@ export class SioLazyLoader {
 
     /**
      * How many labeled frames in the opened files, on how many videos, belong to
-     * no camera of this session. They are not shown, and a save keeps them
+     * no camera of this session, and how many poses on a camera's video are on a
+     * skeleton it does not show. They are not shown, and a save keeps them
      * (import-export/outside-frames.js).
      *
-     * @returns {{frames: number, videos: number}}
+     * @returns {{frames: number, videos: number, cameraPoses: number, cameraSkeletons: string[]}}
      */
     outsideFrameCounts() {
-        var counts = { frames: 0, videos: 0 };
+        var counts = { frames: 0, videos: 0, cameraPoses: 0, cameraSkeletons: [] };
         var idsByStore = new Map();
         this.forEachOutsideRow(function (store, row, id) {
             counts.frames++;
@@ -1468,7 +1718,75 @@ export class SioLazyLoader {
             idsByStore.get(store).add(id);
         });
         for (var ids of idsByStore.values()) counts.videos += ids.size;
+        for (var camName of this.labelsByCam.keys()) {
+            var labels = this.labelsByCam.get(camName);
+            var otherIds = this._otherSkeletonIds.get(labels);
+            if (!otherIds) continue;
+            var skeletons = labels._lazyDataStore.skeletons || [];
+            var skeletonCol = labels._lazyDataStore.instancesData.skeleton;
+            var fd = labels._lazyDataStore.framesData;
+            for (var row of this.frameRowByCam.get(camName).values()) {
+                for (var j = Number(fd.instance_id_start[row]) || 0, end = Number(fd.instance_id_end[row]) || 0; j < end; j++) {
+                    var id = Number(skeletonCol[j]);
+                    if (!otherIds.has(skeletons[id] ? id : 0)) continue;
+                    counts.cameraPoses++;
+                    var name = skeletons[id] && skeletons[id].name;
+                    if (name && counts.cameraSkeletons.indexOf(name) < 0) counts.cameraSkeletons.push(name);
+                }
+            }
+        }
         return counts;
+    }
+
+    /**
+     * The poses of one camera-frame the session does not show, as fresh sleap-io.js
+     * instances (a caller may re-point their skeleton and track) with everything the
+     * store holds on them. For a writer that replaces the whole camera-frame.
+     *
+     * @param {string} camName
+     * @param {number} frameIdx - video frame index
+     * @returns {Array<{offset: number, instanceRow: number, inst: Object, frameInstances: Object[]}>}
+     *   `offset` is the pose's position in the file's frame (what a group refers to it
+     *   by); `frameInstances` is that frame's whole list, by position
+     */
+    posesNotShownAt(camName, frameIdx) {
+        var labels = this.labelsByCam.get(camName);
+        var store = labels && labels._lazyDataStore;
+        var notShown = notShownRows(store);
+        var rowMap = this.frameRowByCam.get(camName);
+        var row = notShown && rowMap ? rowMap.get(frameIdx) : undefined;
+        if (row === undefined) return [];
+        var iStart = Number(store.framesData.instance_id_start[row]) || 0;
+        var iEnd = Number(store.framesData.instance_id_end[row]) || 0;
+        var rows = [];
+        for (var j = iStart; j < iEnd; j++) if (notShown[j]) rows.push(j);
+        if (rows.length === 0) return [];
+        var lf = store.materializeFrame(row);
+        // Only a video the file does not list has no frame; a save must not drop these.
+        if (!lf) throw new Error('Save: frame ' + frameIdx + ' of camera "' + camName + '" could not be read back. Nothing was written.');
+        return rows.map(function (instanceRow) {
+            return { offset: instanceRow - iStart, instanceRow: instanceRow, inst: lf.instances[instanceRow - iStart], frameInstances: lf.instances };
+        });
+    }
+
+    /**
+     * Is this position of one store frame row a pose the session does not show?
+     * `row` is a labeled frame's index in the file, as a group's refs name it.
+     */
+    isPoseNotShown(row, offset) {
+        var store = this._projectLabels && this._projectLabels._lazyDataStore;
+        var notShown = notShownRows(store);
+        if (!notShown) return false;
+        return notShown[(Number(store.framesData.instance_id_start[row]) || 0) + offset] === 1;
+    }
+
+    /**
+     * Stop showing this position of one store frame row: its group is kept aside
+     * (`keepGroupAside`, import-export/outside-frames.js).
+     */
+    setPoseNotShown(row, offset) {
+        var store = this._projectLabels && this._projectLabels._lazyDataStore;
+        if (store) markRowNotShown(store, (Number(store.framesData.instance_id_start[row]) || 0) + offset);
     }
 
     /**
@@ -1665,6 +1983,22 @@ export class SioLazyLoader {
                 store.videos.push(target.blocks[sb].video);
             }
             commitStoreRows(target.plan, source, { trackMap: opts.trackMap, skeletons: rules });
+
+            // A row on a skeleton that does not fit the session's is not shown, as one
+            // in the file this store was read from is not (loading/poses-not-shown.js).
+            var addedOtherIds = new Set();
+            for (var srk = 0; srk < rules.length; srk++) {
+                if (!opts.skeletonRules[srk]) addedOtherIds.add(rules[srk].id);
+            }
+            if (addedOtherIds.size > 0) {
+                var otherIdsNow = this._otherSkeletonIds.get(target.labels) || new Set();
+                addedOtherIds.forEach(function (id) { otherIdsNow.add(id); });
+                this._otherSkeletonIds.set(target.labels, otherIdsNow);
+                var addedSkeletonCol = store.instancesData.skeleton;
+                for (var nr = target.plan.instances.rows; nr < addedSkeletonCol.length; nr++) {
+                    if (addedOtherIds.has(Number(addedSkeletonCol[nr]))) markRowNotShown(store, nr);
+                }
+            }
 
             for (var bi = 0; bi < target.blocks.length; bi++) {
                 var block = target.blocks[bi];
@@ -1880,6 +2214,7 @@ export class SioLazyLoader {
             var frameCol = fd.frame_id || fd.video;
             var nFrameRows = (frameCol && typeof frameCol.length === 'number') ? frameCol.length : 0;
             if (!nInst || !nFrameRows || !fd.instance_id_start || !fd.instance_id_end) continue;
+            var notShown = notShownRows(store);
 
             // ---- 1. Mark rows, per camera, into ONE store-global flag array.
             // A Uint8Array rather than a Set: a whole-project predicted delete
@@ -1913,6 +2248,7 @@ export class SioLazyLoader {
                     if (iStart < 0) iStart = 0;
                     if (iEnd > nInst) iEnd = nInst;
                     for (var j = iStart; j < iEnd; j++) {
+                        if (notShown && notShown[j]) continue;
                         // Isolated per row: one malformed row must not abort the
                         // delete for every frame after it, which would leave the
                         // project half-deleted while the GUI showed success.
@@ -2090,9 +2426,12 @@ export class SioLazyLoader {
         this.numNodesByCam.clear();
         this._trackSourceByCam.clear();
         this._skeletonByCam.clear();
+        this._lastFrameByCam.clear();
+        this.hiddenCameras.clear();
         this._ownVideoByCam.clear();
         this._tracksPastSession.clear();
         this.onInstanceRowsDeleted = null;
+        this._otherSkeletonIds.clear();
         this._storeEditedInMemory = false;
         this.rowsAddedInMemory = false;
         this.cache.clear();

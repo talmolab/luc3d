@@ -55,20 +55,22 @@
  * row; the grouping refs and every store frame's output index are then recomputed
  * to account for the prepended overlays plus the skipped store rows. Only edited
  * camera-frames are materialized (minimal at prediction scale); every other frame
- * streams from the columnar store untouched.
+ * streams from the columnar store untouched. An overlay replaces the store's whole
+ * camera-frame, so the poses the session does not show go in it as the store holds
+ * them (`SioLazyLoader.posesNotShownAt`), each on its own skeleton.
  */
 
-import { _buildSioPoints } from './file-io.js?v=b5a4cbb3508f';
-import { points3dNodeCount } from '../pose/pose-data.js?v=b5a4cbb3508f';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=b5a4cbb3508f';
-import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=b5a4cbb3508f';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=b5a4cbb3508f';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=b5a4cbb3508f';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=b5a4cbb3508f';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=b5a4cbb3508f';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=b5a4cbb3508f';
-import { writePlaneMetadata } from './plane-metadata.js?v=b5a4cbb3508f';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=b5a4cbb3508f';
+import { _buildSioPoints } from './file-io.js?v=203b8e7f50af';
+import { points3dNodeCount } from '../pose/pose-data.js?v=203b8e7f50af';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=203b8e7f50af';
+import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=203b8e7f50af';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=203b8e7f50af';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=203b8e7f50af';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=203b8e7f50af';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=203b8e7f50af';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=203b8e7f50af';
+import { writePlaneMetadata } from './plane-metadata.js?v=203b8e7f50af';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=203b8e7f50af';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
@@ -192,6 +194,11 @@ function storeVideoIds(store) {
     return Array.from(ids).sort(function (a, b) { return a - b; });
 }
 
+/** Same name, nodes, edges and symmetries: one entry in a header. */
+function skeletonSignature(s) {
+    return JSON.stringify([s.name, s.nodeNames, s.edgeIndices, s.symmetryNames]);
+}
+
 /** Every skeleton id a store's instance rows use. */
 function storeSkeletonIds(store) {
     var ids = new Set();
@@ -229,7 +236,7 @@ function headerTrackNames(session, labels, loader, camName) {
 export function createProjectWriterContext() {
     return {
         runningOut: 0,
-        allSkeletons: [],          // SIO.Skeleton[], deduped by name across sessions
+        allSkeletons: [],          // SIO.Skeleton[], deduped by name and nodes across sessions
         skeletonByName: new Map(),
         allVideos: [],             // SIO.Video[], global index = videoIndexOffset for appendStore
         allTracks: [],             // SIO.Track[], global index = trackOffset for appendStore
@@ -323,19 +330,22 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
     console.log('[slp-streaming-write] session', session.name || '(unnamed)', '- freed', _prunedCount,
         'non-edited resident frames before building its ref graph');
 
-    // ---- Skeleton (dedup by name — sessions in one project typically share one) ----
+    // ---- Skeleton (dedup — sessions in one project typically share one). By name AND
+    // nodes: two sessions on one name with other nodes would otherwise write the second's
+    // rows under the first's nodes, which Python cannot open or reads swapped. ----
     var skelName = session.skeleton.name || 'skeleton';
-    var skeleton = ctx.skeletonByName.get(skelName);
+    var nodeNames = session.skeleton.nodes.map(function (n) {
+        return typeof n === 'string' ? n : (n.name || '');
+    });
+    var skelKey = JSON.stringify([skelName, nodeNames]);
+    var skeleton = ctx.skeletonByName.get(skelKey);
     if (!skeleton) {
-        var nodeNames = session.skeleton.nodes.map(function (n) {
-            return typeof n === 'string' ? n : (n.name || '');
-        });
         var sioNodes = nodeNames.map(function (name) { return new SIO.Node(name); });
         var sioEdges = (session.skeleton.edges || []).map(function (e) {
             return new SIO.Edge(sioNodes[e[0]], sioNodes[e[1]]);
         });
         skeleton = new SIO.Skeleton({ nodes: sioNodes, edges: sioEdges, name: skelName });
-        ctx.skeletonByName.set(skelName, skeleton);
+        ctx.skeletonByName.set(skelKey, skeleton);
         ctx.allSkeletons.push(skeleton);
     }
     var numNodes = session.skeleton.nodes.length;
@@ -449,6 +459,8 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         var trackBase;
         if (_sharedStore) {
             trackBase = sharedTrackBaseOf(labels);
+        } else if (loader.hiddenCameras.has(c.name)) {
+            trackBase = 0;   // its rows go by `trackHeader`, below
         } else {
             var camTracks = headerTrackNames(session, labels, loader, c.name);
             // Name-list signature ('|~|'-joined — a track/identity name
@@ -474,9 +486,25 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
 
         cam.push({
             name: c.name, sioCam: sioCam, videoIndex: videoIndex, framesData: framesData, instancesData: instancesData,
-            rowMap: rowMap, nFrames: nFrames, trackBase: trackBase, identityByName: storeIdentityMap(store),
+            rowMap: rowMap, nFrames: nFrames, trackBase: trackBase, skeletonPairs: null, hidden: !_sharedStore && loader.hiddenCameras.has(c.name),
+            identityByName: storeIdentityMap(store),
         });
     }
+
+    // A hidden camera's store keeps its file's own track list, so its names may repeat the
+    // session's. Each goes on the header's entry of that name: `trackHeader[store id]`.
+    // After every shown camera, so which camera comes first makes no difference.
+    cam.forEach(function (info) {
+        if (!info.hidden) return;
+        info.trackHeader = (loader.labelsByCam.get(info.name).tracks || []).map(function (t) {
+            var at = ctx.allTracks.findIndex(function (h) { return h.name === t.name; });
+            if (at < 0) {
+                at = ctx.allTracks.length;
+                ctx.allTracks.push(new SIO.Track(t.name));
+            }
+            return at;
+        });
+    });
 
     // ---- Frames on a video no camera of this session names ----
     // `appendStore` writes a WHOLE store, and a project file can hold frames on a
@@ -522,6 +550,14 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
     }
     // Likewise the identities they name. After this the writer's catalog is fixed.
     var sharedIdentityByName = sharedStoreData ? storeIdentityMap(sharedStoreData) : null;
+    // A group kept aside (outside-frames.js) can name one the session's list lacks.
+    if (session.outsideGroups) {
+        for (var keptOfFrame of session.outsideGroups.values()) {
+            for (var kif = 0; kif < keptOfFrame.length; kif++) {
+                if (keptOfFrame[kif].identity) findDetectionIdentity(keptOfFrame[kif].identity);
+            }
+        }
+    }
     for (var sii = 0; sii < sessionSioIdentities.length; sii++) ctx.allIdentities.push(sessionSioIdentities[sii]);
     // One camera's own file can hold other videos' frames too (`SioLazyLoader.open`).
     if (!_sharedStore && loader._ownVideoByCam) {
@@ -536,25 +572,27 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
     }
 
     // ---- Skeletons the stores' rows use ----
-    // `appendStore` writes each row's skeleton id too, so a row on any skeleton
-    // but the session's (the store's first) must find it in the header, or Python
-    // raises IndexError on the file. Same name and same nodes: one entry.
-    function skeletonPairsFor(store) {
+    // `appendStore` writes each row's skeleton id too, so a row on a skeleton the
+    // session does not show must find it in the header, or Python raises IndexError
+    // on the file. Every other row is on the session's, a duplicate's included.
+    function skeletonPairsFor(labels) {
+        var store = labels._lazyDataStore;
+        var otherIds = typeof loader.otherSkeletonIds === 'function' ? loader.otherSkeletonIds(labels) : null;
         return storeSkeletonIds(store).map(function (id) {
-            var other = id > 0 ? (store.skeletons || [])[id] : null;
+            var other = otherIds && otherIds.has(id) ? (store.skeletons || [])[id] : null;
             if (!other) return [id, ctx.allSkeletons.indexOf(skeleton)];
-            var sig = JSON.stringify([other.name, other.nodeNames]);
+            var sig = skeletonSignature(other);
             for (var ski = 0; ski < ctx.allSkeletons.length; ski++) {
-                if (JSON.stringify([ctx.allSkeletons[ski].name, ctx.allSkeletons[ski].nodeNames]) === sig) return [id, ski];
+                if (skeletonSignature(ctx.allSkeletons[ski]) === sig) return [id, ski];
             }
             ctx.allSkeletons.push(other);
             return [id, ctx.allSkeletons.length - 1];
         });
     }
-    var sharedSkeletonPairs = sharedStoreData ? skeletonPairsFor(sharedStoreData) : null;
+    var sharedSkeletonPairs = sharedStoreData ? skeletonPairsFor(sharedLabels) : null;
     if (!_sharedStore) {
         for (var spi = 0; spi < cam.length; spi++) {
-            cam[spi].skeletonPairs = skeletonPairsFor(loader.labelsByCam.get(cam[spi].name)._lazyDataStore);
+            cam[spi].skeletonPairs = skeletonPairsFor(loader.labelsByCam.get(cam[spi].name));
         }
     }
 
@@ -650,6 +688,56 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         return built;
     }
 
+    // Put the camera-frame's poses the session does not show in its overlay, after the
+    // shown ones. The writer resolves a pose's skeleton and track by object, in the
+    // header's list (a miss files it under skeleton 0, or trackless). Returns where each
+    // landed: their position in the file's frame -> their index in `sioInsts`.
+    function addPosesNotShown(camInfo, frameIdx, lucidInsts, sioInsts) {
+        var landed = new Map();
+        if (typeof loader.posesNotShownAt !== 'function') return landed;
+        var poses = loader.posesNotShownAt(camInfo.name, frameIdx);
+        if (poses.length === 0) return landed;
+        var headerSkeleton = new Map(_sharedStore ? sharedSkeletonPairs : camInfo.skeletonPairs);
+        var nShown = sioInsts.length;
+        poses.forEach(function (pose) {
+            var inst = pose.inst;
+            inst.skeleton = ctx.allSkeletons[headerSkeleton.get(numAt(camInfo.instancesData.skeleton, pose.instanceRow))];
+            var trk = numAt(camInfo.instancesData.track, pose.instanceRow, -1);
+            inst.track = trk >= 0 ? ctx.allTracks[camInfo.trackHeader ? camInfo.trackHeader[trk] : camInfo.trackBase + trk] : null;
+            if (inst.identity) inst.identity = findDetectionIdentity(inst.identity);
+            landed.set(pose.offset, sioInsts.length);
+            sioInsts.push(inst);
+        });
+        // A hand-labeled one may come from a prediction the session does show, which
+        // the overlay has rebuilt. One since corrected is no prediction any more.
+        poses.forEach(function (pose) {
+            var from = pose.inst.fromPredicted;
+            if (!from) return;
+            var fromOffset = pose.frameInstances.indexOf(from);
+            if (landed.has(fromOffset)) return;
+            var shown = null;
+            for (var si = 0; si < nShown; si++) {
+                if (lucidInsts[si]._rawInstIndex === fromOffset) shown = sioInsts[si];
+            }
+            pose.inst.fromPredicted = shown instanceof SIO.PredictedInstance ? shown : null;
+        });
+        return landed;
+    }
+
+    // The header's place for the session's track list, for a pose drawn on a hidden
+    // camera: its trackIdx indexes this list, not the camera's store's.
+    function sessionTrackBase() {
+        var shownCam = cam.find(function (info) { return !info.hidden; });
+        if (shownCam) return shownCam.trackBase;
+        var names = session.tracks || [];
+        var sig = names.join('|~|');
+        if (!ctx.trackBaseByNameSig.has(sig)) {
+            ctx.trackBaseByNameSig.set(sig, ctx.allTracks.length);
+            names.forEach(function (name) { ctx.allTracks.push(new SIO.Track(name)); });
+        }
+        return ctx.trackBaseByNameSig.get(sig);
+    }
+
     for (var [fgIdx, fg] of session.frameGroups) {
         for (var oc = 0; oc < cam.length; oc++) {
             var ocInfo = cam[oc];
@@ -666,14 +754,15 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
             var byRaw = new Map();   // store offset in this frame -> place in the overlay
             for (var lii = 0; lii < lucidInsts.length; lii++) {
                 var linst = lucidInsts[lii];
-                sioInsts.push(buildOverlayInstance(linst, ocInfo.trackBase, ocInfo.name, fgIdx));
+                sioInsts.push(buildOverlayInstance(linst, ocInfo.hidden ? sessionTrackBase() : ocInfo.trackBase, ocInfo.name, fgIdx));
                 byInst.set(linst, lii);
                 var lt = (linst.trackIdx != null && linst.trackIdx >= 0) ? linst.trackIdx : -1;
                 if (lt >= 0 && !byTrack.has(lt)) byTrack.set(lt, lii);
                 if (linst._rawInstIndex != null && linst._rawInstIndex >= 0) byRaw.set(linst._rawInstIndex, lii);
             }
+            var byOffset = addPosesNotShown(ocInfo, fgIdx, lucidInsts, sioInsts);
             var okey = ocInfo.name + ':' + fgIdx;
-            overlayByKey.set(okey, { lfIndex: overlayLfs.length, byInst: byInst, byTrack: byTrack, byRaw: byRaw });
+            overlayByKey.set(okey, { lfIndex: overlayLfs.length, byInst: byInst, byTrack: byTrack, byRaw: byRaw, byOffset: byOffset });
             overlaidKeys.add(okey);
             overlayLfs.push(new SIO.LabeledFrame({ video: ctx.allVideos[ocInfo.videoIndex], frameIdx: fgIdx, instances: sioInsts }));
         }
@@ -749,6 +838,8 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         var ov = overlayByKey.get(camName + ':' + frameIdx);
         if (ov) {
             var oi = ov.byInst.get(gInst);
+            // A member sharing its pose with a group kept aside has no instance here.
+            if (oi === undefined && gInst && gInst._rawInstIndex != null) oi = ov.byOffset.get(gInst._rawInstIndex);
             if (oi === undefined) {
                 var gt = (gInst && gInst.trackIdx != null && gInst.trackIdx >= 0) ? gInst.trackIdx : -1;
                 if (gt >= 0) oi = ov.byTrack.get(gt);
@@ -794,7 +885,25 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         return [lfIndex, instIndex];
     }
 
-    var groupedFrameIdxs = Array.from(session.instanceGroups.keys()).sort(function (a, b) { return a - b; });
+    // A group kept aside (outside-frames.js): each member's output place, as the file
+    // read it unless an overlay moved it. Null when its row was not written.
+    function refForKeptMember(camName, member) {
+        var camInfo = camByName.get(camName);
+        if (!camInfo) return null;
+        var memberFrame = numAt(camInfo.framesData.frame_idx, member.row);
+        var ov = camInfo.rowMap.get(memberFrame) === member.row ? overlayByKey.get(camName + ':' + memberFrame) : null;
+        if (ov) {
+            var landed = ov.byOffset.get(member.offset);
+            return landed === undefined ? null : [ov.lfIndex, landed];
+        }
+        var lfIndex = camInfo.storeOutIndex ? camInfo.storeOutIndex.get(member.row) : undefined;
+        return lfIndex === undefined ? null : [lfIndex, member.offset];
+    }
+
+    var outsideGroups = session.outsideGroups || null;
+    var groupedFrameIdxs = Array.from(outsideGroups
+        ? new Set(Array.from(session.instanceGroups.keys()).concat(Array.from(outsideGroups.keys())))
+        : session.instanceGroups.keys()).sort(function (a, b) { return a - b; });
     for (var gf = 0; gf < groupedFrameIdxs.length; gf++) {
         if (gf % 2000 === 0) {
             if (onProgress) await onProgress('refs', gf, groupedFrameIdxs.length);
@@ -855,6 +964,23 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
                 instance3d: instance3d,
                 identity: identity,
                 metadata: { lucid: igLucidMeta },
+            }));
+        }
+        var keptGroups = outsideGroups ? (outsideGroups.get(frameIdx) || []) : [];
+        for (var kgi = 0; kgi < keptGroups.length; kgi++) {
+            var keptRefs = new CamRefMap();
+            for (var [keptCam, keptMember] of keptGroups[kgi].members) {
+                var keptSioCam = lucidCamToSioCam.get(keptCam);
+                var keptRef = keptSioCam ? refForKeptMember(keptCam, keptMember) : null;
+                if (keptRef) keptRefs.set(keptSioCam, keptRef);
+            }
+            if (keptRefs.keys().length === 0) continue;
+            sioInstanceGroups.push(new SIO.InstanceGroup({
+                instanceRefsByCamera: keptRefs,
+                instance3d: keptGroups[kgi].instance3d,
+                identity: keptGroups[kgi].identity ? findDetectionIdentity(keptGroups[kgi].identity) : undefined,
+                score: keptGroups[kgi].score,
+                metadata: keptGroups[kgi].metadata,
             }));
         }
         if (sioInstanceGroups.length === 0) continue;
@@ -932,6 +1058,7 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         return {
             name: c.name, videoIndex: c.videoIndex, trackBase: c.trackBase,
             nativeToHeader: c.nativeToHeader || null, skeletonPairs: c.skeletonPairs || null,
+            trackHeader: c.trackHeader || null,
         };
     });
 
@@ -1045,6 +1172,22 @@ function _remapStoreVideos(store, headerByNative) {
 }
 
 /**
+ * A store with its track ids already the header's (`trackHeader[store id]`), through a
+ * copy of that one column. The caller writes it with `trackOffset: 0`.
+ */
+function _withHeaderTracks(target, trackHeader) {
+    var col = target.instancesData.track || [];
+    var remapped = new Float64Array(col.length);
+    for (var j = 0; j < col.length; j++) {
+        var id = Number(col[j]);
+        remapped[j] = id >= 0 && id < trackHeader.length ? trackHeader[id] : -1;
+    }
+    var out = Object.create(target);
+    out.instancesData = Object.assign({}, target.instancesData, { track: remapped });
+    return out;
+}
+
+/**
  * One `appends` entry, with the store's skeleton ids onto the header's. `pairs` is
  * [store skeleton id, header index] (`buildSessionRefGraph`). The usual store uses
  * one skeleton and needs only `appendStore`'s offset; one using more gets a copy of
@@ -1139,11 +1282,10 @@ export async function streamSessionIntoWriter(writer, session, refGraphResult, o
             var labels = loader.labelsByCam.get(camInfo.name);
             var store = labels && labels._lazyDataStore;
             if (!store) continue;
-            appends.push(camInfo.nativeToHeader
-                ? _appendWithHeaderSkeletons(_remapStoreVideos(store, _headerMapFor(store, camInfo.nativeToHeader)),
-                    { videoIndexOffset: 0, trackOffset: camInfo.trackBase, identityByName: camInfo.identityByName }, camInfo.skeletonPairs)
-                : _appendWithHeaderSkeletons(store,
-                    { videoIndexOffset: camInfo.videoIndex, trackOffset: camInfo.trackBase, identityByName: camInfo.identityByName }, camInfo.skeletonPairs));
+            var camStore = camInfo.nativeToHeader ? _remapStoreVideos(store, _headerMapFor(store, camInfo.nativeToHeader)) : store;
+            if (camInfo.trackHeader) camStore = _withHeaderTracks(camStore, camInfo.trackHeader);
+            appends.push(_appendWithHeaderSkeletons(camStore,
+                { videoIndexOffset: camInfo.nativeToHeader ? 0 : camInfo.videoIndex, trackOffset: camInfo.trackBase, identityByName: camInfo.identityByName }, camInfo.skeletonPairs));
         }
     }
     if (!onProgress || typeof writer.appendStoreAsync !== 'function') {

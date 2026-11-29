@@ -19,12 +19,12 @@
  * ui/image-embedder.js (BUILTIN_IMAGE_MODEL), import-export/save-load.js (markDirty).
  */
 
-import { BUILTIN_IMAGE_MODEL } from './image-embedder.js?v=b5a4cbb3508f';
+import { BUILTIN_IMAGE_MODEL } from './image-embedder.js?v=203b8e7f50af';
 import {
     loadModelPackageFromFiles, loadModelPackageFromUrl, registeredModelPackage, registeredModelPackages,
-} from './image-model-package.js?v=b5a4cbb3508f';
-import { modelChoiceOf } from '../pose/image-model-manifest.js?v=b5a4cbb3508f';
-import { markDirty } from '../import-export/save-load.js?v=b5a4cbb3508f';
+} from './image-model-package.js?v=203b8e7f50af';
+import { modelChoiceOf } from '../pose/image-model-manifest.js?v=203b8e7f50af';
+import { markDirty } from '../import-export/save-load.js?v=203b8e7f50af';
 
 function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {

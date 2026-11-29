@@ -30,12 +30,12 @@
 // a function body only, never at this module's top level. Same rule as the
 // other two sections; see the note in `ui/plane-nodes-panel.js`.
 
-import { markDirty } from '../import-export/save-load.js?v=b5a4cbb3508f';
-import { renderNodesTable, renderFrozenWarning } from './plane-nodes-panel.js?v=b5a4cbb3508f';
+import { markDirty } from '../import-export/save-load.js?v=203b8e7f50af';
+import { renderNodesTable, renderFrozenWarning } from './plane-nodes-panel.js?v=203b8e7f50af';
 import {
     makeDeleteButton, setEmptyState, redraw, planeModel, planePool,
     getSelectedPlane, refreshPlanePanel, syncPlanes3D,
-} from './plane-definition.js?v=b5a4cbb3508f';
+} from './plane-definition.js?v=203b8e7f50af';
 
 /**
  * The editor: what the SELECTED plane is made of (its name, which nodes are in
