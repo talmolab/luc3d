@@ -49,13 +49,12 @@ var LAZY_ROW_ORDER = -1;
 // A suggestion the user made in the panel: after every file's, in the panel's order.
 var NEW_ROW_ORDER = Number.MAX_SAFE_INTEGER;
 
-/** Add `row` to the panel's list of `session` unless it has that (camera, frame). */
+/**
+ * Add a file's `row` to the panel's list of `session`, as the file has it: a suggestion
+ * the file lists twice is listed twice, and saved twice (the file is kept as it was).
+ */
 function adoptPanelRow(session, row) {
-    var list = session.suggestions || (session.suggestions = []);
-    for (var i = 0; i < list.length; i++) {
-        if (list[i].camera === row.camera && list[i].frameIdx === row.frameIdx) return;
-    }
-    list.push(row);
+    (session.suggestions || (session.suggestions = [])).push(row);
 }
 
 /**
@@ -201,7 +200,7 @@ export function suggestionsForSave(session, listed) {
     var panel = panelRows(session, cameraNames);
     var inPanel = new Set(panel.map(function (r) { return r.camera + '\u0000' + r.frameIdx; }));
     // Those on a camera are the panel's: a file's that the panel adopted are not read
-    // again, and none is written twice.
+    // again, so none is written by both lists.
     var lazyRows = session.lazyLoader ? lazySuggestionRows(session) : [];
     var rows = lazyRows.concat(session.keptSuggestions || []).filter(function (row) {
         if (row.camera === null || !cameraNames.has(row.camera)) return true;

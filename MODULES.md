@@ -16869,7 +16869,7 @@ no error. The header holds fresh objects, so a suggestion is never handed along 
 **Key exports.**
 - `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` of the sessions
   in `opened` (`[{session, cameraByVideo}]`): one on a camera's video into that session's
-  `suggestions` (the panel's list, with `order` and `video`; no duplicate), any other
+  `suggestions` (the panel's list, with `order` and `video`, as the file lists them, a repeat included), any other
   onto `keptSuggestions`. Marks each session `fileSuggestionsAdopted`. The first session
   holds a suggestion on a video none of them reads, as kept poses are.
 - `adoptLazySuggestions(session)` — lazy load (`handleLoadProjectSlpLazy`, once
