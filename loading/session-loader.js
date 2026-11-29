@@ -46,8 +46,15 @@ import {
 
 import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js';
 import {
-    keepOutsideFrames, keepOutsideColumnarFrames, keptOutsideCounts, outsideFramesNote, ownVideoOfColumnar, ownVideoOfFrames,
+    fileSkeletons, groupsAcrossSkeletonsRefusal, keepCameraOnOtherNodes, keepCameraOtherSkeletonFrames, keepOtherSkeletonFrames, keepOutsideFrames,
+    keepOutsideColumnarFrames, keptOutsideCounts, noteVideoReaders, outsideFramesNote, outsideGroupCount, ownVideoOfColumnar,
+    ownVideoOfFrames, sessionSkeletonEntry,
 } from '../import-export/outside-frames.js';
+// Which skeleton a per-camera folder shows, on either route.
+import {
+    camerasOnOtherNodesNote, camerasRefusedNote, cameraSkeletonFit, chooseFolderSkeleton, readCameraPosesByName,
+} from './folder-skeleton.js';
+import { keepSuggestions, adoptLazySuggestions } from '../import-export/kept-suggestions.js';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
@@ -56,7 +63,7 @@ import { isNewerSlpFormatError, slpReadErrorStatus } from './slp-format-check.js
 // Shared SLP grouped-reconstruction (identities + InstanceGroups + nulledNodes/
 // occlusion + 3D points). Circular ESM import (slp-import imports back
 // recomputeUploadedCameras); only invoked inside a function body.
-import { restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups, handleLoadSlpFile } from '../import-export/slp-import.js';
+import { parseSlpForImport, restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups, handleLoadSlpFile } from '../import-export/slp-import.js';
 import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js';
 import {
     applyMovedGroupIdentities, lazyTrackSlotMap, reconcileSessionIdentities,
@@ -76,6 +83,10 @@ import {
 } from '../pose/triangulation.js';
 import { SioLazyLoader } from './sio-lazy-loader.js';
 import { fileSessionNames, fileSessionProvenance } from '../import-export/slp-provenance.js';
+import {
+    keepUnopenedSessions, keepUnopenedSessionsOfRead, readKeepsUnopenedSessions, seatMembersOnOpenVideos,
+    hasMembersOnOpenVideos, renumberUnopenedMembers, unopenedSessionsNote,
+} from '../import-export/unopened-sessions.js';
 import { unionTrackNames, remapTrackIdx } from './track-union.js';
 import {
     readCampyRecording, campyCameraFor, orderByCampyCameras, preferCampyVideo, campyVideoFile,
@@ -121,7 +132,6 @@ import { readVisibilityMetadata } from '../import-export/visibility-metadata.js'
 import { readOutlineFlagsMetadata } from '../import-export/outline-flags-metadata.js';
 import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js';
 import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js';
-import { readSuggestions, suggestionEntriesFromLabels } from '../import-export/suggestions-io.js';
 
 // Module-private debounce timer for the zoom-redraw callback in
 // rebuildVideoController(). app.js's setupEmptyVideoController() has its own
@@ -1735,8 +1745,20 @@ export async function handleLoadMultiSession() {
         // an open project, the sessions keep that project's name.
         if (state.sessions.length === 0) setPageProject(parentHandle.name);
 
+        // Read first: it is what every session must show, so it decides which cameras do.
+        var parentSk = null;
+        if (parentSkeletonHandle) {
+            try {
+                parentSk = parseSkeletonJSON(await (await parentSkeletonHandle.getFile()).text());
+                if (parentSk && parentSk.nodes.length === 0) parentSk = null;
+            } catch (e) {
+                console.warn('[multi-session] parent skeleton auto-load failed:', e);
+            }
+        }
+
         // Load each session — first gets full video init, rest defer decoders
         var unreadSlps = [];
+        var refusedNotes = new Set();   // one camera refused in every session reads once
         for (var si = 0; si < sessionDirs.length; si++) {
             var sess = sessionDirs[si];
             showLoading('Loading session ' + (si + 1) + '/' + sessionDirs.length + ': ' + sess.name + '...');
@@ -1748,15 +1770,22 @@ export async function handleLoadMultiSession() {
 
             var sessionFiles = await enumerateDirectoryHandle(sess.handle, sess.name, null);
             console.log('[multi-session] Session', sess.name, '— files:', sessionFiles.length);
-            var loadedSession = await handleLoadSessionFolderPerCamera(sessionFiles, si > 0, sess.handle);
-            if (loadedSession) unreadSlps = unreadSlps.concat(loadedSession.slpFailures);
+            var loadedSession = await handleLoadSessionFolderPerCamera(sessionFiles, si > 0, sess.handle, { declaredSkeleton: parentSk });
+            if (loadedSession) {
+                unreadSlps = unreadSlps.concat(loadedSession.slpFailures);
+                if (loadedSession.refusedNote) refusedNotes.add(loadedSession.refusedNote);
+            }
         }
 
         hideLoading();
-        // Each session's own status named its unreadable files, but only until the
-        // next session's replaced it.
-        var sessionsStatus = 'Loaded ' + sessionDirs.length + ' sessions' + slpFailuresStatus(unreadSlps);
-        setStatus(sessionsStatus, unreadSlps.length > 0 ? 'error' : 'success');
+        // Each session's own status named its unreadable files and what it hid, but
+        // only until the next session's replaced it.
+        var multiOutsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
+        var sessionsStatus = 'Loaded ' + sessionDirs.length + ' sessions' + slpFailuresStatus(unreadSlps)
+            + Array.from(refusedNotes).map(function (note) { return ' — ' + note; }).join('')
+            + (multiOutsideNote ? ' — ' + multiOutsideNote : '');
+        var sessionsKind = unreadSlps.length > 0 || refusedNotes.size > 0 ? 'error' : multiOutsideNote ? 'warning' : 'success';
+        setStatus(sessionsStatus, sessionsKind);
 
         // Display first session's grid (it has live decoders from eager load)
         if (state.sessions.length > 1) {
@@ -1780,26 +1809,18 @@ export async function handleLoadMultiSession() {
         var noteCalibrations = function () {
             noteSessionCalibrationDivergence(state.sessions);
             // Last, so the skeleton steps' own status can't replace it.
-            if (unreadSlps.length > 0) setStatus(sessionsStatus, 'error');
+            if (sessionsKind !== 'success') setStatus(sessionsStatus, sessionsKind);
         };
 
         if (state.sessions.length > 1) {
             var autoLoadedSkeleton = false;
-            if (parentSkeletonHandle) {
-                try {
-                    var skFile = await parentSkeletonHandle.getFile();
-                    var parentSk = parseSkeletonJSON(await skFile.text());
-                    if (parentSk && parentSk.nodes.length > 0) {
-                        setProjectSkeleton(parentSk);
-                        autoLoadedSkeleton = true;
-                        drawAllOverlays(state.currentFrame);
-                        updateInfoPanel();
-                        setStatus('Loaded skeleton from ' + parentSkeletonHandle.name +
-                            ' for all ' + state.sessions.length + ' sessions', 'success');
-                    }
-                } catch (e) {
-                    console.warn('[multi-session] parent skeleton auto-load failed:', e);
-                }
+            if (parentSk) {
+                setProjectSkeleton(parentSk);
+                autoLoadedSkeleton = true;
+                drawAllOverlays(state.currentFrame);
+                updateInfoPanel();
+                setStatus('Loaded skeleton from ' + parentSkeletonHandle.name +
+                    ' for all ' + state.sessions.length + ' sessions', 'success');
             }
             if (autoLoadedSkeleton) noteCalibrations();
             else promptImportSkeletonForAllSessions(noteCalibrations);
@@ -2343,6 +2364,13 @@ export async function handleLoadSessionFolderSingleSlp() {
             setStatus(slpReadErrorStatus('SLP parse error', parseErr), 'error');
             return;
         }
+        // This loader opens only the file's first session.
+        var acrossSkeletons = groupsAcrossSkeletonsRefusal(slpData, 1);
+        if (acrossSkeletons) {
+            hideLoading();
+            setStatus(acrossSkeletons, 'error');
+            return;
+        }
 
         // Load calibration
         var cameras = [];
@@ -2393,9 +2421,9 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
 
-        // Build session from SLP data
-        var skelData = slpData.skeleton || { name: 'skeleton', nodes: [], edges: [] };
-        var skeleton = new Skeleton(skelData.name, skelData.nodes, skelData.edges);
+        // Build session from SLP data: the poses on its own skeleton.
+        var singleEntry = sessionSkeletonEntry(slpData, 0);
+        var skeleton = new Skeleton(singleEntry.name, singleEntry.nodes, singleEntry.edges);
 
         // Override skeleton if skeleton.json is present (same folder as
         // calibration.toml). One skeleton per project — register it so it
@@ -2410,6 +2438,11 @@ export async function handleLoadSessionFolderSingleSlp() {
                 }
             } catch (e) { /* ignore */ }
         }
+
+        // This loader opens the file's first session. The others stay whole on it,
+        // when this read has them and the poses it shows are all there are
+        // (`import-export/unopened-sessions.js`).
+        var keepsOtherSessions = readKeepsUnopenedSessions(slpData) && singleEntry.frames === slpData.frames;
 
         // Build video index to name mapping
         var videoIdxToCameraName = {};
@@ -2450,7 +2483,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         var folderName = allFiles[0].webkitRelativePath ? allFiles[0].webkitRelativePath.split('/')[0] : 'Session';
         var session = new Session(cameras, skeleton, tracks, folderName);
         // The file's provenance (e.g. campy-live-export's records), written back
-        // on save. This loader reads the file's first session only.
+        // on save. This loader opens the file's first session only.
         session.fileProvenance = fileSessionProvenance(slpData.provenance,
             fileSessionNames(slpData.sessions), 0);
         // What the file says about each camera's video, for a save with none loaded.
@@ -2494,16 +2527,11 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             readPlaneMetadata(session, sessLucid);
         }
-        // Suggestions panel: the file's suggestions on this session's cameras.
-        readSuggestions(session, slpData.suggestions, function (vi) {
-            var cn = videoIdxToCameraName[vi];
-            return cn && session.cameras.some(function (c) { return c.name === cn; }) ? cn : null;
-        });
 
         // Populate frames
         showLoading('Building session...');
-        for (var fri = 0; fri < slpData.frames.length; fri++) {
-            var fd = slpData.frames[fri];
+        for (var fri = 0; fri < singleEntry.frames.length; fri++) {
+            var fd = singleEntry.frames[fri];
             // A video no camera has (kept aside below) would sit under a camera
             // key the session does not have, and the writer drops those.
             if (cameras.length > 0 && !videoIdxToCameraName[fd.videoIdx]) continue;
@@ -2528,11 +2556,27 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
         // Poses on a video no camera has (a video in no session, or a later
-        // session of the file, which this loader does not open): not shown, kept
-        // for the save.
+        // session of the file, which this loader does not open), or on another
+        // skeleton: not shown, kept for the save.
         if (cameras.length > 0) {
-            keepOutsideFrames(session, slpData, new Set(Object.keys(videoIdxToCameraName).map(Number)));
+            keepOutsideFrames(session, Object.assign({}, slpData, { frames: singleEntry.frames }), new Set(Object.keys(videoIdxToCameraName).map(Number)), null,
+                { ownFile: keepsOtherSessions });
         }
+        // Into columns before the first session's groups are built, so their object
+        // graphs are not resident on top of those. Planes that are not the open
+        // project's stay as the file has them: the file's node ids mean other nodes here.
+        if (keepsOtherSessions) {
+            var videoIdByCam = new Map();
+            for (var ovk in videoIdxToCameraName) videoIdByCam.set(videoIdxToCameraName[ovk], Number(ovk));
+            session.unopenedSessions = await keepUnopenedSessionsOfRead(slpData, {
+                videoIdByCam: videoIdByCam,
+                keepOwnPlanes: !!planeConflict,
+            });
+        }
+        var singleReaders = new Map();
+        noteVideoReaders(singleReaders, session, singleEntry, new Set(Object.keys(videoIdxToCameraName).map(Number)), videoIdxToCameraName, cameras);
+        keepOtherSkeletonFrames(slpData, singleReaders, session, singleEntry);
+        keepSuggestions(slpData, [{ session: session, cameraByVideo: videoIdxToCameraName }]);
 
         // Restore the project's saved state from the SLP's sessions_json —
         // InstanceGroup grouping, per-instance nulledNodes/occlusion,
@@ -2542,6 +2586,15 @@ export async function handleLoadSessionFolderSingleSlp() {
         // instance to unlinked, matching the previous behavior of this path.
         await restoreGroupingAndUnlink(session, slpData, 0,
             { onProgress: function (msg) { showLoading(msg); } });
+        // A closed session's member on a video this one has too follows the pose.
+        if (keepsOtherSessions) {
+            seatMembersOnOpenVideos(session.unopenedSessions, slpData.frames, function (frame) {
+                var openFrame = session.frameGroups.get(frame.frameIdx);
+                var openCam = videoIdxToCameraName[frame.videoIdx];
+                return !openFrame ? [] : openFrame.getInstances(openCam).concat(
+                    openFrame.getUnlinkedInstances(openCam).map(function (ul) { return ul.instance; }));
+            });
+        }
 
         // Save current session state before switching
         if (state.sessions.length > 0 && state.session) {
@@ -2716,7 +2769,10 @@ export async function handleLoadSessionFolderSingleSlp() {
 
         hideLoading();
         updateInfoPanel();
-        if (timeline) timeline.setData(session);
+        if (timeline) {
+            timeline.setData(session);
+            fitTimelineToData();
+        }
         if (videoController) await videoController.seekToFrame(0);
         var finalMsg, finalKind;
         if (failedVideos.length > 0 && state.views.length === 0) {
@@ -2731,8 +2787,8 @@ export async function handleLoadSessionFolderSingleSlp() {
             finalMsg = 'Loaded session from ' + slpFile.name + ' (' + videoFiles.length + ' videos)';
             finalKind = 'success';
         }
-        var singleOutsideNote = outsideFramesNote(keptOutsideCounts(session),
-            slpData.sessions ? slpData.sessions.length : 0);
+        var singleOutsideNote = keepsOtherSessions ? unopenedSessionsNote(slpData.sessions.length)
+            : outsideFramesNote(keptOutsideCounts(session), slpData.sessions ? slpData.sessions.length : 0);
         if (singleOutsideNote) {
             finalMsg += ' — ' + singleOutsideNote;
             if (finalKind === 'success') finalKind = 'warning';
@@ -2951,7 +3007,10 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
  *    `sessions_json`;
  *  - rebuilds `session.instanceGroups` with LIGHTWEIGHT members (3D + refs, no 2D)
  *    via `reconstructInstanceGroupsFromSessionLazy` (~2.5s, ~1 GB) — 2D hydrates
- *    on scrub (`ensureLazyFrameData` → `finalizeLazyFrameGroup`).
+ *    on scrub (`ensureLazyFrameData` → `finalizeLazyFrameGroup`);
+ *  - opens the file's first session only. The others stay whole on
+ *    `session.unopenedSessions`, and a save writes them back
+ *    (`import-export/unopened-sessions.js`).
  *
  * A project `.slp` only references videos by path, so after the data comes up
  * the user is prompted to attach them (`attachVideosForLazyReopen`, skippable —
@@ -3103,7 +3162,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             loader.close();
             loader = opened = null;
             if (await handleLoadSlpFile(slpFile)) {
-                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions[0]));
+                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions));
                 setStatus('Opened ' + slpFile.name + ' in full, not on demand: ' + eagerReason
                     + '. A file this large can run out of memory.' + (inFullNote ? ' ' + inFullNote : ''), 'warning');
             }
@@ -3111,6 +3170,12 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         }
         var labels = opened.labels;
         var typedSession = opened.typedSession;
+        // This loader opens a file's first session. The others go into columns now,
+        // before the first one's groups are built, so their object graphs are not
+        // resident on top of those: a save writes them back whole.
+        var unopened = await keepUnopenedSessions(labels, {
+            openVideoIds: new Set(loader.videoIdByCam ? loader.videoIdByCam.values() : []),
+        });
 
         // Cameras from the embedded calibration.
         var cameras = [];
@@ -3193,15 +3258,18 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // Define Planes state — the lazy-reopen mirror of the eager read in
         // `import-export/slp-import.js`.
         readPlaneMetadata(session, lucid);
-        // Suggestions panel: the file's suggestions on this session's videos.
-        readSuggestions(session, suggestionEntriesFromLabels(labels), function (vi) {
-            var cam = typedSession && labels.videos[vi] ? typedSession.getCamera(labels.videos[vi]) : null;
-            return cam && cam.name ? cam.name : null;
-        });
         adoptIdentityMetadata(session.identities, labels.identities);
 
         session.lazyLoader = loader;
         session._lazyReopened = true;
+        session.unopenedSessions = unopened;
+        if (hasMembersOnOpenVideos(unopened)) {
+            loader.onInstanceRowsDeleted = function (framesData, kill, survBefore) {
+                renumberUnopenedMembers(unopened, framesData, kill, survBefore);
+            };
+        }
+        // The Suggestions panel lists the file's suggestions on this session's cameras.
+        adoptLazySuggestions(session);
 
         // Rebuild grouping + 3D (lightweight, memory-bounded).
         var nodeNames = skeleton.nodes.map(function (n) { return typeof n === 'string' ? n : (n.name || ''); });
@@ -3213,6 +3281,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             identityOf: identityEdits ? identityEdits.identityOf : null,
             labels: labels, // members are read from its lazy store's rows
         });
+        if (session.outsideGroups) loader.refreshProjectOccupancy();
         // With nothing grouped, only this says which tracks fill the frames that
         // are not resident (the Tracks timeline; as the per-camera loader does).
         if (session.instanceGroups.size === 0 && loader.trackOccupancy.size > 0) {
@@ -3265,6 +3334,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             // setData does not propagate the frame span (other load paths pair
             // it with setTotalFrames) — without this the timeline clamps to 1.
             timeline.setTotalFrames(state.totalFrames);
+            // Fit to the rows: setData only grows or caps, so a taller
+            // height left by a bigger project would otherwise stay.
+            fitTimelineToData();
         }
 
         // Same as the eager load: predictions a toggle left off would silently not
@@ -3310,8 +3382,15 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             hideLoading();
         }
         updateInfoPanel();
-        // This loader opens a file's first session only; the store holds every frame.
-        var lazyOutsideNote = outsideFramesNote(loader.outsideFrameCounts(), (labels.sessions || []).length);
+        var lazyCounts = loader.outsideFrameCounts();
+        lazyCounts.groups = outsideGroupCount(session);
+        // With the file's other sessions kept, its frames are theirs: only this session's
+        // poses on another skeleton and groups kept aside are left to say.
+        var lazyOutsideNote = unopened
+            ? [unopenedSessionsNote(unopened.sessions.length + 1),
+                outsideFramesNote({ cameraPoses: lazyCounts.cameraPoses, cameraSkeletons: lazyCounts.cameraSkeletons, groups: lazyCounts.groups }, 1)]
+                .filter(Boolean).join(' ')
+            : outsideFramesNote(lazyCounts, (labels.sessions || []).length);
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')
@@ -3405,7 +3484,33 @@ function slpFailuresStatus(slpFailures) {
         + slpFailures.map(function (f) { return f.camName + ' (' + f.file.name + ')'; }).join(', ');
 }
 
-export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVideos, folderHandle) {
+/**
+ * A folder's skeleton becomes the project's: every session shares it, unless another
+ * session already shows other nodes. Re-pointing that one would put its poses under
+ * these names by position.
+ */
+function adoptFolderSkeleton(skeleton) {
+    var names = JSON.stringify(skeleton.nodes);
+    var others = state.sessions.filter(function (s) { return s && s !== state.session && s.skeleton && s.skeleton.nodes.length > 0; });
+    if (others.every(function (s) { return JSON.stringify(s.skeleton.nodes) === names; })) setProjectSkeleton(skeleton);
+    else state.session.skeleton = skeleton;
+}
+
+/** Does a worker's result hold a pose, on any of its skeletons? */
+function parsedHasPoses(slpData) {
+    if (slpData.columnar && slpData.columnar.nFrames > 0) return true;
+    return fileSkeletons(slpData).some(function (entry) { return entry.frames.length > 0; });
+}
+
+/**
+ * @param {File[]} [preloadedFiles]
+ * @param {boolean} [deferVideos]
+ * @param {?FileSystemDirectoryHandle} [folderHandle] - the picked folder, which File ▸ Save
+ *   opens in (picked here when not given)
+ * @param {{declaredSkeleton?: Skeleton}} [opts] - the skeleton this session must show,
+ *   from a parent folder's `skeleton.json`; it wins over one in this folder
+ */
+export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVideos, folderHandle, opts) {
     try {
         var allFiles;
         if (preloadedFiles) {
@@ -3735,9 +3840,22 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         var stripList = document.getElementById('viewStripList');
         if (stripList) stripList.innerHTML = '';
 
+        // What a `skeleton.json` declares decides which cameras show, so it comes first.
+        var declaredSkeleton = (opts && opts.declaredSkeleton) || null;
+        if (skeletonFile && !declaredSkeleton) {
+            try {
+                var loadedSkeleton = parseSkeletonJSON(await skeletonFile.text());
+                if (loadedSkeleton && loadedSkeleton.nodes.length > 0) declaredSkeleton = loadedSkeleton;
+            } catch (skelErr) {
+                console.error('[session-folder] Skeleton file parse error:', skelErr);
+            }
+        }
+
         var firstSession = null;
         var skeletonFromSlp = null;
         var slpVersionsLoaded = {}; // camName -> version number loaded
+        var camerasOnOtherNodes = [];   // their poses are kept, not shown (folder-skeleton.js)
+        var camerasRefused = [];        // no way to keep them: not read
 
         // Launch all SLP/H5 parses — use lazy loading for large H5 files
         showLoading('Parsing annotations (' + matchedCameraDirs.length + ' cameras)...');
@@ -3872,6 +3990,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                 return /\.slp$/i.test(job.file.name);
             });
             lazyLoader = lazyAreSlp ? new SioLazyLoader() : new LazyFrameLoader();
+            lazyLoader.declareSkeleton(declaredSkeleton);
             try {
                 await Promise.all(lazyJobs.map(function (job) {
                     return lazyLoader.open(job.camName, job.file).then(function (r) {
@@ -3887,6 +4006,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                     });
                 }));
                 if (lazyAreSlp && lazyLoader.labelsByCam.size === 0) lazyLoader = null;
+                if (lazyLoader && lazyLoader.settleCameraSkeletons) camerasRefused = lazyLoader.settleCameraSkeletons();
             } catch (lazyErr) {
                 // Do NOT fall back to eager parseSlpH5 — a 100+ MB file would OOM
                 // the tab (the very thing lazy mode avoids). Surface the error.
@@ -3908,14 +4028,27 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             showLoading('Building session data...');
         }
 
+        // The skeleton this session shows, and what each camera does about it
+        // (`loading/folder-skeleton.js`, the same rule `SioLazyLoader` applies).
+        skeletonFromSlp = chooseFolderSkeleton(parseJobs.map(function (job, j) {
+            var parsed = parseResults[j];
+            return { camName: job.camName, skeleton: parsed && parsed.skeleton, hasPoses: !!parsed && parsedHasPoses(parsed) };
+        }), declaredSkeleton);
+        var cameraFits = parseResults.map(function (parsed) {
+            var fit = parsed ? cameraSkeletonFit(skeletonFromSlp, parsed.skeleton) : { onOtherNodes: false, reorderMap: null };
+            // A file with no pose has nothing to keep aside.
+            if (fit.onOtherNodes && !parsedHasPoses(parsed)) fit = { onOtherNodes: false, reorderMap: null, empty: true };
+            return fit;
+        });
+
         // ONE session track list for the whole folder, built before any camera's
-        // instances: the union of every parsed camera's own track names, cameras
+        // instances: the union of every shown camera's own track names, cameras
         // in sorted name order (`loading/track-union.js` — the same rule both
         // lazy loaders apply, so a folder gives the same `session.tracks` on
         // either path). Each camera's own indices are mapped into it below.
         var trackUnion = unionTrackNames(parseJobs.map(function (job, j) {
             return { camName: job.camName, names: (parseResults[j] && parseResults[j].tracks) || [] };
-        }).filter(function (entry, j) { return !!parseResults[j]; }));
+        }).filter(function (entry, j) { return !!parseResults[j] && !cameraFits[j].onOtherNodes; }));
 
         for (var pri = 0; pri < parseJobs.length; pri++) {
             if (pri > 0 && buildPacer.due()) {
@@ -3925,10 +4058,6 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             var slpData = parseResults[pri];
             if (!slpData) continue;
             var camName = parseJobs[pri].camName;
-
-            if (slpData.skeleton && !skeletonFromSlp) {
-                skeletonFromSlp = slpData.skeleton;
-            }
 
             if (!state.session) {
                 var skeleton = new Skeleton('skeleton', [], []);
@@ -3942,11 +4071,9 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                 }
             }
 
-            var trackRemap = trackUnion.remapByCam.get(camName) || new Int32Array(0);
-
             // A camera is one video, the first its file lists with frames.
-            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar)
-                : (slpData.frames ? ownVideoOfFrames(slpData.frames) : undefined);
+            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar, slpData)
+                : (slpData.frames ? ownVideoOfFrames(slpData.frames, slpData) : undefined);
 
             // What this camera's file says about its video, for a save with none loaded.
             var ownFileVideo = slpData.videos && slpData.videos[ownVideo !== undefined ? ownVideo : 0];
@@ -3955,11 +4082,33 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                 state.session.fileVideos.set(camName, ownFileVideo);
             }
 
+            // A file with no frames is read as its first video (`SioLazyLoader.open`).
+            keepSuggestions(slpData, [{ session: state.session, cameraByVideo: { [ownVideo === undefined ? 0 : ownVideo]: camName } }]);
+
+            var cameraFit = cameraFits[pri];
+            if (cameraFit.onOtherNodes) {
+                // Not shown, and a save keeps them. This read has what the fast one
+                // leaves out (a tracking score, `complete`, `from_predicted`).
+                try {
+                    keepCameraOnOtherNodes(state.session, await parseSlpForImport(parseJobs[pri].file, null, { poseDetail: true }), camName);
+                    camerasOnOtherNodes.push(camName);
+                } catch (keepErr) {
+                    slpFailures.push({ camName: camName, file: parseJobs[pri].file, message: (keepErr && keepErr.message) || String(keepErr) });
+                    console.error('[session-folder] ' + camName + ': failed to read "' + parseJobs[pri].file.name + '":', keepErr);
+                }
+                continue;
+            }
+            if (cameraFit.empty) continue;
+            if (cameraFit.reorderMap) readCameraPosesByName(slpData, cameraFit.reorderMap);
+
+            var trackRemap = trackUnion.remapByCam.get(camName) || new Int32Array(0);
+
             if (slpData.columnar) {
                 addColumnarFramesToSession(state.session, camName, slpData.columnar, trackRemap, ownVideo);
-                keepOutsideColumnarFrames(state.session, slpData, ownVideo);
+                keepOutsideColumnarFrames(state.session, slpData, ownVideo, camName);
             } else if (slpData.frames) {
                 keepOutsideFrames(state.session, slpData, new Set([ownVideo]));
+                keepCameraOtherSkeletonFrames(state.session, slpData, ownVideo, camName);
                 for (var fri = 0; fri < slpData.frames.length; fri++) {
                     var frameData = slpData.frames[fri];
                     if (frameData.videoIdx !== ownVideo) continue;
@@ -4244,9 +4393,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
 
         // 4. Apply skeleton from SLP if session has empty skeleton.
-        // One skeleton per project: propagate to ALL sessions (shared reference).
+        // One skeleton per project: propagate to ALL sessions (shared reference),
+        // unless another session already shows other nodes.
         if (state.session && skeletonFromSlp && state.session.skeleton.nodes.length === 0) {
-            setProjectSkeleton(new Skeleton(
+            adoptFolderSkeleton(new Skeleton(
                 skeletonFromSlp.name || 'skeleton',
                 skeletonFromSlp.nodes || [],
                 skeletonFromSlp.edges || []
@@ -4274,21 +4424,12 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             console.log('[session-folder] Prepared unlinked instances:', ulUserCount, 'user,', ulPredCount, 'predicted');
         }
 
-        // 5b. Load skeleton JSON override if found in session folder
-        if (skeletonFile && state.session) {
-            try {
-                showLoading('Loading skeleton file...');
-                var skelText = await skeletonFile.text();
-                var loadedSkeleton = parseSkeletonJSON(skelText);
-                if (loadedSkeleton && loadedSkeleton.nodes.length > 0) {
-                    setProjectSkeleton(loadedSkeleton); // one skeleton per project
-                    console.log('[session-folder] Overrode skeleton from ' + skeletonFile.name +
-                        ': ' + loadedSkeleton.nodes.length + ' nodes, ' + loadedSkeleton.edges.length + ' edges');
-                    setStatus('Loaded skeleton from ' + skeletonFile.name, 'success');
-                }
-            } catch (skelErr) {
-                console.error('[session-folder] Skeleton file parse error:', skelErr);
-            }
+        // 5b. The skeleton this folder declares (read above). One skeleton per
+        // project, unless another session already shows other nodes.
+        if (declaredSkeleton && state.session) {
+            adoptFolderSkeleton(declaredSkeleton);
+            console.log('[session-folder] Skeleton from ' + (skeletonFile ? skeletonFile.name : 'the parent folder') +
+                ': ' + declaredSkeleton.nodes.length + ' nodes, ' + declaredSkeleton.edges.length + ' edges');
         }
 
         // The folder Save opens in (in memory only; see loading/recording-folder.js).
@@ -4414,16 +4555,22 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             statusMsg += ' — newer .slp present but not loaded: ' + staleWarnings.join('; ');
             statusKind = 'warning';
         }
-        var folderOutsideNote = state.session ? outsideFramesNote(state.session.lazyLoader && state.session.lazyLoader.outsideFrameCounts
-            ? state.session.lazyLoader.outsideFrameCounts() : keptOutsideCounts(state.session)) : '';
-        if (folderOutsideNote) {
-            statusMsg += ' — ' + folderOutsideNote;
+        if (lazyLoader && lazyLoader.hiddenCameras) camerasOnOtherNodes = Array.from(lazyLoader.hiddenCameras).sort();
+        var refusedNote = camerasRefusedNote(camerasRefused, state.session && state.session.skeleton);
+        if (refusedNote) {
+            statusMsg += ' — ' + refusedNote;
+            statusKind = 'error';
+        }
+        var onOtherNodesNote = camerasOnOtherNodesNote(camerasOnOtherNodes, state.session && state.session.skeleton);
+        var folderOutsideNote = state.session ? outsideFramesNote(keptOutsideCounts(state.session)) : '';
+        if (onOtherNodesNote || folderOutsideNote) {
+            statusMsg += ' — ' + (onOtherNodesNote ? onOtherNodesNote + ' ' : '') + folderOutsideNote;
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);
         setStatus(campyStatus.message, campyStatus.kind);
         noteUnplayableVideos(videoFailures, nVideosToLoad);
-        return { slpFailures: slpFailures };
+        return { slpFailures: slpFailures, refusedNote: refusedNote };
 
     } catch (err) {
         console.error('[session-folder] Error:', err);

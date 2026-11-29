@@ -44,7 +44,9 @@ import {
     updateTotalFrames,
 } from '../loading/session-loader.js';
 import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js';
-import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js';
+import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js';
+import { moveKeptSuggestions } from '../import-export/kept-suggestions.js';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -1540,6 +1542,8 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
             fg.instances.delete(viewName);
             if (fg.unlinkedInstances) fg.unlinkedInstances.delete(viewName);
         }
+        moveKeptSuggestions(fromSession, toSession, viewName);
+        moveKeptCameraPoses(fromSession, toSession, viewName);
 
         // 2. Remove view from InstanceGroups and re-triangulate
         for (var [frameIdx2, groups] of fromSession.instanceGroups) {
@@ -1691,7 +1695,10 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 }
 
 export function removeSession(idx) {
-    if (!confirm('Delete session "' + state.sessions[idx].name + '"?')) return;
+    // The other sessions of its file live on this one, and only it writes them back.
+    var nUnopened = state.sessions[idx].unopenedSessions ? state.sessions[idx].unopenedSessions.sessions.length : 0;
+    if (!confirm('Delete session "' + state.sessions[idx].name + '"?' + (nUnopened > 0
+        ? ' The ' + nUnopened + ' other session' + (nUnopened === 1 ? '' : 's') + ' in its file, not open here, will not be saved with this project.' : ''))) return;
 
     // Clean up lazy loader if present
     var sess = state.sessions[idx];
@@ -1858,84 +1865,13 @@ export function removeSession(idx) {
     setStatus('Session removed', 'success');
 }
 
-/**
- * Modal shown when switching away from a session with unsaved changes.
- * Resolves to 'save', 'discard', or 'cancel'. Esc = cancel (CLAUDE.md modal
- * convention). Kept dependency-light (raw DOM) so it works anywhere switchSession
- * runs; returns 'discard' immediately if there is no DOM (headless/tests).
- * @param {Object} session
- * @returns {Promise<'save'|'discard'|'cancel'>}
- */
-function promptSaveBeforeSwitch(session) {
-    if (typeof document === 'undefined' || !document.body) return Promise.resolve('discard');
-    return new Promise(function (resolve) {
-        var name = (session && session.name) || 'this session';
-        var overlay = document.createElement('div');
-        overlay.className = 'multi-frame-modal-overlay';
-        var modal = document.createElement('div');
-        modal.className = 'multi-frame-modal';
-        modal.innerHTML =
-            '<h3>Unsaved changes</h3>' +
-            '<div style="margin:8px 0 14px;line-height:1.5;">You have unsaved changes in <b>' +
-            String(name).replace(/[&<>]/g, '') + '</b>. Switching sessions will unload it to free memory.' +
-            '<br>Save your changes before switching?</div>' +
-            '<div class="modal-actions">' +
-            '<button id="swCancel">Cancel</button>' +
-            '<button id="swDiscard" class="danger">Discard &amp; switch</button>' +
-            '<button id="swSave" class="primary">Save &amp; switch</button>' +
-            '</div>';
-        overlay.appendChild(modal);
-        document.body.appendChild(overlay);
-        function done(choice) {
-            document.removeEventListener('keydown', onKey);
-            overlay.remove();
-            resolve(choice);
-        }
-        function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done('cancel'); } }
-        document.addEventListener('keydown', onKey);
-        modal.querySelector('#swCancel').addEventListener('click', function () { done('cancel'); });
-        modal.querySelector('#swDiscard').addEventListener('click', function () { done('discard'); });
-        modal.querySelector('#swSave').addEventListener('click', function () { done('save'); });
-    });
-}
-
 export async function switchSession(newIdx) {
     if (newIdx === state.activeSessionIdx) return;
     if (newIdx < 0 || newIdx >= state.sessions.length) return;
 
-    // Active-session memory model: leaving a session lets us evict its ~1 GB of
-    // lazy data, so unsaved changes on it would be lost. Prompt first. Only
-    // fires for a genuinely dirty outgoing session — so the brace-walked
-    // session-switch tests (which never dirty a session) are unaffected.
-    var _leaving = state.sessions[state.activeSessionIdx];
-    if (_leaving && _leaving.isDirty) {
-        var choice = await promptSaveBeforeSwitch(_leaving);
-        if (choice === 'cancel') return;                 // stay put
-        if (choice === 'save') {
-            await quickSave();
-            if (_leaving.isDirty) return;                // save cancelled/failed → don't switch
-        } else if (choice === 'discard') {
-            _leaving.isDirty = false;                    // proceed; changes will be dropped on evict
-        }
-    }
-
-    // Active-session memory model: now that the outgoing session is either
-    // clean or the user explicitly discarded its changes, free its ~1 GB+ of
-    // lazy data. `quickSave()` (the 'save' choice above) durably persists
-    // EVERY session in `state.sessions`, not just this one — for a
-    // multi-session project, `saveAllSessionsStreaming` (import-export/
-    // save-load.js) already evicted `lazyLoader` as part of saving, so this is
-    // a no-op there; for a single lazy session (or the 'discard' choice) this
-    // is what actually reclaims the memory. Re-activating this session later
-    // reopens it from scratch (the existing "load session folder" path) —
-    // there's no lazy re-hydration from within one project .slp yet.
-    if (_leaving && _leaving.lazyLoader) {
-        _leaving.lazyLoader.close();
-        _leaving.lazyLoader = null;
-        _leaving.frameGroups = new Map();
-        _leaving.instanceGroups = new Map();
-        _leaving.triangulationResults = null;
-    }
+    // The session being left stays as it is, loader and groups included: only it
+    // holds its groups, 3D and edits, and a save writes every session. Its unsaved
+    // changes stay unsaved, and nothing asks about them here.
 
     // Cold-reserve initialization — decoders trimmed off the active pool
     // (when a smaller session follows a larger one) park here and get

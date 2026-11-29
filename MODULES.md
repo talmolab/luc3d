@@ -101,7 +101,8 @@ helpers used by every load path. Calls `init()` at module-load.
 - `../ui/ui-wiring.js` — `setupUI`, `setupMenus`, `updateSeekbar`,
   `onPlaybackStateChange`, `fitTimelineToData`.
 - `../ui/frame-readout.js` — `refreshReadoutTotals`, from `updateFpsDisplay`.
-- `../ui/timeline-controller.js` — `installTimelineShortcuts`.
+- `../ui/timeline-controller.js` — `installTimelineShortcuts`;
+  `setTimelineDisplayMode`, which the timeline's Tracks / IDs / Both buttons call.
 - `../ui/info-tip.js` — `installInfoTips`, called FIRST in `init()`, before any
   panel renders: the listeners are delegated, so they must be in place before
   the first `[data-infotip]` element exists.
@@ -681,9 +682,10 @@ the new calibration lands exactly where it landed under the old one. That
 invariant is the whole safety argument, and it is what both test files assert
 first. Move the points without the cameras (or vice versa) and every
 reprojection error in the project silently explodes. So the set is not
-negotiable: `InstanceGroup.points3d` across every session it is handed, the
-plane node pool, each plane's stored fit, and every camera. 2D data is
-invariant and is not touched.
+negotiable: `InstanceGroup.points3d` across every session it is handed, the 3D of
+any group kept aside (`session.outsideGroups`, not shown but in the same world, and
+not in the dialog's tally), the plane node pool, each plane's stored fit, and every
+camera. 2D data is invariant and is not touched.
 
 **The `sessions` argument is the SUBSET the user chose** — no function here
 takes a "which sessions" flag, so there is no partial code path to drift. A
@@ -890,9 +892,11 @@ nothing is wrong is a warning nobody reads.
   DIFFERENT-shaped skeleton is not re-shaped by this edit and goes in `others`,
   so the dialog can say it exists rather than leaving the totals quietly short.
 - `countSkeletonEditImpact(sessions)` → the tally: `userInstances`,
-  `predictedInstances`, `instances` (an eager session's `outsideFrames` poses
-  included: the edit re-shapes them too), `reprojectedInstances`, `groups`,
-  `keypoints3d`, the lazy fields above, and `perSession` — the same record once
+  `predictedInstances`, `instances` (an eager session's `outsideFrames.frames` poses
+  included: the edit re-shapes them too; its `otherSkeletonFrames` are on another
+  skeleton, so no), `reprojectedInstances`, `groups`,
+  `keypoints3d` (both with the closed sessions an eager read keeps, whose 3D the
+  edit re-shapes), the lazy fields above, and `perSession` — the same record once
   per session. Every total is a FOLD of `perSession`, so the dialog's by-session
   rows and its headline cannot be two different arithmetics.
 - `skeletonEditNeedsConfirmation(tally)` → the gate. Building the first skeleton
@@ -1490,8 +1494,8 @@ session graph that holds them.
 
 `Session.suggestions` (`[{camera, frameIdx, group}]`, empty by default) holds
 the frames suggested for labelling by the Suggestions panel
-(`pose/suggestions.js`); `import-export/suggestions-io.js` maps it to and from
-the `.slp`'s `suggestions_json`.
+(`pose/suggestions.js`); `import-export/kept-suggestions.js` fills it from a
+loaded file and saves it as the `.slp`'s `suggestions_json`.
 
 **Key exports.**
 - `Skeleton` — node names + edge list. Methods: `addNode`, `removeNode`,
@@ -1565,9 +1569,26 @@ the `.slp`'s `suggestions_json`.
   - **`fileProvenance`** — the provenance of the `.slp` it was loaded from,
     without LUC3D's own keys (null when none); in memory only, written back on
     save by `import-export/slp-provenance.js`.
-  - **`outsideFrames`** — eager loads only: the file's poses on a video no session
-    names (null when none). Not shown; written back on save, and re-shaped by
-    `propagateNodeAdded`/`propagateNodeRemoved` (`import-export/outside-frames.js`).
+  - **`outsideFrames`** — eager loads only: the file's poses this session does not
+    show (null when none). `frames`, on a video no session names, are re-shaped by
+    `propagateNodeAdded`/`propagateNodeRemoved`. `otherSkeletonFrames`, on another
+    skeleton on any video, are the reader's own sleap-io.js instances and no edit
+    touches them, but `renameCameraInAllData` carries `videos[].camera` along. A save
+    writes both back (`import-export/outside-frames.js`).
+  - **`unopenedSessions`** — a loader that opens only a file's first session (lazy, or
+    the single-`.slp` folder loader): the file's other recording sessions, as typed
+    columns (null when none). Not shown, not editable; written back whole on save
+    (`import-export/unopened-sessions.js`). After an eager read `propagateNodeAdded`/
+    `propagateNodeRemoved` re-shape them through `unopenedSessions.eager`, because this
+    module imports nothing.
+  - **`outsideGroups`** — lazy sessions only: frame -> the file's groups linking a pose
+    the session does not show (`keepGroupAside`; null when none). Not in
+    `instanceGroups`, so nothing shows or edits them. `renameCameraInAllData` carries
+    their cameras along; `shiftOutsideGroupMembers(killByCam)` keeps their positions
+    right after a delete.
+  - **`keptSuggestions`** — eager loads only: the file's suggestions, each with the
+    camera whose video it is on (null when none). Not shown; written back on save
+    (`import-export/kept-suggestions.js`). `renameCameraInAllData` renames their camera.
   - **`predictedNodeScore(cameraName, frameIdx, inst, k)`** is the one answer to
     "what did the model score this node?" — the node tooltip and the streaming
     writer's overlay both ask it. NaN unless `inst` is `'predicted'` (an edit
@@ -1586,6 +1607,9 @@ the `.slp`'s `suggestions_json`.
     been asked, which is what makes Track Frame / Track All prompt. Saved as
     `metadata.lucid.numAnimals` (`import-export/visibility-metadata.js`), read
     and set through `pose/tracker.js`.
+  - **`lazyEvicted`** — set by `commitSessionForMultiSessionSave` when it drops
+    the session's loader and groups on purpose; no save writes the session after
+    that (`saveRefusal`, `import-export/save-load.js`). File ▸ Save never sets it.
   - **`imageModel`** — the image ID-switch check's model for the session: null
     = the built-in one, else a package choice (`modelChoiceOf`,
     `pose/image-model-manifest.js`). Set by `ui/image-model-dialog.js`, saved as
@@ -2214,7 +2238,13 @@ tracked and never fails the run; the status line and summary box say what it did
   it shows the Identities section, `ui/identity-gallery.js`);
   `rememberTrackSummary`: keeps it for reopening.
 - `../ui/timeline-controller.js` — `collapseTimeline`: a successful Track All
-  (not a range) closes the Timeline if it is open.
+  (not a range) closes the Timeline if it is open. `getTimelineDisplayMode` /
+  `setTimelineDisplayMode`: a successful Track All that assigned identities moves
+  the timeline's Tracks / IDs / Both toggle from Tracks to IDs (buttons and mode;
+  `{ refresh: false }`, so the `refreshTracks` that follows builds the rows once).
+  IDs and Both are left alone, and so is the toggle after Track Frame or Track
+  Frame Range. No status text: the timeline is closed right after. Covered by
+  `tests/e2e/track-all-switches-to-id.mjs`.
 - `../ui/panel-visibility.js` — `collapseViewport3D`: the same, for the 3D viewer
   (passed `viewport3d` from `../ui/app-state.js`, which is also imported).
   No cycle: that module imports app-state, save-load, loading-overlay, settings,
@@ -3471,6 +3501,10 @@ projects in `slp-import.js` and JSON/v2/v3 projects in `save-load.js`
   camera whose map moved has its dense occupancy grid re-keyed into the SPARSE
   form by `denseOccupancyToSparse` (a wider dense grid would cost nFrames × the
   whole union). Covered by `tests/test-lazy-track-union.js`.
+  **`LazyFrameLoader.settleCameraSkeletons()`**, once every camera has opened: the
+  skeleton this session shows (`loading/folder-skeleton.js`, `declareSkeleton`), node order
+  fixed in `_remapFrameTracks`, and a camera on other nodes let go of and returned, because
+  its poses stay in a worker with no store for a save to keep them in.
   **A hydrated trackless instance is `trackIdx: null`, never `-1`.** Both lazy
   loaders hand over the store's trackless value, `-1`; the four hydration paths —
   `ensureLazyFrameData`, `hydrateLazyCameras`, `buildLazyFrameGroupSync`,
@@ -3504,7 +3538,10 @@ projects in `slp-import.js` and JSON/v2/v3 projects in `save-load.js`
   `lazyRowInstance(row, ii)`, which tags
   `inst._rawInstIndex = ii` — its position within the frame's raw instance list,
   which equals its exact row offset in the lazy store's
-  `[instance_id_start, instance_id_end)` range for that (camera, frame).
+  `[instance_id_start, instance_id_end)` range for that (camera, frame). A pose the
+  session does not show is a `null` in that list, and is skipped without moving the
+  poses after it; `finalizeLazyFrameGroup` matches members by this tag, not by index
+  in what was built.
   `import-export/slp-streaming-write.js`'s `refFor` reads this on save instead of
   guessing the row via `trackIdx` (which attached the wrong animal's 2D). Test:
   `tests/e2e/save-multiinstance-ref-integrity.mjs`.
@@ -3602,6 +3639,8 @@ projects in `slp-import.js` and JSON/v2/v3 projects in `save-load.js`
   (`reTriangulateGroup`): the blue Triangulate button.
 - `../loading/track-union.js` — `unionTrackNames`, `remapTrackIdx`,
   `isIdentityRemap` (`LazyFrameLoader`'s track union).
+- `../loading/folder-skeleton.js` — `chooseFolderSkeleton`, `cameraSkeletonFit`
+  (`LazyFrameLoader.settleCameraSkeletons`).
 - `./initialization.js` — `update3DViewport` (circular).
 
 **Imported by.** `pose/tracker.js`, `pose/initialization.js`,
@@ -3721,6 +3760,10 @@ can drive it.
 `releaseFrameMembers2d`), `ui/sessions-panes.js` (those two plus
 `dropGroupDerivedReprojections`), `ui/rendering.js` (`dropDerivedReprojections`),
 `import-export/slp-import.js` (`dropGroupDerivedReprojections`).
+
+**A pose the session does not show** (`describeStoreFrame`'s `hidden`, `nHidden`) has a
+position in the frame and no instance, resident or re-hydrated. So a frame holding one
+still evicts, and an instance claiming such a position is a `'row'` blocker.
 
 **Coverage.** `tests/test-lazy-residency.mjs` (every blocker against an untouched
 twin, windows, cap, holds, the reprojection drop, a simulated playback, and the
@@ -5073,6 +5116,9 @@ errorRows, firstError, touchedFrames}`) plus the two target builders it is fed b
 `ui/interaction.js` and `ui/ui-wiring.js`, `unlinkedTarget(frameIdx, ul)` and
 `groupMemberTargets(frameIdx, group, camNames?)`.
 
+`deleteTargetsFromStore` also calls `session.shiftOutsideGroupMembers`, when the session
+has it: a group kept aside names its poses by position too.
+
 **Every delete of a store-backed instance goes through `deleteTargetsFromStore`,
 not only this dialog** — also the Delete key / Edit ▸ Delete Instance / the
 toolbar's "- Instance" (`InteractionManager._deleteSelected`) and the group
@@ -5181,6 +5227,9 @@ prediction is raw tracker output and does not count; **Instances** counts user
 instances in that camera; **Triangulated** counts frames with at least one
 `InstanceGroup` carrying `points3d`, in any camera (including a frame with 3D
 but no 2D `FrameGroup`).
+
+A pose the session does not show counts for nothing: `forEachInstanceRow` skips it, and
+the walk clears the scratch type at its position.
 
 **Why it is not a walk of `session.frameGroups`.** On a lazy project that map is
 the resident window, so a walk reports a plausible, tiny number. A count is
@@ -7881,6 +7930,48 @@ RIGHT edge, or the closed menu runs past the window as scroll overflow.
 Covered by `tests/e2e/toolbar-animal-count.mjs` and, for the file format, `tests/e2e/visibility-settings-roundtrip.mjs`
 and `tests/test-visibility-metadata.js`.
 
+### ui/toolbar-menu-keys.js
+
+**Purpose.** The keyboard's side of the toolbar's hover menus (`.tri-dropdown`,
+pure CSS in `styles.css`): which of two open menus paints on top, and Esc.
+
+**Which menu paints on top.** Focus and hover can each hold a menu open, so two
+can overlap. Tab sets `.keyboard-nav` on the toolbar and the pointer moving over
+the toolbar drops it. With it, the menu holding focus is on top; without it, the
+one under the pointer is (`z-index` 202 and 201 over the menus' 200). Plain
+`:focus-within` is not enough: a number field keeps focus after a click, and its
+menu would then cover the next menu's items, right where the pointer has to pass
+to reach them.
+
+**Esc** on a menu's button or item closes the menu and blurs the control: the
+keys go back to the app. Focus does not go to the menu's button, where the next
+Space or Enter would run Track, Triangulate or Smooth on all frames, and that
+matches the menus' number fields, whose own handlers revert and blur on Esc (they
+are left to it: there Esc means "drop what I typed", so a pointer on the menu keeps
+it open). `.menu-dismissed` shuts the menu at once, without the 0.35 s hover grace
+period (so the next Tab skips its items), and beats `:hover` (so a pointer resting
+on it does not hold it open); it lasts until `mouseenter` or `focusin` on that
+dropdown. Chromium and Firefox keep the place after the blur, so Tab carries on at
+the next control. WebKit does not: its next Tab starts over at the top of the page.
+
+It closes the innermost thing first. The listener is on `window` in the capture
+phase, ahead of everything on `document`, and stops the event: the first Esc closes
+the menu, the next cancels Edit Group. Dialogs keep their Esc: several take no focus from the
+toolbar (Settings…, Calibration Required), so `underDialog` hit-tests the focused
+control, because the dialogs share no class but every one covers the window.
+
+**Key exports.**
+- `wireToolbarMenuKeys()` — called once from `setupUI` (`ui/ui-wiring.js`).
+- `returnFocusTo(el)` — give focus back after a dialog that took it closes. The
+  menu has closed by then and a closed menu's item cannot take focus, so the
+  menu is opened (`.open`) for that one call. Used by Custom…'s dialog.
+
+**Imports from project modules.** `./keyboard-target.js` (`isTextEntryTarget`).
+
+**Imported by.** `ui/ui-wiring.js`.
+
+Test: `tests/e2e/toolbar-menu-keyboard.mjs` (`BROWSER=firefox|webkit` to switch).
+
 ### ui/plane-toolbar-lock.js
 
 **Purpose.** Disable the pose-annotation toolbar while Defining Plane Mode is
@@ -7908,7 +7999,10 @@ Settings…), so they open, and each run item is a `<button>` in
 `PLANE_LOCKED_TOOLBAR_IDS` (a new run item there must be too; Smooth's
 Remove/Restore smoothing toggle, `tbSmoothToggle`, is one). A disabled
 button still opens its menu on hover (`tests/e2e/plane-mode-toolbar-lock.mjs`
-§4b).
+§4b). Nothing opens those three by keyboard, so what is in them is mouse-only in
+the mode, on purpose: planes are placed
+by dragging, only runs read those settings, and the mode blocks runs. Making the
+menus Tab stops works, but takes Sessions to the User checkbox from 1 press to 13.
 
 **Imports** `planeState` from `ui/plane-definition.js` — circular, and safe only
 because the binding is read INSIDE the function body. **Imported by**
@@ -9633,7 +9727,9 @@ multi-video docking layout.
   has no file to reopen and its decoder is not pooled, so both keep its decoder: a
   switch only drops its decoded frames. `switchSession` sets `state.currentFrame` before
   `refreshPaneInteractions`, which seeks to it: at the old session's frame number, that
-  seek could finish last and leave that picture up.
+  seek could finish last and leave that picture up. `removeSession`'s confirm says when the
+  session carries other sessions of its file (`Session.unopenedSessions`): only it writes
+  them back.
 
 **Imports from project modules.**
 - `./id-switch-modal.js` — `refreshIdSwitchPanel`: `switchSession` shows the new
@@ -9669,7 +9765,11 @@ multi-video docking layout.
 - `../loading/video.js` — `OnDemandVideoDecoder`, `ZOOM_PRESET_PERCENTS`,
   `zoomRatioLabel` (the zoom badge's preset menu).
 - `../import-export/save-load.js` — `setStatus`, `showLoading`,
-  `hideLoading`, `quickSave`, `markDirty`.
+  `hideLoading`, `markDirty`.
+- `../import-export/kept-suggestions.js` — `moveKeptSuggestions` (a moved video's
+  suggestions go with it).
+- `../import-export/outside-frames.js` — `moveKeptCameraPoses` (a moved video's
+  poses on another skeleton go with it).
 - `./video-filters.js` — the `CONTRAST_*` / `BRIGHTNESS_*` / `ROTATION_*`
   bounds, `clampContrast` / `clampBrightness` / `clampRotation` /
   `clampRotationSetting`, `buildVideoFilter`, and the three per-session
@@ -9713,16 +9813,17 @@ brace-walked `switchSession` test harnesses
 `test-switchsession-parallel-decoders.js`) need no extra stub. The same
 constraint shapes the inlined `_uploadedCameras` recompute.
 
-**Active-session memory model — dirty prompt + eviction.** `switchSession`
-prompts Save/Discard/Cancel when leaving a dirty session (`_leaving.isDirty`,
-per-session via `markDirty`/`clearDirty`); Save proceeds only if `quickSave()`
-cleared the flag. It then frees the outgoing session's lazy state: if
-`_leaving.lazyLoader` is set, it is closed and
-`frameGroups`/`instanceGroups`/`triangulationResults` reset. On a multi-session
-project a successful save (`saveAllSessionsStreaming`) has usually evicted every
-`lazyLoader` already; this is what reclaims the memory for a single-lazy-session
-project or the Discard path. Re-activating an evicted session requires reopening
-it from scratch — there is no lazy re-hydration within one open project `.slp`.
+**Switching sessions unloads nothing.** `switchSession` leaves the outgoing
+session as it is. A lazy session keeps its `lazyLoader`, `frameGroups` and
+`instanceGroups`: only it holds its groups, 3D and edits, and a save writes every
+session. It used to close the loader and empty the groups, and nothing ever
+reopened them, so the session stayed blank and the next Save wrote it with no
+poses. That included the multi-session folder load, whose last step is
+`switchSession(0)`. So there is no save prompt on a switch (nothing is lost), and
+`isDirty` stays set until a save. What a left session holds in memory is what it
+held when loaded plus its groups, so each session's Track All adds to the tab's JS
+heap and a very large project can now reach the ceiling where it used to lose data
+instead. Covered by `tests/e2e/lazy-session-stays-saveable.mjs`.
 
 **User-facing features.** Video pane docking (drag/move/resize), view
 strip (top), session strip (bottom), per-pane brightness/contrast/rotation
@@ -11342,10 +11443,17 @@ bar stays visible, and `scrollbar-gutter: stable` keeps the canvas width steady.
 - `Timeline` — class. Selected methods: `setData(session)`,
   `setCurrentFrame(frameIdx, opts?)`, `setTotalFrames(n)`, `setZoom(level)`,
   `scrollTo(frameIdx)`, `resize`, `redraw`, `destroy`,
-  `setDisplayMode(mode)`, `refreshTracks(session, opts?)`, `recolorTracks()`,
+  `setDisplayMode(mode, opts?)` (`opts.refresh === false` sets the mode
+  without rebuilding the rows), `getDisplayMode()`,
+  `refreshTracks(session, opts?)`, `recolorTracks()`,
   `setFrameModified(frameIdx, modified)`, `getPreferredHeight`,
   `getCameraGroups`, `getLabelLines`, `getRowCount`,
   `getTrackAreaElement`.
+
+**The display mode** (`'tracks' | 'identities' | 'both'`, default Tracks, not
+stored) is set from outside through `setTimelineDisplayMode`
+(`ui/timeline-controller.js`), which also moves the `#timelineModeToggle` buttons'
+highlight; `setDisplayMode` itself never touches them.
 
 **Track rows follow the Tracks / Identity coloring.** The constructor takes
 `options.getColorByIdentity` (`pose/initialization.js` passes a reader of
@@ -11570,12 +11678,31 @@ Frame Number") keyboard-shortcut installer. Has zero transitive
 **Key exports.**
 - `toggleTimeline`, `collapseTimeline`, `fitTimelineToData`,
   `syncTimelineToggleButton`, `installTimelineShortcuts`,
+  `getTimelineDisplayMode`, `setTimelineDisplayMode`,
   `getCachedTimelineHeight`, `setCachedTimelineHeight`.
+- `setTimelineDisplayMode(mode, opts?)` is the one setter for the Tracks / IDs /
+  Both toggle: it moves the `#timelineModeToggle` highlight and calls the
+  Timeline's `setDisplayMode(mode, opts)`; returns whether the mode changed.
+  `getTimelineDisplayMode()` reads the Timeline's mode (the highlighted button
+  before one exists). Not persisted anywhere, never the `.slp`.
 - `collapseTimeline()` closes the timeline only if it is open (never opens
   it), via `toggleTimeline()` so the height cache and toolbar button match a
   manual collapse. Returns whether it collapsed anything.
 - Opening calls the timeline's `catchUp()` first (rows a refresh skipped while
-  it was collapsed), then restores the height and resizes.
+  it was collapsed), then restores the height. It does not call `resize()`: the
+  Timeline's ResizeObserver resizes the canvas before the first painted frame.
+- `fitTimelineToData()` sets the height to exactly `min(preferred, 30%)`, so it
+  also SHRINKS a timeline left taller by a bigger project or a drag. The load
+  paths call it right after `timeline.setData` (whose own `_fitContainerToData`
+  only grows or caps), in the same task, so only the final height is painted.
+  Callers: every project open — `setupTimeline`, `handleLoadSlpFile`,
+  `handleLoadProjectSlpLazy`, `handleLoadSessionFolderPerCamera`,
+  `handleLoadSessionFolderSingleSlp`, `handleLoadProject` (JSON) — and
+  `toggleTimeline`'s expand when no height is cached. A new project-open path
+  must call it too. Edits to the open project (Add SLP, Load 3D Points, a new
+  empty session, video changes) call `setData` alone, so a height the user
+  dragged stays; session switching restores or fits per session itself
+  (`ui/sessions-panes.js`).
 
 The timeline instance is app-state's live `timeline` binding (`setTimeline`);
 `state.timeline`, which this used to read, was never set, so until 2026-11 the
@@ -11583,9 +11710,13 @@ expand's `fitTimelineToData` and delayed `resize()` never ran.
 
 **Imports from project modules.**
 - `./app-state.js` — `state`, `timeline` (the live binding; `state.timeline` as a fallback).
+  The display mode reads and sets it too. Test: `tests/e2e/timeline-fit-on-load.mjs`.
 
-**Imported by.** `pose/initialization.js`, `pose/tracker.js`
-(`collapseTimeline`, after Track All), `ui/ui-wiring.js`
+**Imported by.** `pose/initialization.js` (`installTimelineShortcuts`, and
+`setTimelineDisplayMode` for the toggle's buttons),
+`pose/tracker.js` (`collapseTimeline` and the display mode, after Track All),
+`import-export/save-load.js` (`fitTimelineToData`, JSON project open),
+`ui/ui-wiring.js`
 (re-exports the same surface so legacy `import { toggleTimeline, … } from
 './ui-wiring.js'` keeps working).
 
@@ -12468,9 +12599,17 @@ environment file is too new, rather than triangulating from the readable cameras
   button's tooltip, and gives the button `.active` while any trail is on. The
   FPS pill's commit redraws when trails are on. The label stays a bare
   "Trails ▾" to save toolbar width. The button is a `.tri-dropdown` (CSS hover
-  menu; clicking the button does nothing). Display state, never saved; not in
+  menu; clicking the button does nothing). `addTrailItems` builds the toolbar's
+  items as `<button>`s, so Tab reaches them and Enter and Space pick them, and
+  the menu bar's as `<div>`s, like every other item there (nothing opens those
+  menus by keyboard). A click on a `<button>` item must land on the button itself,
+  or focus release misses it and the menu stays open, so its children are
+  `pointer-events: none` (`styles.css`, also the toolbar buttons' carets). Keyboard
+  focus comes back to Custom… when its dialog closes
+  (`returnFocusTo`, `ui/toolbar-menu-keys.js`). Display state, never saved; not in
   the Defining Plane Mode toolbar lock. Covered by
-  `tests/e2e/node-trails-toolbar.mjs` and `tests/test-trail-presets.mjs`.
+  `tests/e2e/node-trails-toolbar.mjs`, `tests/e2e/toolbar-menu-keyboard.mjs` and
+  `tests/test-trail-presets.mjs`.
   **Trail shade.** Both menus hold two radio groups (`.trail-menu-heading`,
   `role="group"`): **Length** and **Shade** — one item per `TRAIL_SHADES` entry
   (`data-trail-shade`, ids `menuTrailsShade<Key>`) with a `.trail-shade-swatch`.
@@ -12714,6 +12853,7 @@ dropdown item),
 field),
 `reproj-threshold-field.js` (`wireReprojThresholdField`, the Triangulate menu's
 Reprojection error field),
+`toolbar-menu-keys.js` (`wireToolbarMenuKeys`, `returnFocusTo`),
 `view-align-modal.js` (`showAlignViewsModal`, View ▸ "Align Views to
 References…"),
 `seekbar-tooltip.js` (`installSeekbarTooltip`),
@@ -14162,6 +14302,8 @@ sessions, and stays open as long as the project does (`state.frameWorkers`,
 
 **Imports from project modules.**
 - `./slp-package-reader.js` — `SLPPackageReader`.
+- `./h5-status-guard.js` — `guardH5Status`: a damaged chunk of the frames is answered as
+  no frame (`{type: 'frame', error}`), not what was in memory.
 - `../lib/h5wasm/hdf5_hl.js` (vendored h5wasm ESM).
 
 **Imported by.** Spawned via `new Worker(new URL('../loading/frame-worker.js',
@@ -14476,6 +14618,44 @@ single-SLP folder loader, `attachVideosForLazyReopen`, and
 `tests/e2e/load-slp-session-folder.mjs` (`assignFolderVideos` in both Load SLP
 paths).
 
+### loading/folder-skeleton.js
+
+**Purpose.** Which skeleton a per-camera session folder shows, and what each camera's
+file does about it, as one rule both routes of `handleLoadSessionFolderPerCamera` use
+(eager loop, `SioLazyLoader`, `LazyFrameLoader`).
+
+**The decision.** The session shows the skeleton the folder declares (`skeleton.json`),
+else the node SET most cameras have poses on, in the node order of the first such camera
+by name, so one odd camera hides only itself. A camera's file is judged by its first
+skeleton with a pose (`validateSkeletonCompatibility`, the rule File ▸ Add SLP applies):
+- Same nodes in the same order: shown as they are. Edges and the skeleton's name do not
+  count: the session draws one set, and every value stays under its own name.
+- Same nodes in another order: shown, read by name.
+- Other nodes: not shown, and a save keeps every pose on its own skeleton
+  (`import-export/outside-frames.js`). Keeping was chosen over refusing the camera because
+  the same pose in a single `.slp`, or beside the session's poses in the same camera's
+  file, is kept: a refusal would treat one pose two ways for no reason in the data, and the
+  project file would be silently missing it. Refused only where it cannot be kept: an
+  analysis `.h5` opened lazily, which has no store and whose poses stay in a worker.
+
+**Key exports.** `chooseFolderSkeleton(cameras, declared)`,
+`cameraSkeletonFit(shown, skeleton)` → `{onOtherNodes, reorderMap}`,
+`readCameraPosesByName(slpData, reorderMap)` (the worker's columnar or nested poses, in
+place), `reorderStoreNodes(store, skeletonIds, reorderMap)` (a lazy store's point tables,
+in place, on those skeletons' rows; a row whose point count is not its skeleton's is left
+alone), `camerasOnOtherNodesNote(cameras, shown)` and `camerasRefusedNote(cameras, shown)`
+(the load's status).
+
+**Imports from project modules.** `../import-export/slp-merge.js`
+(`validateSkeletonCompatibility`).
+
+**Imported by.** `loading/session-loader.js`, `loading/sio-lazy-loader.js`,
+`pose/triangulation.js`.
+
+**Tests.** `tests/test-folder-skeleton.mjs`, `tests/e2e/poses-camera-other-skeleton.mjs`,
+`tests/e2e/track-all-camera-other-skeleton.mjs` (Track All and Triangulate All on such a
+folder: known 3D, so a node read by position misses).
+
 ### loading/track-union.js
 
 **Purpose.** What `session.tracks` IS for a per-camera session folder, where
@@ -14504,7 +14684,8 @@ and left other cameras with out-of-range or misnamed track indices.
 
 **Key exports.**
 - `unionTrackNames(perCamera)` → `{names, remapByCam}` for
-  `[{camName, names}]`. Input order is irrelevant. Names are matched as a
+  `[{camName, names}]`. A camera showing no poses (`loading/folder-skeleton.js`) is left
+  out: the list is about what the session shows. Input order is irrelevant. Names are matched as a
   MULTISET (the k-th `x` of a camera maps to the k-th `x` slot), so a camera
   that repeats a name keeps distinct tracks and every per-camera map is
   injective. Camera names compare by UTF-16 code unit (`<`), so the order is
@@ -14525,6 +14706,32 @@ and left other cameras with out-of-range or misnamed track indices.
 **Tests.** `tests/test-track-union.mjs`, `tests/test-lazy-track-union.js`
 (`LazyFrameLoader`, all six metadata orders), `tests/e2e/percam-track-union.mjs`
 (the real folder loader, lazy in all six open orders plus eager).
+
+### loading/poses-not-shown.js
+
+**Purpose.** Which poses of a lazy store the session does not show. LUC3D shows one
+skeleton per session and `Instance` stores 2D by node index, so a pose on another
+skeleton is never read by position, and a group linking one goes aside whole with all
+its poses (`keepGroupAside`, `import-export/outside-frames.js`). Import-free, because
+`SioLazyLoader` and the Node tests loading it need no more than this.
+
+**Key exports.**
+- `notShownRows(store)` — the flag column (`instancesData.lucid_not_shown`, one entry per
+  instance row), or null when every pose is shown. **Any new reader of a store's rows
+  must check it.** A column because `deleteInstanceRows` compacts every column of
+  `instancesData` and the multi-session save keeps them together, so the flags move with
+  their rows. The writers read named columns only, so it never reaches a file.
+- `markRowNotShown(store, instanceRow)` — flag one row; creates the column.
+- `markAllRowsNotShown(store)`, `clearRowsNotShown(store)` — every row, for a camera whose
+  whole file is on other nodes (`SioLazyLoader._settleSkeletons`), and back: no flag, no
+  column.
+- `shownSkeletonEntry(entries, record, onSessionVideos)` — the skeleton a session shows:
+  the one its `metadata.lucid.skeleton` names (by nodes and edges, else nodes; a project
+  can hold sessions on different skeletons), else the first with a pose on its videos,
+  else the first. Both routes use it.
+
+**Imported by.** `loading/sio-lazy-loader.js`, `import-export/outside-frames.js`,
+`tests/test-lazy-residency.mjs`, `tests/test-frame-counters.mjs`.
 
 ### loading/session-loader.js
 
@@ -14553,7 +14760,9 @@ filesystem enumeration, decoder rebuild.
   folder per camera too): one pick opens a saved project with its videos, where
   Load Project asks for the folder a second time (a page given one file cannot
   see the folder around it). Otherwise it reads the SLP with the **typed** reader
-  (`parseSlpWithRawFallback`, `import-export/file-io.js`) and restores
+  (`parseSlpWithRawFallback`, `import-export/file-io.js`) and, unless a group
+  crosses skeletons (`groupsAcrossSkeletonsRefusal` refuses the load), shows the poses
+  on `sessionSkeletonEntry`'s skeleton, as File ▸ Open does, and restores
   grouping, `nulledNodes`/occlusion, identities and 3D via the shared
   `restoreGroupingAndUnlink` (`import-export/slp-import.js`), then the rest of
   `metadata.lucid` through `readVisibilityMetadata`, `readSmoothingMetadata`
@@ -14566,7 +14775,15 @@ filesystem enumeration, decoder rebuild.
   dropped and the status bar says so (plane-node IDs restart at 1 in every
   project). Covered by `tests/e2e/reopen-folder-session-settings.mjs`. Views are
   ordered by **calibration camera index**, not enumeration order, so panes don't
-  reshuffle on reload.
+  reshuffle on reload. It opens the file's first session; the others stay whole on
+  `session.unopenedSessions` (`keepUnopenedSessionsOfRead`, then
+  `seatMembersOnOpenVideos` once the first session's instances are final), and their
+  planes stay their own when the file's are not the open project's. A first session
+  with no camera reads like a plain file, one camera per video, as on the lazy route;
+  those videos are the closed sessions' too. The raw worker's read has no typed
+  sessions, and a read with poses on several skeletons has moved what their members
+  point at (`readKeepsUnopenedSessions`), so those keep only their poses and the
+  status says so.
   `handleEmptySession()` creates a blank, video-less session and makes it
   active (the session-strip **"+"** button). It **inherits the shared project
   skeleton** via `buildRememberedSkeleton()` (one skeleton per project); only
@@ -14771,6 +14988,21 @@ predictions. The lazy loader is chosen when all lazy jobs are `.slp` (analysis
 rather than falling back to the OOM-prone eager path. It plugs into the
 `state.session.lazyLoader` seam, so rendering/scrubbing are unchanged.
 
+**One skeleton for the folder, whichever path and whichever file opens first** — the
+rule in `loading/folder-skeleton.js`. `declaredSkeleton` (a parent folder's `skeleton.json`
+through `opts`, else this folder's) is read before anything else, because it decides which
+cameras show; a declared skeleton no camera has hides them all, and is never read by
+position. Eager: `chooseFolderSkeleton` over the parse results, `readCameraPosesByName` for a
+camera in another node order, and a camera on other nodes is read again whole
+(`parseSlpForImport` with `poseDetail`, since the fast read leaves out a tracking score,
+`complete` and `from_predicted`) and handed to `keepCameraOnOtherNodes`. Lazy: `SioLazyLoader`
+decides (`declareSkeleton`, `_settleSkeletons`), and `LazyFrameLoader.settleCameraSkeletons`
+for `.h5` (refuses a camera on other nodes). The final status names those cameras. A second
+folder's skeleton joins the project only if every other session shows the same nodes
+(`adoptFolderSkeleton`): re-pointing a session on other nodes would put its poses under
+these names by position. `handleLoadMultiSession` repeats the outside-frames note and any
+refusal (below), since each session's own status is gone by then.
+
 **One `session.tracks` for the folder, whichever path and whichever file
 opens first** — the union rule in `loading/track-union.js`. The eager loop
 builds the union from every parse result BEFORE adding any camera's instances
@@ -14796,7 +15028,7 @@ downgrades to `error`, rather than leaving an empty view under a success-styled
 A file too new to read (`loading/slp-format-check.js`) is treated the same on both
 routes, so a lazy camera refused this way no longer stops the folder, and the
 status (`slpFailuresStatus`) leads with the reason, because the way past it is the
-user's to take. The function returns `{slpFailures}` for `handleLoadMultiSession`.
+user's to take. The function returns `{slpFailures, refusedNote}` for `handleLoadMultiSession`.
 
 **Video load failures are surfaced, with the reason.** Every loader reports a
 video the browser couldn't play via `videoLoadFailureText` (the decoder's codec
@@ -14837,8 +15069,10 @@ changes the card awaits a paint, so each step is on screen before its work.
 Over a network share the open is bound by reading the file, which is why step 1
 counts bytes (it used to sit on "Reading points" for minutes). Covered by
 `tests/e2e/project-open-progress.mjs`. Opens the ONE interleaved
-multi-camera file with `SioLazyLoader.openProjectSlp`, restores calibration +
-grouping/IDs/3D from the typed `RecordingSession` via
+multi-camera file with `SioLazyLoader.openProjectSlp`, keeps the file's other
+sessions as columns (`keepUnopenedSessions`, `import-export/unopened-sessions.js`:
+a save writes them back whole), restores calibration +
+grouping/IDs/3D from the first one's typed `RecordingSession` via
 `reconstructInstanceGroupsFromSessionLazy` — 2D hydrates on scrub — and brings
 up the 3D view + timeline immediately. With no decoders yet `updateTotalFrames()`
 would reset to 0, so `#totalFrames` and `timeline.setTotalFrames` are written
@@ -14891,9 +15125,10 @@ name that matches nothing stays, and a save refuses (`buildSessionRefGraph`).
 `noteSessionCalibrationDivergence(state.sessions)` LAST, once every session is
 in, and queued behind the skeleton prompt (as its `onDone`) so two modals never
 stack. See `ui/calibration-notice.js`. **It also ends on the annotation files that
-could not be read** (`slpFailuresStatus`, every session's): each session's own status
-only lasts until the next one's, and the skeleton steps set theirs after this one's,
-so that same tail sets it again last.
+could not be read** (`slpFailuresStatus`, every session's), **the cameras refused, and
+the poses not shown** (`outsideFramesNote`): each session's own status only lasts until
+the next one's, and the skeleton steps set theirs after this one's, so that same tail
+sets it again last.
 
 **No calibration → placeholder cameras, so the folder can be saved.** A folder
 loaded with no `calibration.toml` (and nothing embedded) gets one PLACEHOLDER
@@ -14917,8 +15152,16 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
 **Imports from project modules.**
 - `../pose/placeholder-cameras.js` (`makePlaceholderCamera`,
   `hasRealCalibration`, `ensurePlaceholderCameras`),
-- `../import-export/outside-frames.js` (poses on a video no session reads: kept
-  aside, and said in the load's status),
+- `../import-export/outside-frames.js` (poses on a video no session reads or on a
+  skeleton it does not show: kept aside, and said in the load's status; a group
+  across skeletons refuses the load),
+- `../import-export/unopened-sessions.js` (the other sessions of a file only its first
+  opens: `keepUnopenedSessions` right after a lazy read, `readKeepsUnopenedSessions`,
+  `keepUnopenedSessionsOfRead` and `seatMembersOnOpenVideos` on the folder loader's eager
+  read, `session.unopenedSessions`, the status sentence),
+- `../import-export/kept-suggestions.js` (`keepSuggestions`: the single-`.slp` and
+  per-camera folder loaders keep a file's suggestions; `adoptLazySuggestions`: the lazy
+  project reopen puts those on its cameras into the Suggestions panel),
 - `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`),
   `./folder-picker-start.js` (`projectFolderStart`),
   `./percam-slp-choice.js` (`chooseCameraSlp`), `./video-file-pick.js`,
@@ -14934,6 +15177,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   session, single-SLP folder, per-camera folder), `../import-export/file-io.js`,
   `../pose/triangulation.js` (`shouldUseLazyH5`, `shouldUseLazySlpFolder`, `LazyFrameLoader`),
   `./sio-lazy-loader.js` (`SioLazyLoader`),
+  `./folder-skeleton.js` (`chooseFolderSkeleton`, `cameraSkeletonFit`,
+  `readCameraPosesByName`, `camerasOnOtherNodesNote`, `camerasRefusedNote`),
   `./track-union.js` (`unionTrackNames`, `remapTrackIdx`),
   `../import-export/save-load.js`,
   `../ui/rendering.js` (`drawAllOverlays`, `setReprojErrorVisible`),
@@ -14942,7 +15187,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `../ui/frame-readout.js` (`refreshReadoutTotals`, wherever the loaders set
   `state.totalFrames` / `state.fps`),
   `../import-export/skeleton-json.js` (`parseSkeletonJSON`),
-  `../import-export/slp-import.js`, `../ui/loading-progress-modal.js`,
+  `../import-export/slp-import.js` (`parseSlpForImport` and more),
+  `../ui/loading-progress-modal.js`,
   `../ui/loading-overlay.js` (`showLoadingProgress`, `createProgressPacer`,
   `yieldToPaint`), `../import-export/import-track-resolve.js`,
   `../pose/initialization.js`, `../ui/sessions-panes.js`, `../ui/ui-wiring.js`,
@@ -14953,10 +15199,7 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `../import-export/frame-identity-metadata.js` (`readFrameIdentityMetadata`,
   called by `handleLoadProjectSlpLazy` after the groups are rebuilt) and
   `../import-export/plane-metadata.js` (`readPlaneMetadata`, `resetPlaneState`,
-  `planeMetadataConflict`), `../import-export/suggestions-io.js` (`readSuggestions`,
-  `suggestionEntriesFromLabels` — `handleLoadProjectSlpLazy` and
-  `handleLoadSessionFolderSingleSlp` set `session.suggestions`, next to
-  `readPlaneMetadata`), `../import-export/slp-provenance.js`
+  `planeMetadataConflict`), `../import-export/slp-provenance.js`
   (`fileSessionProvenance`, `fileSessionNames` — the single-SLP folder and lazy
   project loaders keep the file's provenance on the session).
 
@@ -14973,6 +15216,41 @@ skeleton-only 3D-points import prompts before discarding it.
 
 ---
 
+### loading/lazy-store-rows.js
+
+**Purpose.** Another file's poses, added to a lazy project's columnar store (File ▸
+Add SLP). On a lazy project the store is the project: frames hydrate from it, a save
+writes it whole, and everything holding frames in memory may drop one with no user
+instance (`evictLazyFrameGroups`, `sweepLazyFrameWindows`, `buildSessionRefGraph`'s
+pruning). So an added pose must be a store row, or it is gone the next time one of those
+runs. Rows are only ever APPENDED: no existing row moves or changes, so `frameRowByCam`,
+`_rawInstIndex` and the file-wide group refs stay right. All or nothing:
+`allocateStoreRows` allocates every column and changes nothing, then `commitStoreRows`
+only fills what is allocated and swaps it in, without a break. Import-free and DOM-free.
+
+**Key exports.**
+- `sourceRowsByVideo(source)` — a store's frame rows by video, in ascending id. A frame
+  listed twice joins its first row (the writer keeps one row per `video:frame`).
+- `allocateStoreRows(store, blocks, source)`, `commitStoreRows(plan, source, rules)` —
+  `rules` has `trackMap` (the file's track id → the store's; a value outside it has no
+  track) and `skeletons` (per file skeleton: the store's id and, when its nodes are in
+  another order, `order[fileNode] = storeNode`). Each block gets `rowMap`. A file older
+  than format 1.1 is shifted to today's coordinates, as `materializeFrame` would read it.
+  What detections carry outside the columns (a model's identity, category, embeddings,
+  `import-export/detection-labels.js`) follows its rows, into the store's catalogs by name.
+- `firstFreeVideoId(store)` — past every row's, annotation's and negative frame's id and
+  the store's own list (`videoIndexFor` falls back to a raw id as an index).
+- `storeFromParsedFrames(slpData)` — an eagerly parsed file's poses (an analysis `.h5`)
+  in a store's columns.
+- `ADDED_STORE_FORMAT`, `OLDEST_STORE_FORMAT`.
+
+**Imports from project modules.** None.
+
+**Imported by.** `loading/sio-lazy-loader.js`, `import-export/slp-import.js`
+(`storeFromParsedFrames`).
+
+**Tests.** `tests/test-lazy-store-rows.mjs`, `tests/e2e/add-slp-lazy-project.mjs`.
+
 ### loading/sio-lazy-loader.js
 
 **Purpose.** Main-thread lazy frame loader for large prediction `.slp` files,
@@ -14985,12 +15263,14 @@ synchronous.
 
 **Key export.** class `SioLazyLoader`:
 - `open(camName, file, onProgress)` — reads metadata + builds a
-  videoFrameIdx→store-row map; the skeleton is the first camera BY NAME's and
-  `trackNames` is the union over every opened camera (see "Track indices"), so
-  nothing depends on which parallel open resolves first; returns THIS camera's
-  own track names. A camera is one video: a file with frames on more is read as the
+  videoFrameIdx→store-row map; the skeleton is settled over every opened camera (see
+  "A camera on another skeleton") and `trackNames` is the union over every shown camera
+  (see "Track indices"), so nothing depends on which parallel open resolves first; returns
+  THIS camera's own track names. A camera is one video: a file with frames on more is read as the
   first it lists with frames (`_ownVideoByCam`; the others' rows stay in the store,
-  out of the row map, and a save keeps them on their own videos).
+  out of the row map, and a save keeps them on their own videos). A file on more than
+  one skeleton shows one (`_chooseShownSkeleton`, below). Cameras whose files are on
+  different skeletons are not reconciled: CLAUDE.md "Not fixed either".
 - `openProjectSlp(file, onProgress, onReadBytes)` — `onReadBytes(done, total)`
   (optional, awaited) counts the bytes read of the four big tables, which the
   vendored reader then reads in row slices (LUCID local patch, open progress);
@@ -15011,29 +15291,82 @@ synchronous.
   calibration) has no camera map: it gets one camera per video
   (`cameraNamesFromVideos`) and a `videos` record for each, frames or not, since
   a save writes the header from those. `eagerReason` names what the store cannot
-  hold, for `handleLoadProjectSlpLazy` to send to the eager path; `appendStore`
-  keeps only the first row of a repeated (video, frame), hydration only the last.
-  `firstLabeledFrame`: the lowest frame with an instance.
-- `renameCamera(oldName, newName)` — every per-camera map, keeping its order; no-op
-  when `newName` is already a camera. `Session.renameCameraInAllData` calls it.
+  show, for `handleLoadProjectSlpLazy` to send to the eager path. A file listing one
+  (video, frame) twice: the first row is the camera's, the second is not shown, and
+  `appendStore` writes both back; a plain file like that goes to the eager path, which
+  shows both. `firstLabeledFrame`: the lowest frame with an instance.
+- `renameCamera(oldName, newName)` — every per-camera map, keeping its order, and
+  `hiddenCameras`; no-op when `newName` is already a camera.
+  `Session.renameCameraInAllData` calls it.
   `cameraRenames` lists them in order, for the multi-session save's pass 2, which
   reads the project file again (`reopenSessionLazyLoader`) and repeats them.
-- `outsideFrameCounts()` — `{frames, videos}` in the store that belong to no camera
-  of this session, for the load's status. `forEachOutsideRow(visit)` walks those rows
+- `_chooseShownSkeleton(labels, record, isSessionVideo)` — the rule of the eager reader
+  (`parseSlpViaSleapIO`): a duplicate by `Skeleton.matches` with `requireSameOrder` is
+  the same skeleton, an unused one is never first, and `shownSkeletonEntry` picks. Flags
+  every row on another (`loading/poses-not-shown.js`) and records the ids;
+  `otherSkeletonIds(labels)` returns them (null when it shows them all). A file with one
+  pays nothing.
+- **A pose not shown:** `getFrame`/`getFrameSync` leave a `null` at its position, so entry
+  `k` is always position `k` in the file's frame (`Instance._rawInstIndex`).
+  `forEachInstanceRow` does not visit it and gives the rest their true `offsetInFrame`.
+  `describeStoreFrame` reports it (`hidden`, `nHidden`). `_computeSparseOccupancy` leaves
+  it out, `deleteInstanceRows` never offers it, and `remapTracksFromIdentity` keeps its
+  track name (`_keepOutsideRowTracks`). `posesNotShownAt(camName, frameIdx)` gives a
+  writer replacing a camera-frame fresh sleap-io.js instances of them.
+  `isPoseNotShown(row, offset)` and `setPoseNotShown(row, offset)` are for the load's
+  group pass (`keepGroupAside`), on a project's shared store. `commitAddedRows` flags an
+  added row on a skeleton that does not fit the session's.
+- `outsideFrameCounts()` — `{frames, videos}` in the store that belong to no camera of
+  this session, plus `{cameraPoses, cameraSkeletons}` on a camera's video and another
+  skeleton, for the load's status. `forEachOutsideRow(visit)` walks the first kind
   (row-map walks do not see them). `remapTracksFromIdentity` keeps those rows'
   track names (`_keepOutsideRowTracks`): names the new list lacks go after it in
   `store.tracks`, and `_tracksPastSession` keeps them out of the timeline's count.
   `tracksPastSession(labels, sessionTracks, camName)` — how many such names a save
   lists after the session's tracks, moving those rows past any track added since.
+- `prepareAddedRows(source, opts)`, `commitAddedRows(prepared, opts)`,
+  `addedRowsRefusal()` — File ▸ Add SLP (`loading/lazy-store-rows.js`). Prepare works out
+  where each row goes and allocates, changing nothing; commit cannot run out of memory
+  half way. A video the file gives a camera becomes that camera's, so its rows hydrate,
+  evict, count and save like any other; every other video stays on its own, like any
+  video no camera names. A shared store takes every row under new video ids
+  (`videoIdByCam`); per-camera stores get one new `Labels` + `LazyDataStore` per added
+  camera, and the other videos' rows go in the first added camera's (`_ownVideoByCam`).
+  `_followSessionTracks` gives every store the session's grown list
+  (`_installStoreTrackList`, shared with `remapTracksFromIdentity`): a camera's rows keep
+  their ids because that list only grew at its end. Sets `rowsAddedInMemory`, which no
+  re-read can restore, so the multi-session save keeps the loader itself. Refuses a store
+  older than format 1.1, whose rows `materializeFrame` shifts by half a pixel.
 - `getFrame` / `getFrameSync` — typed instances → `{trackIdx (-1 = none, as in
   the store; hydration maps it to `null`), score, type, points, occluded}`,
   LRU-cached. `prefetch`, `close` (also clears `videoIdByCam` and `_projectLabels`).
 - Fields `nFrames`, `skeleton`, `trackNames`, `videos`, `trackOccupancy`,
   `videoIdByCam` (`null` on the per-camera path), `isSync = true` (so
   `batchLoadLazyFrames` takes its worker-free path), and `sourceFiles` (camName →
-  the `File` it was opened from — a cheap lazy handle, kept so the multi-session
-  streaming save's pass 2 can reopen the same cameras,
-  `reopenSessionLazyLoader` in `import-export/save-load.js`).
+  the `File` it was opened from — a cheap lazy handle, kept so a multi-session
+  streaming save that evicts can reopen the same cameras in pass 2,
+  `reopenSessionLazyLoader` in `import-export/save-load.js`; File ▸ Save never
+  does, and a `File` overwritten by a save in place cannot be read again).
+
+**A camera on another skeleton (`_settleSkeletons`, `loading/folder-skeleton.js`).** After
+each `open()` every camera so far is weighed again, so the result depends only on which
+files are open. `_skeletonByCam` holds the skeleton each file shows (`_chooseShownSkeleton`),
+`nodes` in the order its store's rows hold them now.
+- **Hidden** (`hiddenCameras`: a camera on other nodes): every row of its store is flagged
+  (`loading/poses-not-shown.js`) and `otherSkeletonIds` holds all its ids, so it is a pose
+  not shown like any other, on every row. A later open can take that back
+  (`_flagFileOtherSkeletons`: the flags go back to what the file alone says). Its store keeps
+  its file's own track list and is left out of the union. `_extractCamFrame` and
+  `lazyCamerasMissingFrom` skip it, so it is neither materialized nor hydrated again on
+  every visit. `nFrames` follows the cameras shown.
+- **Same nodes, another order** (`_putCameraInSessionOrder`): its point rows are rewritten
+  into the session's order in memory, with the store's skeleton (`materializeFrame` and
+  `predictedPointScore` name points by it), so hydration reads by position and a save writes
+  the rows on the session's skeleton. A re-open repeats it from the file, so it does not set
+  `_storeEditedInMemory`.
+- `declareSkeleton(skeleton)`, before `open()`: what the session must show. A copy, and
+  `declaredSkeleton` gives it to the fresh loader of a multi-session save's pass 2, which must
+  decide as this one did.
 
 **Track indices: one list, every store re-indexed into it (`_unifyTracks`).**
 `session.tracks` for a per-camera folder is the union of the cameras' own track
@@ -15090,6 +15423,11 @@ when a row is genuinely out of order (`tests/e2e/occupancy-sort-skip-optimizatio
 the `sparse` flag (`_buildTrackSegments`, `ui/timeline.js`). Regression:
 `tests/test-lazy-reopen.js`'s "propagateIdentitiesToTracks rebuilds the lazy
 loader's trackOccupancy" test.
+
+`onInstanceRowsDeleted(framesData, kill, survBefore)`, when set, runs inside
+`deleteInstanceRows` before the frame ranges change: `handleLoadProjectSlpLazy` sets it
+when a session of the file nobody opened names rows of a video these cameras have
+(`renumberUnopenedMembers`, `import-export/unopened-sessions.js`).
 
 **`deleteInstanceRows(shouldDeleteFn, opts)` — the durable-delete primitive**
 (Custom Instance Delete and every interactive delete, via
@@ -15208,8 +15546,9 @@ end`; the user or predicted table by `instance_type`), nothing materialized —
 what `hydrateFrameMembers2d` would give a released member back. Temporal
 Smoothing's adaptive method reads released members' 2D through it.
 
-**Imports.** `./track-union.js` (`unionTrackNames`);
-`window.SleapIO.readSlpStreaming` / `window.SleapIO.Track` (via the index.html
+**Imports.** `./track-union.js` (`unionTrackNames`), `./lazy-store-rows.js` (File ▸ Add SLP),
+`./folder-skeleton.js` (`chooseFolderSkeleton`, `cameraSkeletonFit`, `reorderStoreNodes`),
+`./poses-not-shown.js`; `window.SleapIO.readSlpStreaming` / `window.SleapIO.Track` / `window.SleapIO.Skeleton` (via the index.html
 bridge) and the local vendored `lib/h5wasm/h5wasm.iife.js` (passed as
 `h5wasmUrl`).
 
@@ -15218,7 +15557,9 @@ bridge) and the local vendored `lib/h5wasm/h5wasm.iife.js` (passed as
 `import-export/save-load.js` (`reopenSessionLazyLoader`). `describeStoreFrame` is
 called duck-typed from `pose/lazy-residency.js`, `predictedPointScore` from
 `Session.predictedNodeScore` and `predictedPointScorer` from
-`Session.predictedNodeScorer` (`pose/pose-data.js`). `instanceScore(camName,
+`Session.predictedNodeScorer` (`pose/pose-data.js`), `hiddenCameras` from
+`pose/triangulation.js` (`lazyCamerasMissingFrom`) and
+`import-export/slp-streaming-write.js`. `instanceScore(camName,
 instanceRow)` returns the model's score for one predicted store row (the
 `instanceRow` `forEachInstanceRow` hands out; NaN for a user row or one with no
 score), called by `ui/suggestions-panel.js` for the Score column of a frame that
@@ -15239,12 +15580,15 @@ zero-copy access. Two modes: full eager parse, or lazy
 open-and-stream-frames.
 
 **Message protocol.**
-- IN: `{type: 'parse', file, slowCompound?, columnar?, formatOnly?}` — full eager
+- IN: `{type: 'parse', file, slowCompound?, columnar?, formatOnly?, poseDetail?}` — full eager
   parse. `slowCompound: true` forces h5wasm's `Dataset.value` for the compound
   tables (the equivalence test's reference path; also a kill switch). `columnar:
   true` returns the poses as flat TRANSFERRED typed arrays in `data.columnar` (and
   an empty `data.frames`) — see below. `formatOnly: true` stops after the format
   check and posts an empty result (`checkSlpFileFormat`).
+  `poseDetail: true` gives the poses on the first skeleton too what a save writes
+  back besides the pose (`row`, `fromPredicted`, `trackingScore`, `complete`), for
+  a caller keeping them all aside.
 - IN: `{type: 'open', file}` — lazy open, return metadata only.
 - A video's names come out as one string: an image sequence's is a list of its images.
 - IN: `{type: 'getFrame', frameIdx, requestId}` — read one frame lazily.
@@ -15274,6 +15618,12 @@ Init wraps `FS.read` once to keep the first thing a read throws in `failedRead`,
 `throwIfFailedRead` turns the whole parse into that error, right before `parseSlp`,
 `parseAnalysisH5` and `openH5Lazy` post their result. A lazy read after the open is
 served from memory, so it reads nothing. Covered by `tests/e2e/slp-failed-read.mjs` §5.
+A read HDF5 says it gave up on (a damaged compressed chunk) goes the same way:
+`guardH5Status` (`loading/h5-status-guard.js`) makes it throw, and tells `failedRead`, since
+those same try/catches would take it for a table the file doesn't have. HDF5 isn't stopped
+by that one, but the parse would still be missing what it couldn't read. These errors go out
+without a stack (`parseErrorText`), for the status bar. Covered by
+`tests/e2e/slp-damaged-chunk.mjs` §6.
 
 **Fast compound reads (`readCompoundColumnsFast`).** SLEAP-written `.slp` files
 store `frames` / `instances` / `points` / `pred_points` as HDF5 **compound**
@@ -15289,6 +15639,10 @@ paths to give `Object.is`-equal results, on
 `tests/fixtures/slp-compound/sleap-compound-small.slp` (a Python sleap-io file,
 regenerable with `make_fixture.py`) and with `DATASET=` on real files.
 
+**Suggestions.** `data.suggestions` (`{videoIdx, frameIdx, group}` from
+`suggestions_json`, as the typed reader gives them: a row on no listed video is
+dropped) is for `import-export/kept-suggestions.js`, on both result shapes.
+
 **Columnar result (`buildColumnarFrames`).** The default `data.frames` (boxed
 `[x, y]` arrays + an object per instance) is expensive to structured-clone. With
 `columnar: true` the worker instead returns `data.columnar` = `{ numNodes,
@@ -15298,6 +15652,15 @@ frames/instances and values, as typed arrays TRANSFERRED in the `postMessage`.
 Only `parseSlpH5(file, null, { columnar: true })` from
 `handleLoadSessionFolderPerCamera` asks for it. The equivalence test also
 requires the columnar result to expand back to exactly the nested `frames`.
+
+**A pose goes with the skeleton it is on (`readSkeletonRecord`, `sameSkeleton`).** A
+file with more than one skeleton also gets `data.skeletons`, one `{name, nodes, edges,
+symmetries, frames}` per skeleton (a duplicate, same nodes in the same order and same
+edges and symmetries, shares its twin's), the first being `data.skeleton` +
+`data.frames`, and not an unused one. `data.frames` and `data.columnar` hold only that
+first skeleton's poses (`buildColumnarFrames`' `skipRow`); the others are always boxed,
+with their `row`, `fromPredicted`, `trackingScore` and `complete` for
+`import-export/outside-frames.js`. A file with one skeleton gets no `data.skeletons`.
 
 **A prediction's per-node scores (`pred_points.score`)** ride along both ways:
 each nested instance carries `pointScores` (a `Float64Array(numNodes)`, NaN where
@@ -15316,8 +15679,8 @@ worker alike. A recovery logs `[h5wasm WORKERFS] bytes … were read again`.
 `tests/test-workerfs-cold-read.mjs` runs this worker in Node over a File with
 injected holes.
 
-**Imports from project modules.** None (only the vendored
-`../lib/h5wasm/hdf5_hl.js`).
+**Imports from project modules.** `./slp-format-check.js`,
+`./h5-status-guard.js` (and the vendored `../lib/h5wasm/hdf5_hl.js`).
 
 **Imported by.** Spawned via
 `new Worker(new URL('loading/slp-import-worker.js?v=' + Date.now(), document.baseURI), {type: 'module'})`
@@ -15380,6 +15743,39 @@ options bag), so the main thread and Node tests can load it too.
 images, loaded over the network or from disk.
 
 Tests: `tests/test-slp-package-reader.mjs`, `tests/e2e/slp-embedded-images.mjs`.
+
+---
+
+### loading/h5-status-guard.js
+
+**Purpose.** Makes the h5wasm instances in LUC3D's own code throw when HDF5 says a
+call failed. h5wasm's C++ returns HDF5's status and its JS drops it, so a read HDF5 gave
+up on (a damaged gzip chunk, a zero page the `cold-read` patch can't repair) hands back
+what was in the buffer, and a write it couldn't finish looks done. The same rule as the
+`LUCID local patch (failed status)` in lib/sleap-io, for the instances outside the bundle;
+see CLAUDE.md. Keep the three copies in lockstep.
+
+**The rule.** Reads (`get_dataset_data`, `get_attribute_data`) throw on a negative status,
+naming the table, with `err.failedRead`, and a reclaim of that unfilled buffer is skipped
+(both `reclaim_vlen_memory` and `reclaim_vlen_memory_count`), since h5wasm would free
+garbage. Writes (`WRITE_CALLS`, and `File.close` unless opened `'r'`) throw on a negative
+status or if HDF5 printed an error during the call (`FS.write` to fd 2): what
+`create_dataset` and `create_attribute` return is their last cleanup's status, and
+`set_dataset_data`'s leaves out the H5Dclose that writes its cached chunks. A build without
+`Module` or `File` is left alone.
+
+**Key exports.**
+- `guardH5Status(h5, onFailedRead)` — call once, after `h5.ready`. `onFailedRead(err)`
+  hears of each failed read, for a caller whose reads are try/caught for "absent".
+
+**Imports from project modules.** None, so workers and Node tests can load it.
+
+**Imported by.** `loading/slp-import-worker.js`, `loading/frame-worker.js`,
+`import-export/slp-rows-worker.js` (By Cam's write workers), `import-export/file-io.js` (`initH5wasm`, the one way to `window.h5wasm`).
+
+**User-facing features.** Nothing while files are healthy. Tests:
+`tests/test-h5-status-guard.mjs` (the three copies on the same cases),
+`tests/e2e/slp-damaged-chunk.mjs`, `tests/e2e/slp-failed-write.mjs`.
 
 ---
 
@@ -16529,7 +16925,8 @@ per SESSION, but the plane model is not:
 - `planeMetadataConflict(lucid)` — why a `metadata.lucid` dict's plane state
   cannot be read into the live model, or `null` when it can. For a loader that
   ADDS a session to an open project (the single-SLP folder load) and so does not
-  reset: the file's 2D is seated on the open pool by node ID, and plane-node IDs
+  reset, and for each later session of `handleLoadSlpFile` (a save can keep a closed
+  session whose planes are another project's): the file's 2D is seated on the open pool by node ID, and plane-node IDs
   restart at 1 in every project, so another project's corners would land on
   this one's nodes. `null` when the model is empty, or when every node and plane
   the file lists is in the model under the same id AND name; otherwise a short
@@ -16588,38 +16985,15 @@ end-of-load status, warning when the file is a compact copy).
 
 **Tests.** `tests/test-compact-save.mjs`, `tests/e2e/compact-save-copy.mjs`.
 
-### import-export/suggestions-io.js
-
-**Purpose.** A session's suggested frames (`Session.suggestions`) in and out of
-the `.slp`. SLEAP keeps them in `suggestions_json`, one `{video, frame_idx,
-group}` per entry (sleap-io.js writes them from `Labels.suggestions`); in LUCID
-each camera view is one video of the `.slp`, so a suggestion's camera name is
-mapped to that session's video for the camera (`RecordingSession.getVideo`) on
-save and back on load. Nothing is written for a session with none, so a
-project without suggestions keeps its bytes (`save-golden-digest.mjs` does not
-move).
-
-**Key exports.** `sioSuggestionsForSession(SIO, session, sioSession)` (the
-`SIO.SuggestionFrame`s; a camera with no video is skipped),
-`suggestionEntriesFromLabels(labels)` (`[{videoIdx, frameIdx, group}]`),
-`readSuggestions(session, entries, cameraForVideoIdx)` (sets
-`session.suggestions`; entries for videos not the session's are skipped,
-duplicates dropped, order kept; returns the count).
-
-**Imports from project modules.** None.
-
-**Imported by.** `import-export/save-load.js`, `import-export/slp-streaming-write.js`,
-`import-export/file-io.js`, `import-export/slp-import.js`,
-`loading/session-loader.js`.
-
-**User-facing features.** Suggestions panel persistence. Tests:
-`tests/test-suggestions.mjs` (§6), `tests/e2e/suggestions-panel.mjs`.
-
 ### import-export/outside-frames.js
 
-**Purpose.** Poses on a video no recording session names: not shown, and kept by
-every save on their own video. The lazy path keeps them in its store
-(`buildSessionRefGraph`); this module holds them for the eager path, on
+**Purpose.** Poses a `.slp` holds that LUC3D does not show, kept by every save: those
+on a video no recording session names, each on its own video, and those on a skeleton
+their session does not show, each on its own skeleton with its own nodes, on any video.
+The lazy path keeps both in its store (`buildSessionRefGraph`; File ▸ Add SLP adds its own
+there, `SioLazyLoader.commitAddedRows`) and flags the second kind so nothing reads it by
+position (`loading/poses-not-shown.js`), every row of a camera whose whole file is on other
+nodes; this module holds them for the eager path, on
 `session.outsideFrames`, and has the rules both share.
 
 **Key exports.**
@@ -16627,22 +17001,219 @@ every save on their own video. The lazy path keeps them in its store
   such frames: the file's own record, its source video when the record has embedded
   images (a save does not copy them), else a placeholder `unknown_video_<id>.mp4` (an
   id `videos_json` does not hold, as older LUC3D saves left it).
-- `keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMap)` — eager load;
-  adds to what `session.outsideFrames` already holds.
-- `ownVideoOfColumnar(col)`, `ownVideoOfFrames(frames)`, `keepOutsideColumnarFrames(session, slpData, own)` — the
-  per-camera eager load: a camera is the first video its file lists with frames.
-- `outsideFramesForSave(session, skeleton, identities)` — eager save: `{videos, tracks,
-  labeledFrames}`, or null.
-- `outsideFramesNote(counts, fileSessions)`, `keptOutsideCounts(session)` — the
-  sentence for a load's final status.
+- `headerVideoOfRecord(SIO, record, id)` — the same for a `slpData.videos` record (the
+  raw worker's have no typed video to keep). File ▸ Add SLP on a lazy project.
+- `fileSkeletons(slpData)` — `slpData.skeletons`, filled in for a reader's result that
+  lists none (one skeleton; an analysis `.h5`).
+- `sessionSkeletonEntry(slpData, sessionIdx)` — the entry a file's session shows, by
+  `shownSkeletonEntry` (`loading/poses-not-shown.js`, where the lazy reader uses it too).
+- `groupsAcrossSkeletonsRefusal(slpData, nSessions)` — the status sentence when a load
+  must refuse, else null: a group links a pose on a skeleton its session does not show.
+  A session with no typed session has groups going by position in the file's frame, so
+  any such group refuses in a file with more than one skeleton. Called before the load
+  touches anything; the loader then resolves `false`, so the file does not become the
+  save target. The eager route only: the lazy route keeps such a group whole.
+- `groupLinksPoseNotShown(typedIG, loader)`, `keepGroupAside(session, frameIdx, typedIG,
+  loader)`, `outsideGroupCount(session)` — lazy load: a group of the file with a member
+  on a skeleton the session does not show goes on `session.outsideGroups`, every pose in
+  it flagged not shown, its 3D, identity, score and metadata kept for the save. Each
+  member is held as `{row, offset}`: its store frame row and its position in that frame.
+- `keptVideoOf(slpData, id)`, `headerVideoOfKept(SIO, kept)` — what an eager load holds
+  of such a video, and the `SIO.Video` a header lists for it. `record` is the file's
+  own entry (`slpData.videos[id]`): one object per video per file, so it tells a video
+  apart where an id cannot (File ▸ Add SLP brings a second file's ids).
+- `keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMap, opts)` — eager load;
+  adds to what `session.outsideFrames.frames` already holds. It reads `slpData.frames`,
+  which must be on `session`'s skeleton. `opts.ownFile`: `slpData` is the file
+  whose other sessions `session` carries, so these frames keep their `fileRow`.
+- `noteVideoReaders(readers, session, entry, claimedVideos, videoIdxToCameraName, cameras)`,
+  `keepOtherSkeletonFrames(slpData, readers, fallback, fallbackEntry)` — eager load: the
+  poses on a skeleton their session does not show go on
+  `session.outsideFrames.otherSkeletonFrames` as the reader's own instances (the raw
+  worker's are built into the same, with their `from_predicted` links), and a video's
+  camera is recorded in `videos[].camera`.
+- `ownVideoOfColumnar(col, slpData)`, `ownVideoOfFrames(frames, slpData)`,
+  `keepOutsideColumnarFrames(session, slpData, own, camName)`,
+  `keepCameraOtherSkeletonFrames(session, slpData, own, camName)` — the per-camera eager
+  load: a camera is the first video its file lists with frames, on any skeleton.
+- `keepCameraOnOtherNodes(session, slpData, camName)` — the same load, for a camera whose
+  whole file is on other nodes than the session's (`loading/folder-skeleton.js`): every pose
+  is set aside, on the camera's video or as a video in no session. `slpData` is read with
+  `poseDetail`, so nothing is lost on the save.
+- `moveKeptCameraPoses(fromSession, toSession, cameraName)` — a video moved to another
+  session takes the poses kept on it along, so they stay in that camera's frames.
+- `outsideFramesForSave(session)` — eager save, before the session's Labels are built:
+  `{videos, tracks, placedVideos, labeledFramesFor(labels)}`, or null.
+  `videos` are those no camera of the session has, and `placedVideos` (the read's
+  record -> the entry) puts a kept suggestion on the entry its video's poses have.
+  `labeledFramesFor` gives the frames those Labels lack: a kept pose on a
+  camera's video goes into the frame the Labels already have there, because a lazy
+  reopen's save keeps only the first row of each video and frame. An identity only
+  these poses name is added to `labels.identities`, and `new SIO.Labels` lists a kept
+  pose's skeleton by itself. Two kept skeletons with one name, nodes, edges and symmetries
+  (two camera files on one skeleton), or one matching the session's, become one entry.
+  For a session carrying its file's other sessions, also
+  `rowAt` and `videoOfId` (`ownFile` frames only: File ▸ Add SLP's rows are another
+  file's). After an eager read a closed session's video has an entry here even with no
+  frame (`listClosedSessionVideos`).
+  A lazy session on this writer (a mixed project) has its poses not shown read from the
+  store up front, for their tracks, and placed with its kept groups by `labeledFramesFor`
+  (`lazyOutsideFramesForSave`, `placeLazyPosesNotShown`).
+- `outsideFramesNote(counts, fileSessions)`, `keptOutsideCounts(sessions)` — the
+  sentences for a load's final status: what is on no session's video, what on a
+  camera's video is not shown for being on another skeleton, and how many groups went
+  aside with such a pose. `keptOutsideCounts` also adds a lazy session's
+  `outsideFrameCounts`.
 
-**Imports from project modules.** `../pose/pose-data.js` (`Instance`), `./file-io.js`
-(`makePooledSioInstances`).
+- `unopenedSessionsForEagerSave(SIO, session, labels, outside, outsideBase, videos,
+  identities, places)` — the eager writer's save of a session carrying closed sessions:
+  their members sent to the kept frames. After an eager read (`kept.eager`) a member on
+  a video the open session has too goes where `places` says its pose went. A lazy session
+  on this path (a project mixing lazy and eager sessions) throws rather than write them
+  badly when its loader is gone or a closed session names a video it has too.
+
+**Imports from project modules.** `../pose/pose-data.js` (`Instance`, `pooledPoints3d`),
+`./file-io.js` (`makePooledSioInstances`), `./unopened-sessions.js`,
+`../loading/poses-not-shown.js` (`shownSkeletonEntry`).
 
 **Imported by.** `import-export/slp-import.js`, `import-export/save-load.js`,
-`import-export/slp-streaming-write.js`, `loading/session-loader.js`.
+`import-export/slp-streaming-write.js`, `import-export/kept-suggestions.js`,
+`loading/session-loader.js`.
 
-**Tests.** `tests/e2e/poses-outside-session.mjs`.
+**Tests.** `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs`,
+`tests/e2e/poses-other-skeleton-lazy.mjs`, `tests/e2e/poses-camera-other-skeleton.mjs`.
+
+### import-export/unopened-sessions.js
+
+**Purpose.** The recording sessions of a file that a loader leaves closed. A lazy open
+(`handleLoadProjectSlpLazy`) and the single-`.slp` folder loader
+(`handleLoadSessionFolderSingleSlp`, eager) show a file's first session; a save writes the
+others back with their cameras, groups, 3D, calibration, identities and every key LUC3D
+does not read. Their poses are rows of the one store after a lazy open and
+`session.outsideFrames` after an eager read (`outside-frames.js`). Not shown, not
+editable. DOM-free.
+
+**How.** `keepUnopenedSessions(labels, { openVideoIds })` turns each closed session into
+typed columns, the tables `/session_data` holds (frames, groups, members, 3D rows), plus
+its own `sessions_json` dict as UTF-8 and the reader's small camera objects. It empties
+`labels.sessions` down to the first, so no object per group stays resident while the
+project is open (Memory rule, CLAUDE.md). `session.unopenedSessions` holds the result; null
+for a file with one session, whose save does not change by a byte.
+
+`unopenedSessionsForSave(kept, opts)` gives the writer real `RecordingSession`s whose
+`frameGroupByFrameIdx` builds each frame's objects as the writer walks it. A member names
+a frame by its position in the file and an instance by its place in that frame, and a
+save renumbers frames, so every member goes through `opts.outputRow(row)` on every save.
+The kept columns stay in the file's numbering, so saving twice works. Must run before the
+writer opens: `opts.headerVideo` and `opts.identities` extend the header's lists.
+
+A file's old inline `frame_group_dicts` hold a group's metadata as extra keys beside its
+fields, which the reader drops; `keepOneSession` reads them from the raw dict.
+
+**The rules.**
+- A kept group's identity stays the catalog entry it was. An entry the open session lists
+  too (`identityEntriesOfOpenSession`: same place in the catalog, same name) goes under the
+  open session's header identity, so both sessions' groups write one index, which is what
+  says they are one animal. Renaming it in the open session splits it. A name the file's
+  poses brought into the header (`detection-labels.js`, matched by name) is that entry's too.
+- A member on a video the open session shares with a closed one: a correction moves it into
+  the overlay (`opts.movedRef`, by `_rawInstIndex`), a delete renumbers or drops it
+  (`renumberUnopenedMembers`, through `SioLazyLoader.onInstanceRowsDeleted`). Nothing else
+  edits a store row a closed session names: those rows are in no camera's row map.
+- Its copy of the project's planes follows the open session's when the two matched at load
+  (`plane-metadata.js`: every session of a LUC3D project holds the same, and an eager open
+  reads the first it finds, so a deleted plane would come back). Its `planePlacements` and
+  every other key stay as the file had them.
+- Provenance: `withUnopenedSessions(sessions)` is the list `buildSaveProvenance` walks, in
+  save order; each kept record has `name` and `fileProvenance`, like a session.
+
+**After an eager read.** `readKeepsUnopenedSessions(slpData)` says whether the read has
+typed sessions (the raw worker's has none) and its poses on one skeleton (a member names a
+pose by its place in the file's frame, and the read sorts a frame's poses by skeleton).
+Otherwise only the poses stay, and the load's status says so. `keepUnopenedSessionsOfRead(slpData, opts)`
+gives what `keepUnopenedSessions` gives, with `kept.eager` set; `opts.keepOwnPlanes` keeps a
+closed session's planes off the open session's, for a file whose planes are another
+project's.
+- File rows are `outsideFrames`' (`rowAt`, `outsideFramesForSave`).
+- The eager writer lists a frame's instances in its own order, so a member on a video the
+  open session has too holds the pose: `seatMembersOnOpenVideos` ties it to the open
+  session's `Instance` by the file's coordinates, once those are final, and
+  `instancePlacesForSave` asks `buildSlpLabelsAllViews` where each went. A deleted pose
+  takes the member with it. `renumberUnopenedMembers` is not used here.
+- A skeleton node edit reaches them, because it re-shapes their poses:
+  `kept.eager.addNode()` and `removeNode(i)` (for `Session`, which imports nothing) change
+  the 3D rows and hidden-node lists, and at save the dict's `metadata.lucid.skeleton`
+  follows the open session's when the two matched at load (`skeletonFollowsFirst`).
+
+**Key exports.** `keepUnopenedSessions`, `readKeepsUnopenedSessions`,
+`keepUnopenedSessionsOfRead`, `seatMembersOnOpenVideos`, `instancePlacesForSave`,
+`unopenedSessionsForSave`, `identityEntriesOfOpenSession`, `renumberUnopenedMembers`,
+`hasMembersOnOpenVideos`, `withUnopenedSessions`, `unopenedVideoIds` (each kept session's
+videos, so `buildSessionRefGraph` lists them with the other outside videos, a video with no
+frame too, and a bout on one lands on that entry), `unopenedSessionsNote(fileSessions)` (the
+load's status sentence).
+
+**Imports from project modules.** `./slp-provenance.js`.
+
+**Imported by.** `loading/session-loader.js`, `import-export/slp-streaming-write.js`,
+`import-export/outside-frames.js`, `import-export/save-load.js`.
+
+**Tests.** `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs`,
+`tests/e2e/folder-keeps-other-sessions.mjs`.
+
+### import-export/kept-suggestions.js
+
+**Purpose.** A `.slp`'s suggestions (`suggestions_json`, SLEAP's frames to label next)
+through a save: each on its own video and frame, in the file's order, its group as the
+file holds it. Those on one of a session's cameras are the Suggestions panel's
+(`session.suggestions`): the save writes the panel's list in their place (edits, removals
+and new rows included; a new row, with no `order`, after the file's, in list order). The
+vendored `writeSuggestions` finds a suggestion's video in the header by object and writes
+-1 for one the header lacks, which Python reads as the LAST video: the wrong video, with
+no error. The header holds fresh objects, so a suggestion is never handed along as read.
+
+**Key exports.**
+- `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` of the sessions
+  in `opened` (`[{session, cameraByVideo}]`): one on a camera's video into that session's
+  `suggestions` (the panel's list, with `order` and `video`, as the file lists them, a repeat included), any other
+  onto `keptSuggestions`. Marks each session `fileSuggestionsAdopted`. The first session
+  holds a suggestion on a video none of them reads, as kept poses are.
+- `adoptLazySuggestions(session)` — lazy load (`handleLoadProjectSlpLazy`, once
+  `session.lazyLoader` is set): the reader's suggestions on the session's cameras into
+  its `suggestions` (`order` -1, `seq` = place in the reader). The rest are read at save.
+  Every eager loader calls it: `handleLoadSlpFile`, `handleAddSlp`,
+  `handleLoadSessionFolderSingleSlp`, `handleLoadSessionFolderPerCamera`.
+- `suggestionsForSave(session, listed)` — both writers (`buildSlpBytes`,
+  `buildSessionRefGraph`), in two steps. Called, it gives each video only a suggestion
+  names a place of its own in `listed` (`{videos, placedVideos}`, the header so far),
+  so it comes before the eager writer builds the session's Labels. It returns a function
+  that, given the header's video per camera, makes the session's `SIO.SuggestionFrame`s:
+  each on its camera's entry (by name, whatever it is called now, with or without poses),
+  else on the entry of the kept poses on that video (`placedVideos`, by the read's record,
+  never an id), else on its own place. So a camera that is gone leaves its suggestions on
+  the video the file named. A lazy session's rows are read from its reader's `Labels` at
+  save, by the rule `SioLazyLoader` reads a camera's video by; its rows on a camera are
+  left to the panel's list once the session adopted them, else kept unless the list has
+  the same (camera, frame). No group or a null one is
+  written as 0, what Python reads a missing one as.
+- `suggestionsInFileOrder(entries)` — those frames, kept rows in the order their files
+  held them, a lazy session's first, in session order.
+- `moveKeptSuggestions(fromSession, toSession, cameraName)` — a video moved to another
+  session takes its suggestions along, the panel's included.
+
+Nothing is written to `metadata.lucid`, and a file with no suggestions saves
+byte-identically. Exports (per session, by camera) and the JSON project format have no
+suggestions.
+
+**Imports from project modules.** `./outside-frames.js` (`keptVideoOf`,
+`headerVideoOfKept`).
+
+**Imported by.** `import-export/slp-import.js`, `import-export/save-load.js`,
+`import-export/slp-streaming-write.js`, `loading/session-loader.js`,
+`ui/sessions-panes.js`.
+
+**Tests.** `tests/e2e/eager-save-keeps-suggestions.mjs`,
+`tests/e2e/lazy-save-keeps-suggestions.mjs`.
 
 ### import-export/slp-provenance.js
 
@@ -16917,7 +17488,7 @@ session's resident/total) rather than truncate silently. Covered by
   frame carries a user-type instance; the caller then takes the streaming (or,
   fully resident, eager) correction-aware path. Covered by
   `tests/test-lazy-export-instance-filter.js`.
-- `buildSlpLabelsAllViews` builds the full typed graph (RecordingSession /
+- `buildSlpLabelsAllViews(session, views, videoFiles, placeOf)` builds the full typed graph (RecordingSession /
   FrameGroup / InstanceGroup with `instance3d`, `identity`, and `metadata.lucid`)
   that `saveSlpToBytes` serializes as **SLP 2.8**: 3D points + grouping go to the
   columnar `/session_data` group and `sessions_json` stays slim (calibration +
@@ -16946,7 +17517,7 @@ session's resident/total) rather than truncate silently. Covered by
   all selected sessions share a skeleton (node count + names, in order),
   otherwise a human-readable mismatch message. Pure (no SleapIO); used both to
   guard `buildSlpLabelsMultiSession` and to pre-flight the per-camera download.
-- SLP parse for a load: `parseSlpWithRawFallback(file, onProgress)` —
+- SLP parse for a load: `parseSlpWithRawFallback(file, onProgress, opts)` —
   `parseSlpViaSleapIO`, and `parseSlpH5` only if that throws on a file the raw
   worker can read in full. Never for a file too new to read
   (`loading/slp-format-check.js`), after a failed read (`err.failedRead`), or
@@ -16960,16 +17531,18 @@ session's resident/total) rather than truncate silently. Covered by
   `slp-import-worker.js`. Kept for SLEAP analysis `.h5`, as the
   `parseSlpWithRawFallback` fallback, and for the per-camera session-folder load,
   which passes `{ columnar: true }` to receive the poses as flat transferred
-  typed arrays (`data.columnar`) instead of nested `data.frames`. The rejection
-  keeps the worker's error `name`.
+  typed arrays (`data.columnar`) instead of nested `data.frames`. `{ poseDetail: true }`
+  passes through to the worker. The rejection keeps the worker's error `name`.
 - `checkSlpFileFormat(file)` — rejects only if the file is too new to read
   (`loading/slp-format-check.js`), reading nothing but its metadata; any other
   failure resolves and is left to the real read. For a loader that clears the open
   project before its read (`handleLoadProjectSlpLazy`). Costs a worker start, so
   the loaders that change nothing before they read don't use it.
-- SLP parse (sleap-io.js): `parseSlpViaSleapIO(file, onProgress)` (its `slpData`
-  also carries `suggestions`, the file's `suggestions_json` by video index, via
-  `suggestionEntriesFromLabels`) —
+- SLP parse (sleap-io.js): `parseSlpViaSleapIO(file, onProgress, opts)` — with
+  `opts.lazy`, reads the poses as columns and builds no frames (`frames` is empty,
+  `store` is the file's `LazyDataStore`), for File ▸ Add SLP on a lazy project. `{ poseDetail:
+  true }` keeps every pose's reader instance as `_typed`, as a file with more than one
+  skeleton always does, for a caller keeping them all aside. Otherwise
   drives `window.SleapIO.readSlpStreaming(file, {rawSessions:true})` and adapts
   the typed `Labels` into the `slpData` shape (a video's names as one string: an
   image sequence's is a list of its images, of which it takes the first) via the private
@@ -16977,7 +17550,14 @@ session's resident/total) rather than truncate silently. Covered by
   `points[]` + parallel `occluded[]`, NOT `numpy()`; a prediction's per-node
   scores as `pointScores`, the typed instance's own `_score` column by reference,
   null for a user instance — the importers copy it with `Instance.setPointScores`). Each `videos[]` entry
-  carries the typed `Video` as `_typedVideo` (`import-export/outside-frames.js` writes it back whole). Each `sessions[]` entry is
+  carries the typed `Video` as `_typedVideo` (`import-export/outside-frames.js` writes it back whole). `suggestions[]` holds
+  `{videoIdx, frameIdx, group}`, `group` as the file holds it, for `import-export/kept-suggestions.js`. A pose goes with the skeleton
+  it is on: `skeletons` lists `{name, nodes, edges, typed, frames}` per skeleton (a
+  duplicate by `Skeleton.matches` with `requireSameOrder` shares its twin's), the first
+  being `skeleton` + `frames`, and not an unused one; `skeletonEntryOf` maps a typed
+  skeleton to its entry; with more than one, each pose dict carries the typed instance
+  as `_typed`. Each frame has its `fileRow`, what a session's group members name it by
+  (frames with no instance are left out). Each `sessions[]` entry is
   the verbatim on-disk dict (for the direct calibration/video-map/metadata reads)
   PLUS a `_typedSession` ref (the typed RecordingSession) used by
   `reconstructInstanceGroupsFromSession` for grouping — which reads LUCID's legacy
@@ -16988,7 +17568,9 @@ session's resident/total) rather than truncate silently. Covered by
   `import-export/slp-provenance.js`.
 - H5 build/parse: `buildPoints3dH5`, `buildReprojH5`,
   `buildPoints3dExportData`, `parsePoints3dH5`, `h5FileToBlob`,
-  `reprojTrackAxis`, `reprojChunkFrames`. `buildReprojH5`
+  `reprojTrackAxis`, `reprojChunkFrames`. These use `window.h5wasm`
+  through the exported `initH5wasm`, which guards it once (`loading/h5-status-guard.js`):
+  a damaged table or a failed write rejects. `buildReprojH5`
   (Save Reprojections) projects a group's stored 3D into each camera when it has
   no `reprojections` — they are derived, kept only for frames that have been
   shown, and Triangulate All stores none; skipping such groups would leave every
@@ -17018,6 +17600,7 @@ session's resident/total) rather than truncate silently. Covered by
   per candidate).
 
 **Imports from project modules.**
+- `../loading/h5-status-guard.js` — `guardH5Status`, on `window.h5wasm` (`initH5wasm`).
 - `../pose/pose-data.js` — `Camera`, `Skeleton`, `Instance`, `Identity`,
   `toBoxedPoints3d`, `getPoint3d`, `points3dNodeCount`.
 - `./slp-merge.js` — `validateSkeletonCompatibility`.
@@ -17033,7 +17616,6 @@ session's resident/total) rather than truncate silently. Covered by
 - `./plane-metadata.js` — `writePlaneMetadata`.
 - `./smoothing-metadata.js` — `writeSmoothingMetadata`, and `smoothingSourceFor`
   (each smoothed group's source rides on its `Instance3D` as `lucidUnsmoothed`).
-- `./suggestions-io.js` — `suggestionEntriesFromLabels`.
 
 **Imported by.** `import-export/save-load.js`,
 `import-export/slp-import.js`, `import-export/slp-streaming-write.js`
@@ -17064,7 +17646,9 @@ rewrite: `create_dataset({...spec, data})` plus its attributes); `finish` →
 per-frame pass and `exportCamerasInWorkers` (folder-loaded cameras' deferred
 tables via `create`; fully loaded cameras' diverted rows via `rows`).
 **Dependencies:** `lib/h5wasm/hdf5_hl.js` by RELATIVE path (a worker has no
-import map). Rows arrive already rounded (`lucidCompactRound` runs in the divert).
+import map), guarded once by `loading/h5-status-guard.js` (`guardH5Status`), so a
+write HDF5 says failed is an `error`, never a file with wrong rows. Rows arrive
+already rounded (`lucidCompactRound` runs in the divert).
 **Dependents:** `import-export/file-io.js` (`_startRowsWorker`).
 
 ### import-export/slp-streaming-write.js
@@ -17093,7 +17677,7 @@ lazy sessions that can never all be resident at once, this forces two passes,
 each holding only one session's data at a time:
 - **`createProjectWriterContext()`** — a fresh shared context
   (`{ runningOut, allSkeletons, allVideos, allTracks, allIdentities,
-  trackBaseByNameSig }`) threaded through every session so refs stay
+  allSuggestions, trackBaseByNameSig }`) threaded through every session so refs stay
   file-global (never reset per session).
 - **`buildSessionRefGraph(session, views, videoFiles, ctx)`** — **`async`** (both
   call sites must `await`: `buildSessionSlpBytesStreaming` here and
@@ -17104,9 +17688,11 @@ each holding only one session's data at a time:
   per-`InstanceGroup` refs against `ctx`'s running counter (advancing it for
   the next session), and accumulates this session's cameras/tracks/skeleton
   into `ctx`. Requires `session.lazyLoader` open and Track All/Triangulate All
-  already run. Touches no writer. Returns `{ sioSession, overlayLfs, cam,
+  already run. Touches no writer. Returns `{ sioSession, unopened, overlayLfs, cam,
   outsideVideos, sharedTrackBase, sharedSkeletonPairs, sharedIdentityByName }` — small enough that the caller can evict the
-  session's lazy loader/`frameGroups`/`instanceGroups` right after.
+  session's lazy loader/`frameGroups`/`instanceGroups` right after. `unopened` holds the
+  file's sessions nobody opened (`import-export/unopened-sessions.js`), for the writer's
+  list right after `sioSession`.
   **Frames on a video no camera names** (`import-export/outside-frames.js`):
   `appendStore` writes a whole store, so each such video gets a header place after
   the session's cameras, and `streamSessionIntoWriter` maps the store's id to it
@@ -17114,8 +17700,35 @@ each holding only one session's data at a time:
   uses is covered. Without that, its rows point past the end of the list (Python's
   `load_slp` raises IndexError) or at a camera's index, where first write wins. A
   camera's own file with frames on other videos gets the same (`nativeToHeader`).
-  `skeletonPairsFor` does the same for skeletons: rows on one but the session's find
-  it in the header (`_appendWithHeaderSkeletons`).
+  `skeletonPairsFor` does the same for skeletons: rows on one the session does not show
+  find it in the header (`_appendWithHeaderSkeletons`), and every other row, a
+  duplicate's included, goes on the session's. Same name, nodes, edges and symmetries:
+  one entry.
+  **Poses not shown in an overlay:** an overlay replaces a store's whole camera-frame, so
+  it carries them (`addPosesNotShown`, from `SioLazyLoader.posesNotShownAt`), after the
+  shown ones. `appendFrames` resolves a pose's skeleton and track by object in the
+  header's lists, and a miss files it under skeleton 0 or trackless, so both are
+  re-pointed, as is its identity. A `from_predicted` link keeps working inside the frame, also to a prediction
+  still shown; to one since corrected, it goes.
+  **Groups kept aside** (`session.outsideGroups`): written back from their `{row, offset}`
+  members (`refForKeptMember`, through the overlay's `byOffset` when one moved them), with
+  their own 3D, score, identity and metadata.
+  The session's own skeleton is deduped by name AND nodes (`skeletonByName`), since two
+  sessions can share a name on other nodes.
+  **A hidden camera** (`SioLazyLoader.hiddenCameras`) is written like any camera on its
+  video, every id of its store on its own header entry. Its store's own track list is
+  resolved by name onto the header (`trackHeader`, `_withHeaderTracks`), after every shown
+  camera. A pose drawn on its frame goes in an overlay whose `trackIdx` indexes the
+  session's list (`sessionTrackBase`), with the store row's poses after it, as for any pose
+  not shown.
+  **Suggestions** (`suggestions_json`, SLEAP's frames to label next; LUC3D has no UI
+  for them, it only keeps them): `suggestionsForSave` (`import-export/kept-suggestions.js`,
+  the same as the eager writer) sends each to this header's video for it, into
+  `ctx.allSuggestions`, which `openProjectWriter` passes on. A video with neither a
+  camera nor poses gets a header place after those that have (so the order is cameras,
+  videos with poses, videos only a suggestion names). They are resolved in pass 1, so pass 2's re-read of
+  each file plays no part. Test:
+  `tests/e2e/lazy-save-keeps-suggestions.mjs`.
   **Non-shared-store track dedup:** for separate per-camera prediction files
   (session-folder load, `loader._sharedStore` false), each camera's
   `labels.tracks` is appended onto `ctx.allTracks` under a growing
@@ -17150,11 +17763,8 @@ each holding only one session's data at a time:
     called (and awaited) as `onProgress('refs', done, total)` once before the
     synchronous pruning / overlay / row-map work, then at those yield points
     and at the end, over the session's grouped frames.
-- **`openProjectWriter(ctx, allSioSessions, provenance, lucidSessions)`** — the single
+- **`openProjectWriter(ctx, allSioSessions, provenance)`** — the single
   `SIO.openSlpWriter(...)` call, made once every session's ref graph is final.
-  `lucidSessions[i]` is the session `allSioSessions[i]` was built from; each
-  one's `suggestions` go on its own videos (`sioSuggestionsForSession`) and into
-  the writer's `suggestions`.
 - **`streamSessionIntoWriter(writer, session, refGraphResult, onProgress)`** —
   **`async`** (callers must `await`). PASS 2, per
   session: `appendFrames(overlayLfs)` + `appendStore(store, {videoIndexOffset,
@@ -17246,7 +17856,7 @@ helper); `writeOutlineFlagsMetadata` (`import-export/outline-flags-metadata.js`,
 same reason); `writeFrameIdentityMetadata` (`import-export/frame-identity-metadata.js`,
 same reason); `writePlaneMetadata` (`import-export/plane-metadata.js`, same reason);
 `writeSmoothingMetadata` + `smoothingSourceFor` (`import-export/smoothing-metadata.js`,
-same reason); `sioSuggestionsForSession` (`import-export/suggestions-io.js`).
+same reason).
 **Imported by.** `import-export/save-load.js`
 (`buildSlpBytes`, `saveAllSessionsStreaming`, `commitSessionForMultiSessionSave`,
 `finalizeMultiSessionSave`).
@@ -17341,17 +17951,27 @@ eager path shows them.
   missing, so a session with none (a folder loaded without calibration.toml)
   used to save as an EMPTY file. A session with a real calibration is never
   touched (`ensurePlaceholderCameras` returns early; `tests/test-placeholder-cameras.mjs`
-  §5), so what it writes does not change. **When EVERY
+  §5), so what it writes does not change. The eager path also writes each session's
+  suggestions (`suggestionsForSave`, `import-export/kept-suggestions.js`) on this
+  header's videos. **When EVERY
   session in `state.sessions` has an open `lazyLoader`, it routes to the
   memory-bounded streaming path** — `buildSessionSlpBytesStreaming`
   (`import-export/slp-streaming-write.js`) for a single lazy session, or
   `saveAllSessionsStreaming(sessions)` (below) for multiple — instead of the
   eager `buildSlpLabelsAllViews` + `saveSlpToBytes` (which would OOM and
-  silently drop every unvisited frame). A mixed project (any session without a
-  `lazyLoader`, e.g. hand-labeled) falls through to the eager path, whose peak
-  is the `Labels` graph rather than the writer (the vendored
-  `writeLabeledFrames` appends through fixed-size buffers — `luc3d eager-save`
-  patch — and `buildSlpLabelsAllViews` uses `makePooledSioInstances`).
+  silently drop every unvisited frame). A project with no lazy session takes the
+  eager path, whose peak is the `Labels` graph rather than the writer (the
+  vendored `writeLabeledFrames` appends through fixed-size buffers — `luc3d
+  eager-save` patch — and `buildSlpLabelsAllViews` uses `makePooledSioInstances`).
+- **A save that cannot write every session refuses, and changes nothing.**
+  `saveRefusal(sessions, streaming)` (internal) gives the words for the status bar
+  or null: a session evicted on purpose (`lazyEvicted`, `evictedSessionsRefusal`),
+  or a project mixing lazy and eager sessions while a lazy one has frames out of
+  memory (the eager writer sees resident frames only). `quickSave`, `saveAs` and
+  `saveProjectSlp` ask first (`refuseSave`), before the save picker, because picking
+  an existing file can already empty it; `buildSlpBytes` asks again before it
+  changes anything. A save that fails later aborts its `FileSystemWritableFileStream`,
+  so the file stays as it was. `saveProject` (JSON) refuses an evicted session too.
   **Large-project size warning:** before entering the streaming path,
   `estimateSaveCagePressureBytes(sessionsToExport)` (exported) prices the
   RESIDENT state the merged save holds in V8's capped heap (per-object costs
@@ -17363,17 +17983,27 @@ eager path shows them.
   `window.confirm(...)` warns the user and offers to cancel in favor of
   per-camera export ("Export SLEAP File Per Session"/"By Cam"). Declining throws
   `SaveCancelledError`, which `quickSave`/`saveProjectSlp` report as "Save
-  cancelled" (not "Save failed") — `quickSave` additionally calls
-  `writable.abort()` on the already-open `FileSystemWritableFileStream`
-  instead of `close()`, so a cancelled save doesn't overwrite the destination
-  file with zero bytes. Bypass via `opts.skipSizeWarning` on `buildSlpBytes`.
+  cancelled" (not "Save failed"). On a cancelled or failed save `quickSave`
+  calls `writable.abort()` on the already-open `FileSystemWritableFileStream`
+  instead of `close()`, so the destination file isn't overwritten with zero bytes
+  and a disk that filled up isn't left full of the swap file
+  (`tests/e2e/slp-failed-write.mjs` §4). Bypass via `opts.skipSizeWarning` on `buildSlpBytes`.
   Covered by `tests/test-save-load-lazy-risk.js`.
-- **`saveAllSessionsStreaming(sessions)`** / **`beginMultiSessionSave()`** +
+- **`saveAllSessionsStreaming(sessions, opts)`** / **`beginMultiSessionSave(opts)`** +
   **`commitSessionForMultiSessionSave(handle, session)`** +
   **`finalizeMultiSessionSave(handle, opts)`** — the multi-session
   generalization of the streaming writer (see `slp-streaming-write.js`'s
   two-pass split). `saveAllSessionsStreaming` is the wrapper for when every
-  session is already computed and resident. The three-piece API lets a caller interleave
+  session is already computed and resident.
+  **`opts.keepLoaded` is what File ▸ Save passes:** every session stays exactly as
+  it is, and pass 2 streams from the loaders already open, as the single-session
+  save does. That reads nothing back from the source files, so it cannot fail on a
+  `File` that a save in place has since overwritten. Its tables equal the evicting
+  writer's value for value (`tests/e2e/lazy-session-stays-saveable.mjs` §D).
+  Everything below this point describes the evicting mode, which nothing in the app
+  uses: **it leaves each session marked `lazyEvicted`, with no loader and no groups,
+  and no later save will write it.**
+  The three-piece API lets a caller interleave
   PASS 1's per-session commit (`commitSessionForMultiSessionSave` — builds the
   ref graph, then evicts that session's `lazyLoader`/`frameGroups`/
   `instanceGroups`) with that session's OWN compute step, one session at a
@@ -17381,9 +18011,10 @@ eager path shows them.
   approaches the tab's ceiling. **No UI currently drives that interactive
   per-session flow** (open → Track All → Triangulate All → commit → evict →
   next session) — `reopenSessionLazyLoader(session, sourceFileEntries,
-  wasSharedStore)` (internal) supports it via `SioLazyLoader.sourceFiles`
+  wasSharedStore, declaredSkeleton)` (internal) supports it via `SioLazyLoader.sourceFiles`
   (retained `File` handles, so pass 2's restream doesn't need Track
-  All/Triangulate All redone). For a shared-store project session (every
+  All/Triangulate All redone). `declaredSkeleton` is what the folder declared at load
+  (`SioLazyLoader.declaredSkeleton`): pass 2 must hide the same cameras pass 1's header did. For a shared-store project session (every
   camera's sourceFiles entry is the SAME `.slp`), it reopens via
   `SioLazyLoader.openProjectSlp` so the one interleaved store is read once and
   `_sharedStore`/`videoIdByCam` are restored — per-camera `open()` would
@@ -17395,12 +18026,12 @@ eager path shows them.
   sessions, so a file that can't be read must not get that far.**
   `saveAllSessionsStreaming` first reads a byte of every source file
   (`readBlobRange`), before anything is released: one that has gone away fails the
-  save with the project intact, and the same Save works once the file is back. Every
-  released session is marked `_releasedBySave`, and `buildSlpBytes` refuses a marked
-  session with no `lazyLoader` ("Cannot save: ..."): nothing brings its data back
-  short of opening the project again, and the eager path would write an empty project
-  over the file and report success (what a Save after any multi-session save, failed
-  or not, did). `tests/e2e/slp-failed-read.mjs` §10.
+  save with the project intact, and the same save works once the file is back. Not
+  with `keepLoaded`, which reads none of them, so File ▸ Save works with a source
+  file gone or overwritten. Every released session is marked `lazyEvicted`, and
+  `saveRefusal` refuses it ("Cannot save: ..."): nothing brings its data back short
+  of opening the project again, and the eager path would write an empty project over
+  the file and report success. `tests/e2e/slp-failed-read.mjs` §10.
   A per-camera session reopens through parallel `open()`s in `sourceFiles`
   order; order does not matter, since `SioLazyLoader._unifyTracks` re-indexes
   every store into the union of the cameras' track names in camera-NAME order —
@@ -17426,6 +18057,12 @@ eager path shows them.
   instances against its rows would be silent corruption. The single-session
   save streams from the live loader and never needs this. Covered by
   `tests/e2e/multi-session-save-store-edits.mjs`.
+
+  **Rows no file holds.** After File ▸ Add SLP (`SioLazyLoader.rowsAddedInMemory`) a
+  re-read cannot give pass 2 what pass 1 saw, so `commitSessionForMultiSessionSave`
+  keeps the loader itself (`keptLoader` on `handle.pending`), unclosed, and
+  `finalizeMultiSessionSave` streams from it. Covered by
+  `tests/e2e/add-slp-lazy-project.mjs`.
 
   **GC between sessions.** Dereferencing a session's heavy state makes it
   only *eligible* for GC, so the multi-session flow streams to `opts.sink`
@@ -17470,7 +18107,10 @@ project save/reload — matching the SLP import path in `slp-import.js`.
   `../ui/browser-hints.js` (`fileSystemAccessHint` — `saveProjectSlp`, the
   download fallback when there is no save-file picker, says why and how to
   enable it in Brave), `../loading/video.js`, `../demo-data.js`, `./file-io.js`,
-  `./outside-frames.js` (`outsideFramesForSave`),
+  `./outside-frames.js` (`outsideFramesForSave`, `unopenedSessionsForEagerSave`),
+  `./unopened-sessions.js` (`withUnopenedSessions`: who the provenance is keyed by;
+  `instancePlacesForSave`: the poses `buildSlpLabelsAllViews` must place),
+  `./kept-suggestions.js` (`suggestionsForSave`),
   `../ui/app-state.js`, `../loading/session-loader.js`,
   `../loading/cold-read-guard.js` (`readBlobRange`, the check of the source files
   before a multi-session save releases anything),
@@ -17481,6 +18121,8 @@ project save/reload — matching the SLP import path in `slp-import.js`.
   `../ui/loading-overlay.js` (`showLoading`/`hideLoading`, re-exported),
   `../ui/loading-progress-modal.js`,
   `../pose/initialization.js`, `../ui/sessions-panes.js`,
+  `../ui/timeline-controller.js` (`fitTimelineToData`, after the JSON project
+  open's `timeline.setData`),
   `./slp-import.js`, `./visibility-metadata.js`
   (`writeVisibilityMetadata`/`readVisibilityMetadata` for the session-scoped
   settings in the legacy v2/v3 project JSON — same keys and omit-the-defaults
@@ -17491,10 +18133,7 @@ project save/reload — matching the SLP import path in `slp-import.js`.
   `./smoothing-metadata.js` (Temporal Smoothing: `unsmoothedPoints3d` per group
   and the session-level key in the project JSON, same reason),
   `./slp-provenance.js` (`buildSaveProvenance` — every `.slp` project save keeps
-  the loaded files' provenance), `./suggestions-io.js`
-  (`sioSuggestionsForSession` — the eager save passes each session's
-  suggestions into `SIO.Labels`; the streaming multi-session save hands its
-  sessions to `openProjectWriter`).
+  the loaded files' provenance).
 - `../lib/sleap-io/index.browser.js` — dynamic `import()` in the private
   `ensureSleapIO()`, a fallback taken only when the `window.SleapIO` bridge in
   `index.html` is missing. The specifier resolves against THIS module, hence
@@ -17555,6 +18194,18 @@ no view, and the final status becomes a warning naming the unused videos and
 the cameras left without one (per session). Test:
 `tests/e2e/slp-load-unmatched-video.mjs`.
 
+**File ▸ Add SLP on a lazy project** (`handleAddSlp`) puts the poses in the columnar
+store, because everything else that holds a frame may drop it and a save writes only the
+store and the user's edits (`loading/lazy-store-rows.js`). A `.slp` is read lazily, as
+columns, so it costs no frame objects and keeps every field a row holds; an analysis
+`.h5` goes through `storeFromParsedFrames`. `prepareAddedRows` runs before tracks or
+cameras change, so a failure there changes nothing. The poses arrive ungrouped, like any
+row no group names, and Track All groups them: `rebuildInstanceGroupsForFrames` is not
+called, because it would replace those frames' groups, 3D included. Frames already in
+memory take the new cameras' rows at once. Refused, with a status saying why, on a
+worker-backed loader (analysis `.h5` per camera: no store) or a store older than format
+1.1. Every Add SLP marks the project dirty.
+
 **Embedded images.** One frame worker per file (`openEmbeddedFrames`). Each session
 takes the videos its frames went to, in list order, each matched to its images by
 the group the list entry names (`embeddedVideoForEntry`), never by the group's
@@ -17564,11 +18215,11 @@ image, else the first image (`embeddedFrameToOpenOn`), which is where the load o
 and `switchSession` first goes: frame 0, or the first labeled frame, can leave every
 view empty. `handleAddSlp` does the same for the file it adds. Rules: `CLAUDE.md`.
 
-The `.slp` parse is dispatched by the private `parseSlpForImport(file,
-onProgress)`: real `.slp` files go through `parseSlpWithRawFallback`
-(`import-export/file-io.js`: the sleap-io.js streaming reader, and the raw h5wasm
-worker only where that loses nothing), and `parseSlpH5` is kept for SLEAP analysis
-`.h5`. Both yield the same `slpData` shape.
+The `.slp` parse is dispatched by `parseSlpForImport(file, onProgress, opts)` (exported
+for the per-camera folder's camera on other nodes): real `.slp` files go through
+`parseSlpWithRawFallback` (`import-export/file-io.js`: the sleap-io.js streaming reader,
+and the raw h5wasm worker only where that loses nothing), and `parseSlpH5` is kept for
+SLEAP analysis `.h5`. Both yield the same `slpData` shape.
 
 On load, identities are restored **per session**: each session prefers its
 own `metadata.lucid.identities` (from `sessions_json`) and only falls back to
@@ -17609,7 +18260,10 @@ first track.
   non-embedded folder picker so the overlay stays up during video decode. Calls
   `resetPlaneState()` up front, then `readVisibilityMetadata` /
   `readPlaneMetadata` per session. Skip-and-continue on per-session video-load
-  failure (the failed session is dropped from `state.sessions`).
+  failure (the failed session is dropped from `state.sessions`). Each session shows
+  the poses on its own skeleton (`sessionSkeletonEntry`); the rest are kept for the
+  save, and a group across skeletons refuses the load before anything changes
+  (`import-export/outside-frames.js`).
 - `slpHasEmbeddedImages(file)` — whether a `.slp` holds embedded images (one worker
   start and a metadata read; no for a file that cannot be read). File ▸ Open asks it
   for a large file.
@@ -17777,15 +18431,18 @@ Covered by `tests/e2e/load-export-move-bounded-derived-state.mjs` (L).
   sets the frame count), `../ui/sessions-panes.js`, `./visibility-metadata.js`
   (`readVisibilityMetadata`), `./outline-flags-metadata.js` (`readOutlineFlagsMetadata`), `./frame-identity-metadata.js`
   (`stampFrameIdentitiesFromGroups`, `readFrameIdentityMetadata`), `./plane-metadata.js` (`readPlaneMetadata`,
-  `resetPlaneState`), `./suggestions-io.js` (`readSuggestions` — `handleLoadSlpFile`
-  puts the file's suggestions on the session through the video-index → camera
-  map, next to `readPlaneMetadata`), `./smoothing-metadata.js` (`readSmoothingMetadata`, and
+  `resetPlaneState`, and `planeMetadataConflict`: a session whose planes are another
+  project's is not read), `./smoothing-metadata.js` (`readSmoothingMetadata`, and
   `adoptSmoothingSource` in both typed group rebuilders), `./import-track-resolve.js`
   (`remapGlobalTrackToSession`, `nulledNodesFromOcclusion`),
   `./slp-provenance.js` (`fileSessionProvenance`, `fileSessionNames` — each
   session keeps its part of the file's provenance),
-  `./outside-frames.js` (`keepOutsideFrames`, `keptOutsideCounts`,
-  `outsideFramesNote` — poses on a video no session reads),
+  `./outside-frames.js` (`fileSkeletons`, `groupsAcrossSkeletonsRefusal`,
+  `headerVideoOfRecord`, `keepOtherSkeletonFrames`, `keepOutsideFrames`,
+  `keptOutsideCounts`, `noteVideoReaders`, `outsideFramesNote`, `sessionSkeletonEntry` —
+  poses on a video no session reads or on a skeleton it does not show),
+  `./kept-suggestions.js` (`keepSuggestions`),
+  `../loading/lazy-store-rows.js` (`storeFromParsedFrames`),
   `../loading/video-file-pick.js` (`preferNonCalibrationVideos`,
   `assignFolderVideos`, `isFolderPick`, `isVideoFileName`),
   `../ui/loading-progress-modal.js` (`getLoadingProgressModal`),
@@ -17864,6 +18521,8 @@ compatibility check, track merging, frame merging, group rebuild.
 - `mergeTracksIntoSession(session, incomingTracks)`.
 - `videosClaimedBy(videoIdxToCameraName, nCameras)` — the video indices a session's
   frame loop reads: its camera map's, or, when it maps none, each camera's own index.
+- `cameraOfClaimedVideos(videoIdxToCameraName, cameras)` — the same videos, each with
+  its camera's name, for `keepSuggestions`.
 - `mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName,
   cameras, trackRemap, nodeReorderMap)` — trackless instances (track=-1/null),
   user OR predicted, keep `trackIdx = null`.
@@ -17881,7 +18540,9 @@ compatibility check, track merging, frame merging, group rebuild.
 (`validateSkeletonCompatibility`).
 
 **User-facing features.** Backs File ▸ Load SLP's merge path (`handleAddSlp`) — merging an SLP into
-an existing session without overwriting it.
+an existing session without overwriting it. On a lazy project `handleAddSlp` uses
+only the skeleton check, the track merge and `videosClaimedBy`: its poses go in the
+store instead (`loading/lazy-store-rows.js`).
 
 ---
 

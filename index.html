@@ -1599,25 +1599,23 @@
     <!-- sleap-io.js bridge: expose saveSlpToBytes and data model to window -->
     <script type="module">
         import {
-            Labels, LabeledFrame, Instance, PredictedInstance,
+            Labels, LabeledFrame, Instance, PredictedInstance, SuggestionFrame,
             Skeleton, Node, Edge, Video, Track, saveSlpToBytes,
-            readSlpStreaming, openH5Worker,
+            readSlpStreaming, openH5Worker, LazyDataStore, LazyFrameList,
             openSlpWriter, saveSlpMergedFromStores, saveSlpMergedToSink, SlpStreamWriter,
             Camera as SioCamera, CameraGroup, RecordingSession,
             InstanceGroup as SioInstanceGroup, FrameGroup as SioFrameGroup,
             Identity as SioIdentity, Instance3D, PredictedInstance3D,
-            SuggestionFrame,
             MediaBunnyVideoBackend
         } from './lib/sleap-io/index.browser.js';
         window.SleapIO = {
-            Labels, LabeledFrame, Instance, PredictedInstance,
+            Labels, LabeledFrame, Instance, PredictedInstance, SuggestionFrame,
             Skeleton, Node, Edge, Video, Track, saveSlpToBytes,
-            readSlpStreaming, openH5Worker,
+            readSlpStreaming, openH5Worker, LazyDataStore, LazyFrameList,
             openSlpWriter, saveSlpMergedFromStores, saveSlpMergedToSink, SlpStreamWriter,
             Camera: SioCamera, CameraGroup, RecordingSession,
             InstanceGroup: SioInstanceGroup, FrameGroup: SioFrameGroup,
             Identity: SioIdentity, Instance3D, PredictedInstance3D,
-            SuggestionFrame,
             MediaBunnyVideoBackend
         };
         window.dispatchEvent(new Event('sleapio-ready'));

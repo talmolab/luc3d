@@ -448,18 +448,18 @@
         // Instance/Camera/... globals used by the other tests.
         const __SIO = await import('../lib/sleap-io/index.browser.js');
         window.SleapIO = {
-            Labels: __SIO.Labels, LabeledFrame: __SIO.LabeledFrame,
+            Labels: __SIO.Labels, LabeledFrame: __SIO.LabeledFrame, SuggestionFrame: __SIO.SuggestionFrame,
             Instance: __SIO.Instance, PredictedInstance: __SIO.PredictedInstance,
             Skeleton: __SIO.Skeleton, Node: __SIO.Node, Edge: __SIO.Edge,
             Video: __SIO.Video, Track: __SIO.Track, saveSlpToBytes: __SIO.saveSlpToBytes,
             readSlpStreaming: __SIO.readSlpStreaming, openH5Worker: __SIO.openH5Worker,
+            LazyDataStore: __SIO.LazyDataStore, LazyFrameList: __SIO.LazyFrameList,
             openSlpWriter: __SIO.openSlpWriter, saveSlpMergedFromStores: __SIO.saveSlpMergedFromStores,
             saveSlpMergedToSink: __SIO.saveSlpMergedToSink, SlpStreamWriter: __SIO.SlpStreamWriter,
             Camera: __SIO.Camera, CameraGroup: __SIO.CameraGroup,
             RecordingSession: __SIO.RecordingSession, InstanceGroup: __SIO.InstanceGroup,
             FrameGroup: __SIO.FrameGroup, Identity: __SIO.Identity,
             Instance3D: __SIO.Instance3D, PredictedInstance3D: __SIO.PredictedInstance3D,
-            SuggestionFrame: __SIO.SuggestionFrame,
         };
         // Note: ui/ui-wiring.js, ui/identity-assignment.js, and ui/export-modals.js
         // are intentionally NOT bridged here. All three transitively import app.js
