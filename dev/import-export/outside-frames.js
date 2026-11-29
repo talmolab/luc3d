@@ -37,11 +37,14 @@
  *
  * Nothing here is written to `metadata.lucid`, and a file with no such frames saves
  * byte-identically (`tests/e2e/save-golden-digest.mjs`).
+ *
+ * The other sessions themselves (cameras, groups, 3D) are `unopened-sessions.js`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=cd9e250d45ce';
-import { makePooledSioInstances } from './file-io.js?v=cd9e250d45ce';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=cd9e250d45ce';
+import { Instance } from '../pose/pose-data.js?v=c301c9935db7';
+import { makePooledSioInstances } from './file-io.js?v=c301c9935db7';
+import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=c301c9935db7';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=c301c9935db7';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
@@ -544,12 +547,13 @@ export function keepOutsideColumnarFrames(session, slpData, own, camName) {
  * the session's, by itself.
  *
  * @param {Session} session
- * @returns {{videos: Array, tracks: Array, placedVideos: Map<Object, Object>, labeledFramesFor: function(Object): Array}|null}
+ * @returns {{videos: Array, tracks: Array, placedVideos: Map<Object, Object>, labeledFramesFor: function(Object): Array, rowAt: (Map<number, number>|undefined), videoOfId: (Map<number, Object>|undefined)}|null}
  *   `videos`: those no camera of the session has, for the save to list after its
  *   cameras; `placedVideos`: its record in the read (`keptVideoOf`) -> its entry here, for a
  *   kept suggestion on it (kept-suggestions.js); `labeledFramesFor(labels)`: the frames
  *   the session's Labels lack. An identity only these poses name is added to
- *   `labels.identities`.
+ *   `labels.identities`. `rowAt`/`videoOfId`, lazy sessions only: store row -> place in
+ *   those frames, store video id -> its header video.
  */
 export function outsideFramesForSave(session) {
     var SIO = window.SleapIO;
@@ -629,19 +633,23 @@ function lazyOutsideFramesForSave(SIO, session, loader) {
     var headerVideoOf = new Map();
     var trackByName = new Map();
     var labeledFrames = [];
+    var rowAt = new Map();
+    var videoOfId = new Map();
     loader.forEachOutsideRow(function (store, row, id) {
         var lf = store.materializeFrame(row);
         if (!lf) return;
         if (!headerVideoOf.has(lf.video)) headerVideoOf.set(lf.video, headerVideoForOutsideFrames(SIO, lf.video, id));
+        videoOfId.set(id, headerVideoOf.get(lf.video));
         lf.instances.forEach(function (inst) {
             if (inst.track && !trackByName.has(inst.track.name)) trackByName.set(inst.track.name, inst.track);
         });
+        rowAt.set(row, labeledFrames.length);
         labeledFrames.push(new SIO.LabeledFrame({ video: headerVideoOf.get(lf.video), frameIdx: lf.frameIdx, instances: lf.instances }));
     });
     if (labeledFrames.length === 0) return null;
     return {
         videos: Array.from(headerVideoOf.values()), tracks: Array.from(trackByName.values()),
-        placedVideos: headerVideoOf,
+        placedVideos: headerVideoOf, rowAt: rowAt, videoOfId: videoOfId,
         labeledFramesFor: function (labels) {
             var findIdentity = identityCatalogFinder(SIO, labels.identities);
             labeledFrames.forEach(function (lf) {
@@ -655,6 +663,63 @@ function lazyOutsideFramesForSave(SIO, session, loader) {
 }
 
 /**
+ * Eager save of a lazy session (a project mixing lazy and eager sessions): the file's
+ * sessions nobody opened, as `unopenedSessionsForSave` gives them. Their poses are
+ * `outside`'s frames, so that is where their members go. A member on a video the open
+ * session has too cannot be placed: this writer lists that frame's instances in its own
+ * order. Then nothing is saved, rather than a session losing its links with no word.
+ *
+ * @param {Object} SIO - window.SleapIO
+ * @param {Session} session - its `unopenedSessions` is set
+ * @param {Object} labels - `buildSlpLabelsAllViews` of it
+ * @param {Object|null} outside - `outsideFramesForSave` of it
+ * @param {number} outsideBase - where `outside.labeledFramesFor`'s frames start in the file
+ * @param {Array} videos - the file's video list (appended to)
+ * @param {Array} identities - the file's identity list (appended to)
+ * @returns {Array} `RecordingSession`s
+ */
+export function unopenedSessionsForEagerSave(SIO, session, labels, outside, outsideBase, videos, identities) {
+    var kept = session.unopenedSessions;
+    var loader = session.lazyLoader;
+    if (!loader) {
+        throw new Error('Cannot save: "' + session.name + '" is no longer loaded, and its file holds ' +
+            kept.sessions.length + ' more session(s) that only it can write back. Open the file again, then save.');
+    }
+    if (hasMembersOnOpenVideos(kept)) {
+        throw new Error('Cannot save: this project mixes lazily-loaded and fully-loaded sessions, and a session in the file of "' +
+            session.name + '" shares a video with it. Save that file on its own.');
+    }
+    var headerOf = new Map();
+    var listed = session.identities || [];
+    listed.forEach(function (identity, i) { headerOf.set(identity.id, labels.identities[i]); });
+    var headerVideoOfId = new Map(outside ? outside.videoOfId : []);
+    session.cameras.forEach(function (c, i) {
+        if (loader.videoIdByCam && loader.videoIdByCam.has(c.name)) headerVideoOfId.set(loader.videoIdByCam.get(c.name), labels.videos[i]);
+    });
+    return unopenedSessionsForSave(kept, {
+        SIO: SIO,
+        identities: identities,
+        // `outsideFramesForSave` added what these poses name after the session's own.
+        identityOfEntry: identityEntriesOfOpenSession(kept, listed, headerOf, new Map(labels.identities.slice(listed.length).map(function (identity) {
+            return [identity.name, identity];
+        }))),
+        firstLucid: labels.sessions[0].metadata.lucid,
+        headerVideo: function (id, video) {
+            if (!headerVideoOfId.has(id)) {
+                var added = headerVideoForOutsideFrames(SIO, video, id);
+                headerVideoOfId.set(id, added);
+                videos.push(added);
+            }
+            return headerVideoOfId.get(id);
+        },
+        outputRow: function (row) {
+            var at = outside ? outside.rowAt.get(row) : undefined;
+            return at === undefined ? undefined : outsideBase + at;
+        },
+    });
+}
+
+/**
  * The sentence a load's final status adds: what the file holds that is not on
  * screen, and what a save does with it. Empty when there is nothing to say.
  *
@@ -662,7 +727,7 @@ function lazyOutsideFramesForSave(SIO, session, loader) {
  *   cameraSkeletons: (string[]|undefined)}} counts - frames and videos outside the
  *   opened sessions; poses on a camera's video kept for being on another skeleton
  * @param {number} [fileSessions] - sessions in the file, for a loader that opens only
- *   the first
+ *   the first and keeps only the others' poses (the single-`.slp` folder loader)
  * @returns {string}
  */
 export function outsideFramesNote(counts, fileSessions) {

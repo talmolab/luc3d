@@ -9,61 +9,62 @@ import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     toBoxedPoints3d, someValidPoint3d, pooledPoints3d,
-} from '../pose/pose-data.js?v=cd9e250d45ce';
-import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=cd9e250d45ce';
+} from '../pose/pose-data.js?v=c301c9935db7';
+import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=c301c9935db7';
 import {
     getInstanceGroupsForFrame, storeReprojectedInstances, reprojectPoints,
-} from '../pose/triangulation.js?v=cd9e250d45ce';
-import { OnDemandVideoDecoder, hasEmbeddedVideos, closeEmbeddedFrames } from '../loading/video.js?v=cd9e250d45ce';
-import { readBlobRange } from '../loading/cold-read-guard.js?v=cd9e250d45ce';
-import { createDemoSkeleton } from '../demo-data.js?v=cd9e250d45ce';
+} from '../pose/triangulation.js?v=c301c9935db7';
+import { OnDemandVideoDecoder, hasEmbeddedVideos, closeEmbeddedFrames } from '../loading/video.js?v=c301c9935db7';
+import { readBlobRange } from '../loading/cold-read-guard.js?v=c301c9935db7';
+import { createDemoSkeleton } from '../demo-data.js?v=c301c9935db7';
 import {
     pickFiles, parseCalibrationJSON, buildSlpLabelsAllViews,
-} from './file-io.js?v=cd9e250d45ce';
-import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=cd9e250d45ce';
+} from './file-io.js?v=c301c9935db7';
+import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=c301c9935db7';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setInteractionManager,
-} from '../ui/app-state.js?v=cd9e250d45ce';
+} from '../ui/app-state.js?v=c301c9935db7';
 import {
     autoAssignVideosToCameras, forceVideoSelection, showParentDirMatchSummary,
     forceVideoSelectionWithFolder, folderPickerStartFor, createViewForVideoFile, updateTotalFrames,
     adoptLabeledFrameCount, rebuildVideoController, fitCanvasesToCells,
-} from '../loading/session-loader.js?v=cd9e250d45ce';
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=cd9e250d45ce';
-import { updateInfoPanel } from '../ui/info-panel.js?v=cd9e250d45ce';
+} from '../loading/session-loader.js?v=c301c9935db7';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=c301c9935db7';
+import { updateInfoPanel } from '../ui/info-panel.js?v=c301c9935db7';
 // Pass 3i-3: setupInteraction / setup3DViewport / hideWelcomeOverlay moved to pose/initialization.js.
 import {
     setupInteraction, setup3DViewport, hideWelcomeOverlay,
-} from '../pose/initialization.js?v=cd9e250d45ce';
+} from '../pose/initialization.js?v=c301c9935db7';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=cd9e250d45ce';
-import { slpHasEmbeddedImages } from './slp-import.js?v=cd9e250d45ce';
-import { fitTimelineToData } from '../ui/timeline-controller.js?v=cd9e250d45ce';
-import { handleLoadSlpFile } from './slp-import.js?v=cd9e250d45ce';
-import { outsideFramesForSave } from './outside-frames.js?v=cd9e250d45ce';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=cd9e250d45ce';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=c301c9935db7';
+import { slpHasEmbeddedImages } from './slp-import.js?v=c301c9935db7';
+import { fitTimelineToData } from '../ui/timeline-controller.js?v=c301c9935db7';
+import { handleLoadSlpFile } from './slp-import.js?v=c301c9935db7';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=c301c9935db7';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=c301c9935db7';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
     openProjectWriter, streamSessionIntoWriter, finalizeProjectWriter,
-} from './slp-streaming-write.js?v=cd9e250d45ce';
-import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=cd9e250d45ce';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=cd9e250d45ce';
+} from './slp-streaming-write.js?v=c301c9935db7';
+import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=c301c9935db7';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=c301c9935db7';
 import {
     showLoading, hideLoading, showLoadingProgress, createProgressPacer, yieldToPaint,
-} from '../ui/loading-overlay.js?v=cd9e250d45ce';
-import { clearReadout } from '../ui/frame-readout.js?v=cd9e250d45ce';
-import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=cd9e250d45ce';
-import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=cd9e250d45ce';
-import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=cd9e250d45ce';
-import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=cd9e250d45ce';
-import { buildSaveProvenance } from './slp-provenance.js?v=cd9e250d45ce';
-import { withCompactSave } from './compact-save.js?v=cd9e250d45ce';
-import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=cd9e250d45ce';
-import { fileSystemAccessHint } from '../ui/browser-hints.js?v=cd9e250d45ce';
-import { saveStartFolder } from '../loading/recording-folder.js?v=cd9e250d45ce';
-import { setPageDirty, setPageProject } from '../ui/page-title.js?v=cd9e250d45ce';
+} from '../ui/loading-overlay.js?v=c301c9935db7';
+import { clearReadout } from '../ui/frame-readout.js?v=c301c9935db7';
+import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=c301c9935db7';
+import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c301c9935db7';
+import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=c301c9935db7';
+import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=c301c9935db7';
+import { buildSaveProvenance } from './slp-provenance.js?v=c301c9935db7';
+import { withUnopenedSessions } from './unopened-sessions.js?v=c301c9935db7';
+import { withCompactSave } from './compact-save.js?v=c301c9935db7';
+import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=c301c9935db7';
+import { fileSystemAccessHint } from '../ui/browser-hints.js?v=c301c9935db7';
+import { saveStartFolder } from '../loading/recording-folder.js?v=c301c9935db7';
+import { setPageDirty, setPageProject } from '../ui/page-title.js?v=c301c9935db7';
 
 /**
  * Confirmation modal shown when the user starts loading a real session while
@@ -383,7 +384,7 @@ function serializeSessionFrames(session) {
 async function ensureSleapIO() {
     if (window.SleapIO) return window.SleapIO;
     // Relative to THIS module (import-export/), not the page — hence `../`.
-    var mod = await import('../lib/sleap-io/index.browser.js?v=cd9e250d45ce');
+    var mod = await import('../lib/sleap-io/index.browser.js?v=c301c9935db7');
     window.SleapIO = mod;
     return mod;
 }
@@ -806,7 +807,7 @@ async function buildSlpBytes(opts) {
             console.log('[save-slp] lazy session → streaming writer (', lazySess.lazyLoader.nFrames, 'frames ×',
                 lazySess.cameras.length, 'cameras )');
             return await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles,
-                { sink: opts.sink || undefined, chunkBytes: opts.chunkBytes, provenance: buildSaveProvenance([lazySess]), onProgress: onProgress });
+                { sink: opts.sink || undefined, chunkBytes: opts.chunkBytes, provenance: buildSaveProvenance(withUnopenedSessions([lazySess])), onProgress: onProgress });
         }
         return await saveAllSessionsStreaming(sessionsToExport, { sink: opts.sink, chunkBytes: opts.chunkBytes, onProgress: onProgress });
     }
@@ -880,6 +881,8 @@ async function buildSlpBytes(opts) {
         var sessSuggestions = suggestionsForSave(sess, sessListed);
         var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
 
+        var sessOutsideBase = allLabeledFrames.length + (sessLabels.labeledFrames || []).length;
+
         // Merge into combined Labels
         allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels) : []);
         allVideos = allVideos.concat(sessLabels.videos || [], sessListed.videos);
@@ -902,6 +905,10 @@ async function buildSlpBytes(opts) {
         allSessions = allSessions.concat(sessLabels.sessions || []);
         // SLEAP's frames to label next, each on this header's video for it.
         allSuggestions = allSuggestions.concat(sessSuggestions(sessLabels.videos));
+        // The sessions of this session's file that nobody opened go right after it.
+        if (sess.unopenedSessions) {
+            allSessions = allSessions.concat(unopenedSessionsForEagerSave(SIO, sess, sessLabels, sessOutside, sessOutsideBase, allVideos, allIdentities));
+        }
     }
 
     // Re-point every instance's track to the canonical (deduped) Track object
@@ -937,7 +944,7 @@ async function buildSlpBytes(opts) {
         identities: allIdentities,
         sessions: allSessions,
         // Keeps the loaded files' provenance (slp-provenance.js).
-        provenance: buildSaveProvenance(sessionsToExport),
+        provenance: buildSaveProvenance(withUnopenedSessions(sessionsToExport)),
     });
 
     // PR 5.2: export sleap-io.js's canonical bytes directly. The typed graph
@@ -1167,8 +1174,10 @@ export async function finalizeMultiSessionSave(handle, opts) {
     // same stages, with the 2D step counted over sessions.
     var onProgress = (opts && opts.onProgress) || null;
     if (onProgress) await onProgress('header');
-    var writer = await openProjectWriter(handle.ctx, handle.pending.map(function (p) { return p.refGraph.sioSession; }),
-        buildSaveProvenance(handle.pending.map(function (p) { return p.session; })));
+    var writerSessions = [];
+    handle.pending.forEach(function (p) { writerSessions.push.apply(writerSessions, [p.refGraph.sioSession].concat(p.refGraph.unopened)); });
+    var writer = await openProjectWriter(handle.ctx, writerSessions,
+        buildSaveProvenance(withUnopenedSessions(handle.pending.map(function (p) { return p.session; }))));
     _lap('openProjectWriter (writes /session_data + sessions_json)');
     try {
         for (var j = 0; j < handle.pending.length; j++) {
@@ -1720,7 +1729,7 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
             // and only the eager path shows them.
             if (ext === 'slp' && file.size > LARGE_SLP_BYTES && !(await slpHasEmbeddedImages(file))) {
                 // Dynamic import avoids a session-loader ↔ save-load import cycle.
-                var _sl = await import('../loading/session-loader.js?v=cd9e250d45ce');
+                var _sl = await import('../loading/session-loader.js?v=c301c9935db7');
                 if (_sl && typeof _sl.handleLoadProjectSlpLazy === 'function') {
                     return _sl.handleLoadProjectSlpLazy(file, { fileHandle: fileHandle });
                 }

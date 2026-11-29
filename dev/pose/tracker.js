@@ -16,37 +16,37 @@ import {
     reprojectPoints,
     computeInstanceDistanceTo,
     hungarianAlgorithm
-} from './triangulation.js?v=cd9e250d45ce';
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=cd9e250d45ce';
-import { InstanceGroup, points3dNodeCount, hasPoint3d, readPoint3d, pooledPoints3d } from './pose-data.js?v=cd9e250d45ce';
+} from './triangulation.js?v=c301c9935db7';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=c301c9935db7';
+import { InstanceGroup, points3dNodeCount, hasPoint3d, readPoint3d, pooledPoints3d } from './pose-data.js?v=c301c9935db7';
 
 // Pass 3i-1: tracker UI/integration (was in app.js)
-import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js?v=cd9e250d45ce';
+import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js?v=c301c9935db7';
 import {
     getNodeWeightArray, getNodeWeight, updateNodeWeights,
     getTrackingThresholds, getTrackingThreshold, isCameraTracked,
     getTrackingThresholdDefs, updateTrackingThresholds,
-} from '../ui/settings.js?v=cd9e250d45ce';
-import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js?v=cd9e250d45ce';
-import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js?v=cd9e250d45ce';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js?v=cd9e250d45ce';
-import { startTrackerWorker } from './tracker-pool.js?v=cd9e250d45ce';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=cd9e250d45ce';
-import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js?v=cd9e250d45ce';
-import { hasRealCalibration } from './placeholder-cameras.js?v=cd9e250d45ce';
-import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js?v=cd9e250d45ce';
-import { updateInfoPanel } from '../ui/info-panel.js?v=cd9e250d45ce';
-import { setColorByIdentity } from '../ui/color-by.js?v=cd9e250d45ce';
-import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js?v=cd9e250d45ce';
-import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js?v=cd9e250d45ce';
-import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js?v=cd9e250d45ce';
-import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js?v=cd9e250d45ce';
-import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=cd9e250d45ce';
-import { collapseViewport3D } from '../ui/panel-visibility.js?v=cd9e250d45ce';
-import { noteTrackRun } from './run-state.js?v=cd9e250d45ce';
-import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js?v=cd9e250d45ce';
-import { resolveIdentityCues } from './identity-cues.js?v=cd9e250d45ce';
-import { createTailMarkReader } from '../ui/tail-mark-reader.js?v=cd9e250d45ce';
+} from '../ui/settings.js?v=c301c9935db7';
+import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js?v=c301c9935db7';
+import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js?v=c301c9935db7';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js?v=c301c9935db7';
+import { startTrackerWorker } from './tracker-pool.js?v=c301c9935db7';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=c301c9935db7';
+import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js?v=c301c9935db7';
+import { hasRealCalibration } from './placeholder-cameras.js?v=c301c9935db7';
+import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js?v=c301c9935db7';
+import { updateInfoPanel } from '../ui/info-panel.js?v=c301c9935db7';
+import { setColorByIdentity } from '../ui/color-by.js?v=c301c9935db7';
+import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js?v=c301c9935db7';
+import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js?v=c301c9935db7';
+import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js?v=c301c9935db7';
+import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js?v=c301c9935db7';
+import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=c301c9935db7';
+import { collapseViewport3D } from '../ui/panel-visibility.js?v=c301c9935db7';
+import { noteTrackRun } from './run-state.js?v=c301c9935db7';
+import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js?v=c301c9935db7';
+import { resolveIdentityCues } from './identity-cues.js?v=c301c9935db7';
+import { createTailMarkReader } from '../ui/tail-mark-reader.js?v=c301c9935db7';
 
 /**
  * A frame index as the USER sees it: 1-based.

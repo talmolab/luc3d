@@ -31,13 +31,13 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=cd9e250d45ce';
-import { unionTrackNames } from './track-union.js?v=cd9e250d45ce';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=cd9e250d45ce';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=c301c9935db7';
+import { unionTrackNames } from './track-union.js?v=c301c9935db7';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=c301c9935db7';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=cd9e250d45ce';
+} from './lazy-store-rows.js?v=c301c9935db7';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -233,6 +233,10 @@ export class SioLazyLoader {
         // video no camera names use (`_keepOutsideRowTracks`); `trackNames` stops
         // before them.
         this._tracksPastSession = new Map();
+        // Set when a session of this file nobody opened names rows of a video this
+        // loader's cameras have: `deleteInstanceRows` calls it before renumbering
+        // (`renumberUnopenedMembers`, import-export/unopened-sessions.js).
+        this.onInstanceRowsDeleted = null;
         // The lowest video frame with an instance (openProjectSlp only).
         this.firstLabeledFrame = -1;
         // [old, new] camera names, in order (`renameCamera`): what a fresh open of
@@ -260,7 +264,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=cd9e250d45ce', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=c301c9935db7', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -516,7 +520,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=cd9e250d45ce', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=c301c9935db7', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -628,9 +632,11 @@ export class SioLazyLoader {
                 this.videos.set(cam, vobj ? { filename: vobj.filename, shape: vobj.shape } : null);
             }
             var fi = Number(frameIdxCol[r]);
+            // A file can list one (video, frame) twice. The first row is the camera's,
+            // the second is written back untouched like any row no camera shows.
             var camRows = this.frameRowByCam.get(cam);
             if (camRows.has(fi)) repeatedFrames++;
-            camRows.set(fi, r);
+            else camRows.set(fi, r);
             if (fi > maxFrameIdx) maxFrameIdx = fi;
             if (Number(endCol[r]) > Number(startCol[r]) && (this.firstLabeledFrame < 0 || fi < this.firstLabeledFrame)) {
                 this.firstLabeledFrame = fi;
@@ -655,9 +661,9 @@ export class SioLazyLoader {
         }
 
         // A file from another tool can hold what this one store cannot show or save:
-        // hydration reads the last row of a repeated frame, `appendStore` writes the
-        // first, and the header has one skeleton. The eager path keeps those poses,
-        // so name what sends the file there.
+        // hydration reads only the first row of a repeated frame, and the header has
+        // one skeleton. The eager path shows those poses, so name what sends the file
+        // there.
         var eagerReason = null;
         if (camToVid.size === 0) {
             eagerReason = 'its recording session does not say which video each camera filmed';
@@ -1990,6 +1996,8 @@ export class SioLazyLoader {
             // Identities, categories, embeddings and annotation links are keyed by row too.
             rekeyStoreRows(store, kill, survBefore);
 
+            if (this.onInstanceRowsDeleted) this.onInstanceRowsDeleted(fd, kill, survBefore);
+
             // ---- 5. Re-range EVERY frame row of this store (not just this
             // camera's): on a shared store the rows of all cameras interleave in
             // one instance column, so every range shifts. Rows are kept, ranges
@@ -2063,6 +2071,7 @@ export class SioLazyLoader {
         this._skeletonByCam.clear();
         this._ownVideoByCam.clear();
         this._tracksPastSession.clear();
+        this.onInstanceRowsDeleted = null;
         this._storeEditedInMemory = false;
         this.rowsAddedInMemory = false;
         this.cache.clear();
