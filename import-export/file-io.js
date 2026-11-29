@@ -141,12 +141,13 @@ export function parseCalibrationTOML(text) {
     const cameras = [];
 
     // Split into sections by [section_name] headers
-    // Match lines like [cam_0], [cam_1], [metadata], etc.
-    const sectionRegex = /^\[([^\]]+)\]\s*$/gm;
+    // Match lines like [cam_0], [cam_1], [metadata], etc. TOML also allows
+    // indentation, spaces inside the brackets and a comment after the header
+    const sectionRegex = /^[ \t]*\[([^\[\]\n]+)\][ \t]*(?:#[^\n]*)?\r?$/gm;
     const sections = [];
     let match;
     while ((match = sectionRegex.exec(text)) !== null) {
-        sections.push({ name: match[1], start: match.index + match[0].length });
+        sections.push({ name: match[1].trim(), start: match.index + match[0].length });
     }
 
     for (let i = 0; i < sections.length; i++) {
