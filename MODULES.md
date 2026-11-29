@@ -17298,7 +17298,10 @@ session's resident/total) rather than truncate silently. Covered by
 
 **Key exports.**
 - File pickers: `pickFiles`, `pickFolder`, `pickVideoFiles`.
-- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON`,
+- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON` (throws on an
+  element that is not an object or has none of `matrix`/`dist`/`distortions`/
+  `rvec`/`rotation`/`tvec`/`translation`, rather than default it to an identity
+  camera at the origin; test `tests/test-calibration-json-refuses-non-cameras.mjs`),
   `loadCalibrationFile` (→ `{cameras, fileName, file}`; `file` lets
   `handleLoadCalibration` hash it for a campy recording),
   `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
