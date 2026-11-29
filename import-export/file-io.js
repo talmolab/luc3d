@@ -244,9 +244,26 @@ export function parseCalibrationJSON(text) {
     const data = JSON.parse(text);
     const cameras = [];
 
-    const camArray = data.cameras || data;
+    const camArray = (data && data.cameras) || data;
     if (!Array.isArray(camArray)) {
         throw new Error('JSON calibration must contain a "cameras" array or be an array');
+    }
+
+    // Each element must be a camera: an object with at least one calibration
+    // key. Anything else (a camera name, a number, another tool's K/R/t keys)
+    // would otherwise default to an identity camera at the world origin.
+    const CALIB_KEYS = ['matrix', 'dist', 'distortions', 'rvec', 'rotation', 'tvec', 'translation'];
+    for (let i = 0; i < camArray.length; i++) {
+        const c = camArray[i];
+        if (c === null || typeof c !== 'object' || Array.isArray(c)) {
+            throw new Error('JSON calibration: camera ' + i + ' is not a camera object (got '
+                + JSON.stringify(c) + ')');
+        }
+        if (!CALIB_KEYS.some(function (k) { return c[k] != null; })) {
+            throw new Error('JSON calibration: camera ' + i
+                + (c.name ? ' ("' + c.name + '")' : '')
+                + ' has none of ' + CALIB_KEYS.join(', '));
+        }
     }
 
     for (let i = 0; i < camArray.length; i++) {
