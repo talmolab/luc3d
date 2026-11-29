@@ -59,7 +59,7 @@ import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-f
 import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js';
 import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js';
 import { buildSaveProvenance } from './slp-provenance.js';
-import { withUnopenedSessions } from './unopened-sessions.js';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js';
 import { withCompactSave } from './compact-save.js';
 import { showCompactSaveModal } from '../ui/compact-save-modal.js';
 import { fileSystemAccessHint } from '../ui/browser-hints.js';
@@ -879,7 +879,8 @@ async function buildSlpBytes(opts) {
         // Labels are built.
         var sessListed = sessOutside || { videos: [], placedVideos: new Map() };
         var sessSuggestions = suggestionsForSave(sess, sessListed);
-        var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
+        var sessPlaces = instancePlacesForSave(sess.unopenedSessions);
+        var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles, sessPlaces);
 
         var sessOutsideBase = allLabeledFrames.length + (sessLabels.labeledFrames || []).length;
 
@@ -907,7 +908,7 @@ async function buildSlpBytes(opts) {
         allSuggestions = allSuggestions.concat(sessSuggestions(sessLabels.videos));
         // The sessions of this session's file that nobody opened go right after it.
         if (sess.unopenedSessions) {
-            allSessions = allSessions.concat(unopenedSessionsForEagerSave(SIO, sess, sessLabels, sessOutside, sessOutsideBase, allVideos, allIdentities));
+            allSessions = allSessions.concat(unopenedSessionsForEagerSave(SIO, sess, sessLabels, sessOutside, sessOutsideBase, allVideos, allIdentities, sessPlaces));
         }
     }
 

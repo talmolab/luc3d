@@ -124,7 +124,7 @@ Rules:
 - **Never write defaults.** `tests/e2e/save-golden-digest.mjs` must not move.
 - **Never touch other `metadata.lucid` keys** (keeps files SLEAP-readable).
 - **Address plane points and membership by node ID, never by pool index**, and keep the file's IDs (`adoptNode`/`adoptPlane`).
-- **Call `resetPlaneState()` before every load** (`readPlaneMetadata` only fills an empty model). Exception: the single-SLP folder loader with a project open adds a session without resetting, and reads plane 2D only if `planeMetadataConflict` finds every node and plane matching by id and name (node IDs restart at 1 in every project).
+- **Call `resetPlaneState()` before every load** (`readPlaneMetadata` only fills an empty model). Exception: the single-SLP folder loader with a project open adds a session without resetting, and reads plane 2D only if `planeMetadataConflict` finds every node and plane matching by id and name (node IDs restart at 1 in every project). `handleLoadSlpFile` runs the same check on each session, because a save can keep a closed session whose planes are another project's (`keepOwnPlanes`).
 - **Call `markDirty()` on every plane or node mutation** (not the browser-local size sliders).
 - Global appearance prefs stay in `localStorage.visibilitySettings`, never the `.slp`.
 
@@ -192,7 +192,7 @@ A `.slp` can hold frames on a video no session's camera map lists, and a loader 
 - **They keep what a detection carries:** tracker score and model identity (`keepOutsideFrames`, `writeFileLabels`; a store's rows keep theirs), through `identityByName` on a lazy save, also with no camera (`sharedIdentityByName`).
 - **A session's track list after edits:** a save lists the session's tracks, then names only these rows use (`headerTrackNames`). A new track moves those rows past it (`SioLazyLoader.tracksPastSession`).
 - The vendored writers file a frame whose video is not in the header under video 0 (`Math.max(0, indexOf)`), so its video must be in the header. `appendStore` writes each row's skeleton id too, so `buildSessionRefGraph` also lists every skeleton the rows use (`skeletonPairsFor`).
-- A file with none saves byte-identically (`save-golden-digest.mjs` must not move). The load's final status says what is not shown (`outsideFramesNote`) and, for the single-`.slp` folder loader, that a save keeps the other sessions' poses but not their cameras or 3D.
+- A file with none saves byte-identically (`save-golden-digest.mjs` must not move). The load's final status says what is not shown (`outsideFramesNote`) and, for the single-`.slp` folder loader when it cannot keep them whole (`readKeepsUnopenedSessions`), that a save keeps the other sessions' poses but not their cameras or 3D.
 
 **A pose on a skeleton its session does not show** gets the same promise, on any video: a save keeps it on its own skeleton, with its own nodes. `Instance` stores 2D by node index, so never read such a pose by position: its values would land under the session's node names and its extra nodes would go.
 - **Readers sort poses by skeleton:** `slpData.skeletons`, whose `[0]` is `skeleton` + `frames`. A duplicate (`Skeleton.matches` with `requireSameOrder`) shares its twin's entry. An unused skeleton is never first. A session shows `sessionSkeletonEntry`'s: its `metadata.lucid.skeleton`, because a LUC3D project can hold sessions on different skeletons, else the first with a pose on its videos.
@@ -206,9 +206,9 @@ Test: `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs
 
 A file's suggestions (`suggestions_json`) stay on their own videos the same way, `import-export/kept-suggestions.js`. A new loader that builds a Session from a `.slp` must call `keepSuggestions`, or they silently go. Never hand a reader's `SuggestionFrame` to a writer: `writeSuggestions` finds its video by object and writes -1 for one the header lacks, which Python reads as the LAST video, with no error. Go through `suggestionsForSave`. Tests: e2e `eager-save-keeps-suggestions`, `lazy-save-keeps-suggestions`.
 
-### The sessions a lazy open leaves closed
+### The sessions a loader leaves closed
 
-`handleLoadProjectSlpLazy` opens a file's first session. The others stay whole: a save writes back their cameras, groups, 3D, calibration, identities and every key LUC3D does not read (`import-export/unopened-sessions.js`). Their poses are outside frames, above.
+`handleLoadProjectSlpLazy` and `handleLoadSessionFolderSingleSlp` open a file's first session. The others stay whole: a save writes back their cameras, groups, 3D, calibration, identities and every key LUC3D does not read (`import-export/unopened-sessions.js`). Their poses are outside frames, above.
 - **In memory, columns:** `keepUnopenedSessions` runs right after the read and turns each closed session into typed columns on `session.unopenedSessions`, then empties `labels.sessions` down to the first. Never keep the reader's graph for them: one Map per group and one ArrayBuffer per 3D instance for as long as the project is open is what the Memory rule forbids. Sending these files to the eager path instead costs twice the heap (5.47 GB against 2.75 GB peak on a 545 MB two-session file) and eager crashes on large real ones.
 - **Refs are file-wide:** a member names a frame by its position in the file, and a save renumbers frames. `unopenedSessionsForSave` sends each member through the same `sharedOut` the open session's refs use, on every save, from columns that stay in the file's numbering. Anything that writes a store row must keep `sharedOut` right, or every later member lands on another pose with no error (Python skips the frame group if it runs off the end).
 - **Their own dict is written back:** `session.lucidFileDictJson` (`writeSessions`, the `(unopened sessions)` patch), because the writer's fixed keys would drop a camera's extra keys and a session's top-level keys, which Python keeps as metadata.
@@ -217,7 +217,15 @@ A file's suggestions (`suggestions_json`) stay on their own videos the same way,
 - **A video two sessions name:** the only way an edit reaches a closed session's rows. A correction moves its member into the overlay (`byRaw`), a delete renumbers it (`onInstanceRowsDeleted`).
 - **Multi-session project:** the writer's list is each session then the ones it carries (`refGraph.unopened`, `withUnopenedSessions` for provenance). A lazy session on the eager writer's path goes through `unopenedSessionsForEagerSave`, which refuses a shared video or a closed loader rather than write them badly.
 
-Tests: `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs`.
+After the folder loader's eager read (`kept.eager`). Only a read with typed sessions and its poses on one skeleton can keep them (`readKeepsUnopenedSessions`), because a member names a pose by its place in the file's frame and the read sorts a frame's poses by skeleton. Otherwise only their poses stay, and the status says so.
+- **File rows:** `parseSlpViaSleapIO` skips frames with no instance, so each `slpData.frames[i]` has its `fileRow`. `keepOutsideFrames(..., { ownFile: true })` keeps it, and `outsideFramesForSave` gives `rowAt` and `videoOfId` from those frames only: File ▸ Add SLP's rows and video ids are another file's.
+- **A video two sessions name:** the eager writer lists a frame's instances in its own order, grouped first, so a member cannot keep its place in the frame. `seatMembersOnOpenVideos` ties it to the open session's `Instance`, `buildSlpLabelsAllViews` says where it wrote that object (`placeOf`, `instancePlacesForSave`), and a deleted pose takes the member with it. It holds because edits change an `Instance` in place, and regrouping and Track All move the same object. An edit that replaces the object loses the link.
+- **A node edit reaches them,** because it re-shapes their poses (`Session.propagateNodeAdded`/`propagateNodeRemoved` → `kept.eager`): 3D rows, hidden-node lists, and at save the session's `metadata.lucid.skeleton` copy (`skeletonFollowsFirst`), which an eager open builds that session from. `countSkeletonEditImpact` counts their groups and 3D. A lazy open does none of this: its poses stay in the store's layout.
+- **A first session with no camera reads like a plain file,** one camera per video, as on the lazy route. Those videos are the closed sessions' too, so their members follow the poses as above.
+- **Adding to an open project:** when `planeMetadataConflict` finds the file's planes are another project's, the closed sessions keep theirs (`keepOwnPlanes`), so their 2D stays with their own node ids.
+- **A closed session's video has its entry** in `outsideFramesForSave` even with no frame (`listClosedSessionVideos`), so a suggestion on it goes there.
+
+Tests: `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs` (`ROUTE=folder` runs only this loader's sections).
 
 ## Triangulate's skeleton check (Triangulate ▸ Skeleton check)
 
@@ -297,7 +305,7 @@ Tests: `test-mesh-object-3d`, `test-mesh-object-geometry`, `test-mesh-export`, `
 ## Skeleton edits re-shape every annotation
 
 One skeleton object is shared by all sessions, and `Instance` stores 2D by node INDEX, so a node edit re-shapes the whole project. All five edits (add/remove/rename node, add/remove edge) go through `confirmSkeletonEdit` (`ui/skeleton-edit-warning.js`), counted by `pose/skeleton-edit-impact.js`.
-- Count the WHOLE project: lazy → `lazyLoader.forEachInstanceRow`; eager → frame-group instances + `unlinkedInstances`. Never `frameGroups` alone.
+- Count the WHOLE project: lazy → `lazyLoader.forEachInstanceRow`; eager → frame-group instances + `unlinkedInstances` + `outsideFrames`, and the groups and 3D of the file's closed sessions. Never `frameGroups` alone.
 - Settle the sessions BEFORE mutating (handed to `onConfirm`) and apply only to them (`adoptEditedSkeleton`, `ui/info-panel.js`), never `setProjectSkeleton`; sessions on a different-shaped skeleton are named, not counted or edited.
 - Node edits clear `state.triangulationResults` and each session's copy (stale snapshots duplicate info-panel tables).
 - 2D, `nulledNodes` and `InstanceGroup.points3d` move together (removal splices the 3D); drop cached reprojections; keep 3D pooled (`pooledPoints3d`, `NO_REPROJECTED_INSTANCES`). A new node on a USER instance is placed and nulled (so it stays clickable); predicted instances get an empty slot.
