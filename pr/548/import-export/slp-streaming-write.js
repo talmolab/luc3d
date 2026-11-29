@@ -38,6 +38,11 @@
  *   Track All/Triangulate needed, ~1.2 GB not ~3.7 GB), stream its frames via
  *   `streamSessionIntoWriter()`, evict again.
  *
+ * That eviction is for a caller that computes one session at a time, and leaves the
+ * session unusable (`commitSessionForMultiSessionSave`, import-export/save-load.js).
+ * File ▸ Save runs the same two passes without it: every session stays loaded and
+ * pass 2 streams from the loader that is already open.
+ *
  * `appendStore` streams each camera's columnar `LazyDataStore` window-by-window
  * into resizable HDF5 datasets, constructing zero per-frame JS objects — so
  * nothing more than one internal window is ever resident. The 2D pose comes
@@ -55,17 +60,17 @@
  * them (`SioLazyLoader.posesNotShownAt`), each on its own skeleton.
  */
 
-import { _buildSioPoints } from './file-io.js?v=88f21eec7445';
-import { points3dNodeCount } from '../pose/pose-data.js?v=88f21eec7445';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=88f21eec7445';
-import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=88f21eec7445';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=88f21eec7445';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=88f21eec7445';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=88f21eec7445';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=88f21eec7445';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=88f21eec7445';
-import { writePlaneMetadata } from './plane-metadata.js?v=88f21eec7445';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=88f21eec7445';
+import { _buildSioPoints } from './file-io.js?v=9e88e3891ff8';
+import { points3dNodeCount } from '../pose/pose-data.js?v=9e88e3891ff8';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=9e88e3891ff8';
+import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=9e88e3891ff8';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=9e88e3891ff8';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=9e88e3891ff8';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=9e88e3891ff8';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=9e88e3891ff8';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=9e88e3891ff8';
+import { writePlaneMetadata } from './plane-metadata.js?v=9e88e3891ff8';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=9e88e3891ff8';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
