@@ -73,18 +73,18 @@
 //
 // The handle is remembered for the page session, so the picker appears once.
 
-import { noteProgress } from './progress-delta.js?v=9e88e3891ff8';
-import { state, viewport3d } from './app-state.js?v=9e88e3891ff8';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=9e88e3891ff8';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=9e88e3891ff8';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=9e88e3891ff8';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=9e88e3891ff8';
+import { noteProgress } from './progress-delta.js?v=be905e4f6a23';
+import { state, viewport3d } from './app-state.js?v=be905e4f6a23';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=be905e4f6a23';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=be905e4f6a23';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=be905e4f6a23';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=be905e4f6a23';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=9e88e3891ff8';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=9e88e3891ff8';
-import { drawAllOverlays } from './rendering.js?v=9e88e3891ff8';
-import { update3DViewport } from '../pose/initialization.js?v=9e88e3891ff8';
+import { originState, renderOriginResult } from './origin-definition.js?v=be905e4f6a23';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=be905e4f6a23';
+import { drawAllOverlays } from './rendering.js?v=be905e4f6a23';
+import { update3DViewport } from '../pose/initialization.js?v=be905e4f6a23';
 
 /**
  * @type {FileSystemFileHandle|null} Where `calibration.toml` lives, once the
