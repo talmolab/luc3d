@@ -15,7 +15,7 @@
  *
  * Run: node tests/test-rebase-calibration-target-per-project.mjs
  */
-import { register } from 'node:module';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -40,12 +40,18 @@ export function syncPlanes3D() {} export function refreshPlanePanel() {}`,
     '/pose/initialization.js': `export function update3DViewport() {}`,
     '/ui/progress-delta.js': `export function noteProgress() {}`,
 };
-const HOOK = `const STUBS = ${JSON.stringify(STUBS)};
-export async function load(url, context, next) {
-  for (const k in STUBS) if (url.endsWith(k)) return { format: 'module', source: STUBS[k], shortCircuit: true };
-  return next(url, context);
-}`;
-register('data:text/javascript,' + encodeURIComponent(HOOK));
+// In-thread hooks (no loader thread to keep the process alive), as
+// test-image-model-revision.mjs does.
+registerHooks({
+    load(url, context, next) {
+        for (const k in STUBS) if (url.endsWith(k)) return { format: 'module', source: STUBS[k], shortCircuit: true };
+        return next(url, context);
+    },
+});
+
+// Fail loudly rather than hang the runner if a re-base never settles.
+const watchdog = setTimeout(() => { console.error('FAIL timed out: runSetCalibration never settled'); process.exit(1); }, 30000);
+watchdog.unref();
 
 // ---- a minimal DOM, enough for the progress modal ----
 function el() {
@@ -128,3 +134,4 @@ console.log('  last status: ' + JSON.stringify(globalThis.__T.status[globalThis.
 
 if (failed) { console.error(failed + ' check(s) failed'); process.exit(1); }
 console.log('all passed');
+process.exit(0);
