@@ -46,10 +46,11 @@ import { PLANE_VIS_IDS } from './plane-visibility.js';
 import { newProject, markDirty, clearDirty, quickSave, saveAs, saveCompactCopy, saveProjectSlp, saveProject,
          handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js';
 import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js';
 import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
          loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js';
-import { OnDemandVideoDecoder, VideoController } from '../loading/video.js';
+import { OnDemandVideoDecoder, VideoController, hasEmbeddedVideos } from '../loading/video.js';
 import { loadDemoProject } from '../loading/demo-project.js';
 
 // Pass 3i-1: tracker functions moved out of app.js.
@@ -58,6 +59,7 @@ import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/track
 import { wireAnimalCountField } from './animal-count-field.js';
 import { wireTailMarkField } from './tail-mark-field.js';
 import { wireReprojThresholdField } from './reproj-threshold-field.js';
+import { wireSkeletonCheckField } from './skeleton-check-field.js';
 // Track Frame Range (#212): the Track Frame split button's dropdown entry.
 import { showTrackRangeModal } from './track-range-modal.js';
 import { showAlignViewsModal } from './view-align-modal.js';
@@ -1358,6 +1360,7 @@ export function setupMenus() {
 
         // 1. Parse all env files, collecting instances per frame per camera
         var envSkeleton = null;
+        var envRefusal = null;
         var envFrames = new Map();
         var totalInstances = 0;
 
@@ -1384,8 +1387,16 @@ export function setupMenus() {
                     }
                 } catch (err) {
                     console.error('[set-env] Failed to parse', files[fi].name, err);
+                    if (isNewerSlpFormatError(err)) envRefusal = err;
                 }
             }
+        }
+
+        // Not triangulated from whichever cameras' files happened to be readable.
+        if (envRefusal) {
+            hideLoading();
+            setStatus(envRefusal.message, 'error');
+            return;
         }
 
         if (totalInstances === 0) {
@@ -1570,11 +1581,15 @@ export function setupMenus() {
                 var file = await handles[0].getFile();
                 // The loader adopts the handle (File ▸ Save's target) only once it
                 // replaces the open project: a cancelled load keeps the old one.
-                handleLoadProject(file, saveTargetHandle(handles[0], file));
+                // Awaited, so the embedded-images check below sees the new project.
+                await handleLoadProject(file, saveTargetHandle(handles[0], file));
             } catch (e) {
                 if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                 handleLoadProject();
             }
+            // Never a file with embedded images: a save writes no images, so it would
+            // destroy them. The next Save asks where to save instead.
+            if (hasEmbeddedVideos(state)) state.slpFileHandle = null;
         } else {
             handleLoadProject();
         }
@@ -1631,7 +1646,7 @@ export function setupMenus() {
                     });
                     if (handles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     var file = await handles[0].getFile();
-                    handleLoadSlpFile(file, saveTargetHandle(handles[0], file));
+                    await handleLoadSlpFile(file, saveTargetHandle(handles[0], file));   // awaited: see menuLoadProject
                 } catch (e) {
                     if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                     // Fallback to input picker
@@ -1639,6 +1654,7 @@ export function setupMenus() {
                     if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     handleLoadSlpFile(slpFiles[0]);
                 }
+                if (hasEmbeddedVideos(state)) state.slpFileHandle = null;   // see menuLoadProject
             } else {
                 var slpFiles = await pickFiles({ accept: '.slp,.h5' });
                 if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
@@ -3241,6 +3257,7 @@ export function setupUI() {
     wireAnimalCountField();
     wireTailMarkField();
     wireReprojThresholdField();
+    wireSkeletonCheckField();
 
     // Context menu for instance groups
     document.getElementById('ctxUnlinkGroup').addEventListener('click', function () {

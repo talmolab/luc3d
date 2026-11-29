@@ -997,6 +997,13 @@ export class Instance {
         this._ps = other ? other._ps : -1;
     }
 
+    /** Take over what the file said about this detection (import-export/detection-labels.js). */
+    adoptFileLabelsFrom(other) {
+        if (!other) return;
+        if (other.trackingScore) this.trackingScore = other.trackingScore;
+        if (other.fileLabels) this.fileLabels = other.fileLabels;
+    }
+
     /** Does this instance carry the model's per-node scores? @returns {boolean} */
     hasPointScores() { return this._ps >= 0; }
 
@@ -1100,6 +1107,11 @@ export class Instance {
         }
     }
 }
+
+// What the file said about a detection, carried through a save unread and unused
+// (import-export/detection-labels.js). Defaults here, so one with none costs nothing.
+Instance.prototype.trackingScore = 0;
+Instance.prototype.fileLabels = null;
 
 
 // --------------------------------------------------------------------------
@@ -1895,6 +1907,14 @@ export class Session {
          * @type {Array<{camera: string, frameIdx: number, group: number}>}
          */
         this.suggestions = [];
+        /**
+         * Eager loads only: frames of the loaded .slp on a video no session
+         * names. Not shown; a save writes them back on their own video
+         * (`import-export/outside-frames.js`). A lazy session keeps these in its
+         * store. Null when there are none.
+         * @type {{videos: Array, tracks: string[], frames: Array<{video: number, frameIdx: number, instances: Instance[]}>}|null}
+         */
+        this.outsideFrames = null;
     }
 
     addIdentity(name, color) {
@@ -3551,6 +3571,11 @@ export class Session {
     renameCameraInAllData(oldName, newName) {
         if (oldName === newName) return;
 
+        if (this.fileVideos && this.fileVideos.has(oldName)) {
+            this.fileVideos.set(newName, this.fileVideos.get(oldName));
+            this.fileVideos.delete(oldName);
+        }
+
         // Rename in all FrameGroups
         for (const fg of this.frameGroups.values()) {
             // Rename in fg.instances (Map<string, Instance[]>)
@@ -3587,6 +3612,11 @@ export class Session {
                     group.instances.set(newName, inst);
                 }
             }
+        }
+
+        // A lazy project's other frames are under this name in its loader.
+        if (this.lazyLoader && typeof this.lazyLoader.renameCamera === 'function') {
+            this.lazyLoader.renameCamera(oldName, newName);
         }
     }
 
@@ -3662,6 +3692,9 @@ export class Session {
                 }
             }
         }
+        // Poses on a video no session names get an empty slot: nobody can click
+        // a node on a frame that is not shown, so none is placed there.
+        for (const inst of this._outsideFrameInstances()) inst.insertNodeAt(inst.numNodes);
         // Keep the 3D node-aligned with the 2D. `points3d` is a flat
         // Float64Array(3N) on the SAME node index space, so a group left at the
         // old length would report the new node as triangulated-at-garbage the
@@ -3681,6 +3714,12 @@ export class Session {
                 group.markDirty();
             }
         }
+    }
+
+    /** Every pose in `outsideFrames`. */
+    *_outsideFrameInstances() {
+        if (!this.outsideFrames) return;
+        for (const frame of this.outsideFrames.frames) yield* frame.instances;
     }
 
     /**
@@ -3717,6 +3756,7 @@ export class Session {
                 }
             }
         }
+        for (const inst of this._outsideFrameInstances()) inst.removeNodeAt(nodeIdx);
         // Mark all instance groups as dirty (triangulation needs recomputing)
         // and splice the removed node out of their 3D, re-pooling it for the
         // same reason as in `propagateNodeAdded`.
