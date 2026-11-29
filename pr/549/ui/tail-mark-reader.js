@@ -8,10 +8,10 @@
  * each read is bracketed by `hydrateFrameMembers2d` / `releaseFrameMembers2d`.
  */
 
-import { state } from './app-state.js?v=ba1598d39e4b';
-import { keyframeIndices, streamingReader, canStream, identityGroupsAt } from './image-embedder.js?v=ba1598d39e4b';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=ba1598d39e4b';
-import { tailMarkNodeIndices, readTailProfile, normalizeTailProfile, planTailMarkSamples } from '../pose/tail-mark.js?v=ba1598d39e4b';
+import { state } from './app-state.js?v=10bb72062567';
+import { keyframeIndices, streamingReader, canStream, identityGroupsAt } from './image-embedder.js?v=10bb72062567';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=10bb72062567';
+import { tailMarkNodeIndices, readTailProfile, normalizeTailProfile, planTailMarkSamples } from '../pose/tail-mark.js?v=10bb72062567';
 
 /**
  * @param {Object} session

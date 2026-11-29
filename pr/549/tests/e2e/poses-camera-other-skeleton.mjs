@@ -318,8 +318,12 @@ async function openFolder(cameras, opts = {}) {
         const loader = await import('/loading/session-loader.js');
         const tri = await import('/pose/triangulation.js');
         const { Skeleton } = await import('/pose/pose-data.js');
-        const pad = route === 'lazy' ? [new Uint8Array(tri.LAZY_SLP_THRESHOLD + (1 << 20))] : [];
-        const padH5 = route === 'lazy' ? [new Uint8Array(21 * 1024 * 1024)] : [];
+        // One Blob for every file's padding: a File made with it refers to its bytes, while
+        // one made from the typed array copies all 151 MB per file, more than Chrome keeps
+        // for a Playwright context on Linux (the lazy loader's worker then cannot read the
+        // file), as in percam-mixed-lazy-eager.
+        const pad = route === 'lazy' ? [new Blob([new Uint8Array(tri.LAZY_SLP_THRESHOLD + (1 << 20))])] : [];
+        const padH5 = route === 'lazy' ? [new Blob([new Uint8Array(21 * 1024 * 1024)])] : [];
         const mkFile = (bits, rel) => { const f = new File(bits, rel.split('/').pop()); Object.defineProperty(f, 'webkitRelativePath', { value: rel }); return f; };
         const root = folder || 'root';
         const list = window.__folderFiles.map(f => mkFile([f.bytes].concat(f.name.endsWith('.h5') ? padH5 : pad), root + '/' + f.cam + '/' + f.name));
@@ -374,8 +378,8 @@ async function openSessionsPicker(sessions, opts = {}) {
     await page.evaluate(async ({ sent, route, skeletonJson }) => {
         const loader = await import('/loading/session-loader.js');
         const tri = await import('/pose/triangulation.js');
-        const pad = route === 'lazy' ? [new Uint8Array(tri.LAZY_SLP_THRESHOLD + (1 << 20))] : [];
-        const padH5 = route === 'lazy' ? [new Uint8Array(21 * 1024 * 1024)] : [];
+        const pad = route === 'lazy' ? [new Blob([new Uint8Array(tri.LAZY_SLP_THRESHOLD + (1 << 20))])] : [];
+        const padH5 = route === 'lazy' ? [new Blob([new Uint8Array(21 * 1024 * 1024)])] : [];
         const dir = (name, entries) => ({
             kind: 'directory', name,
             [Symbol.asyncIterator]: async function* () { for (const e of entries) yield [e.name, e]; },
