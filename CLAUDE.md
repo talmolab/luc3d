@@ -208,7 +208,7 @@ A `.slp` can hold frames on a video no session's camera map lists, and a loader 
 - **Lazy, not kept:** `from_predicted` on an overlaid frame survives only within that frame.
 - **Not fixed either:** a per-camera folder whose camera files are on different skeletons. Eager reads each by position onto the first camera's; a lazy save writes a file Python cannot open.
 
-Test: `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs` (both need uv: only Python reads each pose on the skeleton the file says).
+Test: `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs` and `poses-other-skeleton-lazy.mjs` (its lazy sections; all need uv: only Python reads each pose on the skeleton the file says).
 
 A file's suggestions (`suggestions_json`) stay on their own videos the same way, `import-export/kept-suggestions.js`. A new loader that builds a Session from a `.slp` must call `keepSuggestions`, or they silently go. Never hand a reader's `SuggestionFrame` to a writer: `writeSuggestions` finds its video by object and writes -1 for one the header lacks, which Python reads as the LAST video, with no error. Go through `suggestionsForSave`. Tests: e2e `eager-save-keeps-suggestions`, `lazy-save-keeps-suggestions`.
 

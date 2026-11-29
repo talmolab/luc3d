@@ -16791,7 +16791,8 @@ position (`loading/poses-not-shown.js`); this module holds them for the eager pa
 `import-export/slp-streaming-write.js`, `import-export/kept-suggestions.js`,
 `loading/session-loader.js`.
 
-**Tests.** `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs`.
+**Tests.** `tests/e2e/poses-outside-session.mjs`, `tests/e2e/poses-other-skeleton.mjs`,
+`tests/e2e/poses-other-skeleton-lazy.mjs`.
 
 ### import-export/unopened-sessions.js
 
