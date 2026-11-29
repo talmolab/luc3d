@@ -36,6 +36,7 @@
  * Needs `uv` for Python (skipped without it).
  *
  * Run: node tests/e2e/poses-other-skeleton.mjs   (serves the app itself; PORT= to move it)
+ *      Runs A to I; `poses-other-skeleton-lazy.mjs` runs J to M. SECTIONS=JK only those.
  */
 import { startServer, launchBrowser } from './lib/harness.mjs';
 import { spawnSync } from 'node:child_process';
@@ -45,6 +46,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Sections A to I; `poses-other-skeleton-lazy.mjs` runs J to M (the two halves take too
+// long for one file on CI). SECTIONS=JK runs only those, ABCDEFGHIJKLM all of them.
+const SECTIONS = process.env.SECTIONS || 'ABCDEFGHI';
+const runs = letter => SECTIONS.includes(letter);
 const repoRoot = path.resolve(__dirname, '..', '..');
 const server = await startServer(repoRoot);
 const PORT = server.port;
@@ -658,6 +663,7 @@ try {
     check(sources.skeleton_kinds.detail.some(r => r.includes('complete=') && /\|from=camB\.mp4/.test(r)), 'skeleton_kinds.slp holds a from_predicted link', sources.skeleton_kinds.detail);
     check(sources.skeleton_group.groups.length === 3 && sources.skeleton_group.groups[0].includes('/other'), 'skeleton_group.slp groups a pose on the second skeleton', sources.skeleton_group.groups);
 
+    if (runs('A')) {
     console.log('\nA. Every layout through the eager routes, two saves');
     for (const name of Object.keys(FIXTURES)) {
         for (const loader of ['eager', 'folder', 'raw']) {
@@ -778,6 +784,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('B')) {
     console.log('\nB. Poses of both skeletons on one camera frame, groups on the session\'s');
     for (const loader of ['eager', 'folder']) {
         let bytes = readFile('skeleton_mixed');
@@ -797,6 +805,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('C')) {
     console.log('\nC. From one route to the other');
     for (const name of ['skeleton_outside', 'skeleton_camera', 'skeleton_kinds', 'skeleton_mixed', 'skeleton_three']) {
         const source = sources[name];
@@ -807,6 +817,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('D')) {
     console.log('\nD. Edits around a kept pose');
     {
         // Remove a node of the session's skeleton: the kept poses are on another.
@@ -925,6 +937,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('E')) {
     console.log('\nE. File ▸ Add SLP');
     {
         const page = await open('eager', readFile('one_skeleton'));
@@ -955,6 +969,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('F')) {
     console.log('\nF. A per-camera folder, through the raw worker');
     {
         const poses = [...sources.camA_two_skeletons.poses, ...sources.camB_alone.poses].sort();
@@ -986,6 +1002,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('G')) {
     console.log('\nG. A group linking a pose on another skeleton: the load refuses');
     {
         // Nothing open: nothing opens, and the status says why.
@@ -1080,6 +1098,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('H')) {
     console.log('\nH. A LUC3D project whose sessions are on different skeletons');
     for (const [label, nameA, nameB, nodesB, edgesB] of [
         ['same name', 'skeleton', 'skeleton', ['a', 'b', 'c'], [[0, 1]]],
@@ -1139,6 +1159,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('I')) {
     console.log('\nI. A project mixing lazy and eager sessions');
     {
         const page = await open('lazy', readFile('skeleton_outside'));
@@ -1210,6 +1232,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('J')) {
     console.log('\nJ. The lazy route with nothing edited, two saves each');
     for (const name of [...Object.keys(FIXTURES).filter(n => n !== 'skeleton_no_session'), 'skeleton_mixed', 'one_skeleton']) {
         // Nothing edited, every frame resident: what a save writes does not depend on what was shown.
@@ -1296,6 +1320,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('K')) {
     console.log('\nK. The lazy route, edits beside a kept pose');
     // A correction beside a kept pose: [file, video, frame, the pose's x].
     for (const [name, video, frame, x] of [
@@ -1568,6 +1594,8 @@ try {
     }
 
     readSavesBack();
+    }
+    if (runs('L')) {
     console.log('\nL. The lazy route, a group linking a pose on another skeleton');
     for (const [name, groupCount, poseCount] of [['skeleton_group', 3, 3], ['skeleton_group_beside', 3, 3], ['skeleton_group_other', 3, 6]]) {
         let bytes = readFile(name);
@@ -1680,7 +1708,9 @@ try {
     }
 
     readSavesBack();
+    }
 
+    if (runs('M')) {
     console.log('\nM. A suggestion on a video kept poses are on');
     {
         const source = sources.skeleton_suggested;
@@ -1784,6 +1814,7 @@ try {
     }
 
     readSavesBack();
+    }
 } finally {
     await browser.close();
     server.kill();
