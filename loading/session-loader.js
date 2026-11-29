@@ -46,8 +46,11 @@ import {
 
 import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js';
 import {
-    keepOutsideFrames, keepOutsideColumnarFrames, keptOutsideCounts, outsideFramesNote, ownVideoOfColumnar, ownVideoOfFrames,
+    groupsAcrossSkeletonsRefusal, keepCameraOtherSkeletonFrames, keepOtherSkeletonFrames, keepOutsideFrames,
+    keepOutsideColumnarFrames, keptOutsideCounts, noteVideoReaders, outsideFramesNote, ownVideoOfColumnar,
+    ownVideoOfFrames, sessionSkeletonEntry,
 } from '../import-export/outside-frames.js';
+import { keepSuggestions } from '../import-export/kept-suggestions.js';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
@@ -121,7 +124,6 @@ import { readVisibilityMetadata } from '../import-export/visibility-metadata.js'
 import { readOutlineFlagsMetadata } from '../import-export/outline-flags-metadata.js';
 import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js';
 import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js';
-import { readSuggestions, suggestionEntriesFromLabels } from '../import-export/suggestions-io.js';
 
 // Module-private debounce timer for the zoom-redraw callback in
 // rebuildVideoController(). app.js's setupEmptyVideoController() has its own
@@ -2343,6 +2345,13 @@ export async function handleLoadSessionFolderSingleSlp() {
             setStatus(slpReadErrorStatus('SLP parse error', parseErr), 'error');
             return;
         }
+        // This loader opens only the file's first session.
+        var acrossSkeletons = groupsAcrossSkeletonsRefusal(slpData, 1);
+        if (acrossSkeletons) {
+            hideLoading();
+            setStatus(acrossSkeletons, 'error');
+            return;
+        }
 
         // Load calibration
         var cameras = [];
@@ -2393,9 +2402,9 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
 
-        // Build session from SLP data
-        var skelData = slpData.skeleton || { name: 'skeleton', nodes: [], edges: [] };
-        var skeleton = new Skeleton(skelData.name, skelData.nodes, skelData.edges);
+        // Build session from SLP data: the poses on its own skeleton.
+        var singleEntry = sessionSkeletonEntry(slpData, 0);
+        var skeleton = new Skeleton(singleEntry.name, singleEntry.nodes, singleEntry.edges);
 
         // Override skeleton if skeleton.json is present (same folder as
         // calibration.toml). One skeleton per project — register it so it
@@ -2494,16 +2503,11 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             readPlaneMetadata(session, sessLucid);
         }
-        // Suggestions panel: the file's suggestions on this session's cameras.
-        readSuggestions(session, slpData.suggestions, function (vi) {
-            var cn = videoIdxToCameraName[vi];
-            return cn && session.cameras.some(function (c) { return c.name === cn; }) ? cn : null;
-        });
 
         // Populate frames
         showLoading('Building session...');
-        for (var fri = 0; fri < slpData.frames.length; fri++) {
-            var fd = slpData.frames[fri];
+        for (var fri = 0; fri < singleEntry.frames.length; fri++) {
+            var fd = singleEntry.frames[fri];
             // A video no camera has (kept aside below) would sit under a camera
             // key the session does not have, and the writer drops those.
             if (cameras.length > 0 && !videoIdxToCameraName[fd.videoIdx]) continue;
@@ -2528,11 +2532,15 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
         // Poses on a video no camera has (a video in no session, or a later
-        // session of the file, which this loader does not open): not shown, kept
-        // for the save.
+        // session of the file, which this loader does not open), or on another
+        // skeleton: not shown, kept for the save.
         if (cameras.length > 0) {
-            keepOutsideFrames(session, slpData, new Set(Object.keys(videoIdxToCameraName).map(Number)));
+            keepOutsideFrames(session, Object.assign({}, slpData, { frames: singleEntry.frames }), new Set(Object.keys(videoIdxToCameraName).map(Number)));
         }
+        var singleReaders = new Map();
+        noteVideoReaders(singleReaders, session, singleEntry, new Set(Object.keys(videoIdxToCameraName).map(Number)), videoIdxToCameraName, cameras);
+        keepOtherSkeletonFrames(slpData, singleReaders, session, singleEntry);
+        keepSuggestions(slpData, [{ session: session, cameraByVideo: videoIdxToCameraName }]);
 
         // Restore the project's saved state from the SLP's sessions_json —
         // InstanceGroup grouping, per-instance nulledNodes/occlusion,
@@ -2716,7 +2724,10 @@ export async function handleLoadSessionFolderSingleSlp() {
 
         hideLoading();
         updateInfoPanel();
-        if (timeline) timeline.setData(session);
+        if (timeline) {
+            timeline.setData(session);
+            fitTimelineToData();
+        }
         if (videoController) await videoController.seekToFrame(0);
         var finalMsg, finalKind;
         if (failedVideos.length > 0 && state.views.length === 0) {
@@ -3103,7 +3114,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             loader.close();
             loader = opened = null;
             if (await handleLoadSlpFile(slpFile)) {
-                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions[0]));
+                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions));
                 setStatus('Opened ' + slpFile.name + ' in full, not on demand: ' + eagerReason
                     + '. A file this large can run out of memory.' + (inFullNote ? ' ' + inFullNote : ''), 'warning');
             }
@@ -3193,11 +3204,6 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // Define Planes state — the lazy-reopen mirror of the eager read in
         // `import-export/slp-import.js`.
         readPlaneMetadata(session, lucid);
-        // Suggestions panel: the file's suggestions on this session's videos.
-        readSuggestions(session, suggestionEntriesFromLabels(labels), function (vi) {
-            var cam = typedSession && labels.videos[vi] ? typedSession.getCamera(labels.videos[vi]) : null;
-            return cam && cam.name ? cam.name : null;
-        });
         adoptIdentityMetadata(session.identities, labels.identities);
 
         session.lazyLoader = loader;
@@ -3265,6 +3271,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             // setData does not propagate the frame span (other load paths pair
             // it with setTotalFrames) — without this the timeline clamps to 1.
             timeline.setTotalFrames(state.totalFrames);
+            // Fit to the rows: setData only grows or caps, so a taller
+            // height left by a bigger project would otherwise stay.
+            fitTimelineToData();
         }
 
         // Same as the eager load: predictions a toggle left off would silently not
@@ -3945,8 +3954,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             var trackRemap = trackUnion.remapByCam.get(camName) || new Int32Array(0);
 
             // A camera is one video, the first its file lists with frames.
-            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar)
-                : (slpData.frames ? ownVideoOfFrames(slpData.frames) : undefined);
+            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar, slpData)
+                : (slpData.frames ? ownVideoOfFrames(slpData.frames, slpData) : undefined);
 
             // What this camera's file says about its video, for a save with none loaded.
             var ownFileVideo = slpData.videos && slpData.videos[ownVideo !== undefined ? ownVideo : 0];
@@ -3957,9 +3966,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
 
             if (slpData.columnar) {
                 addColumnarFramesToSession(state.session, camName, slpData.columnar, trackRemap, ownVideo);
-                keepOutsideColumnarFrames(state.session, slpData, ownVideo);
+                keepOutsideColumnarFrames(state.session, slpData, ownVideo, camName);
             } else if (slpData.frames) {
                 keepOutsideFrames(state.session, slpData, new Set([ownVideo]));
+                keepCameraOtherSkeletonFrames(state.session, slpData, ownVideo, camName);
                 for (var fri = 0; fri < slpData.frames.length; fri++) {
                     var frameData = slpData.frames[fri];
                     if (frameData.videoIdx !== ownVideo) continue;
@@ -3985,6 +3995,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                     }
                 }
             }
+            // A file with no frames is read as its first video (`SioLazyLoader.open`).
+            keepSuggestions(slpData, [{ session: state.session, cameraByVideo: { [ownVideo === undefined ? 0 : ownVideo]: camName } }]);
         }
 
         // Integrate lazy loader metadata into session. The folder is routed as ONE

@@ -25,7 +25,6 @@ import { writeFrameIdentityMetadata } from './frame-identity-metadata.js';
 import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js';
 import { writePlaneMetadata } from './plane-metadata.js';
 import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js';
-import { suggestionEntriesFromLabels } from './suggestions-io.js';
 
 // ============================================
 // Generic file picker
@@ -4030,9 +4029,12 @@ export async function checkSlpFileFormat(file) {
  *
  * @param {File} file - The .slp file
  * @param {Function} [onProgress] - Optional progress callback `(msg) => void`
+ * @param {{lazy?: boolean}} [opts] - `lazy`: read the poses as columns and build no
+ *   frames (`frames` is empty, `store` is the file's `LazyDataStore`), for a file whose
+ *   poses go straight into a lazy project's store
  * @returns {Promise<Object>} `slpData` matching parseSlpH5's result shape
  */
-export async function parseSlpViaSleapIO(file, onProgress) {
+export async function parseSlpViaSleapIO(file, onProgress, opts) {
     var SIO = window.SleapIO;
     if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
         throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
@@ -4042,7 +4044,9 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     var report = function (msg) { if (onProgress) onProgress(msg); };
     report('Reading SLP (streaming)...');
 
+    var lazy = !!(opts && opts.lazy);
     var labels = await SIO.readSlpStreaming(file, {
+        lazy: lazy,
         openVideos: false,
         rawSessions: true, // capture verbatim sessions_json (legacy-identity fallback)
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
@@ -4054,12 +4058,23 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         },
     });
 
-    // --- skeleton ---
-    var skel = (labels.skeletons && labels.skeletons[0]) || null;
-    var skeleton = skel
-        ? { name: skel.name || 'skeleton', nodes: skel.nodeNames, edges: skel.edgeIndices }
-        : { name: 'skeleton', nodes: [], edges: [] };
-    var numNodes = skeleton.nodes.length;
+    // --- skeletons ---
+    // A pose goes with the skeleton it is on: read by another skeleton's node order,
+    // its values would land under the wrong node names and its extra nodes would go.
+    // A duplicate (same nodes in the same order, same edges and symmetries, what
+    // sleap-io's `dedupSkeletons` collapses) shares its twin's entry: its points line up.
+    var skelEntries = [];
+    var entryOfSkeleton = new Map();
+    (labels.skeletons || []).forEach(function (s) {
+        var entry = skelEntries.find(function (e) { return s.matches(e.typed, { requireSameOrder: true }); });
+        if (!entry) {
+            entry = { name: s.name || 'skeleton', nodes: s.nodeNames, edges: s.edgeIndices, typed: s, frames: [] };
+            skelEntries.push(entry);
+        }
+        entryOfSkeleton.set(s, entry);
+    });
+    if (skelEntries.length === 0) skelEntries.push({ name: 'skeleton', nodes: [], edges: [], typed: null, frames: [] });
+    var manySkeletons = skelEntries.length > 1;
 
     // --- tracks ---
     var typedTracks = labels.tracks || [];
@@ -4068,19 +4083,31 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // --- frames[] (pose transform) ---
     // Only frames that carry at least one pose instance, matching the worker
     // (SI-worker only emits frames with >=1 instance).
-    var frames = [];
-    var lfs = labels.labeledFrames || [];
+    var lfs = lazy ? [] : (labels.labeledFrames || []);
     for (var li = 0; li < lfs.length; li++) {
         var lf = lfs[li];
         var lfInsts = lf.instances || [];
         if (lfInsts.length === 0) continue;
         var videoIdx = labels.videos.indexOf(lf.video);
-        var instances = [];
-        for (var ii = 0; ii < lfInsts.length; ii++) {
-            instances.push(_typedInstanceToSlpData(lfInsts[ii], typedTracks, numNodes, PredictedInstance));
+        for (var ei = 0; ei < skelEntries.length; ei++) {
+            var skelEntry = skelEntries[ei];
+            var instances = [];
+            for (var ii = 0; ii < lfInsts.length; ii++) {
+                if (manySkeletons && (entryOfSkeleton.get(lfInsts[ii].skeleton) || skelEntries[0]) !== skelEntry) continue;
+                var instData = _typedInstanceToSlpData(lfInsts[ii], typedTracks, skelEntry.nodes.length, PredictedInstance);
+                // The record itself: a save writes it back untouched if the session
+                // does not show this skeleton (outside-frames.js).
+                if (manySkeletons) instData._typed = lfInsts[ii];
+                instances.push(instData);
+            }
+            if (instances.length > 0) skelEntry.frames.push({ frameIdx: lf.frameIdx, videoIdx: videoIdx, instances: instances });
         }
-        frames.push({ frameIdx: lf.frameIdx, videoIdx: videoIdx, instances: instances });
     }
+    // An unused skeleton left at the head of the list must not hide every pose.
+    var firstUsedSkeleton = skelEntries.findIndex(function (e) { return e.frames.length > 0; });
+    if (firstUsedSkeleton > 0) skelEntries.unshift(skelEntries.splice(firstUsedSkeleton, 1)[0]);
+    var skeleton = { name: skelEntries[0].name, nodes: skelEntries[0].nodes, edges: skelEntries[0].edges };
+    var frames = skelEntries[0].frames;
 
     // --- videos[] ---
     var videos = (labels.videos || []).map(function (v, i) {
@@ -4143,18 +4170,31 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         return { name: id.name, color: id.color != null ? id.color : undefined, metadata: id.metadata };
     });
 
+    // --- suggestions[] (import-export/kept-suggestions.js). `group` as the file holds
+    // it: the reader's `.group` is a string. ---
+    var suggestions = (labels.suggestions || []).map(function (s) {
+        return {
+            videoIdx: labels.videos.indexOf(s.video), frameIdx: s.frameIdx,
+            group: s.metadata ? s.metadata.group : undefined,
+        };
+    });
+
     return {
         skeleton: skeleton,
         tracks: tracks,
         frames: frames,
+        // Every skeleton's poses; `skeletons[0]` is `skeleton` + `frames`
+        // (outside-frames.js says who reads the rest).
+        skeletons: skelEntries,
+        skeletonEntryOf: entryOfSkeleton,
         videos: videos,
         sessions: sessions,
         identities: identities,
+        suggestions: suggestions,
         // The file's whole provenance dict (slp-provenance.js picks each
         // session's part).
         provenance: labels.provenance || null,
-        // `suggestions_json`, keyed by video index (suggestions-io.js).
-        suggestions: suggestionEntriesFromLabels(labels),
+        store: lazy ? labels._lazyDataStore : undefined,
     };
 }
 

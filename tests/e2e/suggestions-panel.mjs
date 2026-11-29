@@ -83,6 +83,7 @@ try {
                     score: tr.cells[3].textContent, selected: tr.classList.contains('selected'),
                 }));
                 const AS = await import('/ui/app-state.js');
+                const KS = await import('/import-export/kept-suggestions.js');
                 return {
                     pill: pill && pill.textContent, groups, rows,
                     status: document.getElementById('suggStatus').textContent,
@@ -90,7 +91,8 @@ try {
                     prevDisabled: document.getElementById('suggPrev').disabled,
                     currentName: document.getElementById('suggTargetCurrentName').textContent,
                     allCount: document.getElementById('suggTargetAllCount').textContent,
-                    list: (AS.state.session && AS.state.session.suggestions || []).map(s => [s.camera, s.frameIdx, s.group]),
+                    // A reopened file's group comes back as the file holds it (the reader gives a string).
+                    list: KS.panelSuggestions(AS.state.session).map(s => [s.camera, s.frameIdx, Number(s.group)]),
                     frame: AS.state.currentFrame,
                     view: AS.interactionManager && AS.interactionManager.lastInteractedView,
                     dirty: AS.state.isDirty,
@@ -380,7 +382,7 @@ try {
     // A project with none still writes the empty dataset it always did.
     const none = await page.evaluate(async () => {
         const AS = await import('/ui/app-state.js');
-        AS.state.session.suggestions = [];
+        (await import('/import-export/kept-suggestions.js')).setPanelSuggestions(AS.state.session, []);
         window.__sgNone = await window.__sg.captureSave();
         return window.__sg.suggestionsJson(window.__sgNone);
     });

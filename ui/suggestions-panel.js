@@ -21,9 +21,10 @@
  * Methods: Stride, Random, Frame chunk (the ones that need no predictions or
  * image features). Frame numbers are shown 1-based, like the frame readout.
  *
- * The list is the active session's `Session.suggestions` (`{camera, frameIdx,
- * group}`), saved in the `.slp` as SLEAP's `suggestions_json`
- * (`import-export/suggestions-io.js`); every edit marks the project dirty.
+ * The list is the active session's suggestions on its own cameras (`{camera,
+ * frameIdx, group}`, `panelSuggestions` / `setPanelSuggestions` in
+ * `import-export/kept-suggestions.js`, the store a save writes back as SLEAP's
+ * `suggestions_json`); every edit marks the project dirty.
  * The logic is DOM-free in `pose/suggestions.js`. Which groups are open is not
  * remembered (it follows the focused view).
  *
@@ -41,6 +42,7 @@ import { state, interactionManager } from './app-state.js';
 import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js';
 import { setStatus, markDirty } from '../import-export/save-load.js';
 import { formatFrameNumber } from './frame-readout.js';
+import { panelSuggestions, setPanelSuggestions } from '../import-export/kept-suggestions.js';
 import { frameUserCountInView } from './frame-counters.js';
 import { showPlaneDialog } from './plane-dialog.js';
 import { isPlaneModeActive } from './plane-definition.js';
@@ -86,14 +88,13 @@ let _cacheList = null;
 function session() { return state.session || null; }
 
 function suggestions() {
-    const s = session();
-    return s && Array.isArray(s.suggestions) ? s.suggestions : [];
+    return panelSuggestions(session());
 }
 
 function setSuggestions(list) {
     const s = session();
     if (!s) return;
-    s.suggestions = list;
+    setPanelSuggestions(s, list);
     markDirty();
 }
 

@@ -56,13 +56,13 @@
 import { _buildSioPoints } from './file-io.js';
 import { points3dNodeCount } from '../pose/pose-data.js';
 import { headerVideoForOutsideFrames } from './outside-frames.js';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js';
 import { writeVisibilityMetadata } from './visibility-metadata.js';
 import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js';
 import { writeFrameIdentityMetadata } from './frame-identity-metadata.js';
 import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js';
 import { writePlaneMetadata } from './plane-metadata.js';
 import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js';
-import { sioSuggestionsForSession } from './suggestions-io.js';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;
@@ -241,6 +241,7 @@ export function createProjectWriterContext() {
         // `skeletonByName` dedup above already guards against for skeletons.
         trackBaseByNameSig: new Map(),
         allIdentities: [],         // SIO.Identity[], concatenated across sessions
+        allSuggestions: [],        // SIO.SuggestionFrame[], each on an entry of allVideos
     };
 }
 
@@ -478,14 +479,18 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
     // the file) or at a camera's index (first write wins, so its poses replace
     // that camera's). See outside-frames.js.
     var outsideVideos = [];        // { native, videoIndex }: slim, outlives the loader's eviction
+    var placeOfVideo = new Map();  // the reader's Video -> its place in `ctx.allVideos`
     function addOutsideVideos(store, claimed) {
         var added = [];
         var used = storeVideoIds(store);
         for (var uvi = 0; uvi < used.length; uvi++) {
             if (claimed.has(used[uvi])) continue;
             var storeVideoIdx = typeof store.videoIndexFor === 'function' ? store.videoIndexFor(used[uvi]) : used[uvi];
+            var outsideVideo = (store.videos || [])[storeVideoIdx];
+            var headerVideo = headerVideoForOutsideFrames(SIO, outsideVideo, used[uvi]);
             added.push({ native: used[uvi], videoIndex: ctx.allVideos.length });
-            ctx.allVideos.push(headerVideoForOutsideFrames(SIO, (store.videos || [])[storeVideoIdx], used[uvi]));
+            if (outsideVideo) placeOfVideo.set(outsideVideo, ctx.allVideos.length);
+            ctx.allVideos.push(headerVideo);
         }
         return added;
     }
@@ -851,6 +856,16 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         _refStats.total, 'refs,', _refStats.tagged, 'via _rawInstIndex,', _refStats.fallback,
         'via trackIdx fallback (', _refStats.ambiguous, 'of those genuinely ambiguous — >1 raw instance, no track match; would have silently defaulted to instIndex=0 before this fix)');
 
+    // ---- Suggestions (SLEAP's frames to label next) ----
+    // Each goes to this header's video for it (kept-suggestions.js). A video with neither
+    // a camera nor poses gets its place here. This has to be pass 1: `openSlpWriter`
+    // writes them before pass 2 re-reads any file.
+    var suggestedPlaces = new Map();
+    placeOfVideo.forEach(function (place, video) { suggestedPlaces.set(video, ctx.allVideos[place]); });
+    var sessionSuggestions = suggestionsForSave(session, { videos: ctx.allVideos, placedVideos: suggestedPlaces });
+    ctx.allSuggestions = ctx.allSuggestions.concat(suggestionsInFileOrder(
+        sessionSuggestions(sessionVideoIndices.map(function (i) { return ctx.allVideos[i]; }))));
+
     // Returned `cam` is intentionally slim — no `framesData`/`instancesData`/
     // `rowMap` references, so the caller's eviction of `session.lazyLoader`
     // actually frees that memory instead of it surviving via this result.
@@ -874,24 +889,18 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
  * must be complete at this point; `openSlpWriter` serializes them
  * synchronously).
  */
-export async function openProjectWriter(ctx, allSioSessions, provenance, lucidSessions) {
+export async function openProjectWriter(ctx, allSioSessions, provenance) {
     var SIO = window.SleapIO;
     if (!SIO || typeof SIO.openSlpWriter !== 'function') {
         throw new Error('sleap-io.js streaming writer (openSlpWriter) not available');
     }
-    // Suggestions panel: `lucidSessions[i]` is the session `allSioSessions[i]`
-    // was built from; each one's (camera, frame) pairs go on its own videos.
-    var suggestions = [];
-    (lucidSessions || []).forEach(function (sess, i) {
-        suggestions = suggestions.concat(sioSuggestionsForSession(SIO, sess, allSioSessions[i]));
-    });
     return await SIO.openSlpWriter({
         skeletons: ctx.allSkeletons,
         videos: ctx.allVideos,
         tracks: ctx.allTracks,
+        suggestions: ctx.allSuggestions,
         identities: ctx.allIdentities,
         sessions: allSioSessions,
-        suggestions: suggestions,
         provenance: provenance || { source: 'lucid', exported_at: new Date().toISOString() },
     });
 }
@@ -1177,7 +1186,7 @@ export async function buildSessionSlpBytesStreaming(session, views, videoFiles, 
     var refGraph = await buildSessionRefGraph(session, views, videoFiles, ctx, onProgress);
     _lap('1/4 buildSessionRefGraph');
     if (onProgress) await onProgress('header');
-    var writer = await openProjectWriter(ctx, [refGraph.sioSession], (opts || {}).provenance, [session]);
+    var writer = await openProjectWriter(ctx, [refGraph.sioSession], (opts || {}).provenance);
     _lap('2/4 openProjectWriter (writes /session_data + sessions_json)');
     try {
         await streamSessionIntoWriter(writer, session, refGraph, onProgress);
