@@ -42,6 +42,16 @@ console.log('\n2. A parse that throws is reported with its reason');
     check(!/UTF-8/.test(note), 'no encoding hint on plain text');
 }
 
+console.log('\n2b. Non-camera JSON that parseCalibrationJSON refuses (#562) is reported too');
+{
+    // #562 made parseCalibrationJSON throw on JSON with no cameras; the single-.slp
+    // folder loader used to log that and fall back to the .slp's own calibration.
+    const err = new Error('calibration.json holds no cameras');
+    const note = calibrationReadNote('calibration.json', 0, err, '{"foo": 1}');
+    check(note.includes('calibration.json') && note.includes('could not be read') && note.includes('holds no cameras'),
+        `a thrown parse is a user-visible note, with its reason (got '${note}')`);
+}
+
 console.log('\n3. Silent when there is nothing to say');
 {
     check(calibrationReadNote(null, 0) === '', 'a folder with no calibration file says nothing');
@@ -54,6 +64,11 @@ console.log('\n4. Both folder loaders put the note in their final status');
     const single = src.slice(src.indexOf('export async function handleLoadSessionFolderSingleSlp'),
         src.indexOf('export async function attachVideosForLazyReopen'));
     const perCam = src.slice(src.indexOf('export async function handleLoadSessionFolderPerCamera'));
+    for (const [name, body] of [['single-.slp', single], ['per-camera', perCam]]) {
+        check(/catch \((\w+)\) \{[^}]*var calibError = \1;/.test(body)
+            && /calibrationReadNote\(calibFile \? calibFile\.name : null, cameras\.length, calibError,/.test(body),
+            `the ${name} loader hands a thrown parse error to the note`);
+    }
     check(/calibNote = calibrationReadNote\(/.test(single) && /finalMsg \+= ' — ' \+ calibNote/.test(single),
         'the single-.slp folder loader');
     check(/calibNote = calibrationReadNote\(/.test(perCam) && /statusMsg \+= ' — ' \+ calibNote/.test(perCam),

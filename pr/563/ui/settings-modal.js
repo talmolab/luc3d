@@ -47,18 +47,18 @@ import {
     setTrackingThresholds,
     getSmoothingParamDefs,
     setSmoothingParams,
-} from './settings.js?v=2820259c98f9';
-import { getActiveSession, state, timeline } from './app-state.js?v=2820259c98f9';
-import { drawAllOverlays } from './rendering.js?v=2820259c98f9';
-import { buildTriangulationMethodsFigure } from './triangulation-methods-figure.js?v=2820259c98f9';
-import { buildSmoothingWindowsFigure } from './smoothing-windows-figure.js?v=2820259c98f9';
-import { buildThresholdExamples } from './threshold-examples-panel.js?v=2820259c98f9';
-import { installModalGeometry } from './modal-geometry.js?v=2820259c98f9';
-import { refreshIdSwitchHighlight } from './id-switch-highlight.js?v=2820259c98f9';
-import { buildDetectionFilterPreview } from './detection-filter-preview.js?v=2820259c98f9';
-import { NODE_WEIGHT_TIP } from './track-setup-modal.js?v=2820259c98f9';
-import { getSkeletonCheckSettings, setSkeletonCheckSettings, sessionSkeletonChains } from '../pose/skeleton-check-run.js?v=2820259c98f9';
-import { buildSkeletonChainEditor } from './skeleton-chain-editor.js?v=2820259c98f9';
+} from './settings.js?v=ea1ba2453a87';
+import { getActiveSession, state, timeline } from './app-state.js?v=ea1ba2453a87';
+import { drawAllOverlays } from './rendering.js?v=ea1ba2453a87';
+import { buildTriangulationMethodsFigure } from './triangulation-methods-figure.js?v=ea1ba2453a87';
+import { buildSmoothingWindowsFigure } from './smoothing-windows-figure.js?v=ea1ba2453a87';
+import { buildThresholdExamples } from './threshold-examples-panel.js?v=ea1ba2453a87';
+import { installModalGeometry } from './modal-geometry.js?v=ea1ba2453a87';
+import { refreshIdSwitchHighlight } from './id-switch-highlight.js?v=ea1ba2453a87';
+import { buildDetectionFilterPreview } from './detection-filter-preview.js?v=ea1ba2453a87';
+import { NODE_WEIGHT_TIP } from './track-setup-modal.js?v=ea1ba2453a87';
+import { getSkeletonCheckSettings, setSkeletonCheckSettings, sessionSkeletonChains } from '../pose/skeleton-check-run.js?v=ea1ba2453a87';
+import { buildSkeletonChainEditor } from './skeleton-chain-editor.js?v=ea1ba2453a87';
 
 // True when the running device is macOS/iOS, so the primary Ctrl-or-Cmd modifier
 // is recorded as the cross-platform `Mod` token (matching the catalog defaults).
