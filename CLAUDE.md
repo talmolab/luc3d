@@ -226,7 +226,7 @@ After the folder loader's eager read (`kept.eager`). Only a read with typed sess
 - **Adding to an open project:** when `planeMetadataConflict` finds the file's planes are another project's, the closed sessions keep theirs (`keepOwnPlanes`), so their 2D stays with their own node ids.
 - **A closed session's video has its entry** in `outsideFramesForSave` even with no frame (`listClosedSessionVideos`), so a suggestion on it goes there.
 
-Tests: `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs` (`ROUTE=folder` runs only this loader's sections).
+Tests: `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs` (the lazy route), `tests/e2e/folder-keeps-other-sessions.mjs` (this loader: the same file's sections I to R).
 
 ## Triangulate's skeleton check (Triangulate ▸ Skeleton check)
 

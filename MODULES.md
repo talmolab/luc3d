@@ -16794,7 +16794,8 @@ load's status sentence).
 **Imported by.** `loading/session-loader.js`, `import-export/slp-streaming-write.js`,
 `import-export/outside-frames.js`, `import-export/save-load.js`.
 
-**Tests.** `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs`.
+**Tests.** `tests/test-unopened-sessions.mjs`, `tests/e2e/lazy-keeps-other-sessions.mjs`,
+`tests/e2e/folder-keeps-other-sessions.mjs`.
 
 ### import-export/kept-suggestions.js
 

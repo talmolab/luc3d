@@ -29,7 +29,8 @@
  *  H. What is resident after the load: columns, not the reader's objects.
  *
  * The single-`.slp` folder loader also opens only the first session, eagerly. The same
- * files go through it (`ROUTE=folder` runs only these):
+ * files go through it in sections I to R, which `folder-keeps-other-sessions` runs (this
+ * file with `ROUTE=folder`; the two routes take too long for one file on CI):
  *
  *  I. Every layout, the folder route, two saves, then a first session with no camera or no
  *     video map, and suggestions on a closed session's video.
@@ -52,8 +53,9 @@
  *
  * Run: node tests/e2e/lazy-keeps-other-sessions.mjs   (serves the app with the e2e harness, on a free port)
  *      KEEP_DIR=<dir> also writes every save there (for scripts/validate_slp_sleap_compat.py).
- *      ROUTE=lazy or ROUTE=folder runs only that route's sections; SECTIONS=JK only those
- *      of the folder route; FILES=rich,legacy only those files in sections A and I.
+ *      Runs the lazy route's sections (A to H); ROUTE=folder runs the folder route's
+ *      instead, ROUTE=both runs both. SECTIONS=JK only those of the folder route;
+ *      FILES=rich,legacy only those files in sections A and I.
  */
 import { startServer, launchBrowser } from './lib/harness.mjs';
 import { spawnSync } from 'node:child_process';
@@ -1759,8 +1761,9 @@ try {
     check(eq(sources.legacy.rich, sources.rich.rich) && eq(sources.legacy.details, sources.rich.details), 'legacy.slp holds the same, inline', sources.legacy.error || diff(sources.legacy.rich, sources.rich.rich));
     check(eq(sources.shared_video.sessions[1].camC, 'camB.mp4'), 'shared_video.slp names one video in both sessions');
 
-    if (process.env.ROUTE !== 'folder') await lazyRoute();
-    if (process.env.ROUTE !== 'lazy') {
+    const route = process.env.ROUTE || 'lazy';
+    if (route !== 'folder') await lazyRoute();
+    if (route !== 'lazy') {
         const sections = { I: folderLayouts, J: folderEdits, K: folderSharedVideo, L: folderNodeEdits, M: folderAddToProject, N: folderProvenance, O: folderRawWorker, P: folderProject, Q: folderResident, R: folderAddSlp };
         for (const letter in sections) {
             if (!process.env.SECTIONS || process.env.SECTIONS.includes(letter)) await sections[letter]();
