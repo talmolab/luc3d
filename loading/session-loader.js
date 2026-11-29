@@ -2390,7 +2390,7 @@ export async function handleLoadSessionFolderSingleSlp() {
                 var calibError = e;
             }
         }
-        // A present calibration file that gave no cameras is said in the final status.
+        // A present calibration file that threw or gave no cameras is said in the final status.
         var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // No calibration.toml? Recover the calibration EMBEDDED in the project
@@ -3695,7 +3695,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         } else {
             console.log('[session-folder] No calibration file found — can be loaded separately');
         }
-        // A present calibration file that gave no cameras is said in the final status.
+        // A present calibration file that threw or gave no cameras is said in the final status.
         var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // 2. Match camera dirs to calibration cameras
