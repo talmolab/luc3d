@@ -9001,8 +9001,11 @@ partial code path to drift. Four things about it:
 
 **Write access.** `Load Calibration` goes through a plain `<input type=file>`
 (bytes, no write handle) and a session-folder load gives no handles at all, so
-the user points at the file once per page session (`calibHandle`, not
-persisted; `resetCalibrationHandle()` is the test seam). Without the File System
+the user points at the file once per active session (`calibHandles`, a
+WeakMap keyed by `state.session`, not persisted; `resetCalibrationHandle()` is
+the test seam): another project or session opened in the same tab is asked
+again, never written into the first one's file
+(`tests/test-rebase-calibration-target-per-project.mjs`). Without the File System
 Access API it degrades to a plain download. Only the ACTIVE session's cameras go
 into the file, and the dialog says so.
 
@@ -9089,7 +9092,9 @@ call-time use only.
 
 **Imported by.** `ui/origin-definition.js` (which owns the button).
 
-**Tests.** `tests/e2e/set-new-calibration.mjs` — the inventory, Cancel at the
+**Tests.** `tests/test-rebase-calibration-target-per-project.mjs` (a second
+project's re-base asks for its own file and leaves the first project's alone);
+`tests/e2e/set-new-calibration.mjs` — the inventory, Cancel at the
 confirmation and mid-flight (no file written, no coordinate moved), and the
 commit to a stand-in `FileSystemFileHandle` (headless Chromium rejects
 `showSaveFilePicker` with `AbortError`): every probe point keeps its pixel, the
