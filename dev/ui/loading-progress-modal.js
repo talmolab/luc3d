@@ -30,7 +30,7 @@
  * just the header row.
  */
 
-import { noteProgress } from './progress-delta.js?v=c28781fefa71';
+import { noteProgress } from './progress-delta.js?v=3eb03de1aeb5';
 
 export class LoadingProgressModal {
     constructor(options = {}) {
