@@ -139,7 +139,7 @@ import {
     isPoints3dSmoothed,
     unsmoothedPoints3d,
     clearPoints3dSmoothed,
-} from './pose-data.js?v=e86e6981736f';
+} from './pose-data.js?v=5798e8456fce';
 import {
     ATA_DEFAULT_K,
     ATA_DEFAULT_HMAX,
@@ -147,9 +147,9 @@ import {
     ataSmoothSeriesInto,
     dltPointCovarianceInto,
     secondDifferenceSigma,
-} from './adaptive-temporal-averaging.js?v=e86e6981736f';
-import { cameraIncludedInSolves, solveReprojErrorThreshold } from './triangulation-core.js?v=e86e6981736f';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from './lazy-residency.js?v=e86e6981736f';
+} from './adaptive-temporal-averaging.js?v=5798e8456fce';
+import { cameraIncludedInSolves, solveReprojErrorThreshold } from './triangulation-core.js?v=5798e8456fce';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from './lazy-residency.js?v=5798e8456fce';
 
 // Identity id meaning "no identity" (matches `InstanceGroup`'s default).
 const NO_IDENTITY = -1;
