@@ -254,11 +254,12 @@ for (let i = 0; i < 60; i++) {
 }
 const browser = await launchBrowser();
 // `page.evaluate` has no timeout, so a step waiting on a click nobody makes would sit
-// silent for good. Closing the browser fails that step.
+// silent for good. Closing the browser fails that step. STALL_MINUTES= for a busy machine.
+const STALL_MINUTES = Number(process.env.STALL_MINUTES || 5);
 const stallGuard = setTimeout(() => {
-    console.log('\nStuck: no check for 5 minutes');
+    console.log('\nStuck: no check for ' + STALL_MINUTES + ' minutes');
     browser.close();
-}, 5 * 60 * 1000);
+}, STALL_MINUTES * 60 * 1000);
 stallGuard.unref();
 
 async function newAppPage() {
@@ -294,7 +295,7 @@ const LOADERS = {
 /** Answer the video prompts a load puts up, until `window.__done` is set. */
 async function settle(page, what) {
     let done = false;
-    for (let i = 0; i < 400 && !done; i++) {
+    for (let i = 0; i < 6000 && !done; i++) {   // on a busy machine a load takes minutes; the stall guard catches a hang
         const s = await page.evaluate(() => {
             const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
             if (b) { b.click(); return { done: false }; }
@@ -411,10 +412,10 @@ function checkSave(what, saved, want) {
 }
 
 const FILES = ['plain', 'last', 'first', 'both_ends', 'name_like', 'two_sessions', 'no_map', 'all_outside', 'kinds'];
-// What a save writes of a file's other sessions. The lazy loader opens only the first
-// and keeps the rest whole (`tests/e2e/lazy-keeps-other-sessions.mjs` is its full test);
-// the folder loader keeps only their poses, and says so.
-const firstSessionOnly = { lazy: false, folder: true, eager: false };
+// What a save writes of a file's other sessions. The lazy and folder loaders open only
+// the first and keep the rest whole (`tests/e2e/lazy-keeps-other-sessions.mjs` is their
+// full test).
+const firstSessionOnly = { lazy: false, folder: false, eager: false };
 
 function expectedFor(source, name, loader) {
     const want = { poses: source.poses };
@@ -452,7 +453,7 @@ try {
                         check(!/not shown/.test(status), what + ': nothing to say in the status', status);
                     } else if (name === 'two_sessions' && firstSessionOnly[loader]) {
                         check(/Only the first of 2 sessions.*not their cameras or 3D/.test(status), what + ': the status says only the first session is open', status);
-                    } else if (name === 'two_sessions' && loader === 'lazy') {
+                    } else if (name === 'two_sessions' && (loader === 'lazy' || loader === 'folder')) {
                         check(/Only the first of 2 sessions.*keeps the others as they are/.test(status), what + ': the status says only the first session is open', status);
                     } else {
                         check(/not shown; saving keeps/.test(status), what + ': the status says what is not shown', status);
@@ -563,15 +564,17 @@ try {
     }
 
     console.log('\nC. A lazy multi-session save');
-    for (const [name, camCFile, what] of [
+    // File ▸ Save keeps every session loaded; the evicting writer reads the files back.
+    for (const keepLoaded of [true, false]) for (const [name, camCFile, whatFiles] of [
         ['first', 'camC_alone', 'first + a second session'],
         ['all_outside', 'camC_alone', 'all_outside + a second session'],
         ['first', 'camC_two_videos', 'first + a second session whose file holds another video'],
     ]) {
+        const what = whatFiles + (keepLoaded ? '' : ', evicting writer');
         const page = await open('lazy', readFile(name));
         await putBytes(page, '__camC', readFile(camCFile));
         await putBytes(page, '__camD', readFile('camD_alone'));
-        const err = await page.evaluate(async () => {
+        const err = await page.evaluate(async (keepLoaded) => {
             const pd = await import('/pose/pose-data.js');
             const { SioLazyLoader } = await import('/loading/sio-lazy-loader.js');
             const AS = await import('/ui/app-state.js');
@@ -602,10 +605,10 @@ try {
             }
             AS.state.sessions.push(second);
             try {
-                window.__saved = await sl.saveAllSessionsStreaming(AS.state.sessions.slice());
+                window.__saved = await sl.saveAllSessionsStreaming(AS.state.sessions.slice(), { keepLoaded });
                 return null;
             } catch (e) { return String(e && e.stack || e); }
-        });
+        }, keepLoaded);
         check(!err, what + ': the two-pass save runs', err);
         if (err) { await page.close(); continue; }
         const read = await page.evaluate(readInPage);
