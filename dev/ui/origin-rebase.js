@@ -73,29 +73,32 @@
 //
 // The handle is remembered for the page session, so the picker appears once.
 
-import { noteProgress } from './progress-delta.js?v=fa82ceccf232';
-import { state, viewport3d } from './app-state.js?v=fa82ceccf232';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=fa82ceccf232';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=fa82ceccf232';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=fa82ceccf232';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=fa82ceccf232';
+import { noteProgress } from './progress-delta.js?v=8c13e319c280';
+import { state, viewport3d } from './app-state.js?v=8c13e319c280';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=8c13e319c280';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=8c13e319c280';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=8c13e319c280';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=8c13e319c280';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=fa82ceccf232';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=fa82ceccf232';
-import { drawAllOverlays } from './rendering.js?v=fa82ceccf232';
-import { update3DViewport } from '../pose/initialization.js?v=fa82ceccf232';
+import { originState, renderOriginResult } from './origin-definition.js?v=8c13e319c280';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=8c13e319c280';
+import { drawAllOverlays } from './rendering.js?v=8c13e319c280';
+import { update3DViewport } from '../pose/initialization.js?v=8c13e319c280';
 
 /**
- * @type {FileSystemFileHandle|null} Where `calibration.toml` lives, once the
- * user has pointed at it. Page-session only — a handle is not serializable and
- * re-granting it is one click.
+ * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
+ * calibration goes, once the user has pointed at it. Keyed by the active
+ * Session, so another project (or another session) opened in the same tab is
+ * asked again rather than written into the first one's file; weak, so a closed
+ * session is not kept alive by it. Page-session only — a handle is not
+ * serializable and re-granting it is one click.
  */
-var calibHandle = null;
+var calibHandles = new WeakMap();
 
-/** Test seam: forget the remembered file. */
+/** Test seam: forget the remembered files. */
 export function resetCalibrationHandle() {
-    calibHandle = null;
+    calibHandles = new WeakMap();
 }
 
 // ============================================
@@ -553,7 +556,7 @@ export function showSetCalibrationModal() {
 // ============================================
 
 /**
- * Where to write it, asked for once.
+ * Where to write it, asked for once per active session (`owner`).
  *
  * Load Calibration goes through a plain `<input type=file>`, which hands back
  * bytes and no write handle, and a session-folder load gives no handles at all
@@ -565,15 +568,17 @@ export function showSetCalibrationModal() {
  *   when the browser has no File System Access API (the caller falls back to a
  *   plain download), or null when the user declined.
  */
-async function acquireCalibrationTarget() {
-    if (calibHandle) return calibHandle;
+async function acquireCalibrationTarget(owner) {
+    var known = owner ? calibHandles.get(owner) : null;
+    if (known) return known;
     if (!window.showSaveFilePicker) return 'download';
     try {
-        calibHandle = await window.showSaveFilePicker({
+        var handle = await window.showSaveFilePicker({
             suggestedName: REBASED_CALIBRATION_NAME,
             types: [{ description: 'Calibration', accept: { 'application/toml': ['.toml'] } }],
         });
-        return calibHandle;
+        if (owner) calibHandles.set(owner, handle);
+        return handle;
     } catch (e) {
         if (e && e.name === 'AbortError') return null;
         throw e;
@@ -675,7 +680,7 @@ export async function runSetCalibration(sessions) {
 
     var target;
     try {
-        target = await acquireCalibrationTarget();
+        target = await acquireCalibrationTarget(state.session || sessions[0]);
     } catch (e) {
         setStatus('Could not create the new calibration file: ' + (e && e.message ? e.message : e), 'error');
         return null;
