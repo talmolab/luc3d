@@ -41,8 +41,8 @@
  * live[i] is the tracker's target count after frame i (the run's `numTargets`).
  * All transferred. pose/tracker-pool.js decodes it.
  */
-import { Camera, Instance } from './pose-data.js?v=7ff8e627d0ef';
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=7ff8e627d0ef';
+import { Camera, Instance } from './pose-data.js?v=3c925898bf38';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=3c925898bf38';
 
 let trk = null, cams = null, camIndex = null;
 

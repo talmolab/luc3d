@@ -326,6 +326,53 @@ console.log('\n10. rebaseExtrinsics — the calibration half of the origin chang
         'a malformed rotation row is refused');
 }
 
+console.log('\n11. Edge cases found by mutation testing');
+{
+    // A short but real direction still has one. Calibration units are often
+    // metres, where a difference of two nearby points can be ~1e-6 long.
+    check(vnear(normalize3([1e-6, 0, 0]), [1, 0, 0], 1e-15),
+        'a short direction (1e-6) is normalized, not refused');
+    const fs = buildOriginFrame([0, 0, 0], [0, 0, 2e-6]);
+    check(fs !== null && vnear(fs.zAxis, [0, 0, 1], 1e-15),
+        'a frame is built from a short +Z');
+
+    // Infinity is not NaN: sqrt(len2) is Infinity, which passes the length
+    // test, and Infinity / Infinity would hand back a NaN axis.
+    check(normalize3([Infinity, 0, 0]) === null, 'normalize3 refuses an infinite component');
+    check(buildOriginFrame([0, 0, 0], [0, -Infinity, 1]) === null, 'an infinite +Z is refused');
+
+    // A hint almost along Z (|cos| 0.95, just past the 0.9 limit) is ignored:
+    // its in-plane part is too short to be a stable +X.
+    const nearZ = normalize3([0, 0.3, 0.95]);
+    const g = buildOriginFrame([0, 0, 0], [0, 0, 1], nearZ);
+    check(g !== null && vnear(g.xAxis, [1, 0, 0], 1e-15),
+        'a hint within the near-parallel limit of Z is ignored');
+
+    // Small rotations are reported as they are, not rounded to none: a
+    // calibration that is 1e-4 rad off is still a different calibration.
+    for (const th of [1e-4, 5e-4]) {
+        const aa = rotationMatrixToAxisAngle(rotationAboutAxis([0, 0, 1], th));
+        check(near(aa.angleRad, th, 1e-9) && vnear(aa.axis, [0, 0, 1], 1e-6),
+            `a rotation of ${th} rad about +Z is recovered (got ${aa.angleRad}, axis ${aa.axis.map(v => v.toFixed(6))})`);
+    }
+
+    // 180 degrees about each world axis: the pi branch reads the axis off the
+    // largest diagonal entry of R + I, which is a different one for each.
+    for (const ax of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+        const aa = rotationMatrixToAxisAngle(rotationAboutAxis(ax, Math.PI));
+        check(near(aa.angleRad, Math.PI, 1e-12)
+            && (vnear(aa.axis, ax, 1e-12) || vnear(aa.axis, ax.map(v => -v), 1e-12)),
+            `180 about [${ax}] is recovered (axis ${aa.axis})`);
+    }
+    // The same through buildOriginFrame: a hint of -X spins the frame half a
+    // turn about its own +Z.
+    const h = buildOriginFrame([0, 0, 0], [0, 0, 1], [-1, 0, 0]);
+    check(near(h.angleDeg, 180, 1e-9) && vnear(h.axis.map(Math.abs), [0, 0, 1], 1e-12),
+        `a -X hint is a 180-degree turn about +Z (axis ${h.axis})`);
+    check(vnear(h.rotationVector.map(Math.abs), [0, 0, Math.PI], 1e-12),
+        'and its rotation vector says so');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 console.log(failed === 0 ? 'PASS' : 'FAIL');
 process.exit(failed === 0 ? 0 : 1);

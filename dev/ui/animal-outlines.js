@@ -23,17 +23,17 @@
 //             pose/pose-data.js (`groupDisplayName`), pose/outline-core.js,
 //             pose/outline-worker.js (`handleOutlineMessage`, the inline path)
 
-import { state, isViewDocked } from './app-state.js?v=7ff8e627d0ef';
-import { groupReprojection, getGroupColor, unlinkedBaseColor, unlinkedDupIndices } from './overlays.js?v=7ff8e627d0ef';
-import { keyframeIndices } from './image-embedder.js?v=7ff8e627d0ef';
-import { drawAllOverlays } from './rendering.js?v=7ff8e627d0ef';
-import { showLoadingProgress, hideLoading } from './loading-overlay.js?v=7ff8e627d0ef';
-import { ensureLazyFrameData } from '../pose/triangulation.js?v=7ff8e627d0ef';
-import { groupDisplayName } from '../pose/pose-data.js?v=7ff8e627d0ef';
-import { cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js?v=7ff8e627d0ef';
-import { tailChain, animalFromInstance, areaModel, poseAreaModel, outlineParams, pointInPolygon, labelImageContours, keypointCheck, outlineSuspects } from '../pose/outline-core.js?v=7ff8e627d0ef';
-import { outlineEditAt, rleEncode, rleDecode } from '../pose/outline-edits.js?v=7ff8e627d0ef';
-import { handleOutlineMessage } from '../pose/outline-worker.js?v=7ff8e627d0ef';
+import { state, isViewDocked } from './app-state.js?v=3c925898bf38';
+import { groupReprojection, getGroupColor, unlinkedBaseColor, unlinkedDupIndices } from './overlays.js?v=3c925898bf38';
+import { keyframeIndices } from './image-embedder.js?v=3c925898bf38';
+import { drawAllOverlays } from './rendering.js?v=3c925898bf38';
+import { showLoadingProgress, hideLoading } from './loading-overlay.js?v=3c925898bf38';
+import { ensureLazyFrameData } from '../pose/triangulation.js?v=3c925898bf38';
+import { groupDisplayName } from '../pose/pose-data.js?v=3c925898bf38';
+import { cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js?v=3c925898bf38';
+import { tailChain, animalFromInstance, areaModel, poseAreaModel, outlineParams, pointInPolygon, labelImageContours, keypointCheck, outlineSuspects } from '../pose/outline-core.js?v=3c925898bf38';
+import { outlineEditAt, rleEncode, rleDecode } from '../pose/outline-edits.js?v=3c925898bf38';
+import { handleOutlineMessage } from '../pose/outline-worker.js?v=3c925898bf38';
 
 /** Frames sampled per camera for its empty arena (odd: an exact median). */
 export var BACKGROUND_FRAMES = 39;
@@ -79,7 +79,7 @@ function makePool() {
     if (!inline) {
         for (var i = 0; i < size; i++) {
             try {
-                var w = new Worker(new URL('../pose/outline-worker.js?v=7ff8e627d0ef', import.meta.url), { type: 'module' });
+                var w = new Worker(new URL('../pose/outline-worker.js?v=3c925898bf38', import.meta.url), { type: 'module' });
                 w.onmessage = onWorkerMessage;
                 w.onerror = onWorkerError(i);
                 pool.workers.push(w);
