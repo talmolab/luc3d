@@ -25,7 +25,6 @@ import { writeFrameIdentityMetadata } from './frame-identity-metadata.js';
 import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js';
 import { writePlaneMetadata } from './plane-metadata.js';
 import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js';
-import { suggestionEntriesFromLabels } from './suggestions-io.js';
 
 // ============================================
 // Generic file picker
@@ -4030,9 +4029,12 @@ export async function checkSlpFileFormat(file) {
  *
  * @param {File} file - The .slp file
  * @param {Function} [onProgress] - Optional progress callback `(msg) => void`
+ * @param {{lazy?: boolean}} [opts] - `lazy`: read the poses as columns and build no
+ *   frames (`frames` is empty, `store` is the file's `LazyDataStore`), for a file whose
+ *   poses go straight into a lazy project's store
  * @returns {Promise<Object>} `slpData` matching parseSlpH5's result shape
  */
-export async function parseSlpViaSleapIO(file, onProgress) {
+export async function parseSlpViaSleapIO(file, onProgress, opts) {
     var SIO = window.SleapIO;
     if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
         throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
@@ -4042,7 +4044,9 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     var report = function (msg) { if (onProgress) onProgress(msg); };
     report('Reading SLP (streaming)...');
 
+    var lazy = !!(opts && opts.lazy);
     var labels = await SIO.readSlpStreaming(file, {
+        lazy: lazy,
         openVideos: false,
         rawSessions: true, // capture verbatim sessions_json (legacy-identity fallback)
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
@@ -4069,7 +4073,7 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // Only frames that carry at least one pose instance, matching the worker
     // (SI-worker only emits frames with >=1 instance).
     var frames = [];
-    var lfs = labels.labeledFrames || [];
+    var lfs = lazy ? [] : (labels.labeledFrames || []);
     for (var li = 0; li < lfs.length; li++) {
         var lf = lfs[li];
         var lfInsts = lf.instances || [];
@@ -4143,6 +4147,15 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         return { name: id.name, color: id.color != null ? id.color : undefined, metadata: id.metadata };
     });
 
+    // --- suggestions[] (import-export/kept-suggestions.js). `group` as the file holds
+    // it: the reader's `.group` is a string. ---
+    var suggestions = (labels.suggestions || []).map(function (s) {
+        return {
+            videoIdx: labels.videos.indexOf(s.video), frameIdx: s.frameIdx,
+            group: s.metadata ? s.metadata.group : undefined,
+        };
+    });
+
     return {
         skeleton: skeleton,
         tracks: tracks,
@@ -4150,11 +4163,11 @@ export async function parseSlpViaSleapIO(file, onProgress) {
         videos: videos,
         sessions: sessions,
         identities: identities,
+        suggestions: suggestions,
         // The file's whole provenance dict (slp-provenance.js picks each
         // session's part).
         provenance: labels.provenance || null,
-        // `suggestions_json`, keyed by video index (suggestions-io.js).
-        suggestions: suggestionEntriesFromLabels(labels),
+        store: lazy ? labels._lazyDataStore : undefined,
     };
 }
 

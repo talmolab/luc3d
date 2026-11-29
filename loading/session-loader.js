@@ -48,6 +48,7 @@ import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-expor
 import {
     keepOutsideFrames, keepOutsideColumnarFrames, keptOutsideCounts, outsideFramesNote, ownVideoOfColumnar, ownVideoOfFrames,
 } from '../import-export/outside-frames.js';
+import { keepSuggestions, adoptLazySuggestions } from '../import-export/kept-suggestions.js';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
@@ -121,7 +122,6 @@ import { readVisibilityMetadata } from '../import-export/visibility-metadata.js'
 import { readOutlineFlagsMetadata } from '../import-export/outline-flags-metadata.js';
 import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js';
 import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js';
-import { readSuggestions, suggestionEntriesFromLabels } from '../import-export/suggestions-io.js';
 
 // Module-private debounce timer for the zoom-redraw callback in
 // rebuildVideoController(). app.js's setupEmptyVideoController() has its own
@@ -2494,11 +2494,6 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             readPlaneMetadata(session, sessLucid);
         }
-        // Suggestions panel: the file's suggestions on this session's cameras.
-        readSuggestions(session, slpData.suggestions, function (vi) {
-            var cn = videoIdxToCameraName[vi];
-            return cn && session.cameras.some(function (c) { return c.name === cn; }) ? cn : null;
-        });
 
         // Populate frames
         showLoading('Building session...');
@@ -2533,6 +2528,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         if (cameras.length > 0) {
             keepOutsideFrames(session, slpData, new Set(Object.keys(videoIdxToCameraName).map(Number)));
         }
+        keepSuggestions(slpData, [{ session: session, cameraByVideo: videoIdxToCameraName }]);
 
         // Restore the project's saved state from the SLP's sessions_json —
         // InstanceGroup grouping, per-instance nulledNodes/occlusion,
@@ -3193,15 +3189,12 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // Define Planes state — the lazy-reopen mirror of the eager read in
         // `import-export/slp-import.js`.
         readPlaneMetadata(session, lucid);
-        // Suggestions panel: the file's suggestions on this session's videos.
-        readSuggestions(session, suggestionEntriesFromLabels(labels), function (vi) {
-            var cam = typedSession && labels.videos[vi] ? typedSession.getCamera(labels.videos[vi]) : null;
-            return cam && cam.name ? cam.name : null;
-        });
         adoptIdentityMetadata(session.identities, labels.identities);
 
         session.lazyLoader = loader;
         session._lazyReopened = true;
+        // The Suggestions panel lists the file's suggestions on this session's cameras.
+        adoptLazySuggestions(session);
 
         // Rebuild grouping + 3D (lightweight, memory-bounded).
         var nodeNames = skeleton.nodes.map(function (n) { return typeof n === 'string' ? n : (n.name || ''); });
@@ -3985,6 +3978,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                     }
                 }
             }
+            // A file with no frames is read as its first video (`SioLazyLoader.open`).
+            keepSuggestions(slpData, [{ session: state.session, cameraByVideo: { [ownVideo === undefined ? 0 : ownVideo]: camName } }]);
         }
 
         // Integrate lazy loader metadata into session. The folder is routed as ONE

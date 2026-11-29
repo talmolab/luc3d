@@ -1903,7 +1903,10 @@ export class Session {
         /**
          * Frames suggested for labelling (Suggestions panel, `pose/suggestions.js`):
          * one entry per (camera view, frame), saved as SLEAP's `suggestions_json`
-         * (`import-export/suggestions-io.js`). Empty unless the user makes some.
+         * (`import-export/kept-suggestions.js`). A loaded file's suggestions on this
+         * session's cameras land here (with `order`, `seq` and `video` for the save); the
+         * rest stay in `keptSuggestions`.
+         * Empty unless the file or the user makes some.
          * @type {Array<{camera: string, frameIdx: number, group: number}>}
          */
         this.suggestions = [];
@@ -1915,6 +1918,15 @@ export class Session {
          * @type {{videos: Array, tracks: string[], frames: Array<{video: number, frameIdx: number, instances: Instance[]}>}|null}
          */
         this.outsideFrames = null;
+        /**
+         * Eager loads only: suggestions of the loaded .slp (`suggestions_json`, SLEAP's
+         * frames to label next). Not shown; a save writes them back on their own video
+         * (`import-export/kept-suggestions.js`). `camera` is the camera whose video it
+         * is on, null for a video no camera of this session reads. Null when there are
+         * none.
+         * @type {Array<{camera: string|null, video: Object, frameIdx: number, group: *, order: number}>|null}
+         */
+        this.keptSuggestions = null;
     }
 
     addIdentity(name, color) {
@@ -3618,6 +3630,14 @@ export class Session {
         if (this.lazyLoader && typeof this.lazyLoader.renameCamera === 'function') {
             this.lazyLoader.renameCamera(oldName, newName);
         }
+
+        // Suggestions on this camera's video (kept, and the Suggestions panel's)
+        for (const row of this.keptSuggestions || []) {
+            if (row.camera === oldName) row.camera = newName;
+        }
+        this.suggestions = (this.suggestions || []).map(function (s) {
+            return s.camera === oldName ? Object.assign({}, s, { camera: newName }) : s;
+        });
     }
 
     /**

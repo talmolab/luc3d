@@ -23,7 +23,7 @@
  *
  * The list is the active session's `Session.suggestions` (`{camera, frameIdx,
  * group}`), saved in the `.slp` as SLEAP's `suggestions_json`
- * (`import-export/suggestions-io.js`); every edit marks the project dirty.
+ * (saved by `import-export/kept-suggestions.js`); every edit marks the project dirty.
  * The logic is DOM-free in `pose/suggestions.js`. Which groups are open is not
  * remembered (it follows the focused view).
  *
@@ -297,7 +297,14 @@ function addLabeledFrames() {
 }
 
 function shuffle() {
-    setSuggestions(shuffleSuggestions(suggestions(), mulberry32((Math.random() * 0x7fffffff) >>> 0)));
+    // Without their places in the file, so the save writes the shuffled order
+    // (import-export/kept-suggestions.js).
+    var shuffled = shuffleSuggestions(suggestions(), mulberry32((Math.random() * 0x7fffffff) >>> 0));
+    setSuggestions(shuffled.map(function (s) {
+        var copy = Object.assign({}, s);
+        delete copy.order; delete copy.seq;
+        return copy;
+    }));
     setStatus('Shuffled suggestions', 'info');
     refreshSuggestionsPanel({ force: true });
 }
