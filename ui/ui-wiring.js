@@ -46,6 +46,7 @@ import { PLANE_VIS_IDS } from './plane-visibility.js';
 import { newProject, markDirty, clearDirty, quickSave, saveAs, saveCompactCopy, saveProjectSlp, saveProject,
          handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js';
 import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js';
 import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
          loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js';
@@ -59,6 +60,7 @@ import { wireAnimalCountField } from './animal-count-field.js';
 import { wireTailMarkField } from './tail-mark-field.js';
 import { wireReprojThresholdField } from './reproj-threshold-field.js';
 import { wireSkeletonCheckField } from './skeleton-check-field.js';
+import { wireToolbarMenuKeys, keyboardFocus, returnFocusTo } from './toolbar-menu-keys.js';
 // Track Frame Range (#212): the Track Frame split button's dropdown entry.
 import { showTrackRangeModal } from './track-range-modal.js';
 import { showAlignViewsModal } from './view-align-modal.js';
@@ -1108,11 +1110,15 @@ export function setupMenus() {
         menu.appendChild(group);
         return group;
     }
-    function addTrailItems(menu, className, idPrefix, onPick) {
+    // `itemTag`: the toolbar's items are <button>s like the rest of its menus, so
+    // Tab reaches them and Enter and Space pick them without also reaching the
+    // shortcuts (ui/keyboard-target.js). The menu bar's stay <div>s, like every
+    // other item there: nothing opens those menus by keyboard.
+    function addTrailItems(menu, itemTag, className, idPrefix, onPick) {
         if (!menu) return;
         var lengths = addTrailGroup(menu, 'Length', 'Trail length');
         TRAIL_PRESETS.concat([null]).forEach(function (p) {
-            var item = document.createElement('div');
+            var item = document.createElement(itemTag);
             item.className = className;
             if (idPrefix) item.id = idPrefix + (p ? p.key : 'Custom');
             item.setAttribute('role', 'menuitemradio');
@@ -1137,7 +1143,7 @@ export function setupMenus() {
         var sample = TRACK_COLORS[0];
         var shades = addTrailGroup(menu, 'Shade', 'Trail shade');
         TRAIL_SHADES.forEach(function (shade) {
-            var item = document.createElement('div');
+            var item = document.createElement(itemTag);
             item.className = className;
             if (idPrefix) item.id = idPrefix + 'Shade' + shade.key.charAt(0).toUpperCase() + shade.key.slice(1);
             item.setAttribute('role', 'menuitemradio');
@@ -1156,8 +1162,8 @@ export function setupMenus() {
             shadeItems.push({ shade: shade, el: item });
         });
     }
-    addTrailItems(trailsMenu, 'tri-dropdown-item', '', function () {});
-    addTrailItems(trailsSubmenu, 'menu-dropdown-item', 'menuTrails', closeMenus);
+    addTrailItems(trailsMenu, 'button', 'tri-dropdown-item', '', function () {});
+    addTrailItems(trailsSubmenu, 'div', 'menu-dropdown-item', 'menuTrails', closeMenus);
     // Opening either menu (or hovering the button, whose tooltip names the
     // frame count) re-reads state.fps.
     [trailsDropdown, trailsParent].forEach(function (el) {
@@ -1175,6 +1181,9 @@ export function setupMenus() {
     // the frames typed). Enter applies, Esc cancels.
     function showCustomTrailModal() {
         if (document.getElementById('trailCustomModal')) return;
+        // Keyboard focus comes back to the item that opened the dialog, or the
+        // next Tab would start over at the top of the page. A pointer's was released.
+        var opener = keyboardFocus();
         var rate = trailRate(state.fps);
         var overlay = document.createElement('div');
         overlay.className = 'multi-frame-modal-overlay';
@@ -1236,6 +1245,7 @@ export function setupMenus() {
         }
         function close() {
             document.removeEventListener('keydown', onKey, true);
+            returnFocusTo(opener);
             overlay.remove();
         }
         function apply() {
@@ -1362,6 +1372,7 @@ export function setupMenus() {
 
         // 1. Parse all env files, collecting instances per frame per camera
         var envSkeleton = null;
+        var envRefusal = null;
         var envFrames = new Map();
         var totalInstances = 0;
 
@@ -1388,8 +1399,16 @@ export function setupMenus() {
                     }
                 } catch (err) {
                     console.error('[set-env] Failed to parse', files[fi].name, err);
+                    if (isNewerSlpFormatError(err)) envRefusal = err;
                 }
             }
+        }
+
+        // Not triangulated from whichever cameras' files happened to be readable.
+        if (envRefusal) {
+            hideLoading();
+            setStatus(envRefusal.message, 'error');
+            return;
         }
 
         if (totalInstances === 0) {
@@ -1574,11 +1593,15 @@ export function setupMenus() {
                 var file = await handles[0].getFile();
                 // The loader adopts the handle (File ▸ Save's target) only once it
                 // replaces the open project: a cancelled load keeps the old one.
-                handleLoadProject(file, saveTargetHandle(handles[0], file));
+                // Awaited, so the embedded-images check below sees the new project.
+                await handleLoadProject(file, saveTargetHandle(handles[0], file));
             } catch (e) {
                 if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                 handleLoadProject();
             }
+            // Never a file with images no session holds: a save leaves them out, so it would
+            // destroy them. The next Save asks where to save instead.
+            if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;
         } else {
             handleLoadProject();
         }
@@ -1635,7 +1658,7 @@ export function setupMenus() {
                     });
                     if (handles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     var file = await handles[0].getFile();
-                    handleLoadSlpFile(file, saveTargetHandle(handles[0], file));
+                    await handleLoadSlpFile(file, saveTargetHandle(handles[0], file));   // awaited: see menuLoadProject
                 } catch (e) {
                     if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                     // Fallback to input picker
@@ -1643,6 +1666,7 @@ export function setupMenus() {
                     if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     handleLoadSlpFile(slpFiles[0]);
                 }
+                if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;   // see menuLoadProject
             } else {
                 var slpFiles = await pickFiles({ accept: '.slp,.h5' });
                 if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
@@ -3238,6 +3262,7 @@ export function setupUI() {
     wireTailMarkField();
     wireReprojThresholdField();
     wireSkeletonCheckField();
+    wireToolbarMenuKeys();
 
     // Context menu for instance groups
     document.getElementById('ctxUnlinkGroup').addEventListener('click', function () {
