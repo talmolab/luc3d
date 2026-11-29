@@ -17297,7 +17297,12 @@ session's resident/total) rather than truncate silently. Covered by
   array that spans several lines (tomli_w's layout) until its brackets balance
   (`tests/test-calibration-toml-multiline.mjs`), and drops an end-of-line
   `# comment` outside strings (`stripTOMLComment`;
-  `tests/test-calibration-toml-comments.mjs`).
+  `tests/test-calibration-toml-comments.mjs`). A "basic" string's escapes are
+  decoded (`unescapeTOMLBasicString`; a 'literal' string takes none), and
+  `exportCalibrationTOML` writes the name as a basic string with `\\`, `\"` and
+  control characters escaped (`quoteTOMLString`; an ordinary name's bytes are
+  unchanged), so a name with a quote, backslash or newline round-trips and
+  never adds a section (`tests/test-calibration-toml-name-escapes.mjs`).
 - Video matching: `matchVideosToCameras`, `buildVideoGrid`.
 - SLP build: `buildSlpExportData`, `buildPerCameraSlpJson`,
   `buildSlpLabels`, `buildSlpLabelsAllViews`,
