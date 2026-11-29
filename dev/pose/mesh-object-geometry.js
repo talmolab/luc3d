@@ -60,8 +60,8 @@
 
 import {
     planeCycleOrderIds, convexHullOrder3d,
-} from './plane-data.js?v=605f9ab5807a';
-import { applyOriginFrame } from './origin-frame.js?v=605f9ab5807a';
+} from './plane-data.js?v=4f287b6f7450';
+import { applyOriginFrame } from './origin-frame.js?v=4f287b6f7450';
 
 /** Fraction of the bounding-box diagonal two distinct nodes must be within to
  * be reported as suspiciously coincident. */
@@ -115,8 +115,8 @@ function edgeKey(a, b) {
  * no 3D has no position to contribute, and leaving a gap in the ring is exactly
  * what the viewport already does.
  *
- * @param {import('./plane-data.js?v=605f9ab5807a').PlaneSkeleton} plane
- * @param {import('./plane-nodes.js?v=605f9ab5807a').PlaneNodePool} pool
+ * @param {import('./plane-data.js?v=4f287b6f7450').PlaneSkeleton} plane
+ * @param {import('./plane-nodes.js?v=4f287b6f7450').PlaneNodePool} pool
  * @returns {number[]} Node IDs, in ring order. Possibly shorter than the plane.
  */
 export function faceRingNodeIds(plane, pool) {
@@ -621,8 +621,8 @@ export function coincidentNodeReport(nodeIds, vertices, eps) {
  * orientation is defined on the final coordinates and the volume test on the
  * final triangles.
  *
- * @param {import('./mesh-object-3d.js?v=605f9ab5807a').MeshObject3D} obj
- * @param {import('./plane-data.js?v=605f9ab5807a').PlaneModel} model
+ * @param {import('./mesh-object-3d.js?v=4f287b6f7450').MeshObject3D} obj
+ * @param {import('./plane-data.js?v=4f287b6f7450').PlaneModel} model
  * @param {{frame?:Object|null, scale?:number, eps?:number}} [opts]
  *   `frame` - an origin frame from `buildOriginFrame`; applied when present, so
  *             the object comes out in the frame the user established.

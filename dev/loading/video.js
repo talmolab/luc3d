@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=605f9ab5807a';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=605f9ab5807a';
-import { readBlobRange, guardedRangeSource } from './cold-read-guard.js?v=605f9ab5807a';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=4f287b6f7450';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=4f287b6f7450';
+import { readBlobRange, guardedRangeSource } from './cold-read-guard.js?v=4f287b6f7450';
 
 // ---------------------------------------------------------------------------
 // Logging helper

@@ -10,7 +10,7 @@
 //
 // Imports only `id-switch-review.js`, which is import-free.
 
-import { idSwitchOnsets, idSwitchEncounterCount } from './id-switch-review.js?v=605f9ab5807a';
+import { idSwitchOnsets, idSwitchEncounterCount } from './id-switch-review.js?v=4f287b6f7450';
 
 /** Thousands separators, as everywhere else frame counts are shown. */
 function n(v) {
