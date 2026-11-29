@@ -23,7 +23,7 @@
  *
  * The list is the active session's `Session.suggestions` (`{camera, frameIdx,
  * group}`), saved in the `.slp` as SLEAP's `suggestions_json`
- * (`import-export/suggestions-io.js`); every edit marks the project dirty.
+ * (saved by `import-export/kept-suggestions.js`); every edit marks the project dirty.
  * The logic is DOM-free in `pose/suggestions.js`. Which groups are open is not
  * remembered (it follows the focused view).
  *
@@ -37,19 +37,19 @@
  * Seeking and focusing a view are handed in by `setupSuggestionsPanel`
  * (`pose/initialization.js`), like `setupPanelRail`'s `toggleInfoPanel`.
  */
-import { state, interactionManager } from './app-state.js?v=84708a0e8675';
-import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=84708a0e8675';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=84708a0e8675';
-import { formatFrameNumber } from './frame-readout.js?v=84708a0e8675';
-import { frameUserCountInView } from './frame-counters.js?v=84708a0e8675';
-import { showPlaneDialog } from './plane-dialog.js?v=84708a0e8675';
-import { isPlaneModeActive } from './plane-definition.js?v=84708a0e8675';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=84708a0e8675';
+import { state, interactionManager } from './app-state.js?v=2c40dc6b1b11';
+import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=2c40dc6b1b11';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=2c40dc6b1b11';
+import { formatFrameNumber } from './frame-readout.js?v=2c40dc6b1b11';
+import { frameUserCountInView } from './frame-counters.js?v=2c40dc6b1b11';
+import { showPlaneDialog } from './plane-dialog.js?v=2c40dc6b1b11';
+import { isPlaneModeActive } from './plane-definition.js?v=2c40dc6b1b11';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=2c40dc6b1b11';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
     suggestionExists, labeledSummary, groupSuggestionsByView, stepSuggestion,
-} from '../pose/suggestions.js?v=84708a0e8675';
+} from '../pose/suggestions.js?v=2c40dc6b1b11';
 
 const TAB = 'tabSuggestions';
 
@@ -312,7 +312,14 @@ function addLabeledFrames() {
 }
 
 function shuffle() {
-    setSuggestions(shuffleSuggestions(suggestions(), mulberry32((Math.random() * 0x7fffffff) >>> 0)));
+    // Without their places in the file, so the save writes the shuffled order
+    // (import-export/kept-suggestions.js).
+    var shuffled = shuffleSuggestions(suggestions(), mulberry32((Math.random() * 0x7fffffff) >>> 0));
+    setSuggestions(shuffled.map(function (s) {
+        var copy = Object.assign({}, s);
+        delete copy.order; delete copy.seq;
+        return copy;
+    }));
     setStatus('Shuffled suggestions', 'info');
     refreshSuggestionsPanel({ force: true });
 }

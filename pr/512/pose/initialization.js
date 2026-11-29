@@ -10,44 +10,44 @@
 
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline,
-         hasRealVideo, isViewDocked, VIEW_NAMES } from '../ui/app-state.js?v=84708a0e8675';
-import { Instance, UnlinkedInstance, points3dNodeCount, getPoint3d, groupDisplayName } from './pose-data.js?v=84708a0e8675';
+         hasRealVideo, isViewDocked, VIEW_NAMES } from '../ui/app-state.js?v=2c40dc6b1b11';
+import { Instance, UnlinkedInstance, points3dNodeCount, getPoint3d, groupDisplayName } from './pose-data.js?v=2c40dc6b1b11';
 import {
     getInstanceGroupsForFrame, updateTimelineForFrame,
     reTriangulateGroup, sessionHasCalibration, getOrComputeReprojectedInstance,
-} from './triangulation.js?v=84708a0e8675';
-import { OnDemandVideoDecoder, VideoController } from '../loading/video.js?v=84708a0e8675';
-import { rebuildVideoController } from '../loading/session-loader.js?v=84708a0e8675';
-import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=84708a0e8675';
-import { resetPlaneState } from '../import-export/plane-metadata.js?v=84708a0e8675';
-import { createDemoSession } from '../demo-data.js?v=84708a0e8675';
-import { setupUI, setupMenus, updateSeekbar, onPlaybackStateChange, fitTimelineToData, toggleInfoPanel, setSoloView } from '../ui/ui-wiring.js?v=84708a0e8675';
-import { setupPanelRail } from '../ui/panel-rail.js?v=84708a0e8675';
-import { setupMemoryPanel } from '../ui/memory-panel.js?v=84708a0e8675';
-import { setupDemoEntry } from '../ui/demo-entry.js?v=84708a0e8675';
-import { installInfoTips } from '../ui/info-tip.js?v=84708a0e8675';
-import { installNodeTooltip } from '../ui/node-tooltip.js?v=84708a0e8675';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=84708a0e8675';
-import { installTimelineShortcuts } from '../ui/timeline-controller.js?v=84708a0e8675';
-import { setupSkeletonEditing, setupVideosTab, updateInfoPanel } from '../ui/info-panel.js?v=84708a0e8675';
-import { setupRecordingInfo } from '../ui/recording-info.js?v=84708a0e8675';
+} from './triangulation.js?v=2c40dc6b1b11';
+import { OnDemandVideoDecoder, VideoController } from '../loading/video.js?v=2c40dc6b1b11';
+import { rebuildVideoController } from '../loading/session-loader.js?v=2c40dc6b1b11';
+import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=2c40dc6b1b11';
+import { resetPlaneState } from '../import-export/plane-metadata.js?v=2c40dc6b1b11';
+import { createDemoSession } from '../demo-data.js?v=2c40dc6b1b11';
+import { setupUI, setupMenus, updateSeekbar, onPlaybackStateChange, fitTimelineToData, toggleInfoPanel, setSoloView } from '../ui/ui-wiring.js?v=2c40dc6b1b11';
+import { setupPanelRail } from '../ui/panel-rail.js?v=2c40dc6b1b11';
+import { setupMemoryPanel } from '../ui/memory-panel.js?v=2c40dc6b1b11';
+import { setupDemoEntry } from '../ui/demo-entry.js?v=2c40dc6b1b11';
+import { installInfoTips } from '../ui/info-tip.js?v=2c40dc6b1b11';
+import { installNodeTooltip } from '../ui/node-tooltip.js?v=2c40dc6b1b11';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=2c40dc6b1b11';
+import { installTimelineShortcuts, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=2c40dc6b1b11';
+import { setupSkeletonEditing, setupVideosTab, updateInfoPanel } from '../ui/info-panel.js?v=2c40dc6b1b11';
+import { setupRecordingInfo } from '../ui/recording-info.js?v=2c40dc6b1b11';
 import {
     setupPlaneDefinition, planeInteractionCallbacks, syncPlanes3D, refreshPlanePanel,
-} from '../ui/plane-definition.js?v=84708a0e8675';
-import { setupSplitHandles } from '../ui/layout-controls.js?v=84708a0e8675';
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js?v=84708a0e8675';
-import { populateViewStrip, populateSessionStrip, activatePanelForView } from '../ui/sessions-panes.js?v=84708a0e8675';
-import { setupSuggestionsPanel } from '../ui/suggestions-panel.js?v=84708a0e8675';
+} from '../ui/plane-definition.js?v=2c40dc6b1b11';
+import { setupSplitHandles } from '../ui/layout-controls.js?v=2c40dc6b1b11';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js?v=2c40dc6b1b11';
+import { populateViewStrip, populateSessionStrip, activatePanelForView } from '../ui/sessions-panes.js?v=2c40dc6b1b11';
+import { setupSuggestionsPanel } from '../ui/suggestions-panel.js?v=2c40dc6b1b11';
 import {
     manualAssignState, getTotalUnlinkedCount, cleanupManualAssignment, startManualAssignment,
     editGroupState, cancelEditGroup, finishEditGroup, updateEditGroupToast,
     purgeTriangulationDataForGroup,
-} from '../ui/identity-assignment.js?v=84708a0e8675';
-import { getTrackColor, getGroupColor } from '../ui/overlays.js?v=84708a0e8675';
-import { Viewport3D } from '../ui/viewport3d.js?v=84708a0e8675';
-import { isViewport3DVisible, markViewport3DSkipped } from '../ui/panel-visibility.js?v=84708a0e8675';
-import { Timeline } from '../ui/timeline.js?v=84708a0e8675';
-import { InteractionManager } from '../ui/interaction.js?v=84708a0e8675';
+} from '../ui/identity-assignment.js?v=2c40dc6b1b11';
+import { getTrackColor, getGroupColor } from '../ui/overlays.js?v=2c40dc6b1b11';
+import { Viewport3D } from '../ui/viewport3d.js?v=2c40dc6b1b11';
+import { isViewport3DVisible, markViewport3DSkipped } from '../ui/panel-visibility.js?v=2c40dc6b1b11';
+import { Timeline } from '../ui/timeline.js?v=2c40dc6b1b11';
+import { InteractionManager } from '../ui/interaction.js?v=2c40dc6b1b11';
 
 // ============================================
 // Logging
@@ -1124,14 +1124,12 @@ export function setupTimeline() {
         fitTimelineToData();
     }
 
-    // Timeline display mode toggles
+    // Timeline display mode toggles (Track All also switches it: pose/tracker.js)
     var modeToggle = document.getElementById('timelineModeToggle');
     if (modeToggle) {
         modeToggle.querySelectorAll('.timeline-mode-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
-                modeToggle.querySelectorAll('.timeline-mode-btn').forEach(function (b) { b.classList.remove('active'); });
-                btn.classList.add('active');
-                if (timeline) timeline.setDisplayMode(btn.getAttribute('data-mode'));
+                setTimelineDisplayMode(btn.getAttribute('data-mode'));
             });
         });
     }

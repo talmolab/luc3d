@@ -353,6 +353,18 @@ try {
     });
     check(eq(p.list, expected), 'eager reopen: the same suggestions, in order', p.list);
     check(p.pill === '14 suggestions' && p.status === '2/14 labeled (14.3%)', 'and the panel shows them, labeled rows counted', { pill: p.pill, status: p.status });
+    // The file's suggestions are the panel's now (kept-suggestions.js): one removed
+    // after the reopen is not written again, and none is written twice.
+    const removedOne = await page.evaluate(async () => {
+        const AS = await import('/ui/app-state.js');
+        const s = AS.state.session;
+        const keep = s.suggestions;
+        s.suggestions = keep.slice(1);
+        const bytes = await window.__sg.captureSave();
+        s.suggestions = keep;
+        return window.__sg.suggestionsJson(bytes);
+    });
+    check(eq(removedOne, want.slice(1)), 'eager reopen, one removed: the save writes the rest, once each', removedOne && removedOne.slice(0, 3));
 
     r = await load('lazy', '__sgEager');
     check(r === true, 'lazy reopen completed', r);
