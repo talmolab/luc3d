@@ -143,7 +143,11 @@ async function openFolder(route, files) {
     const loading = page.evaluate(async ({ route, CAMERAS }) => {
         const loader = await import('/loading/session-loader.js');
         const tri = await import('/pose/triangulation.js');
-        const pad = route === 'lazy' ? [new Uint8Array(tri.LAZY_SLP_THRESHOLD + (1 << 20))] : [];
+        // One Blob for every file's padding: a File made with it refers to its bytes, while
+        // one made from the typed array copies all 151 MB per file, more than Chrome keeps
+        // for a Playwright context on Linux (the lazy loader's worker then cannot read the
+        // file), as in percam-mixed-lazy-eager.
+        const pad = route === 'lazy' ? [new Blob([new Uint8Array(tri.LAZY_SLP_THRESHOLD + (1 << 20))])] : [];
         const mkFile = (bits, rel) => { const f = new File(bits, rel.split('/').pop()); Object.defineProperty(f, 'webkitRelativePath', { value: rel }); return f; };
         const list = CAMERAS.map(c => mkFile([window.__cams[c]].concat(pad), 'root/' + c + '/' + c + '.slp'));
         list.push(mkFile([CAMERAS.map((name, i) => '[cam_' + i + ']\nname = "' + name + '"\nsize = [64, 64]\n'
