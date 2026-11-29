@@ -31,13 +31,13 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=c301c9935db7';
-import { unionTrackNames } from './track-union.js?v=c301c9935db7';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=c301c9935db7';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=8c381f332b28';
+import { unionTrackNames } from './track-union.js?v=8c381f332b28';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=8c381f332b28';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=c301c9935db7';
+} from './lazy-store-rows.js?v=8c381f332b28';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -167,6 +167,8 @@ export class SioLazyLoader {
          * `SioLazyLoader` for the SAME cameras later (e.g. the multi-session
          * streaming save's pass-2 restream, after pass-1 evicted this loader's
          * parsed columnar data — see `saveAllSessionsStreaming` in save-load.js).
+         * File ▸ Save does not: reading a `File` fails once a save in place has
+         * overwritten it.
          */
         this.sourceFiles = new Map();
         /** @type {Map<string, Map<number, number>>} camName -> (videoFrameIdx -> store row) */
@@ -204,8 +206,8 @@ export class SioLazyLoader {
         /**
          * True once a store has been edited IN MEMORY (`remapTracksFromIdentity`,
          * `deleteInstanceRows`) — i.e. the columns no longer match the source
-         * files. The multi-session save's pass 2 re-opens those files, so it
-         * keeps this loader's frame + instance columns from pass 1 when set
+         * files. A multi-session save that evicts re-opens those files in pass 2,
+         * so it keeps this loader's frame + instance columns from pass 1 when set
          * (`commitSessionForMultiSessionSave`, import-export/save-load.js).
          * `_unifyTracks`' load-time re-index does NOT set it: a re-open repeats it.
          */
@@ -264,7 +266,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=c301c9935db7', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=8c381f332b28', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -520,7 +522,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=c301c9935db7', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=8c381f332b28', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
