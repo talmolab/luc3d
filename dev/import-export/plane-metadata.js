@@ -56,13 +56,13 @@ import {
     serializePlaneProject, restorePlaneProject,
     serializePlanePlacements, restorePlanePlacements,
     serializeOriginFrame, restoreOriginFrame,
-} from '../pose/plane-serialization.js?v=feabbedd042b';
+} from '../pose/plane-serialization.js?v=fa82ceccf232';
 // Circular by design, and safe for the same reason the rest of this feature's
 // cycles are: every use below is inside a function body, so the bindings are
 // resolved at call time rather than at module evaluation.
-import { planeState } from '../ui/plane-definition.js?v=feabbedd042b';
-import { originState } from '../ui/origin-definition.js?v=feabbedd042b';
-import { state } from '../ui/app-state.js?v=feabbedd042b';
+import { planeState } from '../ui/plane-definition.js?v=fa82ceccf232';
+import { originState } from '../ui/origin-definition.js?v=fa82ceccf232';
+import { state } from '../ui/app-state.js?v=fa82ceccf232';
 
 /**
  * Every `metadata.lucid` key this module may write. Exported so the

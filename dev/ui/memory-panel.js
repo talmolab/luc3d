@@ -40,15 +40,15 @@
  * The samples live in a ring in memory (`MemoryRing`): nothing goes to the
  * `.slp` or `localStorage`. Test hook: `window.__lucidMemoryPanel`.
  */
-import { onPanelRailChange, isPanelOnScreen } from './panel-rail.js?v=feabbedd042b';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=feabbedd042b';
-import { state } from './app-state.js?v=feabbedd042b';
-import { loadingCardText } from './loading-overlay.js?v=feabbedd042b';
+import { onPanelRailChange, isPanelOnScreen } from './panel-rail.js?v=fa82ceccf232';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=fa82ceccf232';
+import { state } from './app-state.js?v=fa82ceccf232';
+import { loadingCardText } from './loading-overlay.js?v=fa82ceccf232';
 import {
     MEMORY_SAMPLE_MS, MEMORY_WINDOWS, UA_MEMORY_EVERY_MS,
     MemoryRing, readHeap, summarizeUaMemory, projectCounts, formatMB, plotGeometry,
     runName, runSpans, placeRunLabels, formatDuration, sampleAt, formatAgo, readingsCsv,
-} from './memory-plot.js?v=feabbedd042b';
+} from './memory-plot.js?v=fa82ceccf232';
 
 const TAB = 'tabMemory';
 const PLOT_W = 260;
