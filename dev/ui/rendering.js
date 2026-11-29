@@ -6,38 +6,38 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=c6477dd1cdff';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=c6477dd1cdff';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=c6477dd1cdff';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=5a4bec2909f1';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=5a4bec2909f1';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=5a4bec2909f1';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=c6477dd1cdff';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=c6477dd1cdff';
-import { drawFrameOverlays } from './overlays.js?v=c6477dd1cdff';
-import { syncViewLegends } from './view-legend.js?v=c6477dd1cdff';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=c6477dd1cdff';
+} from '../pose/triangulation.js?v=5a4bec2909f1';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=5a4bec2909f1';
+import { drawFrameOverlays } from './overlays.js?v=5a4bec2909f1';
+import { syncViewLegends } from './view-legend.js?v=5a4bec2909f1';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=5a4bec2909f1';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=c6477dd1cdff';
-import { drawAnimalOutlines } from './animal-outlines.js?v=c6477dd1cdff';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=5a4bec2909f1';
+import { drawAnimalOutlines } from './animal-outlines.js?v=5a4bec2909f1';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=c6477dd1cdff';
-import { syncTailMarkField } from './tail-mark-field.js?v=c6477dd1cdff';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=c6477dd1cdff';
-import { syncSmoothingButton } from './smoothing-button.js?v=c6477dd1cdff';
-import { syncRunButtons } from './run-buttons.js?v=c6477dd1cdff';
+import { syncAnimalCountField } from './animal-count-field.js?v=5a4bec2909f1';
+import { syncTailMarkField } from './tail-mark-field.js?v=5a4bec2909f1';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=5a4bec2909f1';
+import { syncSmoothingButton } from './smoothing-button.js?v=5a4bec2909f1';
+import { syncRunButtons } from './run-buttons.js?v=5a4bec2909f1';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=c6477dd1cdff';
-import { updateFrameInfo } from './info-panel.js?v=c6477dd1cdff';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=5a4bec2909f1';
+import { updateFrameInfo } from './info-panel.js?v=5a4bec2909f1';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=c6477dd1cdff';
+} from './frame-counters.js?v=5a4bec2909f1';
 
 // ============================================
 // Reproj/Error visibility

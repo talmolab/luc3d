@@ -10,29 +10,29 @@
 import { mat3x3Multiply, Camera, FrameGroup, Instance, UnlinkedInstance, InstanceGroup,
          makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d,
          setPoint3d, clearPoint3d, someValidPoint3d, countPoints3d, pooledPoints3d,
-         isPoints3dSmoothed } from './pose-data.js?v=c6477dd1cdff';
+         isPoints3dSmoothed } from './pose-data.js?v=5a4bec2909f1';
 // The Jacobi eigensolver and the least-squares plane fit live in
 // `pose/plane-fit.js`, so `pose/plane-data.js` can reach the fit without
 // importing this module — and the whole UI with it. `fitPlaneToPoints3d` is
 // re-exported unchanged, because every existing caller and test reads it here.
-import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=c6477dd1cdff';
+import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=5a4bec2909f1';
 export { fitPlaneToPoints3d };
-import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=c6477dd1cdff';
+import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=5a4bec2909f1';
 // Pass 3i-2: triangulation orchestration moved out of app.js
-import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=c6477dd1cdff';
-import { updateTriangulationBadge } from '../ui/info-panel.js?v=c6477dd1cdff';
-import { isCameraTracked, getTrackingThreshold, getDefaultTriangulationMethod } from '../ui/settings.js?v=c6477dd1cdff';
-import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=c6477dd1cdff';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=c6477dd1cdff';
-import { createGroupSolver } from './triangulation-pool.js?v=c6477dd1cdff';
-import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=c6477dd1cdff';
+import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=5a4bec2909f1';
+import { updateTriangulationBadge } from '../ui/info-panel.js?v=5a4bec2909f1';
+import { isCameraTracked, getTrackingThreshold, getDefaultTriangulationMethod } from '../ui/settings.js?v=5a4bec2909f1';
+import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=5a4bec2909f1';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=5a4bec2909f1';
+import { createGroupSolver } from './triangulation-pool.js?v=5a4bec2909f1';
+import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=5a4bec2909f1';
 import { evictLazyFrameGroups, holdLazyResidency, releaseLazyResidency, releaseFrameMembers2d,
-         dropDerivedReprojections, lazyRowInstance, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=c6477dd1cdff';
+         dropDerivedReprojections, lazyRowInstance, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=5a4bec2909f1';
 // Pass 3i-3: update3DViewport moved to pose/initialization.js.
-import { update3DViewport } from './initialization.js?v=c6477dd1cdff';
-import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=c6477dd1cdff';
+import { update3DViewport } from './initialization.js?v=5a4bec2909f1';
+import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=5a4bec2909f1';
 import { skeletonCheckForRun, invalidateSkeletonCheck, groupNeedsSkeletonCheck, framesNeedingSkeletonCheck }
-    from './skeleton-check-run.js?v=c6477dd1cdff';
+    from './skeleton-check-run.js?v=5a4bec2909f1';
 // The pure math (DLT, refinement, reprojection, triangulateAndReproject) lives
 // in ./triangulation-core.js so a worker can load it; re-exported below so every
 // existing import of these names from this module keeps working.
@@ -52,7 +52,7 @@ import {
     hungarianAlgorithm, cameraCenter, backProjectToRay, backProjectToRays,
     pointToRayDistance, pointsToRayDistances,
     computeFundamentalMatrix, epipolarError, epipolarErrorMatrix,
-} from './triangulation-core.js?v=c6477dd1cdff';
+} from './triangulation-core.js?v=5a4bec2909f1';
 export {
     triangulatePointDLT, triangulatePoints, clearPointsBehindEveryView, BA_ROBUST_SCALE_PX,
     triangulatePointBA, triangulatePointsBA,
@@ -1539,7 +1539,9 @@ function finalizeLazyFrameGroup(session, fg, frameIdx) {
         var mm2 = memberByCamIdx.get(cn2);
         var grouped = [];
         for (var bi = 0; bi < built.length; bi++) {
-            var member = mm2 ? mm2.get(bi) : undefined;
+            // Not `bi`: a pose the session does not show has no entry here, and the
+            // poses after it keep their positions in the file's frame.
+            var member = mm2 ? mm2.get(built[bi]._rawInstIndex) : undefined;
             if (member) {
                 if (member._lazy2d) {
                     // Hydrate the member's 2D from the store instance at this row.
@@ -1637,6 +1639,7 @@ async function hydrateLazyCameras(session, frameIdx, camNames) {
         var haveUl = fg.getUnlinkedInstances(camName);
         if (haveUl && haveUl.length > 0) continue;
         for (var ii = 0; ii < instances.length; ii++) {
+            if (!instances[ii]) continue;   // a pose this session does not show
             var d = instances[ii];
             var inst = lazyRowInstance(d, lazyInstanceTrackIdx(d.trackIdx));
             inst._rawInstIndex = ii;   // see the note in ensureLazyFrameData
@@ -1684,6 +1687,7 @@ export async function ensureLazyFrameData(frameIdx) {
     var fg = new FrameGroup(frameIdx);
     for (var [camName, instances] of cameraData) {
         for (var ii = 0; ii < instances.length; ii++) {
+            if (!instances[ii]) continue;   // a pose this session does not show
             var instData = instances[ii];
             var inst = lazyRowInstance(instData, lazyInstanceTrackIdx(instData.trackIdx));
             // `ii` is this instance's position in the frame's raw instance list,
@@ -1731,6 +1735,7 @@ export function buildLazyFrameGroupSync(frameIdx) {
     var fg = new FrameGroup(frameIdx);
     for (var [camName, instances] of cached) {
         for (var ii = 0; ii < instances.length; ii++) {
+            if (!instances[ii]) continue;   // a pose this session does not show
             var instData = instances[ii];
             var inst = lazyRowInstance(instData, lazyInstanceTrackIdx(instData.trackIdx));
             // See the identical tag in ensureLazyFrameData above — this is
