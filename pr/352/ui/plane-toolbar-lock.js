@@ -16,7 +16,7 @@
 // because the binding is read INSIDE the function body, never at module top
 // level, where a circular import is still `undefined`.
 
-import { planeState } from './plane-definition.js?v=4c9824448b95';
+import { planeState } from './plane-definition.js?v=274a6f4fa18d';
 
 /**
  * The toolbar buttons Defining Plane Mode blocks.
@@ -59,6 +59,11 @@ const PLANE_LOCKED_TOOLBAR_IDS = [
  * settings that stay live, so they open, and every run item in them is a
  * `<button>` disabled one by one (the list above). A new run item in those
  * menus must be a `<button>` and go in that list.
+ *
+ * Nothing opens those three by keyboard, because their buttons are disabled, so
+ * what is in them is mouse-only in the mode. That is on purpose: planes are placed by dragging, only runs read those
+ * settings, and the mode blocks runs. Making the menus Tab stops works, but takes
+ * Sessions to the User checkbox from 1 press to 13.
  *
  * @type {string[]}
  */

@@ -6,40 +6,41 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=4c9824448b95';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=4c9824448b95';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=4c9824448b95';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=274a6f4fa18d';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=274a6f4fa18d';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=274a6f4fa18d';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=4c9824448b95';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=4c9824448b95';
-import { drawFrameOverlays } from './overlays.js?v=4c9824448b95';
-import { syncViewLegends } from './view-legend.js?v=4c9824448b95';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=4c9824448b95';
-import { poseCheckOf } from '../pose/pose-check-session.js?v=4c9824448b95';
-import { syncSeekbarPoseFlags } from './seekbar-pose-flags.js?v=4c9824448b95';
+} from '../pose/triangulation.js?v=274a6f4fa18d';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=274a6f4fa18d';
+import { drawFrameOverlays } from './overlays.js?v=274a6f4fa18d';
+import { syncViewLegends } from './view-legend.js?v=274a6f4fa18d';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=274a6f4fa18d';
+import { poseCheckOf } from '../pose/pose-check-session.js?v=274a6f4fa18d';
+import { syncSeekbarPoseFlags } from './seekbar-pose-flags.js?v=274a6f4fa18d';
 
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=4c9824448b95';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=274a6f4fa18d';
+import { drawAnimalOutlines } from './animal-outlines.js?v=274a6f4fa18d';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=4c9824448b95';
-import { syncTailMarkField } from './tail-mark-field.js?v=4c9824448b95';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=4c9824448b95';
-import { syncSmoothingButton } from './smoothing-button.js?v=4c9824448b95';
-import { syncRunButtons } from './run-buttons.js?v=4c9824448b95';
+import { syncAnimalCountField } from './animal-count-field.js?v=274a6f4fa18d';
+import { syncTailMarkField } from './tail-mark-field.js?v=274a6f4fa18d';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=274a6f4fa18d';
+import { syncSmoothingButton } from './smoothing-button.js?v=274a6f4fa18d';
+import { syncRunButtons } from './run-buttons.js?v=274a6f4fa18d';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=4c9824448b95';
-import { updateFrameInfo } from './info-panel.js?v=4c9824448b95';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=274a6f4fa18d';
+import { updateFrameInfo } from './info-panel.js?v=274a6f4fa18d';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=4c9824448b95';
+} from './frame-counters.js?v=274a6f4fa18d';
 
 // A view's verdict function for drawFrameOverlays' pose-check marks.
 function poseCheckOfView(session, viewName) {
@@ -253,7 +254,8 @@ const MAX_OVERLAY_AREA = 268435456; // 2^28 px
 //    or not, and with or without a method: a re-solve would show LUCID's
 //    answer rather than the 3D the project holds. SMOOTHED 3D
 //    (`isPoints3dSmoothed`) is reprojected the same way, or the display would
-//    re-solve the unsmoothed answer from the 2D. Any other group (Track
+//    re-solve the unsmoothed answer from the 2D; so is 3D the skeleton check
+//    REPAIRED (`group.skeletonRepaired`, pose/skeleton-check-run.js). Any other group (Track
 //    All's provisional 3D, an edited group) is re-solved, as before.
 //  - **It keeps what it made for at most DERIVED_FRAMES_KEEP frames per
 //    session** (`noteDerivedFrame`), dropping the least recently filled
@@ -277,6 +279,7 @@ export function fillLazyReprojections(fi, instanceGroups) {
                 if (_threshold == null) _threshold = getTrackingThreshold('reprojErrorThreshold') || 0;
                 var _triRes;
                 if (!_grp.dirty && (isPoints3dFromFile(_grp.points3d) || isPoints3dSmoothed(_grp.points3d) ||
+                    _grp.skeletonRepaired ||   // a re-solve would undo Triangulate's skeleton check
                     (_grp.triangulationMethod != null && !(_threshold > 0)))) {
                     _triRes = reprojectStoredPoints3d(_grp, state.session.cameras);
                 } else {
@@ -587,8 +590,10 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         // project — the shared `frameIdx`.
         var vFrameGroup = frameGroup, vGroups = instanceGroups, vSelected = selectedInstanceGroup;
         var vFrame = viewFrames ? viewFrames[view.name] : undefined;
+        var vIdx = frameIdx;
         if (vFrame != null && vFrame !== frameIdx &&
             !(state.session.lazyLoader && !state.session.frameGroups.has(vFrame))) {
+            vIdx = vFrame;
             vFrameGroup = state.session.getFrameGroup(vFrame);
             vGroups = getInstanceGroupsForFrame(vFrame);
             if (!filledFrames) filledFrames = new Set();
@@ -767,6 +772,10 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             poseCheckOf: state.session && state.session.poseCheck
                 ? poseCheckOfView(state.session, view.name) : null,
         });
+
+        // Visibility ▸ Animal Outlines: drawn BEHIND the skeletons just drawn
+        // (`destination-over`), at the frame this view shows. A no-op when off.
+        drawAnimalOutlines(view, vIdx, vFrameGroup, vGroups, { overlaySizeScale: overlaySizeScale });
 
         // Annotated planes (View ▸ Define Planes). Frame-independent, so they
         // are drawn on every frame regardless of the current FrameGroup.

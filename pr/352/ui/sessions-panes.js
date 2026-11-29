@@ -28,23 +28,25 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=4c9824448b95';
-import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=4c9824448b95';
-import { setPageProject } from './page-title.js?v=4c9824448b95';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=4c9824448b95';
+} from './app-state.js?v=274a6f4fa18d';
+import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=274a6f4fa18d';
+import { setPageProject } from './page-title.js?v=274a6f4fa18d';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=274a6f4fa18d';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=4c9824448b95';
+} from '../pose/triangulation.js?v=274a6f4fa18d';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=4c9824448b95';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel } from '../loading/video.js?v=4c9824448b95';
-import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=4c9824448b95';
+} from '../loading/session-loader.js?v=274a6f4fa18d';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=274a6f4fa18d';
+import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=274a6f4fa18d';
+import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=274a6f4fa18d';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=274a6f4fa18d';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -52,23 +54,25 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=4c9824448b95';
+} from './video-filters.js?v=274a6f4fa18d';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=4c9824448b95';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=274a6f4fa18d';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=4c9824448b95';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=4c9824448b95';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=4c9824448b95';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=4c9824448b95';
+import { setSoloView } from './ui-wiring.js?v=274a6f4fa18d';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=274a6f4fa18d';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=274a6f4fa18d';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=274a6f4fa18d';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=274a6f4fa18d';
+import { wireMenuReturn } from './toolbar-menu-keys.js?v=274a6f4fa18d';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=4c9824448b95';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=4c9824448b95';
+import { setup3DViewport } from '../pose/initialization.js?v=274a6f4fa18d';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=274a6f4fa18d';
 
 // ============================================
 // Dockview Pane Manager
@@ -102,6 +106,9 @@ class VideoPaneRenderer {
         // reads the zoom as a % of 1:1 (`applyZoom` writes the label) and a
         // click fits the view; hovering opens a menu of presets — the
         // Triangulate split-button pattern, the same pure-CSS `.tri-dropdown`.
+        // Its items are <button>s too, so Tab reaches them and Enter and Space
+        // pick them without also reaching the shortcuts (ui/keyboard-target.js),
+        // and Esc closes it like the toolbar's menus (ui/toolbar-menu-keys.js).
         var findView = function () {
             return state.views.find(function (v) { return v.name === self.viewName; });
         };
@@ -140,7 +147,7 @@ class VideoPaneRenderer {
             });
         };
         ZOOM_PRESET_PERCENTS.concat([null]).forEach(function (pct) {
-            var item = document.createElement('div');
+            var item = document.createElement('button');
             item.className = 'tri-dropdown-item';
             item.setAttribute('role', pct ? 'menuitemradio' : 'menuitem');
             if (pct) item.setAttribute('data-zoom-pct', String(pct));
@@ -159,6 +166,8 @@ class VideoPaneRenderer {
             if (pct) presetItems.push({ pct: pct, el: item });
         });
         badge.addEventListener('mouseenter', refreshPresetChecks);
+        badge.addEventListener('focusin', refreshPresetChecks);
+        wireMenuReturn(badge);
         badge.appendChild(unzoomBtn);
         badge.appendChild(menu);
         this.element.appendChild(badge);
@@ -1131,7 +1140,7 @@ export function populateViewStrip() {
 
             // Render first frame directly from decoder to thumbnail
             if (view.decoder) {
-                view.decoder.getFrame(0).then(function (frame) {
+                view.decoder.getFrame(view.decoder.firstFrame || 0).then(function (frame) {
                     if (frame && thumbCanvas) {
                         var ctx = thumbCanvas.getContext('2d');
                         ctx.drawImage(frame, 0, 0, thumbCanvas.width, thumbCanvas.height);
@@ -1536,6 +1545,8 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
             fg.instances.delete(viewName);
             if (fg.unlinkedInstances) fg.unlinkedInstances.delete(viewName);
         }
+        moveKeptSuggestions(fromSession, toSession, viewName);
+        moveKeptCameraPoses(fromSession, toSession, viewName);
 
         // 2. Remove view from InstanceGroups and re-triangulate
         for (var [frameIdx2, groups] of fromSession.instanceGroups) {
@@ -1687,7 +1698,10 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 }
 
 export function removeSession(idx) {
-    if (!confirm('Delete session "' + state.sessions[idx].name + '"?')) return;
+    // The other sessions of its file live on this one, and only it writes them back.
+    var nUnopened = state.sessions[idx].unopenedSessions ? state.sessions[idx].unopenedSessions.sessions.length : 0;
+    if (!confirm('Delete session "' + state.sessions[idx].name + '"?' + (nUnopened > 0
+        ? ' The ' + nUnopened + ' other session' + (nUnopened === 1 ? '' : 's') + ' in its file, not open here, will not be saved with this project.' : ''))) return;
 
     // Clean up lazy loader if present
     var sess = state.sessions[idx];
@@ -1720,6 +1734,7 @@ export function removeSession(idx) {
         state.slpFileHandle = null;
         state.triangulationResults = new Map();
         state.views = [];
+        closeEmbeddedFrames(state);
         state.videoFiles = [];
         state.keypoints3d = null;
         state.lastUserPoints = new Map();
@@ -1813,7 +1828,9 @@ export function removeSession(idx) {
         var rmVi = 0;
         for (var nvi = 0; nvi < state.session.videoFileIndices.length; nvi++) {
             var vf = state.videoFiles[state.session.videoFileIndices[nvi]];
-            if (vf && vf.file && rmVi < state.decoderPool.length) {
+            if (vf && !vf.file && vf.decoder) {
+                createViewForVideoFile(vf);   // embedded in the .slp: its own decoder
+            } else if (vf && vf.file && rmVi < state.decoderPool.length) {
                 vf.decoder = state.decoderPool[rmVi];
                 rmVi++;
                 createViewForVideoFile(vf);
@@ -1851,84 +1868,13 @@ export function removeSession(idx) {
     setStatus('Session removed', 'success');
 }
 
-/**
- * Modal shown when switching away from a session with unsaved changes.
- * Resolves to 'save', 'discard', or 'cancel'. Esc = cancel (CLAUDE.md modal
- * convention). Kept dependency-light (raw DOM) so it works anywhere switchSession
- * runs; returns 'discard' immediately if there is no DOM (headless/tests).
- * @param {Object} session
- * @returns {Promise<'save'|'discard'|'cancel'>}
- */
-function promptSaveBeforeSwitch(session) {
-    if (typeof document === 'undefined' || !document.body) return Promise.resolve('discard');
-    return new Promise(function (resolve) {
-        var name = (session && session.name) || 'this session';
-        var overlay = document.createElement('div');
-        overlay.className = 'multi-frame-modal-overlay';
-        var modal = document.createElement('div');
-        modal.className = 'multi-frame-modal';
-        modal.innerHTML =
-            '<h3>Unsaved changes</h3>' +
-            '<div style="margin:8px 0 14px;line-height:1.5;">You have unsaved changes in <b>' +
-            String(name).replace(/[&<>]/g, '') + '</b>. Switching sessions will unload it to free memory.' +
-            '<br>Save your changes before switching?</div>' +
-            '<div class="modal-actions">' +
-            '<button id="swCancel">Cancel</button>' +
-            '<button id="swDiscard" class="danger">Discard &amp; switch</button>' +
-            '<button id="swSave" class="primary">Save &amp; switch</button>' +
-            '</div>';
-        overlay.appendChild(modal);
-        document.body.appendChild(overlay);
-        function done(choice) {
-            document.removeEventListener('keydown', onKey);
-            overlay.remove();
-            resolve(choice);
-        }
-        function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done('cancel'); } }
-        document.addEventListener('keydown', onKey);
-        modal.querySelector('#swCancel').addEventListener('click', function () { done('cancel'); });
-        modal.querySelector('#swDiscard').addEventListener('click', function () { done('discard'); });
-        modal.querySelector('#swSave').addEventListener('click', function () { done('save'); });
-    });
-}
-
 export async function switchSession(newIdx) {
     if (newIdx === state.activeSessionIdx) return;
     if (newIdx < 0 || newIdx >= state.sessions.length) return;
 
-    // Active-session memory model: leaving a session lets us evict its ~1 GB of
-    // lazy data, so unsaved changes on it would be lost. Prompt first. Only
-    // fires for a genuinely dirty outgoing session — so the brace-walked
-    // session-switch tests (which never dirty a session) are unaffected.
-    var _leaving = state.sessions[state.activeSessionIdx];
-    if (_leaving && _leaving.isDirty) {
-        var choice = await promptSaveBeforeSwitch(_leaving);
-        if (choice === 'cancel') return;                 // stay put
-        if (choice === 'save') {
-            await quickSave();
-            if (_leaving.isDirty) return;                // save cancelled/failed → don't switch
-        } else if (choice === 'discard') {
-            _leaving.isDirty = false;                    // proceed; changes will be dropped on evict
-        }
-    }
-
-    // Active-session memory model: now that the outgoing session is either
-    // clean or the user explicitly discarded its changes, free its ~1 GB+ of
-    // lazy data. `quickSave()` (the 'save' choice above) durably persists
-    // EVERY session in `state.sessions`, not just this one — for a
-    // multi-session project, `saveAllSessionsStreaming` (import-export/
-    // save-load.js) already evicted `lazyLoader` as part of saving, so this is
-    // a no-op there; for a single lazy session (or the 'discard' choice) this
-    // is what actually reclaims the memory. Re-activating this session later
-    // reopens it from scratch (the existing "load session folder" path) —
-    // there's no lazy re-hydration from within one project .slp yet.
-    if (_leaving && _leaving.lazyLoader) {
-        _leaving.lazyLoader.close();
-        _leaving.lazyLoader = null;
-        _leaving.frameGroups = new Map();
-        _leaving.instanceGroups = new Map();
-        _leaving.triangulationResults = null;
-    }
+    // The session being left stays as it is, loader and groups included: only it
+    // holds its groups, 3D and edits, and a save writes every session. Its unsaved
+    // changes stay unsaved, and nothing asks about them here.
 
     // Cold-reserve initialization — decoders trimmed off the active pool
     // (when a smaller session follows a larger one) park here and get
@@ -1988,10 +1934,13 @@ export async function switchSession(newIdx) {
         videoController.stopPlayback();
     }
 
-    // Null out old session's decoder references (decoders stay in pool)
+    // Null out old session's decoder references (decoders stay in pool). A video
+    // embedded in the .slp has no file to reopen and its decoder is not pooled,
+    // so it keeps it, without its decoded frames.
     for (var ovi = 0; ovi < oldSession.videoFileIndices.length; ovi++) {
         var oldVf = state.videoFiles[oldSession.videoFileIndices[ovi]];
-        if (oldVf) oldVf.decoder = null;
+        if (oldVf && oldVf.file) oldVf.decoder = null;
+        else if (oldVf && oldVf.decoder && oldVf.decoder.releaseFrames) oldVf.decoder.releaseFrames();
     }
 
     // Switch active session
@@ -2156,9 +2105,11 @@ export async function switchSession(newIdx) {
     rebuildVideoController();
 
     var targetFrame = newSession.lastFrame || 0;
+    // Before the refresh, which seeks to the current frame: at the old session's
+    // frame number, that seek can finish last and leave the wrong picture up.
+    state.currentFrame = targetFrame;
     fitCanvasesToCells();
     refreshPaneInteractions();
-    state.currentFrame = targetFrame;
     // Keep the showLoading('Loading videos…') overlay up until the first
     // frame has actually painted (seekToFrame resolves after each pane's
     // decoder has decoded the target frame AND drawImage'd it). This
@@ -2280,6 +2231,8 @@ export async function switchSession(newIdx) {
     try { populateTimelineVisibility(newSession); } catch (e) { /* non-fatal in tests */ }
     // ID-switch results are per session: show this one's list and timeline markers.
     try { refreshIdSwitchPanel(newSession); } catch (e) { /* non-fatal in tests */ }
+    // Outline flags and empty arenas are per session too.
+    try { refreshOutlinePanel(); } catch (e) { /* non-fatal in tests */ }
 
     // Restore per-session timeline height + collapsed state. First visit
     // (no `_timelineHeight` stored) → fit to the new session's data,
@@ -2317,7 +2270,7 @@ function updateViewStripThumbnail(view, thumbCanvas) {
     if (!thumbCanvas) return;
     // Prefer decoding first frame directly from decoder
     if (view.decoder) {
-        view.decoder.getFrame(0).then(function (frame) {
+        view.decoder.getFrame(view.decoder.firstFrame || 0).then(function (frame) {
             if (frame) {
                 var ctx = thumbCanvas.getContext('2d');
                 ctx.drawImage(frame, 0, 0, thumbCanvas.width, thumbCanvas.height);
