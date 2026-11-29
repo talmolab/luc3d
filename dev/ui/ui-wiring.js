@@ -9,7 +9,7 @@
 
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline, VIEW_NAMES,
-         getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js?v=895becddcccf';
+         getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js?v=cd9e250d45ce';
 // Block 1 (Prompt 4): the timeline collapse/fit/sync helpers and the
 // Ctrl/Cmd+J keyboard shortcut installer live in `timeline-controller.js`.
 // Import them explicitly so the local call sites in this file (menu
@@ -21,79 +21,79 @@ import {
     installTimelineShortcuts,
     getCachedTimelineHeight,
     setCachedTimelineHeight,
-} from './timeline-controller.js?v=895becddcccf';
+} from './timeline-controller.js?v=cd9e250d45ce';
 import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, UnlinkedInstance, Identity, Session,
-         someValidPoint3d } from '../pose/pose-data.js?v=895becddcccf';
+         someValidPoint3d } from '../pose/pose-data.js?v=cd9e250d45ce';
 import { ensureLazyFrameData, batchLoadLazyFrames, getInstanceGroupsForFrame, evictLazyFrames,
          loadAllLazyFrames, updateTimelineForFrame, triangulateAndReproject,
-         resolveTriangulationMethod, frameHasGroupedUserInstances } from '../pose/triangulation.js?v=895becddcccf';
-import { LAZY_PLAYBACK_AHEAD } from '../pose/lazy-residency.js?v=895becddcccf';
-import { drawAllOverlays, getVisibilitySettings, updateFrameCounters, setReprojErrorVisible } from './rendering.js?v=895becddcccf';
+         resolveTriangulationMethod, frameHasGroupedUserInstances } from '../pose/triangulation.js?v=cd9e250d45ce';
+import { LAZY_PLAYBACK_AHEAD } from '../pose/lazy-residency.js?v=cd9e250d45ce';
+import { drawAllOverlays, getVisibilitySettings, updateFrameCounters, setReprojErrorVisible } from './rendering.js?v=cd9e250d45ce';
 import { updateInfoPanel, updateFrameInfo, updateTriangulationBadge,
          populateVideosTable, populateCamerasTable, populateSkeletonTable,
          setupSkeletonEditing, exportSkeletonJSON,
          ensureSession, populateSessionAssignTable, populateUnassignedVideos,
-         populateTimelineVisibility } from './info-panel.js?v=895becddcccf';
-import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js?v=895becddcccf';
+         populateTimelineVisibility } from './info-panel.js?v=cd9e250d45ce';
+import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js?v=cd9e250d45ce';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
-import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js?v=895becddcccf';
+import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js?v=cd9e250d45ce';
 // View ▸ Define Planes — "Defining Plane Mode".
-import { togglePlaneMode, syncPlanes3D } from './plane-definition.js?v=895becddcccf';
+import { togglePlaneMode, syncPlanes3D } from './plane-definition.js?v=cd9e250d45ce';
 // The Visibility panel's `Planes` section — the four ids, named from the one
 // module that reads them so this file cannot drift from it.
-import { PLANE_VIS_IDS } from './plane-visibility.js?v=895becddcccf';
+import { PLANE_VIS_IDS } from './plane-visibility.js?v=cd9e250d45ce';
 import { newProject, markDirty, clearDirty, quickSave, saveAs, saveCompactCopy, saveProjectSlp, saveProject,
-         handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=895becddcccf';
-import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js?v=895becddcccf';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=895becddcccf';
-import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js?v=895becddcccf';
+         handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=cd9e250d45ce';
+import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js?v=cd9e250d45ce';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=cd9e250d45ce';
+import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js?v=cd9e250d45ce';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
-         loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js?v=895becddcccf';
-import { OnDemandVideoDecoder, VideoController, hasEmbeddedVideos } from '../loading/video.js?v=895becddcccf';
-import { loadDemoProject } from '../loading/demo-project.js?v=895becddcccf';
+         loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js?v=cd9e250d45ce';
+import { OnDemandVideoDecoder, VideoController, hasEmbeddedVideos } from '../loading/video.js?v=cd9e250d45ce';
+import { loadDemoProject } from '../loading/demo-project.js?v=cd9e250d45ce';
 
 // Pass 3i-1: tracker functions moved out of app.js.
-import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js?v=895becddcccf';
+import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js?v=cd9e250d45ce';
 // The toolbar's Animals field, beside Track Frame / Track All.
-import { wireAnimalCountField } from './animal-count-field.js?v=895becddcccf';
-import { wireTailMarkField } from './tail-mark-field.js?v=895becddcccf';
-import { wireReprojThresholdField } from './reproj-threshold-field.js?v=895becddcccf';
-import { wireSkeletonCheckField } from './skeleton-check-field.js?v=895becddcccf';
-import { wireToolbarMenuKeys, returnFocusTo } from './toolbar-menu-keys.js?v=895becddcccf';
+import { wireAnimalCountField } from './animal-count-field.js?v=cd9e250d45ce';
+import { wireTailMarkField } from './tail-mark-field.js?v=cd9e250d45ce';
+import { wireReprojThresholdField } from './reproj-threshold-field.js?v=cd9e250d45ce';
+import { wireSkeletonCheckField } from './skeleton-check-field.js?v=cd9e250d45ce';
+import { wireToolbarMenuKeys, returnFocusTo } from './toolbar-menu-keys.js?v=cd9e250d45ce';
 // Track Frame Range (#212): the Track Frame split button's dropdown entry.
-import { showTrackRangeModal } from './track-range-modal.js?v=895becddcccf';
-import { showAlignViewsModal } from './view-align-modal.js?v=895becddcccf';
+import { showTrackRangeModal } from './track-range-modal.js?v=cd9e250d45ce';
+import { showAlignViewsModal } from './view-align-modal.js?v=cd9e250d45ce';
 // The deployed release beside the menu bar's Settings button.
-import { showVersionLabel } from './version-label.js?v=895becddcccf';
-import { onColorByChange, setColorByIdentity } from './color-by.js?v=895becddcccf';
+import { showVersionLabel } from './version-label.js?v=cd9e250d45ce';
+import { onColorByChange, setColorByIdentity } from './color-by.js?v=cd9e250d45ce';
 import { TRAIL_PRESETS, MAX_TRAIL_FRAMES, trailPresetFor, trailLabel, trailFrames, trailRate,
          formatTrailSeconds, trailSecondsForFrames, parseTrailSeconds, parseTrailFrames,
-         setTrailSeconds, onTrailSecondsChange } from './trail-presets.js?v=895becddcccf';
-import { TRAIL_SHADES, TRACK_COLORS, trailShadeFor, trailColor, symmetryEdgesFor } from './overlays.js?v=895becddcccf';
-import { installSeekbarTooltip } from './seekbar-tooltip.js?v=895becddcccf';
-import { installSeekbarPreview } from './seekbar-preview.js?v=895becddcccf';
-import { showReadoutFrame, refreshReadoutTotals } from './frame-readout.js?v=895becddcccf';
-import { installSeekbarMarkers, seekbarMarkerAt, describeSwitchMarker, setSeekbarMarkerFrames } from './seekbar-markers.js?v=895becddcccf';
-import { installSeekbarTicks, refreshSeekbarTicks } from './seekbar-ticks.js?v=895becddcccf';
+         setTrailSeconds, onTrailSecondsChange } from './trail-presets.js?v=cd9e250d45ce';
+import { TRAIL_SHADES, TRACK_COLORS, trailShadeFor, trailColor, symmetryEdgesFor } from './overlays.js?v=cd9e250d45ce';
+import { installSeekbarTooltip } from './seekbar-tooltip.js?v=cd9e250d45ce';
+import { installSeekbarPreview } from './seekbar-preview.js?v=cd9e250d45ce';
+import { showReadoutFrame, refreshReadoutTotals } from './frame-readout.js?v=cd9e250d45ce';
+import { installSeekbarMarkers, seekbarMarkerAt, describeSwitchMarker, setSeekbarMarkerFrames } from './seekbar-markers.js?v=cd9e250d45ce';
+import { installSeekbarTicks, refreshSeekbarTicks } from './seekbar-ticks.js?v=cd9e250d45ce';
 // Pass 3i-2: triangulation orchestration moved out of app.js.
-import { triangulateCurrentFrame, triangulateAllFrames } from '../pose/triangulation.js?v=895becddcccf';
+import { triangulateCurrentFrame, triangulateAllFrames } from '../pose/triangulation.js?v=cd9e250d45ce';
 // User settings: default triangulation method + editable keyboard bindings.
 import { getDefaultTriangulationMethod, setDefaultTriangulationMethod, onDefaultTriangulationMethodChange, setHandler,
          dispatchEvent, getActions, formatBinding, getSmoothingParams, setSmoothingParams,
-         onSmoothingParamsChange } from './settings.js?v=895becddcccf';
+         onSmoothingParamsChange } from './settings.js?v=cd9e250d45ce';
 // luc3d #134: post-triangulation temporal smoothing of the 3D tracks.
 import { smoothSessionAsync, smoothFrame, unsmoothSession, resolveSmoothingParams, hasSmoothed3d,
-    removeSmoothing, restoreSmoothing, describeSmoothingConfig, SMOOTH_METHOD_ADAPTIVE } from '../pose/temporal-smoothing.js?v=895becddcccf';
-import { syncSmoothingButton, noteSmoothingScope } from './smoothing-button.js?v=895becddcccf';
-import { smoothingRunOf } from '../import-export/smoothing-metadata.js?v=895becddcccf';
-import { showLoadingProgress, createProgressPacer, yieldToPaint } from './loading-overlay.js?v=895becddcccf';
-import { shouldIgnoreShortcut, installFocusRelease } from './keyboard-target.js?v=895becddcccf';
-import { showSettingsModal } from './settings-modal.js?v=895becddcccf';
+    removeSmoothing, restoreSmoothing, describeSmoothingConfig, SMOOTH_METHOD_ADAPTIVE } from '../pose/temporal-smoothing.js?v=cd9e250d45ce';
+import { syncSmoothingButton, noteSmoothingScope } from './smoothing-button.js?v=cd9e250d45ce';
+import { smoothingRunOf } from '../import-export/smoothing-metadata.js?v=cd9e250d45ce';
+import { showLoadingProgress, createProgressPacer, yieldToPaint } from './loading-overlay.js?v=cd9e250d45ce';
+import { shouldIgnoreShortcut, installFocusRelease } from './keyboard-target.js?v=cd9e250d45ce';
+import { showSettingsModal } from './settings-modal.js?v=cd9e250d45ce';
 // Pass 3i-3: addNewInstanceSmart and update3DViewport moved to pose/initialization.js.
-import { addNewInstanceSmart, update3DViewport, navigateToFrame } from '../pose/initialization.js?v=895becddcccf';
-import { runIdSwitchChecks, setIdSwitchNavigator, setIdSwitchRefresher, updateIdSwitchProgress } from './id-switch-modal.js?v=895becddcccf';
-import { setTrackSummaryNavigator } from './track-summary-modal.js?v=895becddcccf';
+import { addNewInstanceSmart, update3DViewport, navigateToFrame } from '../pose/initialization.js?v=cd9e250d45ce';
+import { runIdSwitchChecks, setIdSwitchNavigator, setIdSwitchRefresher, updateIdSwitchProgress } from './id-switch-modal.js?v=cd9e250d45ce';
+import { setTrackSummaryNavigator } from './track-summary-modal.js?v=cd9e250d45ce';
 // Pass 3f / 3i-4: identity-assignment workflow symbols moved out of app.js.
 // (`swapTracks` joined this module in 3i-4; `seekToLabeledFrame` is now in-module.)
 import {
@@ -102,10 +102,10 @@ import {
     startManualAssignment,
     purgeTriangulationDataForGroup,
     swapTracks,
-} from './identity-assignment.js?v=895becddcccf';
+} from './identity-assignment.js?v=cd9e250d45ce';
 // Custom Instance Delete: DOM-free matching/cascade/durability logic. Imports no
 // project modules itself, which is why it can also be unit tested in isolation.
-import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js?v=895becddcccf';
+import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js?v=cd9e250d45ce';
 // Pass 3g: export-modals workflow symbols moved out of app.js.
 import {
     exportLabels, exportPoints3dH5, exportReprojH5,
@@ -113,21 +113,21 @@ import {
     showSlpExportPerSessionModal,
     showTriangulateMultiFrameModal,
     showGroupByTrackModal, groupByIdentityAndTriangulateAll, showExport3DVideoModal,
-} from './export-modals.js?v=895becddcccf';
-import { showOverlayExportModal } from './overlay-export-modal.js?v=895becddcccf';
+} from './export-modals.js?v=cd9e250d45ce';
+import { showOverlayExportModal } from './overlay-export-modal.js?v=cd9e250d45ce';
 // Pass 3h: sessions-panes workflow symbols moved out of app.js.
 import {
     panelRenderers, multiSelectViews, activatePanelForView, scrollViewStripTo,
     refreshPaneInteractions, clearMultiSelect, clampRotation, syncRotationUI,
     populateViewStrip, populateSessionsPanel, populateSessionStrip,
     showMoveVideoModal, removeSession, switchSession,
-} from './sessions-panes.js?v=895becddcccf';
+} from './sessions-panes.js?v=cd9e250d45ce';
 import {
     nameExists, countNulledByCamera, deleteTrackAt, deleteIdentityAt,
-} from './track-identity-ops.js?v=895becddcccf';
-import { setSessionRotation } from './video-filters.js?v=895becddcccf';
-import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js?v=895becddcccf';
-import { toggleOutlineBrush } from './outline-brush.js?v=895becddcccf';
+} from './track-identity-ops.js?v=cd9e250d45ce';
+import { setSessionRotation } from './video-filters.js?v=cd9e250d45ce';
+import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js?v=cd9e250d45ce';
+import { toggleOutlineBrush } from './outline-brush.js?v=cd9e250d45ce';
 
 /**
  * The handle File ▸ Save may write back to for a file opened with

@@ -12,19 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=895becddcccf';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=895becddcccf';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=895becddcccf';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=895becddcccf';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=cd9e250d45ce';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=cd9e250d45ce';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=cd9e250d45ce';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=cd9e250d45ce';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=895becddcccf';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=895becddcccf';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=895becddcccf';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=895becddcccf';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=895becddcccf';
-import { writePlaneMetadata } from './plane-metadata.js?v=895becddcccf';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=895becddcccf';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=cd9e250d45ce';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=cd9e250d45ce';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=cd9e250d45ce';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=cd9e250d45ce';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=cd9e250d45ce';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=cd9e250d45ce';
+import { writePlaneMetadata } from './plane-metadata.js?v=cd9e250d45ce';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=cd9e250d45ce';
 
 // ============================================
 // Generic file picker
@@ -888,7 +889,8 @@ export function downloadTOML(tomlContent, filename) {
 let _h5wasmReady = null;
 
 /**
- * Initialize h5wasm (loads WASM binary once).
+ * Initialize h5wasm (loads WASM binary once). The one way to `window.h5wasm`, because
+ * it is what guards it (`loading/h5-status-guard.js`).
  * @returns {Promise<Object>} The h5wasm module
  */
 async function initH5wasm() {
@@ -902,7 +904,7 @@ async function initH5wasm() {
             new Promise(function(_, reject) {
                 setTimeout(function() { reject(new Error('h5wasm init timed out (15s)')); }, 15000);
             })
-        ]);
+        ]).then(function() { guardH5Status(h5wasm); });
     }
     await _h5wasmReady;
     return h5wasm;
@@ -2631,7 +2633,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=895becddcccf', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=cd9e250d45ce', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4052,7 +4054,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=895becddcccf', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=cd9e250d45ce', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4207,7 +4209,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=895becddcccf', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=cd9e250d45ce', document.baseURI).href,
         });
     } catch (e) {
         return false;

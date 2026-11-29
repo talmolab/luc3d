@@ -31,13 +31,13 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=895becddcccf';
-import { unionTrackNames } from './track-union.js?v=895becddcccf';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=895becddcccf';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=cd9e250d45ce';
+import { unionTrackNames } from './track-union.js?v=cd9e250d45ce';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=cd9e250d45ce';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=895becddcccf';
+} from './lazy-store-rows.js?v=cd9e250d45ce';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -260,7 +260,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=895becddcccf', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=cd9e250d45ce', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -516,7 +516,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=895becddcccf', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=cd9e250d45ce', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
