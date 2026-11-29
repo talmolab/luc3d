@@ -170,6 +170,9 @@ function panelRows(session, cameraNames) {
     (session.suggestions || []).forEach(function (s, i) {
         var onCamera = cameraNames.has(s.camera);
         if (!onCamera && !s.video) return;
+        // A lazy reader's row whose camera is gone: the reader gives it again at save,
+        // on the video the file named (`lazySuggestionRows`), so it is not written twice.
+        if (!onCamera && s.order === LAZY_ROW_ORDER && session.lazyLoader) return;
         rows.push({
             camera: onCamera ? s.camera : null,
             video: s.video || null,
