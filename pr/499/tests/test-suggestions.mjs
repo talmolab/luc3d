@@ -1,6 +1,7 @@
 /**
- * test-suggestions.mjs — the Suggestions panel's logic (`pose/suggestions.js`)
- * and its `.slp` mapping (`import-export/suggestions-io.js`), both import-free.
+ * test-suggestions.mjs — the Suggestions panel's logic (`pose/suggestions.js`,
+ * import-free). The `.slp` side (`import-export/kept-suggestions.js`) is covered by
+ * e2e `suggestions-panel`, `eager-save-keeps-suggestions` and `lazy-save-keeps-suggestions`.
  *
  *  1. Stride / Random / Frame chunk match sleap-app's `sampleFrames` /
  *     `frameChunkFrames` (frames already suggested are skipped; a range is a
@@ -11,18 +12,12 @@
  *     the session no longer has; rows keep the list's order.
  *  5. Prev / Next: from the selected row, else the row on screen, else an end;
  *     wraps.
- *  6. suggestions-io: a session's suggestions map to its own videos by camera
- *     name (unknown cameras skipped), and back by video index (other sessions'
- *     videos skipped, duplicates dropped, group kept as a number).
  */
 import {
     mulberry32, sampleFrames, frameChunkFrames, generateSuggestions, mergeSuggestions,
     shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion, suggestionExists,
     labeledSummary, groupSuggestionsByView, stepSuggestion, SUGGESTION_METHODS,
 } from '../pose/suggestions.js';
-import {
-    sioSuggestionsForSession, suggestionEntriesFromLabels, readSuggestions,
-} from '../import-export/suggestions-io.js';
 
 let passed = 0, failed = 0;
 const check = (cond, msg, extra) => {
@@ -108,46 +103,6 @@ console.log('\n5. Prev / Next');
     check(eq(stepSuggestion(rows, { camera: 'x', frameIdx: 0 }, { camera: 'b', frameIdx: 1 }, -1), rows[1]),
         'a stale selection falls back to the row on screen');
     check(stepSuggestion([], null, null, 1) === null, 'no rows: null');
-}
-
-console.log('\n6. suggestions-io');
-{
-    class SuggestionFrame { constructor(o) { this.video = o.video; this.frameIdx = o.frameIdx; this.group = o.group; this.metadata = o.metadata || {}; } }
-    const SIO = { SuggestionFrame };
-    const vTop = { id: 'vTop' }, vSide = { id: 'vSide' }, vOther = { id: 'vOther' };
-    const camTop = { name: 'top' }, camSide = { name: 'side' };
-    const sioSession = { cameras: [camTop, camSide], getVideo: (c) => (c === camTop ? vTop : c === camSide ? vSide : null) };
-    const session = { suggestions: [S('side', 7), S('top', 3), S('nope', 1)] };
-    const out = sioSuggestionsForSession(SIO, session, sioSession);
-    check(out.length === 2 && out[0].video === vSide && out[0].frameIdx === 7 && out[1].video === vTop && out[1].group === 0,
-        'each suggestion on its own camera\'s video; a camera with no video is skipped');
-    check(sioSuggestionsForSession(SIO, { suggestions: [] }, sioSession).length === 0, 'no suggestions: nothing written');
-    check(sioSuggestionsForSession(SIO, {}, sioSession).length === 0, 'a session without the field: nothing written');
-    const plain = sioSuggestionsForSession({}, session, sioSession);
-    check(plain.length === 2 && plain[0].video === vSide && plain[0].frameIdx === 7 && plain[0].group === 0,
-        'without the SuggestionFrame class: plain entries, never none');
-
-    const labels = {
-        videos: [vOther, vTop, vSide],
-        suggestions: [
-            { video: vSide, frameIdx: 7, metadata: { group: 2 } },
-            { video: vTop, frameIdx: 3, group: 'default', metadata: {} },
-            { video: vOther, frameIdx: 9, metadata: { group: 0 } },
-            { video: vTop, frameIdx: 3, metadata: { group: 0 } },
-            { video: { id: 'unknown' }, frameIdx: 1 },
-        ],
-    };
-    const entries = suggestionEntriesFromLabels(labels);
-    check(eq(entries, [
-        { videoIdx: 2, frameIdx: 7, group: 2 }, { videoIdx: 1, frameIdx: 3, group: 0 },
-        { videoIdx: 0, frameIdx: 9, group: 0 }, { videoIdx: 1, frameIdx: 3, group: 0 },
-    ]), 'entries by video index; a video not in the file is dropped; a non-numeric group reads 0', entries);
-    const target = { suggestions: [S('old', 1)] };
-    const n = readSuggestions(target, entries, (vi) => ({ 1: 'top', 2: 'side' })[vi] || null);
-    check(n === 2 && eq(target.suggestions, [{ camera: 'side', frameIdx: 7, group: 2 }, S('top', 3)]),
-        'read: only this session\'s videos, duplicates dropped, replaces the old list', target.suggestions);
-    check(readSuggestions(target, undefined, () => 'x') === 0 && eq(target.suggestions, []), 'no entries: an empty list');
-    check(eq(suggestionEntriesFromLabels({ videos: [] }), []), 'a file without suggestions: no entries');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

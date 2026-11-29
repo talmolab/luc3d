@@ -16,7 +16,7 @@
  * Imports only pose/id-switch-check.js (and through it pose/pose-data.js),
  * both DOM-free.
  */
-import { gridFromMessage, scoreSizeGrid } from './id-switch-check.js?v=27cccaea91f1';
+import { gridFromMessage, scoreSizeGrid } from './id-switch-check.js?v=8a5a70e2c220';
 
 self.onmessage = async function (ev) {
     var m = ev.data;

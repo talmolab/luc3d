@@ -28,23 +28,25 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=27cccaea91f1';
-import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=27cccaea91f1';
-import { setPageProject } from './page-title.js?v=27cccaea91f1';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=27cccaea91f1';
+} from './app-state.js?v=8a5a70e2c220';
+import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=8a5a70e2c220';
+import { setPageProject } from './page-title.js?v=8a5a70e2c220';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=8a5a70e2c220';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=27cccaea91f1';
+} from '../pose/triangulation.js?v=8a5a70e2c220';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=27cccaea91f1';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=27cccaea91f1';
-import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=27cccaea91f1';
+} from '../loading/session-loader.js?v=8a5a70e2c220';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=8a5a70e2c220';
+import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js?v=8a5a70e2c220';
+import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=8a5a70e2c220';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=8a5a70e2c220';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -52,25 +54,25 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=27cccaea91f1';
+} from './video-filters.js?v=8a5a70e2c220';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=27cccaea91f1';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=8a5a70e2c220';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=27cccaea91f1';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=27cccaea91f1';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=27cccaea91f1';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=27cccaea91f1';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=27cccaea91f1';
+import { setSoloView } from './ui-wiring.js?v=8a5a70e2c220';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=8a5a70e2c220';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=8a5a70e2c220';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=8a5a70e2c220';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=8a5a70e2c220';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=27cccaea91f1';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=27cccaea91f1';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=27cccaea91f1';
+import { setup3DViewport } from '../pose/initialization.js?v=8a5a70e2c220';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=8a5a70e2c220';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=8a5a70e2c220';
 
 // ============================================
 // Dockview Pane Manager
@@ -1540,6 +1542,8 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
             fg.instances.delete(viewName);
             if (fg.unlinkedInstances) fg.unlinkedInstances.delete(viewName);
         }
+        moveKeptSuggestions(fromSession, toSession, viewName);
+        moveKeptCameraPoses(fromSession, toSession, viewName);
 
         // 2. Remove view from InstanceGroups and re-triangulate
         for (var [frameIdx2, groups] of fromSession.instanceGroups) {
@@ -1691,7 +1695,10 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 }
 
 export function removeSession(idx) {
-    if (!confirm('Delete session "' + state.sessions[idx].name + '"?')) return;
+    // The other sessions of a lazily opened file live on this one, and only it writes them back.
+    var nUnopened = state.sessions[idx].unopenedSessions ? state.sessions[idx].unopenedSessions.sessions.length : 0;
+    if (!confirm('Delete session "' + state.sessions[idx].name + '"?' + (nUnopened > 0
+        ? ' The ' + nUnopened + ' other session' + (nUnopened === 1 ? '' : 's') + ' in its file, not open here, will not be saved with this project.' : ''))) return;
 
     // Clean up lazy loader if present
     var sess = state.sessions[idx];

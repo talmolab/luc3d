@@ -7,7 +7,7 @@
  * the shape of `Session.suggestions`. SLEAP stores the same thing per VIDEO
  * (`suggestions_json`, one `SuggestionFrame` per video + frame); in LUCID each
  * camera view of a session is one video, so a camera name stands for it here
- * and `import-export/suggestions-io.js` maps it to the `.slp`'s video.
+ * and `import-export/kept-suggestions.js` maps it to the `.slp`'s video.
  *
  * Ported from sleap-app (`src/lib/suggestionStrategies.ts` `sampleFrames` /
  * `frameChunkFrames`, `src/lib/suggestionEdits.ts`, `src/lib/seededRng.ts`),

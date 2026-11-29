@@ -4,83 +4,88 @@
 // - handleAddSlp: additive merge of an SLP into the current session
 // - handleLoadPoints3dH5: overlay reprojected 3D points from an H5 file
 
-import { withCompactNote, compactRoundingOf } from './compact-save.js?v=27cccaea91f1';
+import { withCompactNote, compactRoundingOf } from './compact-save.js?v=8a5a70e2c220';
 import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
     markPoints3dFromFile,
-} from '../pose/pose-data.js?v=27cccaea91f1';
+} from '../pose/pose-data.js?v=8a5a70e2c220';
 import {
-    getInstanceGroupsForFrame,
-} from '../pose/triangulation.js?v=27cccaea91f1';
-import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=27cccaea91f1';
+    getInstanceGroupsForFrame, ensureLazyFrameData,
+} from '../pose/triangulation.js?v=8a5a70e2c220';
+import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=8a5a70e2c220';
 import {
-    parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints, parsePoints3dH5, pickFiles,
-} from './file-io.js?v=27cccaea91f1';
+    parseSlpH5, parseSlpViaSleapIO, parseSlpWithRawFallback, instanceMatchesPoints, parsePoints3dH5, pickFiles,
+} from './file-io.js?v=8a5a70e2c220';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
-    mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames,
-} from './slp-merge.js?v=27cccaea91f1';
-import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=27cccaea91f1';
-import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=27cccaea91f1';
+    mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames, videosClaimedBy, cameraOfClaimedVideos,
+} from './slp-merge.js?v=8a5a70e2c220';
+import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=8a5a70e2c220';
+import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=8a5a70e2c220';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController,
-} from '../ui/app-state.js?v=27cccaea91f1';
+} from '../ui/app-state.js?v=8a5a70e2c220';
 import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder, folderPickerStartFor,
     showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells,
     rebuildVideoController, resolveImportTrackIdx, isCalibrationVideoFile,
     adoptCampyRecording,
-} from '../loading/session-loader.js?v=27cccaea91f1';
-import { setPageProject } from '../ui/page-title.js?v=27cccaea91f1';
+} from '../loading/session-loader.js?v=8a5a70e2c220';
+import { setPageProject } from '../ui/page-title.js?v=8a5a70e2c220';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
-} from '../loading/video-file-pick.js?v=27cccaea91f1';
+} from '../loading/video-file-pick.js?v=8a5a70e2c220';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
-} from '../loading/campy-session.js?v=27cccaea91f1';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=27cccaea91f1';
-import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=27cccaea91f1';
-import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=27cccaea91f1';
-import { adoptIdentityMetadata, adoptTypedLabels } from './detection-labels.js?v=27cccaea91f1';
-import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=27cccaea91f1';
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=27cccaea91f1';
-import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=27cccaea91f1';
+} from '../loading/campy-session.js?v=8a5a70e2c220';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=8a5a70e2c220';
+import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=8a5a70e2c220';
+import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=8a5a70e2c220';
+import { adoptIdentityMetadata, adoptTypedLabels } from './detection-labels.js?v=8a5a70e2c220';
+import { remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=8a5a70e2c220';
+import {
+    fileSkeletons, groupsAcrossSkeletonsRefusal, headerVideoOfRecord, keepOtherSkeletonFrames, keepOutsideFrames,
+    keptOutsideCounts, noteVideoReaders, outsideFramesNote, sessionSkeletonEntry,
+} from './outside-frames.js?v=8a5a70e2c220';
+import { keepSuggestions } from './kept-suggestions.js?v=8a5a70e2c220';
+import { storeFromParsedFrames } from '../loading/lazy-store-rows.js?v=8a5a70e2c220';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=8a5a70e2c220';
+import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=8a5a70e2c220';
 import {
     applyMovedGroupIdentities, reconcileSessionIdentities, reconcileSessionTracks,
     remapFrameIdentityTrackSlots, typedSessionGroups,
-} from './file-edits.js?v=27cccaea91f1';
+} from './file-edits.js?v=8a5a70e2c220';
 import {
-    showLoading, hideLoading, setStatus, clearDirty, ensureNo3dImportBlockingLoad,
-} from './save-load.js?v=27cccaea91f1';
+    showLoading, hideLoading, setStatus, clearDirty, markDirty, ensureNo3dImportBlockingLoad,
+} from './save-load.js?v=8a5a70e2c220';
 
 // Circular import — these are still defined in app.js for now. They are only
 // invoked inside function bodies, never at module-init time, so live-binding
 // lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=27cccaea91f1';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=27cccaea91f1';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=27cccaea91f1';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=8a5a70e2c220';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=8a5a70e2c220';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=8a5a70e2c220';
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=27cccaea91f1';
+import { setup3DViewport } from '../pose/initialization.js?v=8a5a70e2c220';
 // Pass 3e-1: fitTimelineToData moved to ui-wiring.js.
-import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=27cccaea91f1';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=27cccaea91f1';
+import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=8a5a70e2c220';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=8a5a70e2c220';
 // Block 1 (Prompt 4): keep timeline._uploadedCameras in sync after SLP
 // load so the gutter filters to the cameras that actually have video
 // assignments rather than every calibration camera.
-import { recomputeUploadedCameras } from '../loading/session-loader.js?v=27cccaea91f1';
+import { recomputeUploadedCameras } from '../loading/session-loader.js?v=8a5a70e2c220';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=27cccaea91f1';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=27cccaea91f1';
-import { readVisibilityMetadata } from './visibility-metadata.js?v=27cccaea91f1';
-import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=27cccaea91f1';
-import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=27cccaea91f1';
-import { readSuggestions } from './suggestions-io.js?v=27cccaea91f1';
-import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=27cccaea91f1';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=8a5a70e2c220';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=8a5a70e2c220';
+import { readVisibilityMetadata } from './visibility-metadata.js?v=8a5a70e2c220';
+import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8a5a70e2c220';
+import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=8a5a70e2c220';
+import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=8a5a70e2c220';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through
@@ -109,7 +114,7 @@ async function parseSlpForImport(file, onProgress) {
  *   videos (`SLPPackageReader.getVideos`), empty when it has none
  */
 function openEmbeddedFrames(slpFile) {
-    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=27cccaea91f1', import.meta.url), { type: 'module' });
+    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=8a5a70e2c220', import.meta.url), { type: 'module' });
     return new Promise(function (resolve, reject) {
         var fail = function (message) {
             frameWorker.terminate();
@@ -1052,7 +1057,9 @@ export async function restoreGroupingAndUnlink(session, slpData, slpSessIdx, opt
  * @param {?FileSystemFileHandle} [fileHandle]  its handle, File ▸ Save's target
  *   from then on; without one Save asks where to write.
  * @returns {Promise<false|undefined>} `false` when the file did not open and the
- *   project is as it was (cancelled, refused as too new, unreadable).
+ *   project is as it was (cancelled, refused as too new or for a group across
+ *   skeletons, unreadable), so a caller holding a save handle for this file knows
+ *   not to keep it.
  */
 export async function handleLoadSlpFile(slpFile, fileHandle) {
     try {
@@ -1082,7 +1089,13 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             return false;
         }
 
-        var totalFrames = slpData.frames.length;
+        var acrossSkeletons = groupsAcrossSkeletonsRefusal(slpData, (slpData.sessions || []).length);
+        if (acrossSkeletons) {
+            hideLoading();
+            setStatus(acrossSkeletons, 'error');
+            return false;
+        }
+
         // Count instance types from parsed SLP data
         var slpUserCount = 0, slpPredCount = 0;
         for (var _ti = 0; _ti < slpData.frames.length; _ti++) {
@@ -1094,7 +1107,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         console.log('[load-slp] Parsed OK:', {
             skeleton: slpData.skeleton ? slpData.skeleton.nodes.length + ' nodes' : 'none',
             tracks: slpData.tracks.length,
-            frames: totalFrames,
+            frames: slpData.frames.length,
             videos: slpData.videos.length,
             userInstances: slpUserCount,
             predictedInstances: slpPredCount,
@@ -1191,6 +1204,12 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var embeddedFrames = null;   // this file's frame worker, once a session needs it
         // Whether the session loaded last — the one left active — has 3D.
         var lastSessionHas3d = false;
+        // Video indices some session reads; frames on any other are kept aside below.
+        var claimedVideos = new Set();
+        // Who reads each of them, for the poses on another skeleton (kept aside too).
+        var videoReaders = new Map();
+        // Each session with its cameras' videos, for its suggestions below.
+        var openedSessions = [];
         // Picked videos that matched no camera, per session, for the status.
         var unboundVideoWarn = [];
         for (var slpSessIdx = 0; slpSessIdx < numSlpSessions; slpSessIdx++) {
@@ -1257,7 +1276,12 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         // own its array. Without the copy, every session in a non-lucid SLP
         // shares `slpData.tracks` (and the maxTrack padding below mutates it),
         // so deleting a track in one session would hit all of them.
-        var sessSkeleton = skeleton;
+        // The poses this session shows: those on its own skeleton.
+        var sessEntry = sessionSkeletonEntry(slpData, slpSessIdx);
+        var sessFrames = sessEntry.frames;
+        var totalFrames = sessFrames.length;
+        var sessSkeleton = sessEntry === fileSkeletons(slpData)[0]
+            ? skeleton : new Skeleton(sessEntry.name, sessEntry.nodes, sessEntry.edges);
         var sessTracks = slpData.tracks.length > 0 ? slpData.tracks.slice() : ['track_0'];
         var sessName = 'Session ' + (slpSessIdx + 1);
         // True when this session carries its OWN per-session track list (a lucid
@@ -1293,6 +1317,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         for (var svk in videoIdxToCameraName) {
             sessVideoIndices.add(parseInt(svk));
         }
+        var sessClaimed = videosClaimedBy(videoIdxToCameraName, cameras.length);
+        sessClaimed.forEach(function (v) { claimedVideos.add(v); });
 
         // Another tool's edits to the tracks (file-edits.js): its names are the file's,
         // and the session's list must know them or its detections read as trackless.
@@ -1322,7 +1348,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         if (!hasPerSessionTracks) {
             var maxTrack = 0;
             for (var fri = 0; fri < totalFrames; fri++) {
-                var fd = slpData.frames[fri];
+                var fd = sessFrames[fri];
                 if (sessVideoIndices.size > 0 && !sessVideoIndices.has(fd.videoIdx)) continue;
                 for (var ii = 0; ii < fd.instances.length; ii++) {
                     if (fd.instances[ii].trackIdx > maxTrack) maxTrack = fd.instances[ii].trackIdx;
@@ -1333,6 +1359,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
         var session = new Session(cameras, sessSkeleton, sessTracks);
         session.name = sessName;
+        noteVideoReaders(videoReaders, session, sessEntry, sessClaimed, videoIdxToCameraName, cameras);
         // The file's provenance (e.g. campy-live-export's records), written back on save.
         session.fileProvenance = fileSessionProvenance(slpData.provenance,
             fileSessionNames(slpData.sessions), slpSessIdx);
@@ -1349,22 +1376,21 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         // Define Planes state — pool/planes/origin from the first session that
         // carries them, this session's per-view 2D onto this session.
         readPlaneMetadata(session, earlyVisibility);
-        // Suggestions panel: the file's suggestions on this session's videos.
-        readSuggestions(session, slpData.suggestions, function (vi) {
-            return Object.prototype.hasOwnProperty.call(videoIdxToCameraName, vi) ? videoIdxToCameraName[vi] : null;
-        });
 
         // Populate FrameGroups from worker's frames array (yield every 20K for UI)
         var BATCH = 20000;
         for (var fi = 0; fi < totalFrames; fi++) {
-            var fd2 = slpData.frames[fi];
+            var fd2 = sessFrames[fi];
 
             // Skip frames that don't belong to this session's cameras
             if (sessVideoIndices.size > 0 && !sessVideoIndices.has(fd2.videoIdx)) continue;
 
             var camName = videoIdxToCameraName[fd2.videoIdx];
             if (!camName && cameras.length > 0) {
-                camName = cameras[fd2.videoIdx % cameras.length].name;
+                // No camera at this index: wrapping round would merge this
+                // video's poses into another camera's. Kept aside after the loop.
+                if (fd2.videoIdx >= cameras.length) continue;
+                camName = cameras[fd2.videoIdx].name;
             }
             if (!camName) camName = 'cam_' + fd2.videoIdx;
 
@@ -1444,6 +1470,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         state.sessions.push(session);
         state.session = session;
         state.activeSessionIdx = state.sessions.length - 1;
+        openedSessions.push({ session: session, cameraByVideo: cameraOfClaimedVideos(videoIdxToCameraName, cameras) });
 
         console.log('[load-slp] Session', slpSessIdx + 1, ':', session.numFrames, 'frames,',
             cameras.length, 'cameras, tracks:', session.tracks);
@@ -1863,6 +1890,13 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         if (state.sessions.length > 0) {
             state.activeSessionIdx = 0;
             state.session = state.sessions[0];
+            // Poses on a video no session names, or on a skeleton their session
+            // does not show: not shown, kept for the save.
+            var firstEntry = sessionSkeletonEntry(slpData, 0);
+            keepOutsideFrames(state.sessions[0], Object.assign({}, slpData, { frames: firstEntry.frames }), claimedVideos);
+            keepOtherSkeletonFrames(slpData, videoReaders, state.sessions[0], firstEntry);
+            // Suggestions likewise. A session whose videos failed to load is gone.
+            keepSuggestions(slpData, openedSessions.filter(function (o) { return state.sessions.indexOf(o.session) >= 0; }));
         }
 
         // Create views for the active session only
@@ -1901,7 +1935,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         if (state.session && hasRealCalibration(state.session)) {
             if (viewport3d) {
                 viewport3d.cameras = state.session.cameras;
-                viewport3d.skeleton = skeleton;
+                viewport3d.skeleton = state.session.skeleton;
                 viewport3d.addCameraPyramids();
                 viewport3d.setFrame(getInstanceGroupsForFrame(state.currentFrame));
                 viewport3d.fitToScene();
@@ -1960,7 +1994,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
         clearDirty();
         hideLoading();
-        var statusParts = [state.sessions.length + ' session(s)', skeleton.nodes.length + ' nodes'];
+        var statusParts = [state.sessions.length + ' session(s)', (state.session ? state.session.skeleton : skeleton).nodes.length + ' nodes'];
         if (state.session) statusParts.push(state.session.numFrames.toLocaleString('en-US') + ' labeled frames');
         if (state.views.length > 0) statusParts.push(state.views.length + ' views');
         // A campy recording's warnings (status, cameras), per session.
@@ -1970,6 +2004,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 loadWarn.push(state.sessions.length > 1 ? cs.name + ': ' + w : w);
             });
         });
+        var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
+        if (outsideNote) loadWarn.push(outsideNote);
         // Videos that matched no camera (a session whose load failed is gone).
         unboundVideoWarn.forEach(function (u) {
             if (state.sessions.indexOf(u.session) < 0) return;
@@ -2006,6 +2042,20 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
 export async function handleAddSlp() {
     try {
+        // A lazy project's poses live in its columnar store: everything else that
+        // holds a frame may drop it, and a save writes only the store and the user's
+        // edits. So the file's poses go in the store too (loading/lazy-store-rows.js),
+        // or nowhere: a merge that does not reach the file must not be claimed.
+        var lazyLoader = state.session ? state.session.lazyLoader : null;
+        var lazyRefusal = !lazyLoader ? null
+            : typeof lazyLoader.prepareAddedRows !== 'function'
+                ? 'its poses are read from analysis .h5 files, which have no room for added ones, so a save would lose them'
+                : lazyLoader.addedRowsRefusal();
+        if (lazyRefusal) {
+            setStatus('Nothing added: ' + lazyRefusal + '.', 'error');
+            return;
+        }
+
         // TODO(slp-load): wire SLP-parse + per-cam decoder phases through
         // ui/loading-progress-modal.js (out of current scope — see plan).
         setStatus('Pick SLP file to add...', 'warning');
@@ -2021,9 +2071,11 @@ export async function handleAddSlp() {
 
         var slpData;
         try {
-            slpData = await parseSlpForImport(slpFile, function (msg) {
-                showLoading(msg);
-            });
+            var onParseProgress = function (msg) { showLoading(msg); };
+            // Columns for a lazy project: no frame objects, and every field a row holds.
+            slpData = lazyLoader && /\.slp$/i.test(slpFile.name)
+                ? await parseSlpViaSleapIO(slpFile, onParseProgress, { lazy: true })
+                : await parseSlpForImport(slpFile, onParseProgress);
         } catch (parseErr) {
             console.error('[add-slp] Parse failed:', parseErr);
             hideLoading();
@@ -2106,12 +2158,13 @@ export async function handleAddSlp() {
             }
         }
 
-        var tracks = slpData.tracks.length > 0 ? slpData.tracks : ['track_0'];
-        var maxTrack = 0;
+        // A store row with no track has none: a lazy add does not invent a first one.
+        var tracks = slpData.tracks.length > 0 || lazyLoader ? slpData.tracks : ['track_0'];
+        var maxTrack = lazyLoader ? -1 : 0;
         for (var fri = 0; fri < slpData.frames.length; fri++) {
             var fd = slpData.frames[fri];
             for (var ii = 0; ii < fd.instances.length; ii++) {
-                if (fd.instances[ii].trackIdx > maxTrack) maxTrack = fd.instances[ii].trackIdx;
+                if (fd.instances[ii].trackIdx != null && fd.instances[ii].trackIdx > maxTrack) maxTrack = fd.instances[ii].trackIdx;
             }
         }
         while (tracks.length <= maxTrack) tracks.push('track_' + tracks.length);
@@ -2126,13 +2179,17 @@ export async function handleAddSlp() {
         }
         var nodeReorderMap = skelResult.reorderMap;
 
-        // Auto-rename duplicate camera names
+        // Auto-rename duplicate camera names. A lazy store can back a name the
+        // session no longer lists (a renamed camera), and its rows must stay apart.
+        var cameraNameTaken = function (name) {
+            return state.session.cameras.some(function (c) { return c.name === name; })
+                || !!(lazyLoader && lazyLoader.labelsByCam.has(name));
+        };
         for (var aci = 0; aci < cameras.length; aci++) {
             var addCamName = cameras[aci].name;
-            var isDuplicate = state.session.cameras.some(function (c) { return c.name === addCamName; });
-            if (isDuplicate) {
+            if (cameraNameTaken(addCamName)) {
                 var suffix = 2;
-                while (state.session.cameras.some(function (c) { return c.name === addCamName + '_' + suffix; })) {
+                while (cameraNameTaken(addCamName + '_' + suffix)) {
                     suffix++;
                 }
                 var newName = addCamName + '_' + suffix;
@@ -2146,6 +2203,31 @@ export async function handleAddSlp() {
             }
         }
 
+        // Lazy: find the room before anything changes. If this fails (out of memory)
+        // the project is as it was.
+        var addSource = null, addPrepared = null, addCameraVideos = null;
+        if (lazyLoader) {
+            addSource = slpData.store || storeFromParsedFrames(slpData);
+            var addClaimed = videosClaimedBy(videoIdxToCameraName, cameras.length);
+            var cameraOfAddedVideo = function (v) {
+                if (!addClaimed.has(v)) return null;
+                return videoIdxToCameraName[v] || (cameras[v] ? cameras[v].name : null);
+            };
+            var addedVideoRecord = function (v, rawId) {
+                return headerVideoOfRecord(window.SleapIO, slpData.videos[v], rawId);
+            };
+            addPrepared = lazyLoader.prepareAddedRows(addSource, {
+                cameraNames: cameras.map(function (c) { return c.name; }),
+                cameraOfVideo: cameraOfAddedVideo,
+                videoRecord: addedVideoRecord,
+            });
+            addCameraVideos = new Map(cameras.map(function (c) { return [c.name, null]; }));
+            for (var acv = 0; acv < slpData.videos.length; acv++) {
+                var acvCam = cameraOfAddedVideo(acv);
+                if (acvCam && !addCameraVideos.get(acvCam)) addCameraVideos.set(acvCam, addedVideoRecord(acv, acv));
+            }
+        }
+
         // Merge tracks
         var trackRemap = mergeTracksIntoSession(state.session, tracks);
 
@@ -2154,13 +2236,48 @@ export async function handleAddSlp() {
             state.session.cameras.push(cameras[aci2]);
         }
 
-        // Merge frames (with node reorder map if needed)
-        var affectedFrames = mergeSlpFramesIntoSession(state.session, slpData, videoIdxToCameraName, cameras, trackRemap, nodeReorderMap);
+        var mergedFrames;
+        if (addPrepared) {
+            // Into the store, ungrouped like any row no group names. Rebuilding this
+            // frame's groups by track, as below, would drop the ones it has and their 3D.
+            var addTrackMap = new Int32Array(tracks.length);
+            for (var atm = 0; atm < tracks.length; atm++) addTrackMap[atm] = trackRemap.get(atm);
+            mergedFrames = lazyLoader.commitAddedRows(addPrepared, {
+                sessionTracks: state.session.tracks,
+                trackMap: addTrackMap,
+                sessionSkeleton: state.session.skeleton,
+                skeletonRules: (addSource.skeletons || []).map(function (sk, k) {
+                    var fit = k === 0 ? skelResult : validateSkeletonCompatibility(state.session.skeleton, { nodes: sk.nodeNames });
+                    return fit.error ? null : { order: fit.reorderMap };
+                }),
+                cameraVideos: addCameraVideos,
+            }).frames;
+            // Its columns are copied: they need not sit in memory through the video prompt.
+            addPrepared = addSource = slpData.store = null;
+            // Frames already in memory take the new cameras' rows.
+            var residentFrames = Array.from(state.session.frameGroups.keys());
+            for (var rfi = 0; rfi < residentFrames.length; rfi++) await ensureLazyFrameData(residentFrames[rfi]);
+            await ensureLazyFrameData(state.currentFrame);
+        } else {
+            // Merge frames (with node reorder map if needed)
+            var affectedFrames = mergeSlpFramesIntoSession(state.session, slpData, videoIdxToCameraName, cameras, trackRemap, nodeReorderMap);
+            // Its poses on a video no camera has, or on another skeleton: not shown,
+            // kept for the save.
+            var addClaimed = videosClaimedBy(videoIdxToCameraName, cameras.length);
+            keepOutsideFrames(state.session, slpData, addClaimed, nodeReorderMap);
+            var addEntry = fileSkeletons(slpData)[0];
+            var addReaders = new Map();
+            noteVideoReaders(addReaders, state.session, addEntry, addClaimed, videoIdxToCameraName, cameras);
+            keepOtherSkeletonFrames(slpData, addReaders, state.session, addEntry);
 
-        // Rebuild instance groups for affected frames
-        rebuildInstanceGroupsForFrames(state.session, affectedFrames);
+            // Rebuild instance groups for affected frames
+            rebuildInstanceGroupsForFrames(state.session, affectedFrames);
+            mergedFrames = affectedFrames.length;
+        }
+        keepSuggestions(slpData, [{ session: state.session, cameraByVideo: cameraOfClaimedVideos(videoIdxToCameraName, cameras) }]);
+        markDirty();
 
-        console.log('[add-slp] Merged ' + cameras.length + ' camera(s), ' + affectedFrames.length + ' frames affected');
+        console.log('[add-slp] Merged ' + cameras.length + ' camera(s), ' + mergedFrames + ' frames affected');
 
         // Create video views or prompt cells for new cameras
         var hasEmbedded = slpData.videos.some(function (v) { return v.embedded; });
@@ -2406,8 +2523,17 @@ export async function handleAddSlp() {
 
         // Dock empty message is hidden by addVideoPanel when user drags videos in
 
-        // Validate currentFrame is still valid
-        if (!state.session.frameGroups.has(state.currentFrame)) {
+        // A file can reach past the project's last labeled frame, and a lazy frame needs
+        // to be in range to hydrate. updateTotalFrames above goes by the decoders alone.
+        if (lazyLoader && lazyLoader.nFrames > state.totalFrames) {
+            state.totalFrames = lazyLoader.nFrames;
+            refreshReadoutTotals();
+            if (timeline) timeline.setTotalFrames(state.totalFrames);
+        }
+
+        // Validate currentFrame is still valid (any frame is, on a lazy project: its
+        // resident frames are just a window)
+        if (!lazyLoader && !state.session.frameGroups.has(state.currentFrame)) {
             var firstAvail = 0;
             for (var [fk] of state.session.frameGroups) {
                 firstAvail = fk;
@@ -2432,7 +2558,10 @@ export async function handleAddSlp() {
         hideLoading();
         var dockPanelCount = paneManager.api ? paneManager.api.panels.length : 0;
         console.log('[add-slp] Done. Dock panels: ' + dockPanelCount + ', Views: ' + state.views.length);
-        setStatus('Added SLP: ' + cameras.length + ' camera(s), ' + affectedFrames.length.toLocaleString('en-US') + ' frames merged. Panels: ' + dockPanelCount, 'success');
+        var addOutsideNote = outsideFramesNote(lazyLoader ? lazyLoader.outsideFrameCounts() : keptOutsideCounts(state.session));
+        setStatus('Added SLP: ' + cameras.length + ' camera(s), ' + mergedFrames.toLocaleString('en-US') + ' frames merged'
+            + (lazyLoader && mergedFrames > 0 ? ', not grouped yet (Track All groups them)' : '') + '. Panels: ' + dockPanelCount
+            + (addOutsideNote ? ' — ' + addOutsideNote : ''), addOutsideNote ? 'warning' : 'success');
     } catch (err) {
         console.error('[add-slp] FATAL:', err);
         hideLoading();

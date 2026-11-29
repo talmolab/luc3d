@@ -36,7 +36,7 @@ import {
   resolveIdentity,
   resolveVideoFilename,
   sessionsReadError
-} from "./chunk-H7G4PJNA.js?v=27cccaea91f1";
+} from "./chunk-H7G4PJNA.js?v=8a5a70e2c220";
 import {
   RemoteIOError,
   fetchRetrying,
@@ -48,7 +48,7 @@ import {
   redactedCauseSummary,
   resolveUrl,
   statusToMessage
-} from "./chunk-YS7Q6CO6.js?v=27cccaea91f1";
+} from "./chunk-YS7Q6CO6.js?v=8a5a70e2c220";
 
 // src/model/centroid.ts
 var _centroidSkeleton = null;
@@ -10725,7 +10725,8 @@ self.onmessage = async function(e) {
         respond(id, { success: false, error: 'Unknown message type: ' + type });
     }
   } catch (error) {
-    respond(id, { success: false, error: errorText(error) });
+    // LUCID local patch (failed status): error.failedRead is set by guardH5StatusWorker.
+    respond(id, { success: false, error: errorText(error), failedRead: !!(error && error.failedRead) });
   }
 };
 
@@ -10755,6 +10756,7 @@ async function initH5Wasm(h5wasmUrl) {
   h5wasmModule = h5wasm;
   // FS is exposed directly on h5wasm module after ready
   FS = h5wasm.FS;
+  guardH5StatusWorker(h5wasm); // LUCID local patch (failed status)
   // LUCID local patch (failed read): every device's reads pass through here. HDF5 and
   // h5wasm can each swallow what a read throws, and h5wasm ignores a failed H5Dread,
   // so a read has to be caught at this end. A re-read by the h5wasm cold-read patch
@@ -10768,6 +10770,44 @@ async function initH5Wasm(h5wasmUrl) {
       throw error;
     }
   };
+}
+
+// LUCID local patch (failed status): same as guardH5Status on the main thread, which this
+// worker code can't import (keep them in lockstep), but for reads only: this worker opens
+// every file 'r'. Make h5wasm's reads throw when HDF5 says they failed. Unlike a failed
+// read of the file's bytes (failedRead above) this doesn't stop HDF5 mid-call, so the rest
+// of the file can still be read, and a damaged frame of a video reads as nothing while the
+// others still read. error.failedRead tells parseSlpWithRawFallback not to read it again.
+function guardH5StatusWorker(h5) {
+  var calls = h5.Module;
+  // A build that doesn't expose these has nothing here to guard.
+  if (!calls || !h5.File) return;
+  // A read that doesn't finish leaves its buffer as malloc did, and h5wasm then goes on to
+  // free the strings it takes to be in there.
+  var unfilled = null;
+  function guardRead(name, what) {
+    var read = calls[name];
+    calls[name] = function() {
+      unfilled = arguments[arguments.length - 1];
+      var status = read.apply(this, arguments);
+      if (status < 0) {
+        var error = new Error('Could not read ' + what(arguments) + ' from the file. Part of it may be damaged.');
+        error.failedRead = true;
+        throw error;
+      }
+      unfilled = null;
+      return status;
+    };
+  }
+  guardRead('get_dataset_data', function(args) { return String(args[1]); });
+  guardRead('get_attribute_data', function(args) { return 'the ' + args[2] + ' attribute of ' + args[1]; });
+  ['reclaim_vlen_memory', 'reclaim_vlen_memory_count'].forEach(function(name) {
+    var reclaim = calls[name];
+    calls[name] = function() {
+      if (arguments[3] === unfilled) return 0;
+      return reclaim.apply(this, arguments);
+    };
+  });
 }
 
 async function openRemoteFile(url, filename = 'data.h5', headers) {
@@ -11782,11 +11822,108 @@ async function getH5Module() {
     modulePromise = (async () => {
       const module = await import("h5wasm");
       await module.ready;
+      guardH5Status(module); // LUCID local patch (failed status)
       return module;
     })();
   }
   return modulePromise;
 }
+// LUCID local patch (failed status): a read that HDF5 says failed, as opposed to data this
+// library can't make sense of. `failedRead` is the same flag the worker's errors carry
+// (LUCID local patch (failed read)).
+var FailedH5Read = class extends Error {
+  failedRead = true;
+};
+/**
+ * LUCID local patch (failed status): make h5wasm's calls throw when HDF5 says they failed.
+ * h5wasm drops what they return, so a read HDF5 gave up on (a damaged compressed chunk,
+ * say) hands back whatever was in the buffer, and a write it couldn't finish looks done.
+ *
+ * Status alone doesn't cover writes. What `create_dataset` and `create_attribute` return
+ * is their last cleanup's status, and `set_dataset_data`'s leaves out the H5Dclose that
+ * writes the chunks it has cached. On a real save with h5wasm's heap nearly full, those
+ * came back as success with 65,533 values of `/instances` wrong. But HDF5 prints the error
+ * stack of any API call that fails (to fd 2, and only then), so a write call fails if that
+ * happened during it. This goes further than the fork, whose `guardH5Status` is status
+ * alone.
+ *
+ * Worker code can't import this; `guardH5StatusWorker` in H5_WORKER_CODE is the same for
+ * reads (keep them in lockstep), and so is `guardH5Status` in loading/h5-status-guard.js,
+ * for the h5wasm LUC3D's own code uses.
+ */
+function guardH5Status(module) {
+  const calls = module.Module;
+  // A build that doesn't expose these has nothing here to guard.
+  if (!calls || !module.File) return;
+  // A read that doesn't finish leaves its buffer as malloc did, and h5wasm then goes on to
+  // free the strings it takes to be in there.
+  let unfilled = null;
+  const guardRead = (name, what) => {
+    const read = calls[name];
+    calls[name] = function(...args) {
+      unfilled = args[args.length - 1];
+      const status = read.apply(this, args);
+      if (status < 0) {
+        throw new FailedH5Read(
+          `Could not read ${what(args)} from the file. Part of it may be damaged.`
+        );
+      }
+      unfilled = null;
+      return status;
+    };
+  };
+  guardRead("get_dataset_data", (args) => String(args[1]));
+  guardRead(
+    "get_attribute_data",
+    (args) => `the ${args[2]} attribute of ${args[1]}`
+  );
+  // reclaim_vlen_memory_count is h5wasm 0.10.3's, for a hyperslab read of strings.
+  for (const name of ["reclaim_vlen_memory", "reclaim_vlen_memory_count"]) {
+    const reclaim = calls[name];
+    calls[name] = function(...args) {
+      if (args[3] === unfilled) return 0;
+      return reclaim.apply(this, args);
+    };
+  }
+  let reported = false;
+  if (module.FS) {
+    const fsWrite = module.FS.write;
+    module.FS.write = function(stream) {
+      if (stream && stream.fd === 2) reported = true;
+      return fsWrite.apply(this, arguments);
+    };
+  }
+  for (const name of H5_WRITE_CALLS) {
+    const write = calls[name];
+    if (!write) continue;
+    calls[name] = function(...args) {
+      reported = false;
+      const status = write.apply(this, args);
+      if (status < 0 || reported) throw new Error(FAILED_WRITE_MESSAGE);
+      return status;
+    };
+  }
+  const prototype = module.File.prototype;
+  const close = prototype.close;
+  prototype.close = function() {
+    reported = false;
+    const status = close.call(this);
+    // Nothing is at stake on a file opened for reading.
+    if ((status < 0 || reported) && this.mode !== "r") throw new Error(FAILED_WRITE_MESSAGE);
+    return status;
+  };
+}
+var H5_WRITE_CALLS = [
+  "create_dataset",
+  "create_vlen_str_dataset",
+  "create_attribute",
+  "create_vlen_str_attribute",
+  "create_group",
+  "set_dataset_data",
+  "resize_dataset",
+  "flush"
+];
+var FAILED_WRITE_MESSAGE = "Could not finish writing the file: HDF5 reported a failed write, so it may be incomplete.";
 async function getH5EmscriptenModule() {
   const ns = await getH5Module();
   return ns.Module ?? null;
@@ -14511,7 +14648,9 @@ var SlpStreamWriter = class {
    * instance / point ids are assigned from running OUTPUT counters (not the
    * store's positions), so skips leave no gaps; cross-references
    * (`from_predicted`, annotation instance links) are remapped through the
-   * skipped ranges. `store` must not itself contain duplicate `(video, frameIdx)`.
+   * skipped ranges. LUCID local patch (unopened sessions): a `(video, frameIdx)`
+   * this store lists twice is written twice, as the file had it. Only an EARLIER
+   * append shadows a row, so a caller can count every row it did not overlay.
    */
   appendStore(store, opts) {
     // LUCID local patch (save progress): the body is `_lucidAppendStoreSteps`,
@@ -14577,6 +14716,8 @@ var SlpStreamWriter = class {
     let outInsts = 0;
     let userWritten = 0;
     let predWritten = 0;
+    // LUCID local patch (unopened sessions): keys go in once this store is done.
+    const lucidKeysWritten = [];
     try {
       for (let wStart = 0; wStart < nFrames; wStart += windowFrames) {
         const wEnd = Math.min(wStart + windowFrames, nFrames);
@@ -14658,7 +14799,7 @@ var SlpStreamWriter = class {
             instFlat[ii++] = numAt(idn.tracking_score, j);
             outInsts++;
           }
-          this.writtenFrames.add(key);
+          lucidKeysWritten.push(key);
         }
         const emFrames = fi / 5;
         const emInsts = ii / 10;
@@ -14703,6 +14844,7 @@ var SlpStreamWriter = class {
         // LUCID local patch (save progress): a break between windows
         yield { done: wEnd, total: nFrames };
       }
+      for (const lucidKey of lucidKeysWritten) this.writtenFrames.add(lucidKey);
       this.collectStoreAnnotations(
         store,
         vOff,
@@ -15146,11 +15288,22 @@ var SlpStreamWriter = class {
     }
     this.file.close();
   }
+  // LUCID local patch (failed status): `finalizeFile`, releasing the file if that fails. A
+  // `dispose()` after this would do nothing, and the file would stay in memory until a
+  // reload. (The same as the fork's fix/save-links-and-video-ids.)
+  finalize() {
+    try {
+      this.finalizeFile();
+    } catch (e) {
+      this.dispose();
+      throw e;
+    }
+    this.closed = true;
+  }
   /** Finalize the file (writes `negative_frames` if any) and return its bytes. */
   close() {
     if (this.closed) throw new Error("SlpStreamWriter is already closed");
-    this.closed = true;
-    this.finalizeFile();
+    this.finalize();
     const fs = getH5FileSystem(this.module);
     const bytes = fs.readFile(this.memPath);
     fs.unlink(this.memPath);
@@ -15167,8 +15320,7 @@ var SlpStreamWriter = class {
    */
   async writeToSink(sink, opts) {
     if (this.closed) throw new Error("SlpStreamWriter is already closed");
-    this.closed = true;
-    this.finalizeFile();
+    this.finalize(); // LUCID local patch (failed status)
     const fs = getH5FileSystem(this.module);
     const cfs = fs;
     const chunkBytes = Math.max(
@@ -15367,18 +15519,24 @@ async function saveSlpToBytes(labels, options) {
         const module2 = await getH5Module();
         ensureH5StagingDir(module2);
         const memPath2 = `/tmp/sleap_output_${Date.now()}_${Math.random().toString(16).slice(2)}.slp`;
+        const fs2 = getH5FileSystem(module2);
         const file2 = new module2.File(memPath2, "w");
         lucidDeferredTables = Array.isArray(options?.lucidDeferTables) ? options.lucidDeferTables : null;
+        // LUCID local patch (failed status): a close that throws leaves no temporary file.
         try {
-          writeSlpToFileLazy(file2, lazyWriteLabels);
+          try {
+            writeSlpToFileLazy(file2, lazyWriteLabels);
+          } finally {
+            lucidDeferredTables = null;
+            file2.close();
+          }
+          return fs2.readFile(memPath2);
         } finally {
-          lucidDeferredTables = null;
-          file2.close();
+          try {
+            fs2.unlink(memPath2);
+          } catch {
+          }
         }
-        const fs2 = getH5FileSystem(module2);
-        const bytes = fs2.readFile(memPath2);
-        fs2.unlink(memPath2);
-        return bytes;
       }
     }
   }
@@ -15868,9 +16026,15 @@ var SESSION_INSTANCE_GROUP_FIELDS = [
 ];
 var SESSION_INSTANCE_GROUP_MEMBER_FIELDS = ["camera", "lf", "inst"];
 function sessionsHaveFrameGroups(sessions) {
-  return sessions.some(
-    (s) => [...s.frameGroups.values()].some((fg) => fg.instanceGroups.length > 0)
-  );
+  // LUCID local patch (unopened sessions): stops at the first group found. A kept
+  // session builds its frame groups as they are walked, so a spread here would
+  // build every one of them just to look at the first.
+  for (const s of sessions) {
+    for (const fg of s.frameGroups.values()) {
+      if (fg.instanceGroups.length > 0) return true;
+    }
+  }
+  return false;
 }
 function coerce3dRow(row, width) {
   const out = new Array(width);
@@ -16503,7 +16667,12 @@ function writeSessions(file, sessions, videos, labeledFrames, identities) {
       );
     }
     const fgEnd = fgTable.total;
+    // LUCID local patch (unopened sessions): a session LUC3D read but did not open
+    // goes back with the file's own dict (JSON text: calibration with any extra
+    // camera key, metadata, every other key), plus this file's video map and range.
+    const lucidKept = session.lucidFileDictJson;
     sessionsJson.push(
+      lucidKept ? `{"camcorder_to_video_idx_map":${JSON.stringify(camcorder_to_video_idx_map)},"fg_start":${fgStart},"fg_end":${fgEnd}${lucidKept === "{}" ? "" : "," + lucidKept.slice(1, -1)}}` :
       JSON.stringify({
         calibration,
         camcorder_to_video_idx_map,
@@ -18193,6 +18362,13 @@ async function writeLabelsToBytes(labels, options) {
   ensureH5StagingDir(module);
   const memPath = `/tmp/analysis_${Date.now()}_${Math.random().toString(16).slice(2)}.h5`;
   const f = new module.File(memPath, "w");
+  // LUCID local patch (failed status): whatever fails, the temporary file doesn't stay.
+  let failed = false;
+  let failure;
+  const fail = (err) => {
+    if (!failed) failure = err;
+    failed = true;
+  };
   try {
     const writeNumeric = (name, data, shape, dimNames) => {
       const canCompress = shape.length > 0 && shape.every((d) => d > 0);
@@ -18280,10 +18456,20 @@ async function writeLabelsToBytes(labels, options) {
         JSON.stringify(video.backendMetadata ?? {})
       );
     }
+  } catch (err) {
+    fail(err);
   } finally {
-    f.close();
+    try {
+      f.close();
+    } catch (err) {
+      fail(err);
+    }
   }
   const fsModule = getH5FileSystem(module);
+  if (failed) {
+    fsModule.unlink(memPath);
+    throw failure;
+  }
   const bytes = fsModule.readFile(memPath);
   fsModule.unlink(memPath);
   return bytes;
@@ -18746,6 +18932,18 @@ function readCompoundColumnsManual(module, dataset) {
 // src/codecs/slp/read.ts
 import { inflate } from "pako";
 var textDecoder2 = new TextDecoder();
+// LUCID local patch (failed status): unpack bytes the file holds already compressed. HDF5
+// sees plain data, so only this can tell they're damaged, and pako says so with a bare
+// string, which has no `message`.
+function inflateStored(compressed, what) {
+  try {
+    return inflate(compressed);
+  } catch (err) {
+    throw new Error(
+      `Could not unpack ${what} from the file (${err}). Part of it may be damaged.`
+    );
+  }
+}
 var EAGER_STAGES = [
   "Reading metadata",
   "Reading tracks",
@@ -19219,7 +19417,8 @@ function readVideoCrops(file) {
   let json;
   try {
     json = datasetValueToString(ds.value);
-  } catch {
+  } catch (err) {
+    if (err instanceof FailedH5Read) throw err; // LUCID local patch (failed status)
     json = void 0;
   }
   if (json === void 0) return out;
@@ -19251,16 +19450,22 @@ function readSourceVideoGroupJson(file, groupPath) {
   const grp = file.get(`${groupPath}/source_video`);
   if (!grp) return null;
   let raw;
+  let failedRead; // LUCID local patch (failed status)
   try {
     const ds = file.get(`${groupPath}/source_video/json`);
     if (ds) raw = datasetValueToString(ds.value);
-  } catch {
+  } catch (err) {
+    if (err instanceof FailedH5Read) failedRead = err;
     raw = void 0;
   }
   if (raw === void 0) {
     raw = attrToString((grp.attrs ?? {}).json);
   }
-  if (raw === void 0) return null;
+  if (raw === void 0) {
+    // With no attribute to fall back on, the next save would drop the lineage.
+    if (failedRead) throw failedRead;
+    return null;
+  }
   try {
     return JSON.parse(raw);
   } catch {
@@ -20149,7 +20354,7 @@ function readScoreMaps(file, indexPath, dataPath) {
     const h = Number(smHeights[i]);
     const w = Number(smWidths[i]);
     const compressed = dataFlat.slice(start, end);
-    const decompressed = inflate(compressed);
+    const decompressed = inflateStored(compressed, "a score map");
     const expectedBytes = h * w * 4;
     if (decompressed.byteLength !== expectedBytes) {
       throw new Error(
@@ -20366,7 +20571,7 @@ function readLabelImages(file, _videos, tracks, instances) {
       const dataStart = Number(dataStarts[i]);
       const dataEnd = Number(dataEnds[i]);
       const compressed = dataFlat.slice(dataStart, dataEnd);
-      const decompressed = inflate(compressed);
+      const decompressed = inflateStored(compressed, "a label image");
       pixelData = new Int32Array(
         decompressed.buffer.slice(
           decompressed.byteOffset,

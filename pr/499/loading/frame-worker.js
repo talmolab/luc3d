@@ -5,8 +5,9 @@
  * This worker handles all HDF5 operations, keeping the main thread free for rendering.
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=27cccaea91f1';   // local vendored 0.10.3 ESM
-import { SLPPackageReader } from './slp-package-reader.js?v=27cccaea91f1';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=8a5a70e2c220';   // local vendored 0.10.3 ESM
+import { SLPPackageReader } from './slp-package-reader.js?v=8a5a70e2c220';
+import { guardH5Status } from './h5-status-guard.js?v=8a5a70e2c220';
 
 let h5wasmReady = false;
 let reader = null;
@@ -15,6 +16,9 @@ let reader = null;
 (async () => {
     try {
         await h5wasm.ready;
+        // A damaged chunk of the frames is an error here, not what was in memory (and on a
+        // table of frames, h5wasm freeing pointers from a buffer that was never filled).
+        guardH5Status(h5wasm);
         h5wasmReady = true;
         reader = new SLPPackageReader({ FS: h5wasm.FS, h5wasm: h5wasm });
         postMessage({ type: 'ready' });
