@@ -46,7 +46,9 @@ import {
 
 import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js';
 import {
-    keepOutsideFrames, keepOutsideColumnarFrames, keptOutsideCounts, outsideFramesNote, ownVideoOfColumnar, ownVideoOfFrames,
+    groupsAcrossSkeletonsRefusal, keepCameraOtherSkeletonFrames, keepOtherSkeletonFrames, keepOutsideFrames,
+    keepOutsideColumnarFrames, keptOutsideCounts, noteVideoReaders, outsideFramesNote, ownVideoOfColumnar,
+    ownVideoOfFrames, sessionSkeletonEntry,
 } from '../import-export/outside-frames.js';
 import { keepSuggestions, adoptLazySuggestions } from '../import-export/kept-suggestions.js';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
@@ -77,6 +79,7 @@ import {
 } from '../pose/triangulation.js';
 import { SioLazyLoader } from './sio-lazy-loader.js';
 import { fileSessionNames, fileSessionProvenance } from '../import-export/slp-provenance.js';
+import { keepUnopenedSessions, hasMembersOnOpenVideos, renumberUnopenedMembers, unopenedSessionsNote } from '../import-export/unopened-sessions.js';
 import { unionTrackNames, remapTrackIdx } from './track-union.js';
 import {
     readCampyRecording, campyCameraFor, orderByCampyCameras, preferCampyVideo, campyVideoFile,
@@ -2343,6 +2346,13 @@ export async function handleLoadSessionFolderSingleSlp() {
             setStatus(slpReadErrorStatus('SLP parse error', parseErr), 'error');
             return;
         }
+        // This loader opens only the file's first session.
+        var acrossSkeletons = groupsAcrossSkeletonsRefusal(slpData, 1);
+        if (acrossSkeletons) {
+            hideLoading();
+            setStatus(acrossSkeletons, 'error');
+            return;
+        }
 
         // Load calibration
         var cameras = [];
@@ -2393,9 +2403,9 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
 
-        // Build session from SLP data
-        var skelData = slpData.skeleton || { name: 'skeleton', nodes: [], edges: [] };
-        var skeleton = new Skeleton(skelData.name, skelData.nodes, skelData.edges);
+        // Build session from SLP data: the poses on its own skeleton.
+        var singleEntry = sessionSkeletonEntry(slpData, 0);
+        var skeleton = new Skeleton(singleEntry.name, singleEntry.nodes, singleEntry.edges);
 
         // Override skeleton if skeleton.json is present (same folder as
         // calibration.toml). One skeleton per project — register it so it
@@ -2497,8 +2507,8 @@ export async function handleLoadSessionFolderSingleSlp() {
 
         // Populate frames
         showLoading('Building session...');
-        for (var fri = 0; fri < slpData.frames.length; fri++) {
-            var fd = slpData.frames[fri];
+        for (var fri = 0; fri < singleEntry.frames.length; fri++) {
+            var fd = singleEntry.frames[fri];
             // A video no camera has (kept aside below) would sit under a camera
             // key the session does not have, and the writer drops those.
             if (cameras.length > 0 && !videoIdxToCameraName[fd.videoIdx]) continue;
@@ -2523,11 +2533,14 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
         // Poses on a video no camera has (a video in no session, or a later
-        // session of the file, which this loader does not open): not shown, kept
-        // for the save.
+        // session of the file, which this loader does not open), or on another
+        // skeleton: not shown, kept for the save.
         if (cameras.length > 0) {
-            keepOutsideFrames(session, slpData, new Set(Object.keys(videoIdxToCameraName).map(Number)));
+            keepOutsideFrames(session, Object.assign({}, slpData, { frames: singleEntry.frames }), new Set(Object.keys(videoIdxToCameraName).map(Number)));
         }
+        var singleReaders = new Map();
+        noteVideoReaders(singleReaders, session, singleEntry, new Set(Object.keys(videoIdxToCameraName).map(Number)), videoIdxToCameraName, cameras);
+        keepOtherSkeletonFrames(slpData, singleReaders, session, singleEntry);
         keepSuggestions(slpData, [{ session: session, cameraByVideo: videoIdxToCameraName }]);
 
         // Restore the project's saved state from the SLP's sessions_json —
@@ -2712,7 +2725,10 @@ export async function handleLoadSessionFolderSingleSlp() {
 
         hideLoading();
         updateInfoPanel();
-        if (timeline) timeline.setData(session);
+        if (timeline) {
+            timeline.setData(session);
+            fitTimelineToData();
+        }
         if (videoController) await videoController.seekToFrame(0);
         var finalMsg, finalKind;
         if (failedVideos.length > 0 && state.views.length === 0) {
@@ -2947,7 +2963,10 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
  *    `sessions_json`;
  *  - rebuilds `session.instanceGroups` with LIGHTWEIGHT members (3D + refs, no 2D)
  *    via `reconstructInstanceGroupsFromSessionLazy` (~2.5s, ~1 GB) — 2D hydrates
- *    on scrub (`ensureLazyFrameData` → `finalizeLazyFrameGroup`).
+ *    on scrub (`ensureLazyFrameData` → `finalizeLazyFrameGroup`);
+ *  - opens the file's first session only. The others stay whole on
+ *    `session.unopenedSessions`, and a save writes them back
+ *    (`import-export/unopened-sessions.js`).
  *
  * A project `.slp` only references videos by path, so after the data comes up
  * the user is prompted to attach them (`attachVideosForLazyReopen`, skippable —
@@ -3099,7 +3118,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             loader.close();
             loader = opened = null;
             if (await handleLoadSlpFile(slpFile)) {
-                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions[0]));
+                var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions));
                 setStatus('Opened ' + slpFile.name + ' in full, not on demand: ' + eagerReason
                     + '. A file this large can run out of memory.' + (inFullNote ? ' ' + inFullNote : ''), 'warning');
             }
@@ -3107,6 +3126,12 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         }
         var labels = opened.labels;
         var typedSession = opened.typedSession;
+        // This loader opens a file's first session. The others go into columns now,
+        // before the first one's groups are built, so their object graphs are not
+        // resident on top of those: a save writes them back whole.
+        var unopened = await keepUnopenedSessions(labels, {
+            openVideoIds: new Set(loader.videoIdByCam ? loader.videoIdByCam.values() : []),
+        });
 
         // Cameras from the embedded calibration.
         var cameras = [];
@@ -3193,6 +3218,12 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
 
         session.lazyLoader = loader;
         session._lazyReopened = true;
+        session.unopenedSessions = unopened;
+        if (hasMembersOnOpenVideos(unopened)) {
+            loader.onInstanceRowsDeleted = function (framesData, kill, survBefore) {
+                renumberUnopenedMembers(unopened, framesData, kill, survBefore);
+            };
+        }
         // The Suggestions panel lists the file's suggestions on this session's cameras.
         adoptLazySuggestions(session);
 
@@ -3258,6 +3289,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             // setData does not propagate the frame span (other load paths pair
             // it with setTotalFrames) — without this the timeline clamps to 1.
             timeline.setTotalFrames(state.totalFrames);
+            // Fit to the rows: setData only grows or caps, so a taller
+            // height left by a bigger project would otherwise stay.
+            fitTimelineToData();
         }
 
         // Same as the eager load: predictions a toggle left off would silently not
@@ -3303,8 +3337,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             hideLoading();
         }
         updateInfoPanel();
-        // This loader opens a file's first session only; the store holds every frame.
-        var lazyOutsideNote = outsideFramesNote(loader.outsideFrameCounts(), (labels.sessions || []).length);
+        var lazyOutsideNote = unopened ? unopenedSessionsNote(unopened.sessions.length + 1) : outsideFramesNote(loader.outsideFrameCounts());
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')
@@ -3938,8 +3971,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             var trackRemap = trackUnion.remapByCam.get(camName) || new Int32Array(0);
 
             // A camera is one video, the first its file lists with frames.
-            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar)
-                : (slpData.frames ? ownVideoOfFrames(slpData.frames) : undefined);
+            var ownVideo = slpData.columnar ? ownVideoOfColumnar(slpData.columnar, slpData)
+                : (slpData.frames ? ownVideoOfFrames(slpData.frames, slpData) : undefined);
 
             // What this camera's file says about its video, for a save with none loaded.
             var ownFileVideo = slpData.videos && slpData.videos[ownVideo !== undefined ? ownVideo : 0];
@@ -3950,9 +3983,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
 
             if (slpData.columnar) {
                 addColumnarFramesToSession(state.session, camName, slpData.columnar, trackRemap, ownVideo);
-                keepOutsideColumnarFrames(state.session, slpData, ownVideo);
+                keepOutsideColumnarFrames(state.session, slpData, ownVideo, camName);
             } else if (slpData.frames) {
                 keepOutsideFrames(state.session, slpData, new Set([ownVideo]));
+                keepCameraOtherSkeletonFrames(state.session, slpData, ownVideo, camName);
                 for (var fri = 0; fri < slpData.frames.length; fri++) {
                     var frameData = slpData.frames[fri];
                     if (frameData.videoIdx !== ownVideo) continue;

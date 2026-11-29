@@ -46,6 +46,7 @@ import {
 import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js';
 import { setStatus, showLoading, hideLoading, quickSave, markDirty } from '../import-export/save-load.js';
 import { moveKeptSuggestions } from '../import-export/kept-suggestions.js';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -1542,6 +1543,7 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
             if (fg.unlinkedInstances) fg.unlinkedInstances.delete(viewName);
         }
         moveKeptSuggestions(fromSession, toSession, viewName);
+        moveKeptCameraPoses(fromSession, toSession, viewName);
 
         // 2. Remove view from InstanceGroups and re-triangulate
         for (var [frameIdx2, groups] of fromSession.instanceGroups) {
@@ -1693,7 +1695,10 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 }
 
 export function removeSession(idx) {
-    if (!confirm('Delete session "' + state.sessions[idx].name + '"?')) return;
+    // The other sessions of a lazily opened file live on this one, and only it writes them back.
+    var nUnopened = state.sessions[idx].unopenedSessions ? state.sessions[idx].unopenedSessions.sessions.length : 0;
+    if (!confirm('Delete session "' + state.sessions[idx].name + '"?' + (nUnopened > 0
+        ? ' The ' + nUnopened + ' other session' + (nUnopened === 1 ? '' : 's') + ' in its file, not open here, will not be saved with this project.' : ''))) return;
 
     // Clean up lazy loader if present
     var sess = state.sessions[idx];
