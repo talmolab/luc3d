@@ -17,7 +17,7 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=b9d104ebde1f';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=faf0fbed9d61';
 
 const STORAGE_KEY = 'lucid.settings.v1';
 

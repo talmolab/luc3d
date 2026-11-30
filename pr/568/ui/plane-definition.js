@@ -122,9 +122,9 @@ import {
     planeEdgesLocal, planeEdgesPoolIndices, planeCentroid2d,
     points3dForPlane, writePoints3dForPlane, nodeErrorsForPlane,
     nodeFreezeState,
-} from '../pose/plane-data.js?v=b9d104ebde1f';
-import { PIN_STATES } from '../pose/plane-nodes.js?v=b9d104ebde1f';
-import { hasPoint3d, getPoint3d } from '../pose/pose-data.js?v=b9d104ebde1f';
+} from '../pose/plane-data.js?v=faf0fbed9d61';
+import { PIN_STATES } from '../pose/plane-nodes.js?v=faf0fbed9d61';
+import { hasPoint3d, getPoint3d } from '../pose/pose-data.js?v=faf0fbed9d61';
 
 /**
  * The three pin states, as icons.
@@ -167,19 +167,19 @@ export const ICON_PIN = (function () {
  *  dialogs can use it too) and re-exported here for the plane modules that import it from the hub. */
 export { ICON_INFO };
 
-import { state, interactionManager, viewport3d } from './app-state.js?v=b9d104ebde1f';
-import { makeVideoToCanvasTransform } from './overlays.js?v=b9d104ebde1f';
-import { persistSectionStates } from './section-state.js?v=b9d104ebde1f';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=b9d104ebde1f';
-import { showPlaneDialog } from './plane-dialog.js?v=b9d104ebde1f';
+import { state, interactionManager, viewport3d } from './app-state.js?v=faf0fbed9d61';
+import { makeVideoToCanvasTransform } from './overlays.js?v=faf0fbed9d61';
+import { persistSectionStates } from './section-state.js?v=faf0fbed9d61';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=faf0fbed9d61';
+import { showPlaneDialog } from './plane-dialog.js?v=faf0fbed9d61';
 // The Visibility panel's `Planes` toggles. Read by `syncPlanes3D` here and by
 // the 2D overlay, which is what keeps the two representations agreeing about
 // what "planes are off" means.
-import { planeVisibility } from './plane-visibility.js?v=b9d104ebde1f';
+import { planeVisibility } from './plane-visibility.js?v=faf0fbed9d61';
 // Imported as well as re-exported below: `export { x } from` makes the name
 // importable FROM here but does not bind it in this module's own scope, and
 // `enterPlaneMode` / `exitPlaneMode` call this one directly.
-import { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=b9d104ebde1f';
+import { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=faf0fbed9d61';
 // Section 1 of the panel, the Nodes pool. Imported (not merely re-exported)
 // because
 // `refreshPlanePanel` and the setup wiring call these directly.
@@ -188,7 +188,7 @@ import {
     // Shared with the 3D corner drag below, which reports where a
     // plane-locked node was pulled back to.
     planeLockWhere,
-} from './plane-nodes-panel.js?v=b9d104ebde1f';
+} from './plane-nodes-panel.js?v=faf0fbed9d61';
 // The ROSTER half of section 2 — the Planes table and the actions that run on
 // the selected plane. Imported, not merely re-exported: the panel refresh below
 // calls these directly.
@@ -197,40 +197,40 @@ import {
     // The three action-button glyphs: the one-time wiring below sets their
     // innerHTML, so the hub needs the strings as well as the renderers.
     ICON_TRIANGULATE, ICON_MESH, ICON_FIT,
-} from './plane-list-panel.js?v=b9d104ebde1f';
+} from './plane-list-panel.js?v=faf0fbed9d61';
 // The EDITOR half of section 2, below the roster in the same <details>.
-import { renderEditor } from './plane-editor-panel.js?v=b9d104ebde1f';
-import { setPanelRailLocked } from './panel-rail.js?v=b9d104ebde1f';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=b9d104ebde1f';
+import { renderEditor } from './plane-editor-panel.js?v=faf0fbed9d61';
+import { setPanelRailLocked } from './panel-rail.js?v=faf0fbed9d61';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=faf0fbed9d61';
 // The 3D Mesh Objects table lives in its own module and is purely additive —
 // this import and the two calls below are the whole of its coupling to the
 // plane panel. Circular (it imports `planeModel`/`refreshPlanePanel` from
 // here), and safe for the same reason the cycles above are: call-time use.
 import {
     setupMeshObjects, refreshMeshObjectsPanel, getSelectedMeshObject,
-} from './mesh-objects.js?v=b9d104ebde1f';
+} from './mesh-objects.js?v=faf0fbed9d61';
 // Circular (rendering.js imports `drawPlaneOverlays` from here, and
 // triangulation.js imports rendering.js). Safe because every use below is
 // inside a function body, so the binding is resolved at call time rather than
 // at module evaluation.
-import { drawAllOverlays } from './rendering.js?v=b9d104ebde1f';
+import { drawAllOverlays } from './rendering.js?v=faf0fbed9d61';
 import {
     triangulatePoints, reprojectPointCamera, cameraDepth,
     fitPlaneToPoints3d, projectPoints3dOntoPlane,
     fitPlaneConstrained, projectPoints3dOntoPlaneConstrained,
     mergeFrozenPoints3d, summarizePlaneTriangulation, planesInvalidatedByFit,
-} from '../pose/triangulation.js?v=b9d104ebde1f';
+} from '../pose/triangulation.js?v=faf0fbed9d61';
 // Circular (origin-definition imports `planeState` / `syncPlanes3D` back).
 // Same rule as the rendering.js cycle above: call-time use only.
 import {
     enterOriginMode, exitOriginMode, isOriginModeActive, attachOriginCallbacks,
     setupOriginDefinition, renderOriginResult, fittedPlanes,
-} from './origin-definition.js?v=b9d104ebde1f';
+} from './origin-definition.js?v=faf0fbed9d61';
 // Circular (plane-angle.js imports `planeModel` / `refreshPlanePanel` /
 // `showPlaneDialog` back). Same rule as the cycles above: call-time use only.
 import {
     setupPlaneAngle, renderAngleButton, isAngleModalOpen, closeAngleModal,
-} from './plane-angle.js?v=b9d104ebde1f';
+} from './plane-angle.js?v=faf0fbed9d61';
 
 // Re-exported so callers (and tests) can reach the model through the feature
 // module without knowing it was split out.
@@ -1305,7 +1305,7 @@ function reportFit(plane, res) {
 // Moved to `ui/plane-dialog.js` — it touches no plane state, and four
 // modules share it. Re-exported here so every existing importer and every
 // test that reaches it through this path is unaffected.
-export { showPlaneDialog } from './plane-dialog.js?v=b9d104ebde1f';
+export { showPlaneDialog } from './plane-dialog.js?v=faf0fbed9d61';
 
 // ============================================
 // Pushing planes into the 3D viewport
@@ -1657,7 +1657,7 @@ export function isPlaneModeActive() {
 
 // Moved to `ui/plane-toolbar-lock.js`. Re-exported so `ui/rendering.js`
 // and the tests keep reaching it through this module's path.
-export { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=b9d104ebde1f';
+export { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=faf0fbed9d61';
 
 export function enterPlaneMode() {
     if (planeState.active) return;
@@ -2129,7 +2129,7 @@ function onPlaneChanged(inst, movedIndices, opts) {
 
 // Moved to `ui/plane-overlays.js`. Re-exported so `ui/rendering.js` and
 // the tests keep reaching it through this module's path.
-export { drawPlaneOverlays } from './plane-overlays.js?v=b9d104ebde1f';
+export { drawPlaneOverlays } from './plane-overlays.js?v=faf0fbed9d61';
 
 // ============================================
 // Wiring
