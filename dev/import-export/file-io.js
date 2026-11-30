@@ -12,20 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=cc7ea7631b79';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=cc7ea7631b79';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=cc7ea7631b79';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=cc7ea7631b79';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=87010b4f4e6e';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=87010b4f4e6e';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=87010b4f4e6e';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=87010b4f4e6e';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=cc7ea7631b79';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=cc7ea7631b79';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=cc7ea7631b79';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=cc7ea7631b79';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=cc7ea7631b79';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=cc7ea7631b79';
-import { writePlaneMetadata } from './plane-metadata.js?v=cc7ea7631b79';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=cc7ea7631b79';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=87010b4f4e6e';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=87010b4f4e6e';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=87010b4f4e6e';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=87010b4f4e6e';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=87010b4f4e6e';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=87010b4f4e6e';
+import { writePlaneMetadata } from './plane-metadata.js?v=87010b4f4e6e';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=87010b4f4e6e';
 
 // ============================================
 // Generic file picker
@@ -201,8 +201,13 @@ function parseTOMLSection(body) {
             value += ' ' + stripTOMLComment(lines[++i]).trim();
         }
 
-        // Remove quotes for string values
-        if (value.startsWith('"') && value.endsWith('"')) {
+        // A "basic" string takes TOML's escapes (Python's `toml` writes `\\` and `\"`);
+        // a 'literal' string takes none
+        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+            result[key] = unescapeTOMLBasicString(value.slice(1, -1));
+            continue;
+        }
+        if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
             result[key] = value.slice(1, -1);
             continue;
         }
@@ -235,6 +240,36 @@ function stripTOMLComment(line) {
         else if (ch === '#') return line.substring(0, k);
     }
     return line;
+}
+
+const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+/** The text of a TOML basic string's body: `\\`, `\"`, `\n`, `\uXXXX`, `\UXXXXXXXX`, ... decoded; an escape TOML doesn't define stays as written. */
+function unescapeTOMLBasicString(body) {
+    return body.replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|(.))/g, (whole, u4, u8, x2, ch) => {
+        const hex = u4 || u8 || x2;
+        if (hex) {
+            const cp = parseInt(hex, 16);
+            return cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : whole;
+        }
+        return Object.prototype.hasOwnProperty.call(TOML_ESCAPES, ch) ? TOML_ESCAPES[ch] : whole;
+    });
+}
+
+/** `text` as a TOML basic string, quotes included: `\\`, `\"` and control characters escaped, all else as is. */
+function quoteTOMLString(text) {
+    return '"' + String(text).replace(/[\\"\u0000-\u001f\u007f]/g, ch => {
+        switch (ch) {
+            case '\\': return '\\\\';
+            case '"': return '\\"';
+            case '\b': return '\\b';
+            case '\t': return '\\t';
+            case '\n': return '\\n';
+            case '\f': return '\\f';
+            case '\r': return '\\r';
+            default: return '\\u' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+        }
+    }) + '"';
 }
 
 /** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */
@@ -472,7 +507,7 @@ export function exportCalibrationTOML(cameras) {
     for (let i = 0; i < cameras.length; i++) {
         const c = cameras[i];
         toml += '[cam_' + i + ']\n';
-        toml += 'name = "' + c.name + '"\n';
+        toml += 'name = ' + quoteTOMLString(c.name) + '\n';
         toml += 'size = ' + JSON.stringify(c.size) + '\n';
         toml += 'matrix = ' + JSON.stringify(c.matrix) + '\n';
         toml += 'distortions = ' + JSON.stringify(c.dist) + '\n';
@@ -2686,7 +2721,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=cc7ea7631b79', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=87010b4f4e6e', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4117,7 +4152,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=cc7ea7631b79', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=87010b4f4e6e', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4273,7 +4308,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=cc7ea7631b79', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=87010b4f4e6e', document.baseURI).href,
         });
     } catch (e) {
         return false;
