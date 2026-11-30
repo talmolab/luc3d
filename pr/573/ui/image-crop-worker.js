@@ -26,8 +26,8 @@
  * everywhere.)
  */
 
-import { cutCrop, writeInputTensor, CROP, BUILTIN_INPUT } from './image-embedder.js?v=ab6afaf3962b';
-import { createSyncTimer } from './load-graph.js?v=ab6afaf3962b';
+import { cutCrop, writeInputTensor, CROP, BUILTIN_INPUT } from './image-embedder.js?v=6280e6fa3ec6';
+import { createSyncTimer } from './load-graph.js?v=6280e6fa3ec6';
 
 let canvas = null;
 const jobs = [];
