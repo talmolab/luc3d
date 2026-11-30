@@ -12,7 +12,7 @@
  * A 3D, covariance-aware version of Bartovčak & Vrankić's pixel-wise adaptive
  * temporal averaging for video denoising (Engineering Review 32(2), 64-69,
  * 2012; Prasath, Engineering Review 39(3), 243-247, 2019). Port of `ata3d`
- * (`smooth`, olinesn/ata3d), itself `ata_3d` of the volfuse study. For frame t:
+ * (`smooth`, an unpublished reference), itself `ata_3d` of a volumetric study. For frame t:
  *
  *   1. The window grows backward and forward one frame at a time while the
  *      added sample u stays within k standard deviations of frame t's sample:
@@ -28,7 +28,7 @@
  * No motion model, so it does not lag in fast motion: a fast-moving point fails
  * the gate after a frame or two and keeps its window short. A sample far from
  * its neighbours keeps its error (its own window stays short) but does not
- * spread to them. On DoublePoke's 60 fps mice (volfuse, 2026-11-21) it never
+ * spread to them. On 60 fps recordings of mice in an 8-camera box it never
  * made a held-out or hand-label score worse and halved frame-to-frame jitter.
  *
  * The result at t depends only on samples in [t - hmax, t + hmax] (the gate
@@ -38,7 +38,7 @@
  * ## The covariance
  *
  * LUCID stores no covariance with a 3D point, so `dltPointCovarianceInto`
- * derives one from the point's views, as volfuse's `dlt_cov` does
+ * derives one from the point's views, as the volumetric study's `dlt_cov` does
  * (Gauss-Newton): S = s^2 (sum_v J_v^T J_v)^-1, with J_v the native-pixel
  * projection Jacobian of view v at the point (distortion included) and
  * s^2 = (k0 sigma0^2 + RSS) / (k0 + 2n - 3) the residuals' estimate of the 2D
@@ -54,7 +54,7 @@
  * Depends on: pose/triangulation-core.js
  */
 
-import { projectAndJacobianCameraInto } from './triangulation-core.js?v=95c160535d84';
+import { projectAndJacobianCameraInto } from './triangulation-core.js?v=51e960aed665';
 
 /** Gate in standard deviations of the difference (ata3d's default). */
 export const ATA_DEFAULT_K = 3;
@@ -236,7 +236,7 @@ var _info = new Float64Array(COV_STRIDE);
 
 /**
  * The covariance of a triangulated point from its views' ray geometry and its
- * reprojection residuals (see the header; volfuse's `dlt_cov`), written packed
+ * reprojection residuals (see the header; the volumetric study's `dlt_cov`), written packed
  * into `out[o..o+5]` (mm^2 for a calibration in mm).
  *
  * The views are those the solve could use: the caller passes each camera with

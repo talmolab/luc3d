@@ -3,7 +3,7 @@
  * (`<calibration>.cage.json`, campy's `campy-cage`), its floor and walls as
  * planes facing into the box, points mirrored across them, and whether a
  * camera sees a mirror image in a surface's own rectangle. The cage numbers are
- * DoublePoke's 2026-07-13 box (calibration mm).
+ * a real 8-camera mouse box's (calibration mm).
  */
 import { isCampyCageName, parseCampyCage, cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js';
 
