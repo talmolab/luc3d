@@ -22,7 +22,7 @@
  *      solve's as candidates beside the camera-subset re-solves, and a point the two put within `chainAgreeMm`
  *      (10 mm) of each other locked.
  * The gate uses the volume's covariance as given; the fusion scales it by `covScale`, which the volume's
- * exporter measures (the volfuse study, 2026-11-21: a softmax spread is 17-25x too wide in variance).
+ * exporter measures (the volumetric study, 2026-11-21: a softmax spread is 17-25x too wide in variance).
  *
  * Import-free and DOM-free: the triangulation worker loads it through the core. The projection function
  * is passed in (`project(X, camera) -> [u, v] | null`, distorted pixels: the core's `reprojectPointCamera`).
@@ -239,8 +239,8 @@ export function fuseWithVolume(points3d, vol, a, obs, obsRaw, cams, included, pr
 
 /**
  * Each bone's usual length: the median over the volume file's rows of the distance between its two nodes
- * (`bones`: Int32Array of FILE node index pairs; `means`: the file's (R, J, 3) means, flat). The volfuse
- * study measured them on the plain solve's reliable points instead; on July 13 the two agree within 8 %,
+ * (`bones`: Int32Array of FILE node index pairs; `means`: the file's (R, J, 3) means, flat). The volumetric
+ * study measured them on the plain solve's reliable points instead; on the pile-up the two agree within 8 %,
  * well inside the 50 % tolerance. -> Float64Array (NaN = fewer than MIN_BONE_SAMPLES finite lengths).
  */
 export function chainBoneMedians(bones, means, J) {

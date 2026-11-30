@@ -25,7 +25,7 @@
  *
  * Imports h5wasm by relative path: a worker has no import map.
  */
-import * as h5 from '../lib/h5wasm/hdf5_hl.js?v=eedba7e8f497';
+import * as h5 from '../lib/h5wasm/hdf5_hl.js?v=5f7b733bc740';
 
 let file = null;
 let path = null;
