@@ -813,7 +813,7 @@ is harmless for two cameras empties the third.
   1,000 bins per unit (exact to 0.001, finer than the two decimals shown) —
   sorting each camera's values held the page ~0.9 s on that same project.
 - `flagOutlierCameras(rows, partKey, wholeKey?)` — the cameras that lose MUCH
-  more than the rest, which the total row hides (real HardFight, sideC
+  more than the rest, which the total row hides (a real 8-camera fight recording, sideC
   unfiltered, at the inference values 12 / 0.35 / 0.6: sideC 24.8%, the other
   cameras 0.7–2.2%, total 2.4%). Each tracked camera with detections is compared
   with the MEDIAN share of the OTHER tracked cameras (never with the total,
@@ -2859,7 +2859,7 @@ neighbours (`denseFramesAround`, a second streaming read), and the whole decisio
 on all samples, on the first pass's cost scale (`combineCosts`' `typicalGiven`): the added
 samples bunch where the cues read poorly, and a scale taken from them makes every cost loom
 larger against a swap, which relabelled stretches the cameras contradict. With keyframes up
-to two seconds apart nothing is added. On `05mice_flippers` (keyframes every 4.2 s; the pass
+to two seconds apart nothing is added. On a 5-mouse, 8-camera recording (keyframes every 4.2 s; the pass
 used to read one frame per second, 1,800 samples): 640 samples (208 dense), the pass 51 s
 instead of 232 s, the same labels except one 6 s swap at 14.70 min that one-per-second reads
 also lose when their frames shift by 10 (the evidence for it is weak either way). Below
@@ -2888,7 +2888,7 @@ identities than tracked, or for a name that does not exist; fewer than 2 or more
 cue on drawn tails); `tests/e2e/tail-mark-track-all.mjs` §7-8 (three animals, bands per
 identity, through the real tracker).
 
-**On 05mice_flippers (5 mice, 0-4 bands each, 8 cameras, 30 min):** with the band cue's
+**On a 5-mouse recording (0-4 bands each, 8 cameras, 30 min):** with the band cue's
 sharp read (`TAIL_BAND_READ`) the learned tails read 0-4 and the check passes; the labels
 agree with per-camera band counts on every stretch. See **Sampling** for the run time.
 
@@ -2907,7 +2907,7 @@ the tail at each pixel, so keypoints a few pixels off it do not matter;
 `normalizeTailProfile` scales it to the tail's own brightness. `readTailProfile` takes
 `{percentile, widthShare}` (defaults 0.85 and 1/12 of the length each side).
 `TAIL_BAND_READ` (`baseExtension` 0.2, percentile 0.5, width 1/30) is the band-counting
-cue's second read: on `05mice_flippers` (5 mice, 0-4 bands) the 4-band tail has its bands
+cue's second read: on a 5-mouse recording (0-4 bands) the 4-band tail has its bands
 packed before Tail_0, and TTI often lands past the first, so the default read counted it as
 3; started a little before TTI, darker and narrower, it reads 4 (the others too). The
 sharper read tells a plain tail from one wide band less well, so it only counts; the
@@ -2968,7 +2968,7 @@ profiles or the reader's `{wide, sharp}`: costs from the wide read's `templates`
 counts from the sharp read's `bandTemplates` (with one read, both are that read). First
 pass learns each identity's own tail and names it by `countBands`; later passes relearn
 per class and re-anchor each class to the template that reads as it; `check` refuses
-unless the learned tails read as the marks set, one to one. On `05mice_flippers` it now
+unless the learned tails read as the marks set, one to one. On that 5-mouse recording it now
 passes with 4 label changes over 30 min, each stretch agreeing with per-view band counts),
 `TAIL_BAND_READ`, `refineChange`, `stretchesToSwap`.
 
@@ -4252,7 +4252,7 @@ each background sample by the unread samples of its block it stands for
 both LDA scatters. Weights of 1 are bit-identical to the unweighted fit, and
 `backgroundHz` >= `imageHz` embeds every sample with no weights: the old check,
 bit for bit. A later pass's rows are sorted back into sample order before the fit.
-**Calibration (all 22 proofread SLAP sessions, CD1FSCR3_CSI, 05mice_flippers;
+**Calibration (all 22 proofread SLAP sessions, a 3-mouse CD1 recording, a 5-mouse recording;
 offline replay of each recording's full run, bit-exact against the browser).**
 Without the weights the metric over-weights the windows: 144215 gained a false
 row at every rate. Weighted, with keyframe placement, at `backgroundHz` 0.1, 0.12
@@ -4261,14 +4261,14 @@ and 0.15 every flagged contact on all 24 recordings is the one the full run flag
 0.913 -> 0.914; held-out 16 11/12, 0 false, AUC 0.985 -> 0.981; CD1 its 4 real
 relabels, 0 false). Scores move by a median 0.02-0.24 per session (max 0.75: a
 contact at +1.8 moving to +1.0). Flags change only on contacts within 0.05 of -0.8 in the full run
-(05mice 26:27 at -0.82, 190807 9:21 at -0.80, 144215 1:47 at -0.75), at 0.2,
+(5-mouse 26:27 at -0.82, 190807 9:21 at -0.80, 144215 1:47 at -0.75), at 0.2,
 0.08, 0.05 and 0. Crops saved: 28-73% on two-mouse sessions, 8-10% on the 4-mouse
 ones, 1% on five huddling mice (their windows cover nearly everything). Frames
 decoded (keyframe every 250): 28-82% of the full run on two-mouse sessions; a
 background every 2 s placed without keyframes still decoded ~95%. **First run**
 (M2 Pro, WebGPU fp16, full and planned runs alternated): two-mouse SLAP 140918 77-79 s
 -> 24 s, 131531 82-141 s -> 55-72 s (Drive-mounted videos, decode-bound: reads vary);
-CD1 (3 mice) 140-155 s -> 75-88 s; 05mice 403-547 s -> 379-401 s (model-bound, 1%
+CD1 (3 mice) 140-155 s -> 75-88 s; 5 mice 403-547 s -> 379-401 s (model-bound, 1%
 fewer crops). A re-run after re-tracking still takes 95-99% of its crops from the
 cache (`ui/image-embedder.js`), with the same result as a cache-off run.
 
@@ -4294,7 +4294,7 @@ per camera, which a harness must leave out of the folder pick.)
 stays 160 — `ui/image-embedder.js`).** Same contacts and tracking (Track All
 defaults), scored per truth change point (a row is right when it lies within
 its contact ± 3 s of one), on 24 recordings: the 22 proofread SLAP sessions,
-five white mice, CD1FSCR3_CSI (4 h 30 min):
+five white mice, a 3-mouse CD1 recording (4 h 30 min):
 
 | | original six + 5 mice + CD1 | 16 held-out | all 24 |
 |---|---|---|---|
@@ -4321,7 +4321,7 @@ on all 24 recordings, 168 at -1 flags exactly the same rows with that sampling
 as with every sample embedded (25 caught, 22 rows, 1 false), on 70% of the
 crops. Margins tighten: two real swaps sit at -1.09 (181300 0:37) and -1.11
 (183527 8:28) instead of -1.74 / -1.49, and the closest clean contact at -0.96
-(05mice 26:53) — so -1.2 would lose those two swaps.
+(5-mouse 26:53) — so -1.2 would lose those two swaps.
 
 **Model switched to DINOv3 ViT-S/16 (2026-11-03; was DINOv2-small at 168 px).**
 `IMAGE_MODEL_ID` is a conversion of onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX
@@ -4612,7 +4612,7 @@ and which lie on another animal's; with the frame and empty arena, a keypoint of
 every outline counts only where something over `visThr` lies within `reach`: over
 plain floor it is an occluded part or a wrong keypoint; with `core`, a tail
 keypoint deep inside another animal's body is a tail hidden behind it. On the
-HardFight excerpt (659 frames x 8 cameras) a full Check… went from 2,626 suspects
+excerpt of an 8-camera fight recording (659 frames) a full Check… went from 2,626 suspects
 (plain median, every miss counted) to 216 (pose-masked empty arena, visible
 misses only, hidden tails skipped). `computeOutlines` returns it as `check`, run
 in the worker with `thrLow` and the final labels' cores),
@@ -14066,7 +14066,7 @@ page's JavaScript heap (`performance.memory.usedJSHeapSize`) over the last
 five minutes, 30 minutes or hour as an inline-SVG line, V8's limit (`jsHeapSizeLimit`) as a
 dashed reference line named **"JS object limit"** (never "heap limit": it caps
 JavaScript objects only, and `usedJSHeapSize` also counts typed arrays outside
-it, so a big project reads well above it and is fine: 05mice after Track All
+it, so a big project reads well above it and is fine: a 5-mouse, 8-camera project after Track All
 5.6 GB used, objects under 1.9 GB), the current reading as a `toLocaleString('en-US')` MB
 number, peak / allocated / limit rows, and what the project holds (frames in
 memory of the project's frames, `(lazy)` when lazy; frames with instance
@@ -15197,9 +15197,9 @@ synchronous.
   without it the read is unchanged. It also passes `lucidReadWorkers:
   projectReadWorkers()` (cores − 1, at most `PROJECT_READ_WORKERS_MAX` = 5):
   the vendored reader reads a big column-chunked table's columns side by side
-  on that many workers (LUCID local patch, column reads; 05mice reopen ~14.5 →
+  on that many workers (LUCID local patch, column reads; a 5-mouse project's reopen ~14.5 →
   ~2.9 s), and reads `/session_data`'s datasets (the 3D groups) on the same
-  workers, every dataset in pieces over all of them (HardFight's 3D reads ~0.88 → ~0.25 s). A project saved before the column chunks has its big tables read in row blocks on the same workers, each split into columns by its worker (HardFight ~2.1 → ~0.6 s). `open()` does not: a per-camera folder load already opens its
+  workers, every dataset in pieces over all of them (an 8-camera fight project's 3D reads ~0.88 → ~0.25 s). A project saved before the column chunks has its big tables read in row blocks on the same workers, each split into columns by its worker (the same project ~2.1 → ~0.6 s). `open()` does not: a per-camera folder load already opens its
   cameras at once. Lazy reopen of a SINGLE multi-camera
   project `.slp` (Load Project for large projects): one interleaved store shared
   by every camera, split into the same per-camera maps. Sets `_sharedStore =
@@ -15326,7 +15326,7 @@ element-wise and never depend on the type (no `instanceof Float64Array`, no
 column (`deleteInstanceRows`) — are always Float64Array; a new in-place writer
 must write only those, or add its column to neither list
 (`LUCID_NARROW_COLUMNS` / `lucidNarrowKindW` in `lib/sleap-io/chunk-X76PRJK6.js`).
-On the 8-camera 05mice project the stores went from 2,770 MB to 1,080 MB.
+On an 8-camera, 5-mouse project the stores went from 2,770 MB to 1,080 MB.
 Test: `tests/e2e/reopen-store-columns-typed.mjs`. A column-chunked table (every
 big table LUCID writes) is narrowed in the reader's worker, a column at a time
 (`lucidReadColumn`, LUCID local patch, column reads), with the same rule and the

@@ -3,11 +3,11 @@
 study.toml::
 
     [study]
-    name = "Board comparison, ChronicRecord + SLAP"
+    name = "Board comparison, home cage + SLAP"
 
     [[take]]
-    id = "chronicrecord-2026-10-26-a"   # unique
-    rig = "chronicrecord"
+    id = "cage4-2026-10-26-a"           # unique
+    rig = "cage4"
     session = "2026-10-26"               # cameras untouched within one rig + session
     board = "calibio-300x200-coarse"     # catalogue id, a board.toml path, or omit (take/board.toml)
     path = "/path/to/recording"          # campy/anipose folder: <Camera>/calibration_images/*.mp4
