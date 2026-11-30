@@ -108,6 +108,7 @@ import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/lo
 import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js';
 import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js';
 import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js';
+import { folderCalibrationNote } from '../pose/calibration-compare.js';
 import { noteUnplayableVideos } from '../ui/video-codec-notice.js';
 import { refreshReadoutTotals } from '../ui/frame-readout.js';
 import { setPageProject } from '../ui/page-title.js';
@@ -2392,6 +2393,10 @@ export async function handleLoadSessionFolderSingleSlp() {
         }
         // A present calibration file that threw or gave no cameras is said in the final status.
         var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
+        // The calibration file is used, but a .slp whose own calibration disagrees
+        // (a re-based file written before a save that never landed) is said.
+        var calibSourcesNote = cameras.length > 0 && slpData.sessions && slpData.sessions.length > 0
+            ? folderCalibrationNote(calibFile.name, cameras, slpFile.name, slpData.sessions[0].calibration) : '';
 
         // No calibration.toml? Recover the calibration EMBEDDED in the project
         // .slp's sessions_json (#134). A LUCID project .slp carries its full
@@ -2792,6 +2797,10 @@ export async function handleLoadSessionFolderSingleSlp() {
         }
         if (calibNote) {
             finalMsg += ' — ' + calibNote;
+            if (finalKind === 'success') finalKind = 'warning';
+        }
+        if (calibSourcesNote) {
+            finalMsg += ' — ' + calibSourcesNote;
             if (finalKind === 'success') finalKind = 'warning';
         }
         var singleOutsideNote = keepsOtherSessions ? unopenedSessionsNote(slpData.sessions.length)
@@ -4175,6 +4184,11 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             }
         }
 
+        // The calibration file is used, but a camera .slp whose own calibration
+        // disagrees (a re-based file written before a save that never landed) is said.
+        var calibSourcesNote = cameras.length > 0 && calibFile && lazyLoader && lazyLoader.calibration
+            ? folderCalibrationNote(calibFile.name, cameras, lazyLoader.calibrationFile || 'the cameras\' .slp files', lazyLoader.calibration) : '';
+
         // Recover embedded calibration (#134 / eric/fix-save): a LUCID project
         // .slp carries its calibration inside sessions_json, but this loader
         // otherwise reads calibration ONLY from a separate calibration.toml — so
@@ -4580,6 +4594,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
         if (calibNote) {
             statusMsg += ' — ' + calibNote;
+            if (statusKind === 'success') statusKind = 'warning';
+        }
+        if (calibSourcesNote) {
+            statusMsg += ' — ' + calibSourcesNote;
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);
