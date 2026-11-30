@@ -1482,7 +1482,11 @@ export class OnDemandVideoDecoder {
             if (el.readyState < 1) await mediaEvent(el, "loadedmetadata");
             var t = this.html5SeekTime(frameIndex);
             if (el.seeking || el.currentTime !== t || el.readyState < 2) {
-                if (!(await seekVideoFrame(el, t, this._fps))) return null;
+                if (!(await seekVideoFrame(el, t, this._fps))) {
+                    // It did not get there in time: if the file is why, say so (as below).
+                    if (this._readWatch) await this._readWatch.check();
+                    return null;
+                }
             }
             // close() / switchSource() may have run while we waited
             if (el !== this._peekEl || this._peekSource !== source || el.readyState < 2 || el.seeking || el.error) return null;
