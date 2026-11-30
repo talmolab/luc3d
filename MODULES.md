@@ -17364,6 +17364,11 @@ session's resident/total) rather than truncate silently. Covered by
   control characters escaped (`quoteTOMLString`; an ordinary name's bytes are
   unchanged), so a name with a quote, backslash or newline round-trips and
   never adds a section (`tests/test-calibration-toml-name-escapes.mjs`).
+  A camera field the file holds but that is not numbers of its shape (size 2,
+  matrix 3x3, distortions, rotation 3 or 3x3, translation 3; e.g. a file cut
+  off mid-array) throws, naming the `[cam_N]` section and field
+  (`checkCalibrationFields`); an absent field keeps its default
+  (`tests/test-calibration-toml-unreadable-field.mjs`).
 - Video matching: `matchVideosToCameras`, `buildVideoGrid`.
 - SLP build: `buildSlpExportData`, `buildPerCameraSlpJson`,
   `buildSlpLabels`, `buildSlpLabelsAllViews`,
