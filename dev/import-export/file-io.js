@@ -12,20 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=87010b4f4e6e';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=87010b4f4e6e';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=87010b4f4e6e';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=87010b4f4e6e';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=19cd4db51499';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=19cd4db51499';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=19cd4db51499';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=19cd4db51499';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=87010b4f4e6e';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=87010b4f4e6e';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=87010b4f4e6e';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=87010b4f4e6e';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=87010b4f4e6e';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=87010b4f4e6e';
-import { writePlaneMetadata } from './plane-metadata.js?v=87010b4f4e6e';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=87010b4f4e6e';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=19cd4db51499';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=19cd4db51499';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=19cd4db51499';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=19cd4db51499';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=19cd4db51499';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=19cd4db51499';
+import { writePlaneMetadata } from './plane-metadata.js?v=19cd4db51499';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=19cd4db51499';
 
 // ============================================
 // Generic file picker
@@ -161,6 +161,9 @@ export function parseCalibrationTOML(text) {
         // Parse key-value pairs from the section body
         const props = parseTOMLSection(body);
 
+        // A field the file leaves out keeps its default; one it holds must be
+        // numbers of the right shape (a truncated file ends mid-array)
+        checkCalibrationFields(props, section.name);
         const name = props.name || section.name;
         const size = props.size || [640, 480];
         const matrix = props.matrix || [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -172,6 +175,26 @@ export function parseCalibrationTOML(text) {
     }
 
     return cameras;
+}
+
+const isNumberRow = (v, n) => Array.isArray(v) && (n === undefined || v.length === n)
+    && v.every(x => typeof x === 'number' && Number.isFinite(x));
+const isMatrix3 = v => Array.isArray(v) && v.length === 3 && v.every(r => isNumberRow(r, 3));
+
+/** Throw, naming the section and field, on a camera field present but not numbers of its shape. */
+function checkCalibrationFields(props, sectionName) {
+    const rules = {
+        size: [v => isNumberRow(v, 2), '2 numbers'],
+        matrix: [isMatrix3, 'a 3x3 matrix of numbers'],
+        distortions: [v => isNumberRow(v), 'an array of numbers'],
+        rotation: [v => isNumberRow(v, 3) || isMatrix3(v), '3 numbers or a 3x3 matrix'],
+        translation: [v => isNumberRow(v, 3), '3 numbers'],
+    };
+    for (const [key, [ok, want]] of Object.entries(rules)) {
+        if (!(key in props) || ok(props[key])) continue;
+        const shown = String(JSON.stringify(props[key])).replace(/(\\u0000)+/g, '…').slice(0, 60);
+        throw new Error(`Calibration [${sectionName}] ${key} is not ${want} (reads ${shown}); is the file complete?`);
+    }
 }
 
 /**
@@ -2721,7 +2744,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=87010b4f4e6e', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=19cd4db51499', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4152,7 +4175,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=87010b4f4e6e', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=19cd4db51499', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4308,7 +4331,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=87010b4f4e6e', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=19cd4db51499', document.baseURI).href,
         });
     } catch (e) {
         return false;
