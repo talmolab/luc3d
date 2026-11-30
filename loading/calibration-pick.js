@@ -100,3 +100,29 @@ export function pickCalibrationFile(matches) {
     for (var k = 0; k < cages.length; k++) if (cages[k].name.toLowerCase() === stem + '.cage.json') { cage = cages[k]; break; }
     return { file: pick, ambiguous: others, cage: cage };
 }
+
+/**
+ * What a folder loader tells the user when the calibration file it picked gave
+ * it no cameras, or '' when there is nothing to say.
+ *
+ * A calibration file that is present but reads as nothing (a parse that
+ * throws, or one that finds no camera, e.g. a `calibration.toml` saved as
+ * UTF-16 by Windows PowerShell 5.1's `>`) used to turn the session into an
+ * uncalibrated one with no word: the loaders only warned on a throw, and that
+ * warning was overwritten by the load's final status. A folder with NO
+ * calibration file stays silent (pass `fileName` null).
+ *
+ * @param {string|null} fileName - the picked calibration file's name, or null
+ * @param {number} cameraCount - cameras read from it
+ * @param {*} [error] - what the parser threw, if it did
+ * @param {string} [text] - the file's text as read, for an encoding hint
+ * @returns {string}
+ */
+export function calibrationReadNote(fileName, cameraCount, error, text) {
+    if (!fileName || (cameraCount > 0 && !error)) return '';
+    var why = error ? 'could not be read (' + String(error && error.message || error) + ')'
+        : 'has no cameras LUC3D can read';
+    var hint = (typeof text === 'string' && /[\u0000�]/.test(text))
+        ? ' (it does not look like UTF-8 text: save it as UTF-8)' : '';
+    return 'calibration file ' + fileName + ' ' + why + hint + ', so it was not used';
+}
