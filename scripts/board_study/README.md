@@ -41,7 +41,7 @@ id = "rig8-2026-11-03-calibio-400x300-fine_take1"   # unique
 rig = "rig8"
 session = "2026-11-03"          # one sitting, cameras untouched; held-out scoring stays inside it
 board = "calibio-400x300-fine"  # catalogue id, or a board.toml (next to the study file or in the folder), or omit = <path>/board.toml
-path = "/Volumes/falkner/.../calibio-400x300-fine_take1"   # campy/anipose folder: <Camera>/calibration_images/*.mp4, or <view>.mp4
+path = "/path/to/calibio-400x300-fine_take1"   # campy/anipose folder: <Camera>/calibration_images/*.mp4, or <view>.mp4
 kind = "calibration"            # or "test": the test board held still at ~12 places
 # cameras = ["Camera0", "Camera1"]   # optional subset / order (default: every camera folder with a video)
 # reference = "calibration.toml"     # optional: a calibration made at the time, scored like the others

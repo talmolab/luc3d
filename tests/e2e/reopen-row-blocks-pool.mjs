@@ -2,7 +2,7 @@
  * reopen-row-blocks-pool.mjs — a project saved before the column chunks (its
  * big tables in chunks of whole rows, or contiguous) is read in row blocks on
  * the reader's worker pool, side by side (LUCID local patch, column reads:
- * `lucidReadRowsPooled`). On the 8-camera HardFight project the tables went
+ * `lucidReadRowsPooled`). On an 8-camera fight project the tables went
  * from ~2.1 to ~0.8 s.
  *
  * The fixture is saved by today's writer, then copied with h5wasm into an
