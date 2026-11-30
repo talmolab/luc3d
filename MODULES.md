@@ -9676,7 +9676,10 @@ multi-video docking layout.
 - `restoreViewRotation(view)` — re-seed `view.rotation` from the session, the
   non-CSS counterpart of `applyVideoFilters` (see below).
 - `populateViewStrip`, `populateSessionsPanel`, `populateSessionStrip`.
-- `showMoveVideoModal`.
+- `showMoveVideoModal`. A calibrated view moved into a session with no camera of
+  that name gets a **copy** of the origin's `Camera` (the origin keeps its own), never
+  the object itself: a shared one let Set as New Calibration on one session re-base
+  the other's camera with that session deselected. Test: `tests/test-move-video-own-camera.mjs`.
 - `removeSession`, `switchSession` (async). A video embedded in the `.slp` (no `file`)
   has no file to reopen and its decoder is not pooled, so both keep its decoder: a
   switch only drops its decoded frames. `switchSession` sets `state.currentFrame` before
@@ -14276,6 +14279,13 @@ TDZ for whichever side initializes second.
   exFAT/FAT drives and SMB shares) sorts first too and parses to no cameras: it
   is dropped before anything else, so it is no candidate, no cage, and not in
   `ambiguous`.
+- `calibrationReadNote(fileName, cameraCount, error, text)` → the note both
+  folder loaders append to their FINAL status when the picked calibration file
+  gave no cameras (a parse that threw, or one that found none: a UTF-16
+  `calibration.toml` from PowerShell 5.1 reads as 0 cameras with no error, and
+  says to save it as UTF-8), else `''`. A folder with no calibration file
+  (`fileName` null) stays silent. Before it, such a file made the session
+  uncalibrated with no word.
 
 **Why it exists.** With two matches, last-scanned-wins depends on an
 enumeration order neither the File System Access API nor `webkitdirectory`
@@ -14286,7 +14296,7 @@ and every reprojection is wrong.
 `ui/origin-rebase.js`, `ui/origin-definition.js`. (`loading/video-file-pick.js`
 only cites it in a comment.)
 
-**Tests.** `tests/test-calibration-file-pick.mjs`.
+**Tests.** `tests/test-calibration-file-pick.mjs`, `tests/test-calibration-read-note.mjs`.
 
 ### loading/recording-folder.js
 
@@ -15035,7 +15045,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   read, `session.unopenedSessions`, the status sentence),
 - `../import-export/kept-suggestions.js` (`keepSuggestions`: the single-`.slp` and
   per-camera folder loaders keep a file's suggestions),
-- `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`),
+- `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`,
+  `calibrationReadNote`: a present calibration file with no cameras goes on the final status),
   `./folder-picker-start.js` (`projectFolderStart`),
   `./percam-slp-choice.js` (`chooseCameraSlp`), `./video-file-pick.js`,
   `./video-codec-diagnosis.js` (`videoLoadFailureText`),
@@ -17295,13 +17306,18 @@ session's resident/total) rather than truncate silently. Covered by
 
 **Key exports.**
 - File pickers: `pickFiles`, `pickFolder`, `pickVideoFiles`.
-- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON`,
+- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON` (throws on an
+  element that is not an object or has none of `matrix`/`dist`/`distortions`/
+  `rvec`/`rotation`/`tvec`/`translation`, rather than default it to an identity
+  camera at the origin; test `tests/test-calibration-json-refuses-non-cameras.mjs`),
   `loadCalibrationFile` (→ `{cameras, fileName, file}`; `file` lets
   `handleLoadCalibration` hash it for a campy recording),
   `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
   array that spans several lines (tomli_w's layout) until its brackets balance
-  (`tests/test-calibration-toml-multiline.mjs`), and drops an end-of-line
-  `# comment` outside strings (`stripTOMLComment`;
+  (`tests/test-calibration-toml-multiline.mjs`), takes any legal table
+  header (indented, spaces inside the brackets, a comment after it) as a new
+  section (`tests/test-calibration-toml-section-headers.mjs`), and drops an
+  end-of-line `# comment` outside strings (`stripTOMLComment`;
   `tests/test-calibration-toml-comments.mjs`). A "basic" string's escapes are
   decoded (`unescapeTOMLBasicString`; a 'literal' string takes none), and
   `exportCalibrationTOML` writes the name as a basic string with `\\`, `\"` and
