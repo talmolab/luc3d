@@ -2600,8 +2600,8 @@ load in `pose/tracker-worker.js`. Keep every import of this module worker-safe.
 temporal averaging (ATA) of one node's trajectory, and the per-point covariance
 it weighs samples by. A 3D, covariance-aware port of Bartovčak & Vrankić's
 pixel-wise video denoiser (Engineering Review 2012; Prasath 2019), via
-`ata3d.smooth` (olinesn/ata3d, private) / `ata_3d` of the volfuse study
-(`~/svd/mice/volfuse`, 2026-11-21: on DoublePoke's 60 fps mice it never made a
+`ata3d.smooth` (an unpublished reference implementation) / `ata_3d` of a volumetric study
+(on 60 fps recordings of mice in an 8-camera box it never made a
 held-out or hand-label score worse and halved frame-to-frame jitter, where a
 constant-velocity Kalman lagged in fights). DOM-free.
 
@@ -2620,7 +2620,7 @@ value bit for bit (the sums run centre, then t∓1, t∓2, ...). `half[t]` = h
 (window 1 + 2h), -1 where missing.
 
 **`dltPointCovarianceInto(point, cams, us, vs, n, {reprojErrorThreshold, sigma0,
-k0}, out, o)`** — volfuse's `dlt_cov`: S = s² (Σ J_vᵀJ_v + 1e-9 I)⁻¹, J_v the
+k0}, out, o)`** — the volumetric study's `dlt_cov`: S = s² (Σ J_vᵀJ_v + 1e-9 I)⁻¹, J_v the
 native-pixel projection Jacobian of each view at the point
 (`projectAndJacobianCameraInto`, distortion included), s² = (k0 σ0² + RSS) /
 (k0 + max(2n − 3, 0)) with σ0 = 2 px, k0 = 4 (`DLT_COV_SIGMA0_PX`,
@@ -3847,7 +3847,7 @@ ranges gets the fewest point changes that make it plausible, each to a candidate
 pair of the cameras that see the point is triangulated, the cameras within `subsetPx` (12) of that point's
 reprojection form a group, each group of 2+ is re-solved (DLT) from its own detections, the `maxCandidates` (3)
 largest offered — or, only with a matched volume, dropped (NaN; `checkChains`' `allowDrop`: without one nothing
-independent says a point is wrong, and July 13 frame 105,413 lost a right nose). A point seen by 3+ cameras that all
+independent says a point is wrong, and a pile-up's frame 105,413 lost a right nose). A point seen by 3+ cameras that all
 agree with it is locked. Candidates use
 every detection, from a copy taken before the threshold rule. The result then carries `skeleton: {chainsRepaired,
 nodesResolved, nodesDropped}`; without the option it is exactly the old one (no `skeleton` key).
@@ -3953,14 +3953,14 @@ only on `./pose-data.js`, so a worker can still load this module.
 **Purpose.** Triangulate's skeleton check, import-free and DOM-free (the core runs it in the page or a worker):
 find body parts whose 3D breaks the skeleton's usual bone lengths and repair only the points that need it.
 - **Chains from the skeleton** (`skeletonChains(nodeCount, edges)`): hubs are the nodes with 3+ edges (on
-  DoublePoke's star skeleton TTI and the Head; a connected part without one is held at its centre); every group of
+  a star skeleton, every tail node linked to TTI: TTI and the Head; a connected part without one is held at its centre); every group of
   the other nodes that hangs together once the hubs are removed is a chain, anchored at the hubs it touches; its
   bones are every edge with an end in it. On the star skeleton each tail point is its own chain (judged by its
   distance to TTI), the ears are one chain, the shoulders one, the haunches one.
 - **Usual lengths** (`measureBones(chains, forEachPose)`): each bone's median and range
   `[min(0.5, p2 × 0.85), max(1.5, p98 × 1.15)]` of the median, from up to 20,000 lengths per bone (reservoir,
   fixed hash); fewer than `MIN_BONE_SAMPLES` (20) → the chain is skipped, with why. A steady bone gets exactly ±50 %;
-  TTI–TailTip (short whenever the tail curls; 19 % of July 13's poses are under half its median) gets a wider lower
+  TTI–TailTip (short whenever the tail curls; 19 % of a 5-mouse recording's poses are under half its median) gets a wider lower
   bound and the same upper one.
 - **The repair** (`checkChains(points3d, chains, candidatesFor, opts)`): the trigger `chainBadness` (bones with both
   ends present, outside their ranges; a missing point is absent, not implausible); every combination of keep / a
@@ -3975,7 +3975,7 @@ find body parts whose 3D breaks the skeleton's usual bone lengths and repair onl
   it as `chainsPartial` and counts the chain as repaired). On SLAP's 22 proofread sessions with the tail linked in
   order, this brought back 3 tail points up to 28,016 units off that a linked tail had left (the star's one-point
   chains already fixed them). A one-point chain is judged by its one bone as before. A `locked` point is keep-only.
-  **Never swap a whole chain**: one wrong point among right ones is the common case (the volfuse study's July 13
+  **Never swap a whole chain**: one wrong point among right ones is the common case (a volumetric study's pile-up
   frames 105,416 and 105,372, judged by eye).
 
 **Key exports.** `skeletonChains`, `measureBones`, `chainBadness`, `chainRepairBadness`, `chainReach`, `checkChains`,
@@ -3983,7 +3983,7 @@ find body parts whose 3D breaks the skeleton's usual bone lengths and repair onl
 
 **Imports.** None. **Imported by** `pose/triangulation-core.js`, `pose/skeleton-check-run.js`. Tests:
 `tests/test-skeleton-check.mjs` (chains of a star, a chain-shaped and a hub-less skeleton; ranges; the repair; the
-solve on SLAP's 8 cameras; real data `fixtures/skeleton-check-real.json`: 84 animal-frames of two DoublePoke clips,
+solve on SLAP's 8 cameras; real data `fixtures/skeleton-check-real.json`: 84 animal-frames of two 8-camera clips,
 production 2D, no volume — every flagged chain repaired to plausible or left, no plausible chain touched;
 `fixtures/skeleton-check-slap-far.json`: the 3 SLAP animal-frames the out-of-reach rule repairs, against their
 proofread 3D), `tests/e2e/skeleton-check.mjs`.
@@ -4537,7 +4537,7 @@ animals by their poses. DOM-free, typed arrays only; runs in
    leaves free takes the plain median). Without poses, `medianImage` (Hoare
    selection; the lower median for an even count). The plain median keeps any
    animal resting in one place for most of the sampled frames (idtracker.ai's
-   limit): on the HardFight excerpt, ghost mice in the empty arena hid a dim tail.
+   limit): on a two-mouse fight excerpt, ghost mice in the empty arena hid a dim tail.
 2. **What one animal looks like** (`singlePoseBlobs`, `poseAreaModel`): from the
    sampled frames' blobs that hold exactly one animal's pose (at least
    `inFraction` of its body keypoints, and no other animal's), the median area, a
@@ -4547,7 +4547,7 @@ animals by their poses. DOM-free, typed arrays only; runs in
    crossing (idtracker.ai's test is one-sided). null with < 3 such blobs.
    idtracker.ai's rule, median and s.d. over frames with exactly as many blobs as
    animals (`areaModel`), stays for frames without poses: a camera that sees the
-   animals' reflections never has such a frame (DoublePoke 2026-07-13 topC, 5
+   animals' reflections never has such a frame (a top camera over 5
    mice: 2 to 13 blobs in 39 sampled frames, never 5), nor one that never sees
    them all apart.
 3. **Per animal** (`computeOutlines`): an animal is IN a blob when at least a
@@ -4563,9 +4563,9 @@ animals by their poses. DOM-free, typed arrays only; runs in
    limit); the rest stay nobody's (`blobs[].beyond` counts them) and an
    animal-sized part of them is listed in `unassigned` too. Something bright
    touching an animal is not the animal: its reflection in a wall where the wall
-   meets the floor, or wall lit up beside it, which hysteresis joins (DoublePoke
-   2026-07-13 topC, 4,551-4,926: one mouse got 20-31 thousand px, three mice'
-   worth; HardFight 637: reflections in the side walls). Measured on 271 blobs
+   meets the floor, or wall lit up beside it, which hysteresis joins (a top
+   camera over 5 mice, frames 4,551-4,926: one mouse got 20-31 thousand px, three mice'
+   worth; a two-mouse fight, frame 637: reflections in the side walls). Measured on 271 blobs
    holding one pose (2 recordings, 8 cameras): own pixels lie within 25-45 px of
    the pose on top cameras, 34-97 on side cameras (the belly below a side view's
    skeleton), so the reach is learnt per camera; blobs with something attached
@@ -4578,13 +4578,13 @@ animals by their poses. DOM-free, typed arrays only; runs in
    its body core (its mask eroded by `coreErode`, 4 px) or anywhere in a blob that
    is that animal's alone (only a crossing's split can have handed a tail lying
    alongside to the other animal). The split never uses tails: a tail lying across
-   another animal would pull that animal's back pixels to it (the topC 6,250
-   screenshot). Holes are filled BEFORE tracing, so a curled tail encloses no floor.
+   another animal would pull that animal's back pixels to it (a top camera's
+   frame 6,250). Holes are filled BEFORE tracing, so a curled tail encloses no floor.
    The polyline is smoothed first (`smoothTail`, centripetal Catmull-Rom): a tail
    bends between its keypoints and straight segments cut its curves (frame 0 mid).
    The polyline's node order comes from `tailChain`: along the edges when the tail
-   nodes form one path, else BY NAME — SLAP's DoublePoke skeleton hangs every tail
-   node off TTI (a star), and following edges gave TTI → TailTip → Tail_0 …, a
+   nodes form one path, else BY NAME — a star skeleton hangs every tail
+   node off TTI, and following edges gave TTI → TailTip → Tail_0 …, a
    zigzag across the floor.
 5. **Small pieces**: bright pieces under `minArea` within `reattach` (6) px of
    exactly one animal join it (a forepaw the open cut off; exempt from the next
@@ -4632,8 +4632,8 @@ body in calibration units; `singlePoseBlobs` measures each blob's `reach3d`
 of the blob's 2D reach), `poseAreaModel` takes the median (`reach3d`, `n3d`, at
 least 3). `computeOutlines` then keeps an animal's pixels within `envelope3d`
 (1.25) x `reach3d` of its projected body (`animals[].by3d`), for animals whose
-`tubeError` ≤ half that limit at their scale; others keep the 2D rule. On the
-5-mouse 2026-07-13 excerpt the 3D half-width came out 20-25 mm (top and mid
+`tubeError` ≤ half that limit at their scale; others keep the 2D rule. On a
+5-mouse excerpt the 3D half-width came out 20-25 mm (top and mid
 cameras), 22-42 (sides).
 **Reflections** (a campy cage, `pose/cage-mirrors.js`; an animal's `mirrors`:
 `[{plane, tubes}]`, its body mirrored across a surface and projected where the
@@ -4646,11 +4646,11 @@ and ≥ half on something bright (the worker sums the sampled frames:
 limit of an animal's projected body but nearer (in units) a reflecting
 surface's mirror image of any animal is nobody's (`blobs[].mirrored`). The
 distance limits alone keep a reflection that touches the animal along its side
-(on topC, a band ~40 px deep under a mouse at the floor's edge): a round tube
+(on a top camera, a band ~40 px deep under a mouse at the floor's edge): a round tube
 wide enough for the body takes in the image's near half. On that excerpt the
 front wall reflects in the four top cameras (63-90 % of points on something
 bright; matt surfaces 1-15 %, at most 47 %), no surface in mid or the sides;
-the mouse at the floor's edge on topC 4,926: 15,081 px → 9,542 (one mouse:
+the mouse at the floor's edge on that top camera, frame 4,926: 15,081 px → 9,542 (one mouse:
 9,457), suspects unchanged.
 
 **Speed.** ~80 ms per 1280×1024 camera frame (Node, warm); the 39-frame median ~0.2 s.
@@ -4700,8 +4700,8 @@ normal (into the box), quad}`; `mirroredPoint(X, plane)`;
 the line from the camera to the image crosses the plane inside its quad).
 
 **Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`),
-`ui/animal-outlines.js`. **Tests.** `tests/test-cage-mirrors.mjs` (DoublePoke's
-2026-07-13 cage).
+`ui/animal-outlines.js`. **Tests.** `tests/test-cage-mirrors.mjs` (a real
+8-camera mouse box).
 
 ### pose/outline-edits.js
 

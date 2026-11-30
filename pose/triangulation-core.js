@@ -1845,7 +1845,7 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
 
     // Skeleton check: a chain (a tail point, the ears, ...) whose bones break their usual lengths gets the fewest
     // point changes that make it plausible, each to a re-solve from a group of cameras that agree, or kept; a point is
-    // never dropped, since nothing independent says which end of a bad bone is wrong (July 13 frame 105,413 lost a
+    // never dropped, since nothing independent says which end of a bad bone is wrong (a pile-up's frame 105,413 lost a
     // right nose that was right), and a point every camera agrees on is never changed (pose/skeleton-check.js).
     let skeletonInfo = null;
     if (skeleton) {
