@@ -4038,8 +4038,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
 
         var parseResults = await Promise.all(parseJobs.map(function (j) { return j.promise; }));
-        // Building runs on the main thread (~0.25 s per 36k-frame camera on the
-        // HardFight set), so report + yield between cameras on the pacer's clock.
+        // Building runs on the main thread (~0.25 s per 36k-frame camera on an
+        // 8-camera fight recording), so report + yield between cameras on the pacer's clock.
         var buildPacer = createProgressPacer();
         if (parseJobs.length > 0) {
             showLoadingProgress('Building session', 0, parseJobs.length, loadStep(2, 'cameras'));
@@ -4228,7 +4228,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         // totalFrames / fps) still happens strictly in camera order, so the
         // resulting state is identical to the old one-at-a-time loop. This is the
         // pattern `switchSession` (ui/sessions-panes.js) already uses. Measured
-        // on HardFight_1kModels: 8 sequential inits ~1.7 s.
+        // on an 8-camera fight recording: 8 sequential inits ~1.7 s.
         // Each promise resolves to `{ decoder }` or `{ error }` — never rejects,
         // so a failed camera cannot become an unhandled rejection while an
         // earlier camera is still being awaited.
@@ -4396,7 +4396,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
 
         // Paint the finished video step, naming the tail: what follows (instance
-        // prep — ~0.45 s for 865k instances on HardFight — skeleton, views) is
+        // prep — ~0.45 s for 865k instances on an 8-camera recording — skeleton, views) is
         // synchronous and would otherwise sit unexplained on a full bar.
         if (nVideosToLoad > 0) {
             showLoadingProgress('Loading videos', videosLoaded, nVideosToLoad,

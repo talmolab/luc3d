@@ -12,7 +12,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const repoRoot = '/Users/soline/Desktop/luc3d/.claude/worktrees/vigorous-allen-82cd73';
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PORT = Number(process.env.PORT || 9311), OUT = process.env.OUT, DIR = process.env.DIR;
 const ANIMALS = Number(process.env.ANIMALS || 5), SAMPLES = Number(process.env.SAMPLES || 300), STRIPS = Number(process.env.STRIPS || 16);
 fs.mkdirSync(OUT, { recursive: true });
