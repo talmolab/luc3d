@@ -30,7 +30,7 @@ eq(formatTimestamp(-1), '00:00.000', 'negative clamps to zero');
 // seekbarTooltipText — frames are shown 1-based, like #currentFrame
 eq(seekbarTooltipText(0, 30), 'Frame 1 · 00:00.000', 'first frame');
 eq(seekbarTooltipText(1233, 30), 'Frame 1,234 · 00:41.100', 'thousands separator, frame start time');
-eq(seekbarTooltipText(180209, 150), 'Frame 180,210 · 20:01.393', 'long 150 fps recording (Mimica)');
+eq(seekbarTooltipText(180209, 150), 'Frame 180,210 · 20:01.393', 'long 150 fps recording');
 eq(seekbarTooltipText(9, 0), 'Frame 10', 'fps 0 (no video yet): no timestamp');
 eq(seekbarTooltipText(9, undefined), 'Frame 10', 'fps missing: no timestamp');
 eq(seekbarTooltipText(9, NaN), 'Frame 10', 'fps NaN: no timestamp');

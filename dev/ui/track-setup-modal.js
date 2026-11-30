@@ -36,9 +36,9 @@
  * Range collects the count in its own dialog and never reaches this one.
  */
 
-import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys.js?v=1cbb78667fa0';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=1cbb78667fa0';
-import { buildBandCountFields } from './identity-marks-modal.js?v=1cbb78667fa0';
+import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys.js?v=95c160535d84';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=95c160535d84';
+import { buildBandCountFields } from './identity-marks-modal.js?v=95c160535d84';
 
 /**
  * Show the dialog. Resolves with the answer on Continue / Enter, or `null` on
