@@ -55,7 +55,7 @@ both numbers), so compare numbers within these reports, not with what the tools 
 
 | Board | Squares | Square / marker | Markers | Used by |
 |---|---|---|---|---|
-| Printed 8 × 11 (letter paper) | 8 × 11 | 24 / 18.75 mm | 4×4 | almost everything 2022–2026: SLAP, the 18-camera rig, 14/15-camera rigs, DoublePoke, Rig205, CD1F10, the 8-camera arena rig until April 2026, Anwesha's rig (NAS) |
+| Printed 8 × 11 (letter paper) | 8 × 11 | 24 / 18.75 mm | 4×4 | almost everything 2022–2026: SLAP, the 18-camera rig, 14/15-camera rigs, an 8-camera mouse box, a 3-camera 120 fps rig, CD1F10, the 8-camera arena rig until April 2026, Anwesha's rig (NAS) |
 | calib.io 300×200 coarse | 14 × 9 | 20 / 15 mm | 5×5 | 8-camera arena rig from May 2026, Polina's rig, ChronicRecord, campy-live |
 | calib.io 400×300 coarse | 12 × 9 | 30 / 22 mm | 5×5 | 5-camera marmoset rig (2025-04-01) |
 | calib.io 600×400 coarse | 14 × 9 | 40 / 30 mm | 5×5 | 10-camera marmoset rig (2026-07-21) |
