@@ -8931,6 +8931,16 @@ Every failure mode therefore leaves the project untouched: a cancel or a failed
 write drops the plan. Step 5 is the one irreversible moment and it is
 synchronous, so it cannot fail part-way.
 
+**The picker can empty the file before anything is written.** Chrome creates
+the chosen file, or empties it on Replace, as soon as the user accepts it, and
+step 2 must come before the plan. So a cancel, a failed plan or a failed write
+after a fresh pick leaves that file at 0 bytes, and its old contents cannot be
+recovered from here. Each such exit's status therefore adds, when the handle's
+file is empty (`emptiedTargetNote`), that the file is now empty and how to get
+it back (Set as New Calibration / Export New Calibration again, or a backup),
+instead of only "the calibration was not written". Test:
+`tests/test-rebase-cancel-reports-emptied-file.mjs`.
+
 **The calibration file is never overwritten.** The re-based calibration goes to
 a NEW file, `calibration-rebased.toml` (`REBASED_CALIBRATION_NAME`) — not over
 the `calibration.toml` the project was annotated against, which is usually
