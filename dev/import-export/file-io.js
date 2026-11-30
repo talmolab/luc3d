@@ -12,20 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=62642ac46183';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=62642ac46183';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=62642ac46183';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=62642ac46183';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=a382047ac854';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=a382047ac854';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=a382047ac854';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=a382047ac854';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=62642ac46183';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=62642ac46183';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=62642ac46183';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=62642ac46183';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=62642ac46183';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=62642ac46183';
-import { writePlaneMetadata } from './plane-metadata.js?v=62642ac46183';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=62642ac46183';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=a382047ac854';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=a382047ac854';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=a382047ac854';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=a382047ac854';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=a382047ac854';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=a382047ac854';
+import { writePlaneMetadata } from './plane-metadata.js?v=a382047ac854';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=a382047ac854';
 
 // ============================================
 // Generic file picker
@@ -186,8 +186,8 @@ function parseTOMLSection(body) {
     const lines = body.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#') || line.startsWith('[')) continue;
+        const line = stripTOMLComment(lines[i]).trim();
+        if (!line || line.startsWith('[')) continue;
 
         const eqIdx = line.indexOf('=');
         if (eqIdx === -1) continue;
@@ -198,7 +198,7 @@ function parseTOMLSection(body) {
         // A multi-line array (as tomli_w writes long rows) continues on the
         // following lines until its brackets balance
         while (value.startsWith('[') && bracketDepth(value) > 0 && i + 1 < lines.length) {
-            value += ' ' + lines[++i].trim();
+            value += ' ' + stripTOMLComment(lines[++i]).trim();
         }
 
         // Remove quotes for string values
@@ -221,6 +221,20 @@ function parseTOMLSection(body) {
     }
 
     return result;
+}
+
+/** A TOML line without its `# comment`; a '#' inside a "basic" or 'literal' string stays. */
+function stripTOMLComment(line) {
+    let quote = null;
+    for (let k = 0; k < line.length; k++) {
+        const ch = line[k];
+        if (quote) {
+            if (ch === '\\' && quote === '"') k++;
+            else if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#') return line.substring(0, k);
+    }
+    return line;
 }
 
 /** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */
@@ -2672,7 +2686,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=62642ac46183', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=a382047ac854', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4103,7 +4117,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=62642ac46183', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=a382047ac854', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4259,7 +4273,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=62642ac46183', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=a382047ac854', document.baseURI).href,
         });
     } catch (e) {
         return false;
