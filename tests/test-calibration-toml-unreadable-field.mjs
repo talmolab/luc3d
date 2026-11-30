@@ -113,5 +113,16 @@ for (const [key, bad] of [
         'absent translation and distortions take their defaults');
 }
 
+// 6. A name with escapes and fields with trailing comments still load.
+{
+    const text = '[cam_0] # top camera\nname = "a \\"q\\" \\\\ b" # its name\n'
+        + Object.entries(CAM).map(([k, v]) => `${k} = ${v} # ${k}`).join('\n') + '\n';
+    let cams = null, msg = null;
+    try { cams = parseCalibrationTOML(text); } catch (e) { msg = e.message; }
+    check(msg === null && cams.length === 1, `escaped name and trailing comments load (${msg})`);
+    check(cams && cams[0].name === 'a "q" \\ b', `escaped name reads ${JSON.stringify(cams && cams[0].name)}`);
+    check(cams && JSON.stringify(cams[0].tvec) === '[-5,6,700]', `commented translation reads ${JSON.stringify(cams && cams[0].tvec)}`);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

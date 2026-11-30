@@ -209,8 +209,8 @@ function parseTOMLSection(body) {
     const lines = body.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#') || line.startsWith('[')) continue;
+        const line = stripTOMLComment(lines[i]).trim();
+        if (!line || line.startsWith('[')) continue;
 
         const eqIdx = line.indexOf('=');
         if (eqIdx === -1) continue;
@@ -221,11 +221,16 @@ function parseTOMLSection(body) {
         // A multi-line array (as tomli_w writes long rows) continues on the
         // following lines until its brackets balance
         while (value.startsWith('[') && bracketDepth(value) > 0 && i + 1 < lines.length) {
-            value += ' ' + lines[++i].trim();
+            value += ' ' + stripTOMLComment(lines[++i]).trim();
         }
 
-        // Remove quotes for string values
-        if (value.startsWith('"') && value.endsWith('"')) {
+        // A "basic" string takes TOML's escapes (Python's `toml` writes `\\` and `\"`);
+        // a 'literal' string takes none
+        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+            result[key] = unescapeTOMLBasicString(value.slice(1, -1));
+            continue;
+        }
+        if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
             result[key] = value.slice(1, -1);
             continue;
         }
@@ -244,6 +249,50 @@ function parseTOMLSection(body) {
     }
 
     return result;
+}
+
+/** A TOML line without its `# comment`; a '#' inside a "basic" or 'literal' string stays. */
+function stripTOMLComment(line) {
+    let quote = null;
+    for (let k = 0; k < line.length; k++) {
+        const ch = line[k];
+        if (quote) {
+            if (ch === '\\' && quote === '"') k++;
+            else if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#') return line.substring(0, k);
+    }
+    return line;
+}
+
+const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+/** The text of a TOML basic string's body: `\\`, `\"`, `\n`, `\uXXXX`, `\UXXXXXXXX`, ... decoded; an escape TOML doesn't define stays as written. */
+function unescapeTOMLBasicString(body) {
+    return body.replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|(.))/g, (whole, u4, u8, x2, ch) => {
+        const hex = u4 || u8 || x2;
+        if (hex) {
+            const cp = parseInt(hex, 16);
+            return cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : whole;
+        }
+        return Object.prototype.hasOwnProperty.call(TOML_ESCAPES, ch) ? TOML_ESCAPES[ch] : whole;
+    });
+}
+
+/** `text` as a TOML basic string, quotes included: `\\`, `\"` and control characters escaped, all else as is. */
+function quoteTOMLString(text) {
+    return '"' + String(text).replace(/[\\"\u0000-\u001f\u007f]/g, ch => {
+        switch (ch) {
+            case '\\': return '\\\\';
+            case '"': return '\\"';
+            case '\b': return '\\b';
+            case '\t': return '\\t';
+            case '\n': return '\\n';
+            case '\f': return '\\f';
+            case '\r': return '\\r';
+            default: return '\\u' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+        }
+    }) + '"';
 }
 
 /** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */
@@ -481,7 +530,7 @@ export function exportCalibrationTOML(cameras) {
     for (let i = 0; i < cameras.length; i++) {
         const c = cameras[i];
         toml += '[cam_' + i + ']\n';
-        toml += 'name = "' + c.name + '"\n';
+        toml += 'name = ' + quoteTOMLString(c.name) + '\n';
         toml += 'size = ' + JSON.stringify(c.size) + '\n';
         toml += 'matrix = ' + JSON.stringify(c.matrix) + '\n';
         toml += 'distortions = ' + JSON.stringify(c.dist) + '\n';
