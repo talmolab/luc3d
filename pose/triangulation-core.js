@@ -1884,7 +1884,7 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
     // changes that make it plausible. Each point may take a re-solve from a group of cameras that agree; with a
     // matched volume also the volume's point or the plain solve's (ungated, through the same threshold rule: what an
     // unfused Triangulate gives); and, only with a volume, be dropped (without one nothing independent says a point
-    // is wrong: July 13 frame 105,413 lost a right nose). A point that never changes: without a volume, one every
+    // is wrong: a pile-up's frame 105,413 lost a right nose). A point that never changes: without a volume, one every
     // camera agrees on; with one, one the plain solve and the volume put within `chainAgreeMm` of each other. With a
     // volume its own chains (by name, from its file) are checked instead of the skeleton's.
     let skeletonInfo = null;
@@ -1908,7 +1908,7 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
                 if (!useVol) return c;
                 const P = getPlain(), q = 3 * k, qv = voff + q;
                 const pOk = fin(P, q), vOk = fin(V, qv);
-                // with a volume, a point is locked only where the plain solve and the volume agree (the volfuse
+                // with a volume, a point is locked only where the plain solve and the volume agree (the volumetric
                 // study's rule): cameras that all agree may share one 2D mistake, which the volume can overrule
                 if (pOk && vOk && Math.hypot(P[q] - V[qv], P[q + 1] - V[qv + 1], P[q + 2] - V[qv + 2]) <= agreeMm) {
                     return { locked: true, cands: [] };

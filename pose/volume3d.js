@@ -13,7 +13,7 @@
  * Skeleton chains: when Triangulate's skeleton check is on (pose/skeleton-check-run.js) and the group matches a
  * volume animal, the check uses the file's chains (`data.chains`, by node name; its exporter names them, e.g. the
  * tail and the head) instead of the skeleton's: each bone's usual length is measured once, from the file's own
- * means (`chainBoneMedians`), with the +-50 % range the volfuse study validated. A chain with a node the file or
+ * means (`chainBoneMedians`), with the +-50 % range the volumetric study validated. A chain with a node the file or
  * the skeleton lacks, or a bone measured on too few rows, is left out. No chains = the skeleton's are checked.
  */
 import { mapVolumeNodes, chainBoneMedians, VOLUME_DEFAULTS } from './volume-fusion.js';

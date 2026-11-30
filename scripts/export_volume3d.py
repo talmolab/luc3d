@@ -16,19 +16,19 @@ with the volume by their uncertainties (pose/volume-fusion.js). This script writ
 cov_scale: the factor LUCID multiplies the volume's covariance by before fusing (the gate uses it unscaled). A
 softmax's spread is much wider than the model's actual error; measure it where triangulation is good: on points
 with >= 4 views and < 3 px, the median Mahalanobis^2 of (volume mean - DLT) under the volume's covariance, divided
-by chi^2_3's median (2.366). --dlt does that here; otherwise pass --cov-scale (DoublePoke's volume: 0.04-0.06).
+by chi^2_3's median (2.366). --dlt does that here; otherwise pass --cov-scale (the study's volume: 0.04-0.06).
 
 skeleton_chains: the node chains LUCID's skeleton check guards. Where a fused chain has a bone more than 50 % off
 its usual length (LUCID measures it on this file's means), LUCID changes the fewest of its nodes (to the plain
-triangulation's point, the volume's, or none) that make it plausible, never one the two agree on (the volfuse
+triangulation's point, the volume's, or none) that make it plausible, never one the two agree on (the volumetric
 study's tail case: the volume stretched a tail onto the next mouse's).
 JSON [{"name": "tail", "bones": [["TTI", "Tail_0"], ...], "nodes": ["Tail_0", ...]}, ...]: `bones` are checked,
-`nodes` are replaced. --chains auto (default): DoublePoke's tail and head chains, each written only if the file has
+`nodes` are replaced. --chains auto (default): a star mouse skeleton's tail and head chains, each written only if the file has
 all its nodes; --chains none; --chains FILE.json.
 
 Inputs (IN.npz), either:
   - frames (F,), means (F, A, J, 3), covs (F, A, J, 3, 3), node_names (J,) [, cov_scale]
-  - the volfuse study's vol_<ci>.npz (frames, configs, X1 (C, F, A, J, 3), S1 (C, F, A, J, 3, 3)): the
+  - the volumetric study's vol_<ci>.npz (frames, configs, X1 (C, F, A, J, 3), S1 (C, F, A, J, 3, 3)): the
     all-camera config is taken; node names from --node-names or a prep_P.npz next to it.
 --dlt DLT.npz (X (F, A, J, 3), nview (F, A, J), err (F, A, J), same frames and animal order) measures cov_scale.
 
@@ -43,8 +43,8 @@ import numpy as np
 
 FORMAT = "lucid-volume3d/1"
 CHI2_3_MEDIAN = 2.366
-# DoublePoke's skeleton (the volfuse study's chains): the tail from TTI out, the head from the Neck out
-DOUBLEPOKE_CHAINS = [
+# A star mouse skeleton (the volumetric study's chains): the tail from TTI out, the head from the Neck out
+STAR_SKELETON_CHAINS = [
     {"name": "tail", "bones": [["TTI", "Tail_0"], ["Tail_0", "Tail_1"], ["Tail_1", "Tail_2"], ["Tail_2", "TailTip"]],
      "nodes": ["Tail_0", "Tail_1", "Tail_2", "TailTip"]},
     {"name": "head", "bones": [["Nose", "Head"], ["Ear_L", "Head"], ["Ear_R", "Head"], ["Head", "Neck"]],
@@ -62,7 +62,7 @@ def resolve_chains(arg, names):
     if arg == "none":
         return []
     if arg == "auto":
-        return [ch for ch in DOUBLEPOKE_CHAINS if chain_nodes(ch) <= have]
+        return [ch for ch in STAR_SKELETON_CHAINS if chain_nodes(ch) <= have]
     chains = json.load(open(arg))
     if not isinstance(chains, list):
         raise SystemExit(f"--chains {arg}: expected a JSON list of {{name, bones, nodes}}")
@@ -82,7 +82,7 @@ def load_input(path, node_names=None):
         names = node_names or [str(n) for n in z["node_names"]]
         cs = float(z["cov_scale"]) if "cov_scale" in z.files else None
         return frames, means, covs, names, cs
-    if "X1" in z.files:   # volfuse vol_<ci>.npz
+    if "X1" in z.files:   # the volumetric study's vol_<ci>.npz
         k = list(z["configs"]).index(-1)
         names = node_names
         if names is None:
@@ -91,7 +91,7 @@ def load_input(path, node_names=None):
                 raise SystemExit("no node names: pass --node-names or put prep_P.npz next to the input")
             names = [str(n) for n in np.load(prep)["node_names"]]
         return z["frames"], z["X1"][k], z["S1"][k], names, None
-    raise SystemExit(f"{path}: neither frames/means/covs nor a volfuse vol_*.npz")
+    raise SystemExit(f"{path}: neither frames/means/covs nor the volumetric study's vol_*.npz")
 
 
 def measure_cov_scale(means, covs, dlt_path):
@@ -168,7 +168,7 @@ def self_test():
         write(out, fi, m, c6, ["a", "b", "c"], 0.05, "self-test")
         with h5py.File(out, "r") as h:
             assert "skeleton_chains" not in h.attrs
-    # --chains auto keeps a DoublePoke chain only when the file has all its nodes
+    # --chains auto keeps one of those chains only when the file has all its nodes
     dp = ["Nose", "Ear_R", "Ear_L", "TTI", "TailTip", "Head", "Trunk", "Tail_0", "Tail_1", "Tail_2", "Neck"]
     assert [c["name"] for c in resolve_chains("auto", dp)] == ["tail", "head"]
     assert [c["name"] for c in resolve_chains("auto", [n for n in dp if n != "Neck"])] == ["tail"]
@@ -184,7 +184,7 @@ def main():
     ap.add_argument("--dlt", default="")
     ap.add_argument("--node-names", default="")
     ap.add_argument("--source", default="")
-    ap.add_argument("--chains", default="auto", help="auto (DoublePoke's tail/head when present), none, or FILE.json")
+    ap.add_argument("--chains", default="auto", help="auto (a star skeleton's tail/head when present), none, or FILE.json")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:

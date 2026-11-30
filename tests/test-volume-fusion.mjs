@@ -17,7 +17,7 @@
  *     node the 2D got wrong from the volume, a node no source places plausibly is dropped, a node the two sources
  *     agree on is kept, and plausible chains change nothing (bit for bit); the file's chains by name, their bones'
  *     usual lengths, and the chains left out (with why);
- *   - real data: the volfuse study's fight (fusion) and its July 13 tail case (the skeleton check: frame 105,409,
+ *   - real data: the volumetric study's fight (fusion) and its pile-up tail case (the skeleton check: frame 105,409,
  *     and three frames judged by eye).
  *
  * Run: node tests/test-volume-fusion.mjs
@@ -210,10 +210,10 @@ group('pose/volume3d.js: one frame, in the skeleton\'s node order');
     ok(cov.matched === 2 && cov.missing.join() === 'Ear_R', 'coverage: 2 of 3, Ear_R missing');
 }
 
-group('the volfuse study (Python) on real data: HardFight, production 2D, 24 animal-frames');
+group('the volumetric study (Python) on real data: a fight, production 2D, 24 animal-frames');
 {
     // tests/fixtures/volume-fusion-fight.json: the study's inputs and outputs (vf_fuse.py's dlt, gate_s2, fuse_s2)
-    // for 24 animal-frames of an 8-camera DoublePoke clip. LUCID's DLT is not the study's: it solves in a
+    // for 24 animal-frames of an 8-camera clip. LUCID's DLT is not the study's: it solves in a
     // camera-normalised frame (frame-invariant on purpose, pose/triangulation-core.js), undistorts differently and
     // nulls a node whose last two views still miss the threshold, so plain DLT already differs by ~0.7 mm at the
     // median. What must hold is that LUCID's fusion does what the study's did: it pulls the two implementations
@@ -392,13 +392,13 @@ group('pose/volume3d.js: the file\'s chains, their usual lengths, and the chains
     ok(V3D.volumeForFrame(session, 1).chains.length === 0, 'a file without chains brings none (the skeleton\'s apply)');
 }
 
-group('real data: the July 13 tail case (frame 105,409), production 2D, three mice piled up');
+group('real data: the pile-up tail case (frame 105,409), production 2D, three mice piled up');
 {
-    // tests/fixtures/volume-fusion-tail0713.json: 41 animal-frames of the volfuse study's July 13 clip (8 cameras,
+    // tests/fixtures/volume-fusion-pileup.json: 41 animal-frames of the volumetric study's pile-up clip (8 cameras,
     // production SLEAP 2D): within 12 frames of 105,409 every one where the study's whole-chain check switched a
     // chain, controls, and three frames JUDGED BY EYE on the camera images (`judged`): which tail nodes of the fused
-    // result (no check) were wrong. Each frame carries its 5 volume animals and DoublePoke's tail and head chains.
-    const FX = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'volume-fusion-tail0713.json'), 'utf8'));
+    // result (no check) were wrong. Each frame carries its 5 volume animals and the skeleton's tail and head chains.
+    const FX = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'volume-fusion-pileup.json'), 'utf8'));
     const rc = FX.cameras.map(c => new pd.Camera(c.name, c.matrix, c.dist, c.rvec, c.tvec, c.size));
     const rn = rc.map(c => c.name);
     const NN = FX.node_names.length;

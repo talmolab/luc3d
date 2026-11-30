@@ -4055,12 +4055,12 @@ moments of its softmax) with the triangulation of the 2D detections, inside the 
    takes the volume's mean. `fuse: false` only fills.
 4. **Triangulate's skeleton check** (`pose/skeleton-check.js`, when it is on) then repairs the fused points with
    the volume as one more source (`pose/triangulation-core.js`, above): the file's chains (±50 % of
-   `chainBoneMedians`, medians over the file's rows, within 8 % of DLT's reliable points on July 13), the volume's
+   `chainBoneMedians`, medians over the file's rows, within 8 % of DLT's reliable points on the pile-up), the volume's
    and the plain solve's points as candidates, and a point the two put within `chainAgreeMm` (10 mm) locked.
-   **Never swap a whole chain**: in pile-ups one node is often wrong while the rest are right (July 13 frames
+   **Never swap a whole chain**: in pile-ups one node is often wrong while the rest are right (pile-up frames
    105,416 and 105,372, judged by eye).
 **The gate uses the volume's covariance as given; the fusion scales it** by `covScale`, which the exporter measures
-(a softmax spread is far wider than the model's error: 17-25× in variance for DoublePoke's volume).
+(a softmax spread is far wider than the model's error: 17-25× in variance for the study's volume).
 Import-free and DOM-free (the worker loads it through the core); the projection is passed in (the core's
 `reprojectPointCamera`, native pixels). Its 3×3 inverse uses a relative singularity test, so sub-mm covariances
 still invert.
@@ -4070,8 +4070,8 @@ still invert.
 
 **Imports.** None. **Imported by** `pose/triangulation-core.js`, `pose/volume3d.js`. Tests:
 `tests/test-volume-fusion.mjs` (synthetic rig on SLAP's 8 cameras; and real data, `fixtures/volume-fusion-fight.json`:
-24 animal-frames of a DoublePoke fight with the volfuse study's Python results — LUCID's fusion moves the nodes the
-study moved, the same way; `fixtures/volume-fusion-tail0713.json`: 41 animal-frames around July 13's tail case,
+24 animal-frames of a fight with the volumetric study's Python results — LUCID's fusion moves the nodes the
+study moved, the same way; `fixtures/volume-fusion-pileup.json`: 41 animal-frames around the pile-up's tail case,
 three of them judged by eye (`judged`: which nodes must stay, change, or match plain triangulation) — every flagged
 chain is repaired to plausible or left, no plausible chain is touched), `tests/e2e/volume-fusion.mjs`.
 
