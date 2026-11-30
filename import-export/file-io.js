@@ -141,12 +141,13 @@ export function parseCalibrationTOML(text) {
     const cameras = [];
 
     // Split into sections by [section_name] headers
-    // Match lines like [cam_0], [cam_1], [metadata], etc.
-    const sectionRegex = /^\[([^\]]+)\]\s*$/gm;
+    // Match lines like [cam_0], [cam_1], [metadata], etc. TOML also allows
+    // indentation, spaces inside the brackets and a comment after the header
+    const sectionRegex = /^[ \t]*\[([^\[\]\n]+)\][ \t]*(?:#[^\n]*)?\r?$/gm;
     const sections = [];
     let match;
     while ((match = sectionRegex.exec(text)) !== null) {
-        sections.push({ name: match[1], start: match.index + match[0].length });
+        sections.push({ name: match[1].trim(), start: match.index + match[0].length });
     }
 
     for (let i = 0; i < sections.length; i++) {
@@ -279,9 +280,26 @@ export function parseCalibrationJSON(text) {
     const data = JSON.parse(text);
     const cameras = [];
 
-    const camArray = data.cameras || data;
+    const camArray = (data && data.cameras) || data;
     if (!Array.isArray(camArray)) {
         throw new Error('JSON calibration must contain a "cameras" array or be an array');
+    }
+
+    // Each element must be a camera: an object with at least one calibration
+    // key. Anything else (a camera name, a number, another tool's K/R/t keys)
+    // would otherwise default to an identity camera at the world origin.
+    const CALIB_KEYS = ['matrix', 'dist', 'distortions', 'rvec', 'rotation', 'tvec', 'translation'];
+    for (let i = 0; i < camArray.length; i++) {
+        const c = camArray[i];
+        if (c === null || typeof c !== 'object' || Array.isArray(c)) {
+            throw new Error('JSON calibration: camera ' + i + ' is not a camera object (got '
+                + JSON.stringify(c) + ')');
+        }
+        if (!CALIB_KEYS.some(function (k) { return c[k] != null; })) {
+            throw new Error('JSON calibration: camera ' + i
+                + (c.name ? ' ("' + c.name + '")' : '')
+                + ' has none of ' + CALIB_KEYS.join(', '));
+        }
     }
 
     for (let i = 0; i < camArray.length; i++) {
