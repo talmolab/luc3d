@@ -73,18 +73,18 @@
 //
 // The handle is remembered for the page session, so the picker appears once.
 
-import { noteProgress } from './progress-delta.js?v=a5e89fa722e9';
-import { state, viewport3d } from './app-state.js?v=a5e89fa722e9';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=a5e89fa722e9';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=a5e89fa722e9';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=a5e89fa722e9';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=a5e89fa722e9';
+import { noteProgress } from './progress-delta.js?v=cc7ea7631b79';
+import { state, viewport3d } from './app-state.js?v=cc7ea7631b79';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=cc7ea7631b79';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=cc7ea7631b79';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=cc7ea7631b79';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=cc7ea7631b79';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=a5e89fa722e9';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=a5e89fa722e9';
-import { drawAllOverlays } from './rendering.js?v=a5e89fa722e9';
-import { update3DViewport } from '../pose/initialization.js?v=a5e89fa722e9';
+import { originState, renderOriginResult } from './origin-definition.js?v=cc7ea7631b79';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=cc7ea7631b79';
+import { drawAllOverlays } from './rendering.js?v=cc7ea7631b79';
+import { update3DViewport } from '../pose/initialization.js?v=cc7ea7631b79';
 
 /**
  * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
@@ -701,8 +701,9 @@ export async function runSetCalibration(sessions) {
     if (!sessions.length) return null;
 
     var target;
+    var owner = state.session || sessions[0];
     try {
-        target = await acquireCalibrationTarget(state.session || sessions[0]);
+        target = await acquireCalibrationTarget(owner);
     } catch (e) {
         setStatus('Could not create the new calibration file: ' + (e && e.message ? e.message : e), 'error');
         return null;
@@ -776,8 +777,16 @@ export async function runSetCalibration(sessions) {
         ui.close();
         // The plan is dropped here, so a failed write leaves the 3D alone
         // rather than stranding it in a frame the calibration does not share.
+        // The handle is forgotten too: a file moved or deleted since it was
+        // picked fails every write the same way (NotFoundError), so keeping it
+        // would make every retry fail until a reload. The next run asks again.
+        var forgot = '';
+        if (target !== 'download' && owner && calibHandles.get(owner) === target) {
+            calibHandles.delete(owner);
+            forgot = '. The next Set as New Calibration asks where to write it';
+        }
         setStatus('Could not write the calibration: ' + (e && e.message ? e.message : e) +
-            ' — no points were changed' + await emptiedTargetNote(target), 'error');
+            ' — no points were changed' + await emptiedTargetNote(target) + forgot, 'error');
         return null;
     }
 
