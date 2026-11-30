@@ -13,11 +13,11 @@
 // so this works from every deployed channel. It does NOT work offline (the
 // files are not in the offline bundle); it then fails with a status message.
 
-import { state } from '../ui/app-state.js?v=159893608a33';
-import { handleLoadSessionFolderPerCamera } from './session-loader.js?v=159893608a33';
-import { newProject, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=159893608a33';
-import { showLoadingProgress } from '../ui/loading-overlay.js?v=159893608a33';
-import { setPageProject } from '../ui/page-title.js?v=159893608a33';
+import { state } from '../ui/app-state.js?v=bbc4d2a87569';
+import { handleLoadSessionFolderPerCamera } from './session-loader.js?v=bbc4d2a87569';
+import { newProject, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=bbc4d2a87569';
+import { showLoadingProgress } from '../ui/loading-overlay.js?v=bbc4d2a87569';
+import { setPageProject } from '../ui/page-title.js?v=bbc4d2a87569';
 
 /** The Hugging Face commit of talmolab/slap-2m the demo is read from. */
 export const DEMO_REVISION = '683b01330e775cb9a7e4bf5080f2284e9e189509';
