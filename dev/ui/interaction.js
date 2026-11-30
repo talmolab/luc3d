@@ -14,12 +14,12 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=dd2b7da97adc';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=dd2b7da97adc';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=dd2b7da97adc';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=dd2b7da97adc';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=dd2b7da97adc';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=dd2b7da97adc';
+import { Instance } from '../pose/pose-data.js?v=d39bc9645da9';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=d39bc9645da9';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=d39bc9645da9';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=d39bc9645da9';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=d39bc9645da9';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=d39bc9645da9';
 
 // ============================================
 // Alt + wheel instance rotation

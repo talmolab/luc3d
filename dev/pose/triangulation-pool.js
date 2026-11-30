@@ -42,10 +42,10 @@
  * count as busy: at most one frame per ~250 ms chunk. Inline, the main thread
  * does it all and is busy throughout — one core.
  */
-import { triangulateAndReproject, triangulationSummary } from './triangulation-core.js?v=dd2b7da97adc';
-import { Instance } from './pose-data.js?v=dd2b7da97adc';
-import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js?v=dd2b7da97adc';
-import { createBusyClock } from '../ui/load-graph.js?v=dd2b7da97adc';
+import { triangulateAndReproject, triangulationSummary } from './triangulation-core.js?v=d39bc9645da9';
+import { Instance } from './pose-data.js?v=d39bc9645da9';
+import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js?v=d39bc9645da9';
+import { createBusyClock } from '../ui/load-graph.js?v=d39bc9645da9';
 
 /** Groups per worker message: big enough to amortize messaging, small enough
  *  to load-balance (~0.25 s of Refined solves, ~20 ms of DLT). */
@@ -76,7 +76,7 @@ function getPool() {
     }
     if (pool) terminatePool();
     try {
-        const url = new URL('pose/triangulation-worker.js?v=dd2b7da97adc', document.baseURI);
+        const url = new URL('pose/triangulation-worker.js?v=d39bc9645da9', document.baseURI);
         const workers = [];
         for (let i = 0; i < n; i++) workers.push({ w: new Worker(url, { type: 'module' }), busy: false });
         pool = { workers, idleTimer: null };
