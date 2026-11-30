@@ -212,6 +212,7 @@
   "ungroup-retains-identity.mjs": 1.5,
   "ungroup-trackless-reopen.mjs": 3.4,
   "unidentified-track-palette.mjs": 1.9,
+  "unit-runner-load-errors.mjs": 10,
   "unlinked-badge-toggle.mjs": 3,
   "unlinked-instance-color-collision.mjs": 1.8,
   "video-codec-notice.mjs": 4.7,
