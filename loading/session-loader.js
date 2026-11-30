@@ -69,7 +69,7 @@ import {
     applyMovedGroupIdentities, lazyTrackSlotMap, reconcileSessionIdentities,
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
-import { REBASED_CALIBRATION_NAME, pickCalibrationFile } from './calibration-pick.js';
+import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
 import { parseCampyCage } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
@@ -108,6 +108,7 @@ import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/lo
 import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js';
 import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js';
 import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js';
+import { folderCalibrationNote } from '../pose/calibration-compare.js';
 import { noteUnplayableVideos } from '../ui/video-codec-notice.js';
 import { refreshReadoutTotals } from '../ui/frame-readout.js';
 import { setPageProject } from '../ui/page-title.js';
@@ -2387,8 +2388,15 @@ export async function handleLoadSessionFolderSingleSlp() {
                 hasCalibration = cameras.length > 0;
             } catch (e) {
                 console.error('[single-slp] Calibration parse error:', e);
+                var calibError = e;
             }
         }
+        // A present calibration file that threw or gave no cameras is said in the final status.
+        var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
+        // The calibration file is used, but a .slp whose own calibration disagrees
+        // (a re-based file written before a save that never landed) is said.
+        var calibSourcesNote = cameras.length > 0 && slpData.sessions && slpData.sessions.length > 0
+            ? folderCalibrationNote(calibFile.name, cameras, slpFile.name, slpData.sessions[0].calibration) : '';
 
         // No calibration.toml? Recover the calibration EMBEDDED in the project
         // .slp's sessions_json (#134). A LUCID project .slp carries its full
@@ -2786,6 +2794,14 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             finalMsg = 'Loaded session from ' + slpFile.name + ' (' + videoFiles.length + ' videos)';
             finalKind = 'success';
+        }
+        if (calibNote) {
+            finalMsg += ' — ' + calibNote;
+            if (finalKind === 'success') finalKind = 'warning';
+        }
+        if (calibSourcesNote) {
+            finalMsg += ' — ' + calibSourcesNote;
+            if (finalKind === 'success') finalKind = 'warning';
         }
         var singleOutsideNote = keepsOtherSessions ? unopenedSessionsNote(slpData.sessions.length)
             : outsideFramesNote(keptOutsideCounts(session), slpData.sessions ? slpData.sessions.length : 0);
@@ -3416,6 +3432,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         console.error('[load-project-lazy] Error:', err);
         hideLoading();
         setStatus(slpReadErrorStatus('Lazy reopen error', err), 'error');
+        // A load that fails part way has already replaced the open project with part of
+        // this one: Save must not write that over the file.
+        if (opts && opts.fileHandle && state.slpFileHandle === opts.fileHandle) state.slpFileHandle = null;
         if (isNewerSlpFormatError(err)) return false;
     }
 }
@@ -3682,10 +3701,13 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             } catch (calibErr) {
                 console.error('[session-folder] Calibration parse error:', calibErr);
                 setStatus('Warning: calibration parse failed — load separately later', 'warning');
+                var calibError = calibErr;
             }
         } else {
             console.log('[session-folder] No calibration file found — can be loaded separately');
         }
+        // A present calibration file that threw or gave no cameras is said in the final status.
+        var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // 2. Match camera dirs to calibration cameras
         var matchedCameraDirs = [];  // { dirName, camName, videos, slps }
@@ -4018,8 +4040,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
 
         var parseResults = await Promise.all(parseJobs.map(function (j) { return j.promise; }));
-        // Building runs on the main thread (~0.25 s per 36k-frame camera on the
-        // HardFight set), so report + yield between cameras on the pacer's clock.
+        // Building runs on the main thread (~0.25 s per 36k-frame camera on an
+        // 8-camera fight recording), so report + yield between cameras on the pacer's clock.
         var buildPacer = createProgressPacer();
         if (parseJobs.length > 0) {
             showLoadingProgress('Building session', 0, parseJobs.length, loadStep(2, 'cameras'));
@@ -4164,6 +4186,11 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             }
         }
 
+        // The calibration file is used, but a camera .slp whose own calibration
+        // disagrees (a re-based file written before a save that never landed) is said.
+        var calibSourcesNote = cameras.length > 0 && calibFile && lazyLoader && lazyLoader.calibration
+            ? folderCalibrationNote(calibFile.name, cameras, lazyLoader.calibrationFile || 'the cameras\' .slp files', lazyLoader.calibration) : '';
+
         // Recover embedded calibration (#134 / eric/fix-save): a LUCID project
         // .slp carries its calibration inside sessions_json, but this loader
         // otherwise reads calibration ONLY from a separate calibration.toml — so
@@ -4203,7 +4230,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         // totalFrames / fps) still happens strictly in camera order, so the
         // resulting state is identical to the old one-at-a-time loop. This is the
         // pattern `switchSession` (ui/sessions-panes.js) already uses. Measured
-        // on HardFight_1kModels: 8 sequential inits ~1.7 s.
+        // on an 8-camera fight recording: 8 sequential inits ~1.7 s.
         // Each promise resolves to `{ decoder }` or `{ error }` — never rejects,
         // so a failed camera cannot become an unhandled rejection while an
         // earlier camera is still being awaited.
@@ -4371,7 +4398,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
 
         // Paint the finished video step, naming the tail: what follows (instance
-        // prep — ~0.45 s for 865k instances on HardFight — skeleton, views) is
+        // prep — ~0.45 s for 865k instances on an 8-camera recording — skeleton, views) is
         // synchronous and would otherwise sit unexplained on a full bar.
         if (nVideosToLoad > 0) {
             showLoadingProgress('Loading videos', videosLoaded, nVideosToLoad,
@@ -4565,6 +4592,14 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         var folderOutsideNote = state.session ? outsideFramesNote(keptOutsideCounts(state.session)) : '';
         if (onOtherNodesNote || folderOutsideNote) {
             statusMsg += ' — ' + (onOtherNodesNote ? onOtherNodesNote + ' ' : '') + folderOutsideNote;
+            if (statusKind === 'success') statusKind = 'warning';
+        }
+        if (calibNote) {
+            statusMsg += ' — ' + calibNote;
+            if (statusKind === 'success') statusKind = 'warning';
+        }
+        if (calibSourcesNote) {
+            statusMsg += ' — ' + calibSourcesNote;
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);

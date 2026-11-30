@@ -203,7 +203,7 @@ for (const [copy, guard] of WRITE_COPIES) {
                 `${f} uses the global h5wasm: go through initH5wasm (import-export/file-io.js)`);
         }
     }
-    assert.strictEqual(importers, 3, 'the raw worker, the frame worker and By Cam\'s write worker');
+    assert.strictEqual(importers, 4, 'the raw worker, the frame worker, By Cam\'s write worker and the save\'s image worker');
 }
 
 console.log('test-h5-status-guard: all passed');

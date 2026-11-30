@@ -64,7 +64,7 @@ function injective(remap) { return new Set(remap).size === remap.length; }
 console.log('\n1. The real folder: eight cameras, 249..863 tracks, all named track_<i>');
 {
     // Camera names and per-camera track counts from
-    // 20260713_174659-194366_05mice_flippers (2026-10-06).
+    // a real 5-mouse, 8-camera recording.
     const real = [
         ['Camera0_topB', 262], ['Camera1_topC', 443], ['Camera2_mid', 249], ['Camera3_sideC', 863],
         ['Camera4_topR', 483], ['Camera5_topL', 405], ['Camera6_sideR', 388], ['Camera7_sideL', 414],

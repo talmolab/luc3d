@@ -50,7 +50,7 @@ import { isNewerSlpFormatError } from '../loading/slp-format-check.js';
 import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
          loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js';
-import { OnDemandVideoDecoder, VideoController, hasEmbeddedVideos } from '../loading/video.js';
+import { OnDemandVideoDecoder, VideoController } from '../loading/video.js';
 import { loadDemoProject } from '../loading/demo-project.js';
 
 // Pass 3i-1: tracker functions moved out of app.js.
@@ -60,7 +60,7 @@ import { wireAnimalCountField } from './animal-count-field.js';
 import { wireTailMarkField } from './tail-mark-field.js';
 import { wireReprojThresholdField } from './reproj-threshold-field.js';
 import { wireSkeletonCheckField } from './skeleton-check-field.js';
-import { wireToolbarMenuKeys, returnFocusTo } from './toolbar-menu-keys.js';
+import { wireToolbarMenuKeys, keyboardFocus, returnFocusTo } from './toolbar-menu-keys.js';
 // Track Frame Range (#212): the Track Frame split button's dropdown entry.
 import { showTrackRangeModal } from './track-range-modal.js';
 import { showAlignViewsModal } from './view-align-modal.js';
@@ -1179,8 +1179,7 @@ export function setupMenus() {
         if (document.getElementById('trailCustomModal')) return;
         // Keyboard focus comes back to the item that opened the dialog, or the
         // next Tab would start over at the top of the page. A pointer's was released.
-        var opener = document.activeElement;
-        var returnFocus = opener && opener.matches(':focus-visible') ? opener : null;
+        var opener = keyboardFocus();
         var rate = trailRate(state.fps);
         var overlay = document.createElement('div');
         overlay.className = 'multi-frame-modal-overlay';
@@ -1242,8 +1241,8 @@ export function setupMenus() {
         }
         function close() {
             document.removeEventListener('keydown', onKey, true);
+            returnFocusTo(opener);
             overlay.remove();
-            if (returnFocus) returnFocusTo(returnFocus);
         }
         function apply() {
             if (seconds == null) return;
@@ -1596,9 +1595,9 @@ export function setupMenus() {
                 if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                 handleLoadProject();
             }
-            // Never a file with embedded images: a save writes no images, so it would
+            // Never a file with images no session holds: a save leaves them out, so it would
             // destroy them. The next Save asks where to save instead.
-            if (hasEmbeddedVideos(state)) state.slpFileHandle = null;
+            if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;
         } else {
             handleLoadProject();
         }
@@ -1663,7 +1662,7 @@ export function setupMenus() {
                     if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     handleLoadSlpFile(slpFiles[0]);
                 }
-                if (hasEmbeddedVideos(state)) state.slpFileHandle = null;   // see menuLoadProject
+                if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;   // see menuLoadProject
             } else {
                 var slpFiles = await pickFiles({ accept: '.slp,.h5' });
                 if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }

@@ -27,7 +27,7 @@
  * Inputs: `tests/fixtures/slp-compound/sleap-compound-small.slp` (a genuine
  * Python-sleap-io file — LUCID's own writer emits 2-D matrices, which never take
  * the compound path). `DATASET=<session folder>` additionally checks every
- * `.slp` under it (e.g. the 8 HardFight_1kModels cameras).
+ * `.slp` under it (e.g. the 8 cameras of a recording).
  *
  * Run: node tests/e2e/slp-import-fast-compound.mjs
  */

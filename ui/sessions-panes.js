@@ -68,6 +68,7 @@ import { clearReadout, refreshReadoutTotals } from './frame-readout.js';
 import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js';
 import { refreshIdSwitchPanel } from './id-switch-modal.js';
 import { refreshOutlinePanel } from './outline-flags-panel.js';
+import { wireMenuReturn } from './toolbar-menu-keys.js';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
 import { setup3DViewport } from '../pose/initialization.js';
@@ -106,6 +107,9 @@ class VideoPaneRenderer {
         // reads the zoom as a % of 1:1 (`applyZoom` writes the label) and a
         // click fits the view; hovering opens a menu of presets — the
         // Triangulate split-button pattern, the same pure-CSS `.tri-dropdown`.
+        // Its items are <button>s too, so Tab reaches them and Enter and Space
+        // pick them without also reaching the shortcuts (ui/keyboard-target.js),
+        // and Esc closes it like the toolbar's menus (ui/toolbar-menu-keys.js).
         var findView = function () {
             return state.views.find(function (v) { return v.name === self.viewName; });
         };
@@ -144,7 +148,7 @@ class VideoPaneRenderer {
             });
         };
         ZOOM_PRESET_PERCENTS.concat([null]).forEach(function (pct) {
-            var item = document.createElement('div');
+            var item = document.createElement('button');
             item.className = 'tri-dropdown-item';
             item.setAttribute('role', pct ? 'menuitemradio' : 'menuitem');
             if (pct) item.setAttribute('data-zoom-pct', String(pct));
@@ -163,6 +167,8 @@ class VideoPaneRenderer {
             if (pct) presetItems.push({ pct: pct, el: item });
         });
         badge.addEventListener('mouseenter', refreshPresetChecks);
+        badge.addEventListener('focusin', refreshPresetChecks);
+        wireMenuReturn(badge);
         badge.appendChild(unzoomBtn);
         badge.appendChild(menu);
         this.element.appendChild(badge);
@@ -1639,7 +1645,15 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
                 }
             }
             if (origCam) {
-                toSession.cameras.push(origCam);
+                // A copy, never the origin's own object: the origin keeps its
+                // camera (it is calibrated), and a shared Camera let one
+                // session's edit move the other's — Set as New Calibration on
+                // the origin with this session deselected re-based its camera.
+                var copyArr = function (a) {
+                    return Array.isArray(a) ? a.map(copyArr) : (ArrayBuffer.isView(a) ? a.slice() : a);
+                };
+                toSession.cameras.push(new Camera(origCam.name, copyArr(origCam.matrix), copyArr(origCam.dist),
+                    copyArr(origCam.rvec), copyArr(origCam.tvec), copyArr(origCam.size)));
             } else {
                 toSession.cameras.push(new Camera(viewName, [[1,0,0],[0,1,0],[0,0,1]],
                     [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));

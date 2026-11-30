@@ -820,7 +820,7 @@ is harmless for two cameras empties the third.
   1,000 bins per unit (exact to 0.001, finer than the two decimals shown) —
   sorting each camera's values held the page ~0.9 s on that same project.
 - `flagOutlierCameras(rows, partKey, wholeKey?)` — the cameras that lose MUCH
-  more than the rest, which the total row hides (real HardFight, sideC
+  more than the rest, which the total row hides (a real 8-camera fight recording, sideC
   unfiltered, at the inference values 12 / 0.35 / 0.6: sideC 24.8%, the other
   cameras 0.7–2.2%, total 2.4%). Each tracked camera with detections is compared
   with the MEDIAN share of the OTHER tracked cameras (never with the total,
@@ -960,6 +960,21 @@ against it. Each difference gets a `kind`:
 (`ui/calibration-notice.js`) does NOT branch on it — it lists only which
 sessions differ; the classification is for the console log and the tests.
 
+`folderCalibrationNote(fileName, fileCameras, slpName, embeddedCalibration)` —
+the note a folder loader appends to its FINAL status when the folder's
+calibration FILE (which it uses) and the calibration EMBEDDED in its `.slp`
+(the raw `sessions_json` dict) disagree, else `''`. Set as New Calibration
+writes `calibration-rebased.toml` before the project's auto-save, so a save
+that never lands (a killed tab; a project with no file handle never saved)
+leaves the new frame's calibration beside 3D still in the old one, and the
+folder used to reopen every reprojection off with no word. It never changes
+which calibration is used; it names both sources and the kind of difference
+(origin with its distance, cameras, lenses, camera placement). Agreement is
+`compareSessionCalibrations`' own, so a re-saved identical calibration or
+doubles printed differently say nothing; silent too when either side has no
+real calibration (none, or placeholders), and a lens field the `.slp` lacks
+(`size` written as `""`, no distortion) is left out on both sides.
+
 **Three deliberate details.** A session with NO calibration — no cameras, or
 only placeholders (`hasRealCalibration` false: every camera has all-zero
 extrinsics, which is what a folder loaded with no `.toml` now gets) — is excluded
@@ -975,9 +990,12 @@ frame solve: a re-focused camera's extrinsics are not a statement about the orig
 `rotationAboutAxis` the vector and its own magnitude; `./placeholder-cameras.js`
 (`hasRealCalibration`). DOM-free.
 
-**Imported by.** `ui/calibration-notice.js`.
+**Imported by.** `ui/calibration-notice.js`, `loading/session-loader.js`
+(`folderCalibrationNote`).
 
-**Tests.** `tests/test-calibration-compare.mjs` (re-based fixtures built with the
+**Tests.** `tests/test-folder-calibration-note.mjs` (`folderCalibrationNote`, and
+that both folder loaders put it in their final status),
+`tests/test-calibration-compare.mjs` (re-based fixtures built with the
 app's own `buildOriginFrame` + `rebaseExtrinsics`, so the detector and the
 re-base cannot drift apart silently) and
 `tests/e2e/multi-session-calibration-notice.mjs` (the real calibrations off disk).
@@ -2594,8 +2612,8 @@ load in `pose/tracker-worker.js`. Keep every import of this module worker-safe.
 temporal averaging (ATA) of one node's trajectory, and the per-point covariance
 it weighs samples by. A 3D, covariance-aware port of Bartovčak & Vrankić's
 pixel-wise video denoiser (Engineering Review 2012; Prasath 2019), via
-`ata3d.smooth` (olinesn/ata3d, private) / `ata_3d` of the volfuse study
-(`~/svd/mice/volfuse`, 2026-11-21: on DoublePoke's 60 fps mice it never made a
+`ata3d.smooth` (an unpublished reference implementation) / `ata_3d` of a volumetric study
+(on 60 fps recordings of mice in an 8-camera box it never made a
 held-out or hand-label score worse and halved frame-to-frame jitter, where a
 constant-velocity Kalman lagged in fights). DOM-free.
 
@@ -2614,7 +2632,7 @@ value bit for bit (the sums run centre, then t∓1, t∓2, ...). `half[t]` = h
 (window 1 + 2h), -1 where missing.
 
 **`dltPointCovarianceInto(point, cams, us, vs, n, {reprojErrorThreshold, sigma0,
-k0}, out, o)`** — volfuse's `dlt_cov`: S = s² (Σ J_vᵀJ_v + 1e-9 I)⁻¹, J_v the
+k0}, out, o)`** — the volumetric study's `dlt_cov`: S = s² (Σ J_vᵀJ_v + 1e-9 I)⁻¹, J_v the
 native-pixel projection Jacobian of each view at the point
 (`projectAndJacobianCameraInto`, distortion included), s² = (k0 σ0² + RSS) /
 (k0 + max(2n − 3, 0)) with σ0 = 2 px, k0 = 4 (`DLT_COV_SIGMA0_PX`,
@@ -2853,7 +2871,7 @@ neighbours (`denseFramesAround`, a second streaming read), and the whole decisio
 on all samples, on the first pass's cost scale (`combineCosts`' `typicalGiven`): the added
 samples bunch where the cues read poorly, and a scale taken from them makes every cost loom
 larger against a swap, which relabelled stretches the cameras contradict. With keyframes up
-to two seconds apart nothing is added. On `05mice_flippers` (keyframes every 4.2 s; the pass
+to two seconds apart nothing is added. On a 5-mouse, 8-camera recording (keyframes every 4.2 s; the pass
 used to read one frame per second, 1,800 samples): 640 samples (208 dense), the pass 51 s
 instead of 232 s, the same labels except one 6 s swap at 14.70 min that one-per-second reads
 also lose when their frames shift by 10 (the evidence for it is weak either way). Below
@@ -2882,7 +2900,7 @@ identities than tracked, or for a name that does not exist; fewer than 2 or more
 cue on drawn tails); `tests/e2e/tail-mark-track-all.mjs` §7-8 (three animals, bands per
 identity, through the real tracker).
 
-**On 05mice_flippers (5 mice, 0-4 bands each, 8 cameras, 30 min):** with the band cue's
+**On a 5-mouse recording (0-4 bands each, 8 cameras, 30 min):** with the band cue's
 sharp read (`TAIL_BAND_READ`) the learned tails read 0-4 and the check passes; the labels
 agree with per-camera band counts on every stretch. See **Sampling** for the run time.
 
@@ -2901,7 +2919,7 @@ the tail at each pixel, so keypoints a few pixels off it do not matter;
 `normalizeTailProfile` scales it to the tail's own brightness. `readTailProfile` takes
 `{percentile, widthShare}` (defaults 0.85 and 1/12 of the length each side).
 `TAIL_BAND_READ` (`baseExtension` 0.2, percentile 0.5, width 1/30) is the band-counting
-cue's second read: on `05mice_flippers` (5 mice, 0-4 bands) the 4-band tail has its bands
+cue's second read: on a 5-mouse recording (0-4 bands) the 4-band tail has its bands
 packed before Tail_0, and TTI often lands past the first, so the default read counted it as
 3; started a little before TTI, darker and narrower, it reads 4 (the others too). The
 sharper read tells a plain tail from one wide band less well, so it only counts; the
@@ -2962,7 +2980,7 @@ profiles or the reader's `{wide, sharp}`: costs from the wide read's `templates`
 counts from the sharp read's `bandTemplates` (with one read, both are that read). First
 pass learns each identity's own tail and names it by `countBands`; later passes relearn
 per class and re-anchor each class to the template that reads as it; `check` refuses
-unless the learned tails read as the marks set, one to one. On `05mice_flippers` it now
+unless the learned tails read as the marks set, one to one. On that 5-mouse recording it now
 passes with 4 label changes over 30 min, each stretch agreeing with per-view band counts),
 `TAIL_BAND_READ`, `refineChange`, `stretchesToSwap`.
 
@@ -3841,7 +3859,7 @@ ranges gets the fewest point changes that make it plausible, each to a candidate
 pair of the cameras that see the point is triangulated, the cameras within `subsetPx` (12) of that point's
 reprojection form a group, each group of 2+ is re-solved (DLT) from its own detections, the `maxCandidates` (3)
 largest offered — or, only with a matched volume, dropped (NaN; `checkChains`' `allowDrop`: without one nothing
-independent says a point is wrong, and July 13 frame 105,413 lost a right nose). A point seen by 3+ cameras that all
+independent says a point is wrong, and a pile-up's frame 105,413 lost a right nose). A point seen by 3+ cameras that all
 agree with it is locked. Candidates use
 every detection, from a copy taken before the threshold rule. The result then carries `skeleton: {chainsRepaired,
 nodesResolved, nodesDropped}`; without the option it is exactly the old one (no `skeleton` key).
@@ -3947,14 +3965,14 @@ only on `./pose-data.js`, so a worker can still load this module.
 **Purpose.** Triangulate's skeleton check, import-free and DOM-free (the core runs it in the page or a worker):
 find body parts whose 3D breaks the skeleton's usual bone lengths and repair only the points that need it.
 - **Chains from the skeleton** (`skeletonChains(nodeCount, edges)`): hubs are the nodes with 3+ edges (on
-  DoublePoke's star skeleton TTI and the Head; a connected part without one is held at its centre); every group of
+  a star skeleton, every tail node linked to TTI: TTI and the Head; a connected part without one is held at its centre); every group of
   the other nodes that hangs together once the hubs are removed is a chain, anchored at the hubs it touches; its
   bones are every edge with an end in it. On the star skeleton each tail point is its own chain (judged by its
   distance to TTI), the ears are one chain, the shoulders one, the haunches one.
 - **Usual lengths** (`measureBones(chains, forEachPose)`): each bone's median and range
   `[min(0.5, p2 × 0.85), max(1.5, p98 × 1.15)]` of the median, from up to 20,000 lengths per bone (reservoir,
   fixed hash); fewer than `MIN_BONE_SAMPLES` (20) → the chain is skipped, with why. A steady bone gets exactly ±50 %;
-  TTI–TailTip (short whenever the tail curls; 19 % of July 13's poses are under half its median) gets a wider lower
+  TTI–TailTip (short whenever the tail curls; 19 % of a 5-mouse recording's poses are under half its median) gets a wider lower
   bound and the same upper one.
 - **The repair** (`checkChains(points3d, chains, candidatesFor, opts)`): the trigger `chainBadness` (bones with both
   ends present, outside their ranges; a missing point is absent, not implausible); every combination of keep / a
@@ -3969,7 +3987,7 @@ find body parts whose 3D breaks the skeleton's usual bone lengths and repair onl
   it as `chainsPartial` and counts the chain as repaired). On SLAP's 22 proofread sessions with the tail linked in
   order, this brought back 3 tail points up to 28,016 units off that a linked tail had left (the star's one-point
   chains already fixed them). A one-point chain is judged by its one bone as before. A `locked` point is keep-only.
-  **Never swap a whole chain**: one wrong point among right ones is the common case (the volfuse study's July 13
+  **Never swap a whole chain**: one wrong point among right ones is the common case (a volumetric study's pile-up
   frames 105,416 and 105,372, judged by eye).
 
 **Key exports.** `skeletonChains`, `measureBones`, `chainBadness`, `chainRepairBadness`, `chainReach`, `checkChains`,
@@ -3977,7 +3995,7 @@ find body parts whose 3D breaks the skeleton's usual bone lengths and repair onl
 
 **Imports.** None. **Imported by** `pose/triangulation-core.js`, `pose/skeleton-check-run.js`. Tests:
 `tests/test-skeleton-check.mjs` (chains of a star, a chain-shaped and a hub-less skeleton; ranges; the repair; the
-solve on SLAP's 8 cameras; real data `fixtures/skeleton-check-real.json`: 84 animal-frames of two DoublePoke clips,
+solve on SLAP's 8 cameras; real data `fixtures/skeleton-check-real.json`: 84 animal-frames of two 8-camera clips,
 production 2D, no volume — every flagged chain repaired to plausible or left, no plausible chain touched;
 `fixtures/skeleton-check-slap-far.json`: the 3 SLAP animal-frames the out-of-reach rule repairs, against their
 proofread 3D), `tests/e2e/skeleton-check.mjs`.
@@ -4246,7 +4264,7 @@ each background sample by the unread samples of its block it stands for
 both LDA scatters. Weights of 1 are bit-identical to the unweighted fit, and
 `backgroundHz` >= `imageHz` embeds every sample with no weights: the old check,
 bit for bit. A later pass's rows are sorted back into sample order before the fit.
-**Calibration (all 22 proofread SLAP sessions, CD1FSCR3_CSI, 05mice_flippers;
+**Calibration (all 22 proofread SLAP sessions, a 3-mouse CD1 recording, a 5-mouse recording;
 offline replay of each recording's full run, bit-exact against the browser).**
 Without the weights the metric over-weights the windows: 144215 gained a false
 row at every rate. Weighted, with keyframe placement, at `backgroundHz` 0.1, 0.12
@@ -4255,14 +4273,14 @@ and 0.15 every flagged contact on all 24 recordings is the one the full run flag
 0.913 -> 0.914; held-out 16 11/12, 0 false, AUC 0.985 -> 0.981; CD1 its 4 real
 relabels, 0 false). Scores move by a median 0.02-0.24 per session (max 0.75: a
 contact at +1.8 moving to +1.0). Flags change only on contacts within 0.05 of -0.8 in the full run
-(05mice 26:27 at -0.82, 190807 9:21 at -0.80, 144215 1:47 at -0.75), at 0.2,
+(5-mouse 26:27 at -0.82, 190807 9:21 at -0.80, 144215 1:47 at -0.75), at 0.2,
 0.08, 0.05 and 0. Crops saved: 28-73% on two-mouse sessions, 8-10% on the 4-mouse
 ones, 1% on five huddling mice (their windows cover nearly everything). Frames
 decoded (keyframe every 250): 28-82% of the full run on two-mouse sessions; a
 background every 2 s placed without keyframes still decoded ~95%. **First run**
 (M2 Pro, WebGPU fp16, full and planned runs alternated): two-mouse SLAP 140918 77-79 s
 -> 24 s, 131531 82-141 s -> 55-72 s (Drive-mounted videos, decode-bound: reads vary);
-CD1 (3 mice) 140-155 s -> 75-88 s; 05mice 403-547 s -> 379-401 s (model-bound, 1%
+CD1 (3 mice) 140-155 s -> 75-88 s; 5 mice 403-547 s -> 379-401 s (model-bound, 1%
 fewer crops). A re-run after re-tracking still takes 95-99% of its crops from the
 cache (`ui/image-embedder.js`), with the same result as a cache-off run.
 
@@ -4288,7 +4306,7 @@ per camera, which a harness must leave out of the folder pick.)
 stays 160 — `ui/image-embedder.js`).** Same contacts and tracking (Track All
 defaults), scored per truth change point (a row is right when it lies within
 its contact ± 3 s of one), on 24 recordings: the 22 proofread SLAP sessions,
-five white mice, CD1FSCR3_CSI (4 h 30 min):
+five white mice, a 3-mouse CD1 recording (4 h 30 min):
 
 | | original six + 5 mice + CD1 | 16 held-out | all 24 |
 |---|---|---|---|
@@ -4315,7 +4333,7 @@ on all 24 recordings, 168 at -1 flags exactly the same rows with that sampling
 as with every sample embedded (25 caught, 22 rows, 1 false), on 70% of the
 crops. Margins tighten: two real swaps sit at -1.09 (181300 0:37) and -1.11
 (183527 8:28) instead of -1.74 / -1.49, and the closest clean contact at -0.96
-(05mice 26:53) — so -1.2 would lose those two swaps.
+(5-mouse 26:53) — so -1.2 would lose those two swaps.
 
 **Model switched to DINOv3 ViT-S/16 (2026-11-03; was DINOv2-small at 168 px).**
 `IMAGE_MODEL_ID` is a conversion of onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX
@@ -4557,7 +4575,7 @@ animals by their poses. DOM-free, typed arrays only; runs in
    leaves free takes the plain median). Without poses, `medianImage` (Hoare
    selection; the lower median for an even count). The plain median keeps any
    animal resting in one place for most of the sampled frames (idtracker.ai's
-   limit): on the HardFight excerpt, ghost mice in the empty arena hid a dim tail.
+   limit): on a two-mouse fight excerpt, ghost mice in the empty arena hid a dim tail.
 2. **What one animal looks like** (`singlePoseBlobs`, `poseAreaModel`): from the
    sampled frames' blobs that hold exactly one animal's pose (at least
    `inFraction` of its body keypoints, and no other animal's), the median area, a
@@ -4567,7 +4585,7 @@ animals by their poses. DOM-free, typed arrays only; runs in
    crossing (idtracker.ai's test is one-sided). null with < 3 such blobs.
    idtracker.ai's rule, median and s.d. over frames with exactly as many blobs as
    animals (`areaModel`), stays for frames without poses: a camera that sees the
-   animals' reflections never has such a frame (DoublePoke 2026-07-13 topC, 5
+   animals' reflections never has such a frame (a top camera over 5
    mice: 2 to 13 blobs in 39 sampled frames, never 5), nor one that never sees
    them all apart.
 3. **Per animal** (`computeOutlines`): an animal is IN a blob when at least a
@@ -4583,9 +4601,9 @@ animals by their poses. DOM-free, typed arrays only; runs in
    limit); the rest stay nobody's (`blobs[].beyond` counts them) and an
    animal-sized part of them is listed in `unassigned` too. Something bright
    touching an animal is not the animal: its reflection in a wall where the wall
-   meets the floor, or wall lit up beside it, which hysteresis joins (DoublePoke
-   2026-07-13 topC, 4,551-4,926: one mouse got 20-31 thousand px, three mice'
-   worth; HardFight 637: reflections in the side walls). Measured on 271 blobs
+   meets the floor, or wall lit up beside it, which hysteresis joins (a top
+   camera over 5 mice, frames 4,551-4,926: one mouse got 20-31 thousand px, three mice'
+   worth; a two-mouse fight, frame 637: reflections in the side walls). Measured on 271 blobs
    holding one pose (2 recordings, 8 cameras): own pixels lie within 25-45 px of
    the pose on top cameras, 34-97 on side cameras (the belly below a side view's
    skeleton), so the reach is learnt per camera; blobs with something attached
@@ -4598,13 +4616,13 @@ animals by their poses. DOM-free, typed arrays only; runs in
    its body core (its mask eroded by `coreErode`, 4 px) or anywhere in a blob that
    is that animal's alone (only a crossing's split can have handed a tail lying
    alongside to the other animal). The split never uses tails: a tail lying across
-   another animal would pull that animal's back pixels to it (the topC 6,250
-   screenshot). Holes are filled BEFORE tracing, so a curled tail encloses no floor.
+   another animal would pull that animal's back pixels to it (a top camera's
+   frame 6,250). Holes are filled BEFORE tracing, so a curled tail encloses no floor.
    The polyline is smoothed first (`smoothTail`, centripetal Catmull-Rom): a tail
    bends between its keypoints and straight segments cut its curves (frame 0 mid).
    The polyline's node order comes from `tailChain`: along the edges when the tail
-   nodes form one path, else BY NAME — SLAP's DoublePoke skeleton hangs every tail
-   node off TTI (a star), and following edges gave TTI → TailTip → Tail_0 …, a
+   nodes form one path, else BY NAME — a star skeleton hangs every tail
+   node off TTI, and following edges gave TTI → TailTip → Tail_0 …, a
    zigzag across the floor.
 5. **Small pieces**: bright pieces under `minArea` within `reattach` (6) px of
    exactly one animal join it (a forepaw the open cut off; exempt from the next
@@ -4632,7 +4650,7 @@ and which lie on another animal's; with the frame and empty arena, a keypoint of
 every outline counts only where something over `visThr` lies within `reach`: over
 plain floor it is an occluded part or a wrong keypoint; with `core`, a tail
 keypoint deep inside another animal's body is a tail hidden behind it. On the
-HardFight excerpt (659 frames x 8 cameras) a full Check… went from 2,626 suspects
+excerpt of an 8-camera fight recording (659 frames) a full Check… went from 2,626 suspects
 (plain median, every miss counted) to 216 (pose-masked empty arena, visible
 misses only, hidden tails skipped). `computeOutlines` returns it as `check`, run
 in the worker with `thrLow` and the final labels' cores),
@@ -4652,8 +4670,8 @@ body in calibration units; `singlePoseBlobs` measures each blob's `reach3d`
 of the blob's 2D reach), `poseAreaModel` takes the median (`reach3d`, `n3d`, at
 least 3). `computeOutlines` then keeps an animal's pixels within `envelope3d`
 (1.25) x `reach3d` of its projected body (`animals[].by3d`), for animals whose
-`tubeError` ≤ half that limit at their scale; others keep the 2D rule. On the
-5-mouse 2026-07-13 excerpt the 3D half-width came out 20-25 mm (top and mid
+`tubeError` ≤ half that limit at their scale; others keep the 2D rule. On a
+5-mouse excerpt the 3D half-width came out 20-25 mm (top and mid
 cameras), 22-42 (sides).
 **Reflections** (a campy cage, `pose/cage-mirrors.js`; an animal's `mirrors`:
 `[{plane, tubes}]`, its body mirrored across a surface and projected where the
@@ -4666,11 +4684,11 @@ and ≥ half on something bright (the worker sums the sampled frames:
 limit of an animal's projected body but nearer (in units) a reflecting
 surface's mirror image of any animal is nobody's (`blobs[].mirrored`). The
 distance limits alone keep a reflection that touches the animal along its side
-(on topC, a band ~40 px deep under a mouse at the floor's edge): a round tube
+(on a top camera, a band ~40 px deep under a mouse at the floor's edge): a round tube
 wide enough for the body takes in the image's near half. On that excerpt the
 front wall reflects in the four top cameras (63-90 % of points on something
 bright; matt surfaces 1-15 %, at most 47 %), no surface in mid or the sides;
-the mouse at the floor's edge on topC 4,926: 15,081 px → 9,542 (one mouse:
+the mouse at the floor's edge on that top camera, frame 4,926: 15,081 px → 9,542 (one mouse:
 9,457), suspects unchanged.
 
 **Speed.** ~80 ms per 1280×1024 camera frame (Node, warm); the 39-frame median ~0.2 s.
@@ -4720,8 +4738,8 @@ normal (into the box), quad}`; `mirroredPoint(X, plane)`;
 the line from the camera to the image crosses the plane inside its quad).
 
 **Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`),
-`ui/animal-outlines.js`. **Tests.** `tests/test-cage-mirrors.mjs` (DoublePoke's
-2026-07-13 cage).
+`ui/animal-outlines.js`. **Tests.** `tests/test-cage-mirrors.mjs` (a real
+8-camera mouse box).
 
 ### pose/outline-edits.js
 
@@ -4803,6 +4821,9 @@ Calibration and `envSkeleton` remain per-session.
   pickers set `trailSeconds`.
   `state.frameWorkers` — the workers reading embedded images from the open `.slp`,
   stopped by `closeEmbeddedFrames` (`loading/video.js`).
+  `state.embeddedImagesLeftOut` — how many videos with images in the opened `.slp` no
+  session holds. A save leaves them out, so that file is not the save target
+  (`ui/ui-wiring.js`); set by `handleLoadSlpFile`, cleared by `closeEmbeddedFrames`.
   `state.trailShade` — the node-trail shade, a `TRAIL_SHADES` key
   (`ui/overlays.js`), starting at `DEFAULT_TRAIL_SHADE` ('dark'); `ui/ui-wiring.js`
   replaces it at startup with the one remembered in `localStorage`.
@@ -7903,8 +7924,9 @@ and `tests/test-visibility-metadata.js`.
 
 ### ui/toolbar-menu-keys.js
 
-**Purpose.** The keyboard's side of the toolbar's hover menus (`.tri-dropdown`,
-pure CSS in `styles.css`): which of two open menus paints on top, and Esc.
+**Purpose.** The keyboard's side of the hover menus (`.tri-dropdown`, pure CSS in
+`styles.css`), the toolbar's and each pane's zoom badge: which of two open menus
+paints on top, Esc, and where a dialog opened from a menu gives focus back to.
 
 **Which menu paints on top.** Focus and hover can each hold a menu open, so two
 can overlap. Tab sets `.keyboard-nav` on the toolbar and the pointer moving over
@@ -7927,21 +7949,48 @@ the next control. WebKit does not: its next Tab starts over at the top of the pa
 
 It closes the innermost thing first. The listener is on `window` in the capture
 phase, ahead of everything on `document`, and stops the event: the first Esc closes
-the menu, the next cancels Edit Group. Dialogs keep their Esc: several take no focus from the
-toolbar (Settings…, Calibration Required), so `underDialog` hit-tests the focused
-control, because the dialogs share no class but every one covers the window.
+the menu, the next cancels Edit Group. Dialogs keep their Esc: several take no focus
+from the menu (Settings…, Calibration Required), so `underDialog` hit-tests the menu's button,
+because the dialogs share no class but every one covers the window. The button, not
+the focused item: a pane can clip the items of its zoom badge.
+
+**A dialog that takes focus** notes where it was (`keyboardFocus`) and gives it back
+as it closes, or the next Tab starts over at the top of the page. Cancel gives back
+the focus (`returnFocusTo`). A Continue that starts a run gives back only the place
+(`returnPlaceTo`): the keys go to the app and the menu shuts, as after Esc. Nothing
+stops a second tracking pass starting on top of the first (Track pressed again gave
+6 identities for 2 animals), so focus must not sit on the control that starts one,
+where an extra Enter or a held one would press it. A pointer's focus is never noted,
+and nothing comes back if a pointer closes the dialog: focus would hold a menu open
+with the pointer elsewhere.
 
 **Key exports.**
 - `wireToolbarMenuKeys()` — called once from `setupUI` (`ui/ui-wiring.js`).
-- `returnFocusTo(el)` — give focus back after a dialog that took it closes. The
-  menu has closed by then and a closed menu's item cannot take focus, so the
-  menu is opened (`.open`) for that one call. Used by Custom…'s dialog.
+- `wireMenuReturn(dropdown)` — clear `.menu-dismissed` when the user comes back to
+  that menu. For the toolbar's menus (above) and each zoom badge
+  (`ui/sessions-panes.js`).
+- `keyboardFocus()` — the element keyboard focus is on, or null. A dialog calls it
+  before taking focus.
+- `returnFocusTo(el)` — give focus back as a dialog closes with nothing started. Call
+  it BEFORE removing the dialog (it tells a pointer's close by where focus is then);
+  null does nothing. The menu has closed by then and a closed menu's item cannot take
+  focus, so the menu is opened (`.open`) for that one call. The selection moves too:
+  once nothing has focus, Firefox starts the next Tab from the selection, which a
+  script's `focus()` does not move.
+- `returnPlaceTo(el)` — the same for a Continue that starts what `el` runs: focus goes
+  to the page and the next Tab carries on from `el` (WebKit's starts over at the top
+  of the page).
+
+Used by Frame range… (`ui/track-range-modal.js`), the first-use Track dialog
+(`ui/track-setup-modal.js`) and Custom… (`ui/ui-wiring.js`).
 
 **Imports from project modules.** `./keyboard-target.js` (`isTextEntryTarget`).
 
-**Imported by.** `ui/ui-wiring.js`.
+**Imported by.** `ui/ui-wiring.js`, `ui/sessions-panes.js`, `ui/track-range-modal.js`,
+`ui/track-setup-modal.js`.
 
-Test: `tests/e2e/toolbar-menu-keyboard.mjs` (`BROWSER=firefox|webkit` to switch).
+Tests: `tests/e2e/toolbar-menu-keyboard.mjs`, `tests/e2e/track-dialogs-keyboard.mjs`,
+`tests/e2e/zoom-badge-keyboard.mjs` (`BROWSER=firefox|webkit` to switch).
 
 ### ui/plane-toolbar-lock.js
 
@@ -8948,6 +8997,16 @@ Every failure mode therefore leaves the project untouched: a cancel or a failed
 write drops the plan. Step 5 is the one irreversible moment and it is
 synchronous, so it cannot fail part-way.
 
+**The picker can empty the file before anything is written.** Chrome creates
+the chosen file, or empties it on Replace, as soon as the user accepts it, and
+step 2 must come before the plan. So a cancel, a failed plan or a failed write
+after a fresh pick leaves that file at 0 bytes, and its old contents cannot be
+recovered from here. Each such exit's status therefore adds, when the handle's
+file is empty (`emptiedTargetNote`), that the file is now empty and how to get
+it back (Set as New Calibration / Export New Calibration again, or a backup),
+instead of only "the calibration was not written". Test:
+`tests/test-rebase-cancel-reports-emptied-file.mjs`.
+
 **The calibration file is never overwritten.** The re-based calibration goes to
 a NEW file, `calibration-rebased.toml` (`REBASED_CALIBRATION_NAME`) — not over
 the `calibration.toml` the project was annotated against, which is usually
@@ -9018,8 +9077,15 @@ partial code path to drift. Four things about it:
 
 **Write access.** `Load Calibration` goes through a plain `<input type=file>`
 (bytes, no write handle) and a session-folder load gives no handles at all, so
-the user points at the file once per page session (`calibHandle`, not
-persisted; `resetCalibrationHandle()` is the test seam). Without the File System
+the user points at the file once per active session (`calibHandles`, a
+WeakMap keyed by `state.session`, not persisted; `resetCalibrationHandle()` is
+the test seam): another project or session opened in the same tab is asked
+again, never written into the first one's file
+(`tests/test-rebase-calibration-target-per-project.mjs`). A failed write
+forgets that session's handle and its status says the next run asks again: a
+file moved or deleted since it was picked fails every write (`NotFoundError`),
+so a kept handle failed every retry until a reload
+(`tests/test-rebase-failed-write-asks-again.mjs`). Without the File System
 Access API it degrades to a plain download. Only the ACTIVE session's cameras go
 into the file, and the dialog says so.
 
@@ -9106,7 +9172,9 @@ call-time use only.
 
 **Imported by.** `ui/origin-definition.js` (which owns the button).
 
-**Tests.** `tests/e2e/set-new-calibration.mjs` — the inventory, Cancel at the
+**Tests.** `tests/test-rebase-calibration-target-per-project.mjs` (a second
+project's re-base asks for its own file and leaves the first project's alone);
+`tests/e2e/set-new-calibration.mjs` — the inventory, Cancel at the
 confirmation and mid-flight (no file written, no coordinate moved), and the
 commit to a stand-in `FileSystemFileHandle` (headless Chromium rejects
 `showSaveFilePicker` with `AbortError`): every probe point keeps its pixel, the
@@ -9650,7 +9718,12 @@ multi-video docking layout.
   `ZOOM_PRESET_PERCENTS` and Fit for THAT pane's view (`setZoomPercent` /
   `resetZoom`; items carry `data-zoom-pct` / `data-zoom-fit`). 100% is ticked
   only when the view is AT 1:1 (`zoom.native`). The badge stops `mousedown` so a
-  click on it never starts the cell's pan / box zoom.
+  click on it never starts the cell's pan / box zoom. The items are `<button>`s, so
+  Tab reaches them (at 5 more stops per zoomed pane) and Enter and Space pick them, and
+  Esc closes the menu (`ui/toolbar-menu-keys.js`, `wireMenuReturn`). A short pane clips
+  the menu, so `.video-cell.zoomed` is `overflow: clip`: with `hidden`, Tab onto a
+  clipped item scrolled the pane and it stayed shifted. Covered by
+  `tests/e2e/zoom-badge-keyboard.mjs`.
 - `multiSelectViews`, `clearMultiSelect`.
 - `refreshPaneInteractions()` — after any pane rebuild: re-attach the
   interaction manager, give a view a zoom state the FIRST time it is docked
@@ -9683,7 +9756,10 @@ multi-video docking layout.
 - `restoreViewRotation(view)` — re-seed `view.rotation` from the session, the
   non-CSS counterpart of `applyVideoFilters` (see below).
 - `populateViewStrip`, `populateSessionsPanel`, `populateSessionStrip`.
-- `showMoveVideoModal`.
+- `showMoveVideoModal`. A calibrated view moved into a session with no camera of
+  that name gets a **copy** of the origin's `Camera` (the origin keeps its own), never
+  the object itself: a shared one let Set as New Calibration on one session re-base
+  the other's camera with that session deselected. Test: `tests/test-move-video-own-camera.mjs`.
 - `removeSession`, `switchSession` (async). A video embedded in the `.slp` (no `file`)
   has no file to reopen and its decoder is not pooled, so both keep its decoder: a
   switch only drops its decoded frames. `switchSession` sets `state.currentFrame` before
@@ -9744,6 +9820,7 @@ multi-video docking layout.
   changes (the panel's "current video" follows it).
 - `./loading-progress-modal.js` — `getLoadingProgressModal` (`switchSession`'s
   "Loading videos" progress).
+- `./toolbar-menu-keys.js` — `wireMenuReturn`, for each pane's zoom badge.
 - `./frame-readout.js` — `clearReadout` (session removed),
   `refreshReadoutTotals` (`switchSession` restoring a cached frame count / fps).
 - `../pose/initialization.js` — `setup3DViewport`.
@@ -11811,10 +11888,14 @@ window (e.g. around a known ID switch) while iterating on settings.
   inline, and on **Continue** calls `trackFrameRange(start, end)`
   (`pose/tracker.js`), which owns the loading overlay and the status line from
   there. Cancel, `Esc` and a backdrop click all close it with no side effects.
+  `Enter` on the Cancel button is Cancel, and a held `Enter`'s repeats answer nothing.
+  Cancel gives keyboard focus back to the item that opened it (`returnFocusTo`);
+  Continue only its place (`returnPlaceTo`), since the run has started.
   `opts.onTracked(frameIdx)` is called with the last frame tracked on success.
 
 **Imports from project modules.** `ui/app-state.js` (`state`,
-`getActiveSession`), `import-export/save-load.js` (`setStatus`),
+`getActiveSession`), `ui/toolbar-menu-keys.js` (`keyboardFocus`, `returnFocusTo`,
+`returnPlaceTo`), `import-export/save-load.js` (`setStatus`),
 `pose/tracker.js` (`trackFrameRange`, `trackableFrameBounds`,
 `getTrackerNumAnimals`, `setTrackerNumAnimals`), `pose/placeholder-cameras.js`
 (`hasRealCalibration` — with placeholder cameras only, the dialog does not open
@@ -11867,7 +11948,8 @@ Cancel. On success the viewer is parked on the **last frame tracked**.
 - **`--accent-color` must stay defined.** `:root` aliases
   `--accent-color: var(--accent)`; without it `.range-slider-fill` and every
   `.multi-frame-modal button.primary` resolve to `transparent`.
-- Covered by `tests/e2e/track-frame-range.mjs` (phases 4–5).
+- Covered by `tests/e2e/track-frame-range.mjs` (phases 4–5) and, for the keyboard,
+  `tests/e2e/track-dialogs-keyboard.mjs`.
 
 ---
 
@@ -11925,7 +12007,10 @@ which identity has the **tail marks** (`opts.tailMarks`, answered as
   `{animals: number|null, nodeWeights: {name: w}, thresholds: {id: v}}` (every
   node and setting shown, edited or not; `{}` thresholds when none were) on
   Continue / Enter, and `null` on Cancel / Esc / a backdrop click. A second
-  call while one is open resolves `null` at once.
+  call while one is open resolves `null` at once. A held `Enter`'s repeats answer
+  nothing. Cancel gives keyboard focus back to what opened it (`returnFocusTo`: the
+  Track button or a menu item); Continue only its place (`returnPlaceTo`), since
+  the run starts now and focus must not sit on the control that starts it.
 - `IMAGE_CHECK_IDS` — the image check's settings in dialog order, the switch
   first. In the options grid each row carries `data-row="<setting id>"`, and
   styles.css starts a new row at `imageCheckGpuTimePct` and at `imageCheckWebNN`, so
@@ -11941,9 +12026,10 @@ which identity has the **tail marks** (`opts.tailMarks`, answered as
   the switch "…after `after`" (default "Track All"); Track Frame Range passes
   "tracking the range".
 
-**Imports from project modules.** Only `ui/info-tip.js` (`setInfoTip`,
-`ICON_INFO`), itself import-free, for the ⓘ on a setting with a `tip`. It commits
-nothing: `pose/tracker.js` (`askTrackSetup`) writes the count through
+**Imports from project modules.** Only leaves: `ui/toolbar-menu-keys.js` (`keyboardFocus`,
+`returnFocusTo`, `returnPlaceTo`), itself import-free but for `keyboard-target.js`, and
+`ui/info-tip.js` (`setInfoTip`, `ICON_INFO`), itself import-free, for the ⓘ on a setting
+with a `tip`, and `ui/identity-marks-modal.js` (`buildBandCountFields`), the band-count rows. It commits nothing: `pose/tracker.js` (`askTrackSetup`) writes the count through
 `setTrackerNumAnimals`, the weights through `updateNodeWeights` and the image
 check through `updateTrackingThresholds` — the settings the toolbar's Animals
 field and the Tracking Wizard edit, so there is no second copy of any of them
@@ -12484,9 +12570,10 @@ are `tests/e2e/contrast-slider-roundtrip.mjs` and
 
 ### ui/ui-wiring.js
 
-**A file with embedded images is never the save target** (`hasEmbeddedVideos` clears
-the handle after the load): a save writes no images, so it would destroy them, and the
-next Save asks where to save instead.
+**A file with images no session holds is not the save target** (`state.embeddedImagesLeftOut`
+clears the handle after the load): a save leaves them out, so it would destroy them, and
+the next Save asks where to save instead. Any other file with embedded images is the save
+target like any `.slp`: a save keeps them (`import-export/slp-image-save.js`).
 
 **Purpose.** Top-level UI wiring. Builds the menu bar, transport controls,
 keyboard handlers, visibility tab, view-mode (grid/single) switching,
@@ -12804,7 +12891,7 @@ dropdown item),
 field),
 `reproj-threshold-field.js` (`wireReprojThresholdField`, the Triangulate menu's
 Reprojection error field),
-`toolbar-menu-keys.js` (`wireToolbarMenuKeys`, `returnFocusTo`),
+`toolbar-menu-keys.js` (`wireToolbarMenuKeys`, `keyboardFocus`, `returnFocusTo`),
 `view-align-modal.js` (`showAlignViewsModal`, View ▸ "Align Views to
 References…"),
 `seekbar-tooltip.js` (`installSeekbarTooltip`),
@@ -14034,7 +14121,7 @@ page's JavaScript heap (`performance.memory.usedJSHeapSize`) over the last
 five minutes, 30 minutes or hour as an inline-SVG line, V8's limit (`jsHeapSizeLimit`) as a
 dashed reference line named **"JS object limit"** (never "heap limit": it caps
 JavaScript objects only, and `usedJSHeapSize` also counts typed arrays outside
-it, so a big project reads well above it and is fine: 05mice after Track All
+it, so a big project reads well above it and is fine: a 5-mouse, 8-camera project after Track All
 5.6 GB used, objects under 1.9 GB), the current reading as a `toLocaleString('en-US')` MB
 number, peak / allocated / limit rows, and what the project holds (frames in
 memory of the project's frames, `(lazy)` when lazy; frames with instance
@@ -14315,6 +14402,17 @@ TDZ for whichever side initializes second.
   (no cameras); it is never a candidate, and the picked file's own cage
   (`<its name without extension>.cage.json`) comes back as `cage` (none for a
   re-based calibration: the original's cage is in another frame).
+  A macOS AppleDouble sidecar (`._calibration.toml`, written beside files on
+  exFAT/FAT drives and SMB shares) sorts first too and parses to no cameras: it
+  is dropped before anything else, so it is no candidate, no cage, and not in
+  `ambiguous`.
+- `calibrationReadNote(fileName, cameraCount, error, text)` → the note both
+  folder loaders append to their FINAL status when the picked calibration file
+  gave no cameras (a parse that threw, or one that found none: a UTF-16
+  `calibration.toml` from PowerShell 5.1 reads as 0 cameras with no error, and
+  says to save it as UTF-8), else `''`. A folder with no calibration file
+  (`fileName` null) stays silent. Before it, such a file made the session
+  uncalibrated with no word.
 
 **Why it exists.** With two matches, last-scanned-wins depends on an
 enumeration order neither the File System Access API nor `webkitdirectory`
@@ -14325,7 +14423,7 @@ and every reprojection is wrong.
 `ui/origin-rebase.js`, `ui/origin-definition.js`. (`loading/video-file-pick.js`
 only cites it in a comment.)
 
-**Tests.** `tests/test-calibration-file-pick.mjs`.
+**Tests.** `tests/test-calibration-file-pick.mjs`, `tests/test-calibration-read-note.mjs`.
 
 ### loading/recording-folder.js
 
@@ -14961,10 +15059,10 @@ Project" path for a large saved project `.slp` (routed by `handleLoadProject` in
 `{folderFiles}` so `attachVideosForLazyReopen` takes the videos from that pick
 instead of prompting). `opts.fileHandle` (the picked `.slp`'s handle, from Load
 Project) becomes `state.slpFileHandle` when the old project is freed; without it
-the handle is cleared. **It frees the open project
-before it reads the new one**, for the memory, so it runs `checkSlpFileFormat`
-first: refusing a file too new to read must not cost the user that project. It
-resolves `false` for that (and for a cancelled load), like `handleLoadSlpFile`.
+the handle is cleared. A load that fails after that drops it again. **It frees the open project before it reads the new one**,
+for the memory, so it runs `checkSlpFileFormat` first: refusing a file too new to
+read must not cost the user that project (nor take its save target). It resolves
+`false` for that (and for a cancelled load), like `handleLoadSlpFile`.
 **It shows the progress
 card, titled "Open project"** (`createOpenProgress(fileName)`, exported for the
 test), one step per stage, the file name on the detail line: 1. Reading the
@@ -15075,7 +15173,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
 - `../import-export/kept-suggestions.js` (`keepSuggestions`: the single-`.slp` and
   per-camera folder loaders keep a file's suggestions; `adoptLazySuggestions`: the lazy
   project reopen puts those on its cameras into the Suggestions panel),
-- `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`),
+- `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`,
+  `calibrationReadNote`: a present calibration file with no cameras goes on the final status),
   `./folder-picker-start.js` (`projectFolderStart`),
   `./percam-slp-choice.js` (`chooseCameraSlp`), `./video-file-pick.js`,
   `./video-codec-diagnosis.js` (`videoLoadFailureText`),
@@ -15097,6 +15196,10 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `../ui/rendering.js` (`drawAllOverlays`, `setReprojErrorVisible`),
   `../ui/info-panel.js` (`updateInfoPanel`, `promptImportSkeletonForAllSessions`),
   `../ui/calibration-notice.js` (`noteSessionCalibrationDivergence`),
+  `../pose/calibration-compare.js` (`folderCalibrationNote`: both folder loaders
+  compare the calibration file they use with the `.slp`'s embedded one — the
+  single-`.slp` loader with `slpData.sessions[0].calibration`, the per-camera
+  loader with `lazyLoader.calibration` — and put a disagreement on the final status),
   `../ui/frame-readout.js` (`refreshReadoutTotals`, wherever the loaders set
   `state.totalFrames` / `state.fps`),
   `../import-export/skeleton-json.js` (`parseSkeletonJSON`),
@@ -15190,9 +15293,9 @@ synchronous.
   without it the read is unchanged. It also passes `lucidReadWorkers:
   projectReadWorkers()` (cores − 1, at most `PROJECT_READ_WORKERS_MAX` = 5):
   the vendored reader reads a big column-chunked table's columns side by side
-  on that many workers (LUCID local patch, column reads; 05mice reopen ~14.5 →
+  on that many workers (LUCID local patch, column reads; a 5-mouse project's reopen ~14.5 →
   ~2.9 s), and reads `/session_data`'s datasets (the 3D groups) on the same
-  workers, every dataset in pieces over all of them (HardFight's 3D reads ~0.88 → ~0.25 s). A project saved before the column chunks has its big tables read in row blocks on the same workers, each split into columns by its worker (HardFight ~2.1 → ~0.6 s). `open()` does not: a per-camera folder load already opens its
+  workers, every dataset in pieces over all of them (an 8-camera fight project's 3D reads ~0.88 → ~0.25 s). A project saved before the column chunks has its big tables read in row blocks on the same workers, each split into columns by its worker (the same project ~2.1 → ~0.6 s). `open()` does not: a per-camera folder load already opens its
   cameras at once. Lazy reopen of a SINGLE multi-camera
   project `.slp` (Load Project for large projects): one interleaved store shared
   by every camera, split into the same per-camera maps. Sets `_sharedStore =
@@ -15210,6 +15313,10 @@ synchronous.
   shows both. `firstLabeledFrame`: the lowest frame with an instance.
 - `renameCamera(oldName, newName)` — every per-camera map, keeping its order, and
   `hiddenCameras`; no-op when `newName` is already a camera.
+- `calibration` / `camcorderToVideoMap` — the embedded calibration of the first
+  opened file that carries one; `calibrationFile` is that file's name (`open`
+  only), which the per-camera folder loader names when the folder's calibration
+  file disagrees with it (`folderCalibrationNote`).
   `Session.renameCameraInAllData` calls it.
   `cameraRenames` lists them in order, for the multi-session save's pass 2, which
   reads the project file again (`reopenSessionLazyLoader`) and repeats them.
@@ -15315,7 +15422,7 @@ element-wise and never depend on the type (no `instanceof Float64Array`, no
 column (`deleteInstanceRows`) — are always Float64Array; a new in-place writer
 must write only those, or add its column to neither list
 (`LUCID_NARROW_COLUMNS` / `lucidNarrowKindW` in `lib/sleap-io/chunk-X76PRJK6.js`).
-On the 8-camera 05mice project the stores went from 2,770 MB to 1,080 MB.
+On an 8-camera, 5-mouse project the stores went from 2,770 MB to 1,080 MB.
 Test: `tests/e2e/reopen-store-columns-typed.mjs`. A column-chunked table (every
 big table LUCID writes) is narrowed in the reader's worker, a column at a time
 (`lucidReadColumn`, LUCID local patch, column reads), with the same rule and the
@@ -15636,8 +15743,10 @@ whatever `channel_order` says (sleap-io.js swaps BGR here; Python is the referen
 
 **Key exports.**
 - `SLPPackageReader` — class. Methods: `open(url)` (range-request
-  streaming), `openFile(h5File)`, `close`, `getVideos`,
+  streaming), `openFile(h5File)`, `close`, `getVideos` (also the file's own list entry
+  and source video JSON per video, for a save to say again),
   `getVideoInfo(videoKey)`, `getFrame(videoKey, embeddedIdx)`,
+  `rawDataset(videoKey)` (the dataset itself, for a copy of uncompressed pixels),
   `findEmbeddedIndex(videoKey, displayFrame)`,
   `findClosestFrame(videoKey, displayFrame)`,
   `hasFrame(videoKey, displayFrame)`, `getFrameRange(videoKey)`.
@@ -15649,8 +15758,8 @@ whatever `channel_order` says (sleap-io.js swaps BGR here; Python is the referen
 **Imports from project modules.** None (uses h5wasm passed in via
 options bag), so the main thread and Node tests can load it too.
 
-**Imported by.** `loading/frame-worker.js`, `import-export/slp-import.js`
-(`embeddedVideoForEntry`).
+**Imported by.** `loading/frame-worker.js`, `loading/slp-image-save-worker.js`,
+`import-export/slp-import.js` (`embeddedVideoForEntry`).
 
 **User-facing features.** Backs frame extraction for `.slp` files with embedded
 images, loaded over the network or from disk.
@@ -15684,11 +15793,86 @@ status or if HDF5 printed an error during the call (`FS.write` to fd 2): what
 **Imports from project modules.** None, so workers and Node tests can load it.
 
 **Imported by.** `loading/slp-import-worker.js`, `loading/frame-worker.js`,
-`import-export/slp-rows-worker.js` (By Cam's write workers), `import-export/file-io.js` (`initH5wasm`, the one way to `window.h5wasm`).
+`loading/slp-image-save-worker.js` (Save's images), `import-export/slp-rows-worker.js` (By Cam's write workers), `import-export/file-io.js` (`initH5wasm`, the one way to `window.h5wasm`).
 
 **User-facing features.** Nothing while files are healthy. Tests:
 `tests/test-h5-status-guard.mjs` (the three copies on the same cases),
 `tests/e2e/slp-damaged-chunk.mjs`, `tests/e2e/slp-failed-write.mjs`.
+
+---
+
+### loading/slp-image-copy.js
+
+**Purpose.** Copies one embedded video into a `.slp` being saved, a frame at a time, from
+any layout `SLPPackageReader` reads. Encoded images come out as int8 rows, frames x longest
+image, which is Python's default and what every reader takes (the bundled JS writer's one
+run of bytes does not open in Python). The chunks are about 1/32 of an image and are written
+only as far as each image goes, so a row costs about what its image does, and the longest
+need not be known first. Uncompressed pixels keep their shape and type, gzip level 1, a chunk
+a frame. Writes `frame_numbers` and `source_video` (attribute, or dataset past 64 KB) as
+Python does, and says `format`, `channel_order` and the frame size. Rules: `CLAUDE.md`.
+
+**Key exports.**
+- `copyEmbeddedVideo(dest, reader, key, index, onRow)` — copy to `/video<index>`. A frame
+  that cannot be read throws, flagged `sourceRead`.
+- `rowChunkBytes(imageBytes)` — the chunk width for a video's rows.
+
+**Imports from project modules.** None (h5wasm objects passed in), so Node tests run it.
+
+**Imported by.** `loading/slp-image-save-worker.js`.
+
+Tests: `tests/test-slp-image-copy.mjs`, `tests/e2e/slp-embedded-images.mjs` §8.
+
+---
+
+### loading/slp-scratch-file.js
+
+**Purpose.** Where a `.slp` with images is put together before it is saved. HDF5 needs to
+read and write anywhere in a file, which a user's file does not allow until the save is done.
+On disk where the browser allows (OPFS through a sync handle, mounted as one Emscripten file,
+modelled on WORKERFS), otherwise in h5wasm's memory file system. A save with too little
+storage for it goes in memory; above `MEMORY_SCRATCH_LIMIT` it is refused, since past 4 GB
+each MEMFS write copies the whole file. Any write that does not return a real count is a
+failed write (`writeFailure`): at the quota Chromium returns -8 as an unsigned number without
+throwing, and HDF5 then loops forever. The next save sweeps up files a crash left, by age,
+since another tab's save may be running.
+
+**Key exports.**
+- `openScratchFile(FS, {name, expectedBytes, kind})` — resolves to `{kind, path, writeFailure,
+  size(), put(bytes), read(position, length), flush(), release(), remove()}`. `kind` 'disk' or
+  'memory' insists (tests).
+- `scratchFileName(now)`, `SCRATCH_PREFIX`, `MEMORY_SCRATCH_LIMIT`.
+
+**Imports from project modules.** None.
+
+**Imported by.** `loading/slp-image-save-worker.js`, `import-export/slp-image-save.js`
+(`scratchFileName`).
+
+Tests: `tests/test-slp-image-copy.mjs`, `tests/e2e/slp-embedded-images.mjs` §8.
+
+---
+
+### loading/slp-image-save-worker.js
+
+**Purpose.** Worker that puts a project's embedded images into the `.slp` being saved. It
+opens every file holding images itself (WORKERFS, through h5wasm's cold-read guard), so no
+image ever reaches the main thread, and the app stays responsive. Short-lived, one per save:
+ending it frees everything a large save needed. Reads back what it wrote before anything is
+sent on: the labels, every video's frame count, each video's first and last images.
+
+**Message protocol.**
+- IN: `{type: 'start', labels, sources, videos: [{index, sourceIdx, key}], scratchName,
+  expectedBytes, scratch}`.
+- OUT: `{type: 'progress', done, total}`, then `{type: 'copied', size, scratch}`.
+- IN/OUT: `{type: 'read', position, length}` / `{type: 'bytes', bytes}`;
+  `{type: 'release'}` / `{type: 'released'}` (the main thread reads a disk file from there);
+  `{type: 'finish'}` / `{type: 'finished'}` (the scratch file is gone).
+- OUT: `{type: 'error', error}` at any point, after removing the scratch file.
+
+**Imports from project modules.** `./slp-package-reader.js`, `./slp-image-copy.js`,
+`./slp-scratch-file.js`, `./h5-status-guard.js`, `../lib/h5wasm/hdf5_hl.js`.
+
+**Imported by.** Spawned from `import-export/slp-image-save.js`.
 
 ---
 
@@ -16356,9 +16540,10 @@ How it behaves:
   labeled ones) past its last image, and shows a frame that fails to read as none.
   An encoded image stored BGR is swapped per frame, except a grey one; uncompressed
   pixels are drawn as stored (`rawPixelsBitmap`).
-- `hasEmbeddedVideos(state)` — whether any of the project's videos is embedded in
-  its `.slp`, which is what tells a save it writes no images (`import-export/save-load.js`).
-- `closeEmbeddedFrames(state)` — close those decoders and stop `state.frameWorkers`.
+  `videoInfo`, `sourceFile`: what a save needs to copy its images. `readFrom(worker,
+  videoInfo, sourceFile)`: read the same images from another file, which a save has just
+  written them to.
+- `closeEmbeddedFrames(state)` — close a project's embedded decoders and stop `state.frameWorkers`.
   They are not in the decoder pool, and a worker's listener keeps each decoder and
   its frames alive, so every loader that replaces the project calls it.
 - `VideoController` — class. Selected methods: `seekToFrame` (a seek that finishes
@@ -17269,10 +17454,29 @@ session's resident/total) rather than truncate silently. Covered by
 
 **Key exports.**
 - File pickers: `pickFiles`, `pickFolder`, `pickVideoFiles`.
-- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON`,
+- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON` (throws on an
+  element that is not an object or has none of `matrix`/`dist`/`distortions`/
+  `rvec`/`rotation`/`tvec`/`translation`, rather than default it to an identity
+  camera at the origin; test `tests/test-calibration-json-refuses-non-cameras.mjs`),
   `loadCalibrationFile` (→ `{cameras, fileName, file}`; `file` lets
   `handleLoadCalibration` hash it for a campy recording),
-  `exportCalibrationTOML`, `downloadTOML`.
+  `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
+  array that spans several lines (tomli_w's layout) until its brackets balance
+  (`tests/test-calibration-toml-multiline.mjs`), takes any legal table
+  header (indented, spaces inside the brackets, a comment after it) as a new
+  section (`tests/test-calibration-toml-section-headers.mjs`), and drops an
+  end-of-line `# comment` outside strings (`stripTOMLComment`;
+  `tests/test-calibration-toml-comments.mjs`). A "basic" string's escapes are
+  decoded (`unescapeTOMLBasicString`; a 'literal' string takes none), and
+  `exportCalibrationTOML` writes the name as a basic string with `\\`, `\"` and
+  control characters escaped (`quoteTOMLString`; an ordinary name's bytes are
+  unchanged), so a name with a quote, backslash or newline round-trips and
+  never adds a section (`tests/test-calibration-toml-name-escapes.mjs`).
+  A camera field the file holds but that is not numbers of its shape (size 2,
+  matrix 3x3, distortions, rotation 3 or 3x3, translation 3; e.g. a file cut
+  off mid-array) throws, naming the `[cam_N]` section and field
+  (`checkCalibrationFields`); an absent field keeps its default
+  (`tests/test-calibration-toml-unreadable-field.mjs`).
 - Video matching: `matchVideosToCameras`, `buildVideoGrid`.
 - SLP build: `buildSlpExportData`, `buildPerCameraSlpJson`,
   `buildSlpLabels`, `buildSlpLabelsAllViews`,
@@ -17579,6 +17783,10 @@ the constraint). The vendored writer's `writeSessions` therefore keeps its
 (`// LUCID local patch` markers `luc3d #185`, `#190`, `#191`; documented in
 `CLAUDE.md`, guarded by `tests/e2e/save-session-3d-typed-sink.mjs`).
 
+**Embedded images.** `opts.beforeWriting(ctx, [{session, refGraph}])` runs once the videos
+are known and before anything is written, which is where `buildSlpBytes` makes the list
+entries of a project with embedded images name where they will be.
+
 **Multi-session two-pass split.** `SIO.openSlpWriter`
 serializes `sessions_json`/`identities_json` (+ the SLP 2.8 columnar `/session_data`
 group holding 3D points + grouping) **synchronously at open time** (not
@@ -17774,6 +17982,41 @@ same reason).
 (`buildSlpBytes`, `saveAllSessionsStreaming`, `commitSessionForMultiSessionSave`,
 `finalizeMultiSessionSave`).
 
+---
+
+### import-export/slp-image-save.js
+
+**Purpose.** Save keeps a project's embedded images, on the main-thread side. Every save
+path writes labels and a video list; for a video whose images are embedded, its list entry
+is made to name the group they will be in (the source file's own entry otherwise, source
+video included), then a worker adds them (`loading/slp-image-save-worker.js`) and the
+finished file is sent on. A project with no embedded images never comes here.
+
+**Key exports.**
+- `anyEmbeddedVideo(videoFiles)`.
+- `noteEmbeddedVideos(sioSession, videoFiles, plan)` — adds `{video, decoder}` per embedded
+  video of a session, by that session's own video files.
+- `adoptEmbeddedVideos(SIO, plan, allVideos)` — with the final video list: each entry's
+  `index`, and its `SIO.Video` says where the images will be. Before anything is written.
+- `addImagesToSlp(labelsBytes, plan, {sink, onProgress, scratch})` — resolves to null with a
+  sink, else a Blob. A chunk sent to a sink can be a Blob: slices of the file on disk, which
+  the browser copies across itself. A sink with `setTotalBytes` is told the file's size
+  before the first write (File ▸ Save's disk bar). `buildSlpBytes` passes `globalThis.__lucidSaveScratch`
+  as `scratch` ('disk' or 'memory'), for tests to insist on one.
+
+**Imports from project modules.** `../loading/video.js` (`EmbeddedVideoDecoder`),
+`../loading/slp-scratch-file.js` (`scratchFileName`). Spawns
+`../loading/slp-image-save-worker.js` via `new Worker(new URL(...))`.
+
+**Imported by.** `import-export/save-load.js`.
+
+**User-facing features.** File ▸ Save and Save As of a `.pkg.slp`; the "Copying images" step
+of the Save card.
+
+Tests: `tests/e2e/slp-embedded-images.mjs` §8.
+
+---
+
 ### import-export/save-load.js
 
 **Purpose.** Project lifecycle — newProject, save paths (quickSave,
@@ -17781,11 +18024,18 @@ saveAs, saveCompactCopy, saveProjectSlp, saveProject), load dispatcher
 (`handleLoadProject`), session-frame serialization helpers, the
 loading-overlay/status-text UI helpers.
 
-**Embedded images.** A save writes poses and video names, not images, so a save of a
-project with images embedded in its `.slp` has the labels only, and its status says so
-(`embeddedImagesSaveNote`). `handleLoadProject` keeps a large file with embedded images
-off the lazy route (`slpHasEmbeddedImages`): they are what makes it large, and only the
-eager path shows them.
+**Embedded images.** A project with images embedded in its `.slp` saves them too: each path
+in `buildSlpBytes` writes the labels to bytes rather than the sink, and `addImagesToSlp`
+(`./slp-image-save.js`) adds the images and sends the file on, to the sink or as a Blob for a
+download. Save's write is `writeProjectToHandle` (shared with Save Compact Copy): it counts
+a Blob chunk by its size, aborts the writable on any failure (the file at the handle may be
+the one the images are read from, so it is left as it was), and with `readImagesBack` (Save,
+not a compact copy, which leaves the project on its own file) has the project read them from
+the file just saved (`readImagesFromSaved`), which may have replaced the one they came from.
+It returns `{bytesWritten, imagesNote}`. The status says what is left out of
+a file when images in the opened file are in no session (`imagesLeftOutNote`).
+`handleLoadProject` keeps a large file with embedded images off the lazy route
+(`slpHasEmbeddedImages`): they are what makes it large, and only the eager path shows them.
 
 **Key exports.**
 - **Save Compact Copy.** `saveCompactCopy({pickFile?})` (File menu): the warning
@@ -18127,6 +18377,9 @@ for external videos. `session.lastFrame` starts on the first labeled frame with 
 image, else the first image (`embeddedFrameToOpenOn`), which is where the load opens
 and `switchSession` first goes: frame 0, or the first labeled frame, can leave every
 view empty. `handleAddSlp` does the same for the file it adds. Rules: `CLAUDE.md`.
+Each decoder keeps the File its images are in, which a save copies them from.
+`readImagesFromSavedFile(file, plan)` moves them to the file a save has just written, one
+worker for all of it. `state.embeddedImagesLeftOut` counts videos with images no session holds.
 
 The `.slp` parse is dispatched by `parseSlpForImport(file, onProgress, opts)` (exported
 for the per-camera folder's camera on other nodes): real `.slp` files go through
@@ -18165,8 +18418,10 @@ first track.
 - `handleLoadSlpFile(slpFile, fileHandle)` — replace-current-state load. Sets
   `state.slpFileHandle` (File ▸ Save's target) to `fileHandle` or null at the
   point it clears the old project, never before, so a load cancelled at its
-  first prompt leaves the open project's file alone. Resolves `false` when the
-  file did not open and the project is as it was (cancelled, refused as too new,
+  first prompt leaves the open project's file alone; a load that fails after
+  that point drops it again (the project is part of this file by then, and Save
+  must not write it over the file). Resolves `false` when
+  the file did not open and the project is as it was (cancelled, refused as too new,
   unreadable). Pre-allocates all
   N session groups in the LoadingProgressModal before the per-session loop so
   the header reads the true "Session n of N"; re-engages `showLoading` after the

@@ -188,6 +188,7 @@
   "track-all-turns-on-trails.mjs": 2.8,
   "track-all-worker.mjs": 13.6,
   "track-auto-size-switch-check.mjs": 4.2,
+  "track-dialogs-keyboard.mjs": 45.0,
   "track-frame-range.mjs": 5,
   "track-marks-dirty.mjs": 4.1,
   "track-reassign-carries-forward.mjs": 3.2,
@@ -211,6 +212,7 @@
   "ungroup-retains-identity.mjs": 1.5,
   "ungroup-trackless-reopen.mjs": 3.4,
   "unidentified-track-palette.mjs": 1.9,
+  "unit-runner-load-errors.mjs": 10,
   "unlinked-badge-toggle.mjs": 3,
   "unlinked-instance-color-collision.mjs": 1.8,
   "video-codec-notice.mjs": 4.7,
@@ -220,6 +222,7 @@
   "videos-panel-buttons.mjs": 10.7,
   "view-legend-pane-chrome.mjs": 1.6,
   "visibility-settings-roundtrip.mjs": 6,
+  "zoom-badge-keyboard.mjs": 9.9,
   "zoom-overlay-budget.mjs": 5.8,
   "zoom-survives-pane-rebuild.mjs": 7.7
  }

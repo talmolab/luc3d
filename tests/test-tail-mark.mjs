@@ -64,7 +64,7 @@ ok(score(drawn([]), [20, 44, 80, 36, 140, 43]) < 0.03, 'keypoints off a plain ta
 eq(readTailProfile(floor(), W, H, [10, 10, 12, 12, 14, 14]), null, 'a foreshortened tail is too short to read');
 {
     // four narrow bands packed before Tail_0, the first right at the base keypoint, with the
-    // body behind and bright haunches beside the base (the 4-band mouse of 05mice_flippers)
+    // body behind and bright haunches beside the base (the 4-band mouse of a 5-mouse recording)
     const img = floor();
     disk(img, 18, 40, 16, 200);
     tail(img, 30, 40, 120, [[0, 0.035], [0.075, 0.11], [0.15, 0.185], [0.225, 0.26]]);
