@@ -49,6 +49,13 @@ options):
 
 `HEADED=1` runs one file at a time (a visible window: see `scripts/browser-lock.mjs`).
 
+The browser unit suite (`tests/*.js`) has its own runner,
+`node tests/e2e/run-unit-tests.mjs`: it loads `tests/test-runner.html` (or
+`--page=<path>`) and fails on any failed test, and on any test file that threw
+while loading, which it names (`tests/test-framework.js` counts each as a
+failed test). `unit-runner-load-errors.mjs` checks that on the fixture pages in
+`tests/fixtures/load-errors/`.
+
 Environment switches (any file, through `lib/harness.mjs`):
 
 - `LUC3D_E2E_CHANNEL=chrome` runs Google Chrome instead of Playwright's
