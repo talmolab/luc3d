@@ -18,120 +18,120 @@
  * can then be retargeted.
  */
 
-import { withCompactNote } from '../import-export/compact-save.js?v=adfacb3ec6c0';
+import { withCompactNote } from '../import-export/compact-save.js?v=e3e482b9a683';
 import {
     state, videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, VIEW_NAMES, buildRememberedSkeleton, setProjectSkeleton,
     isViewDocked,
-} from '../ui/app-state.js?v=adfacb3ec6c0';
+} from '../ui/app-state.js?v=e3e482b9a683';
 
 import {
     Session, Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
-} from '../pose/pose-data.js?v=adfacb3ec6c0';
+} from '../pose/pose-data.js?v=e3e482b9a683';
 import {
     makePlaceholderCamera, hasRealCalibration, ensurePlaceholderCameras, cameraNamesFromVideos, cameraNamesInUse,
-} from '../pose/placeholder-cameras.js?v=adfacb3ec6c0';
+} from '../pose/placeholder-cameras.js?v=e3e482b9a683';
 
-import { OnDemandVideoDecoder, VideoController, releaseViewsFrames, closeEmbeddedFrames } from './video.js?v=adfacb3ec6c0';
-import { videoLoadFailureText } from './video-codec-diagnosis.js?v=adfacb3ec6c0';
-import { fileSystemAccessHint } from '../ui/browser-hints.js?v=adfacb3ec6c0';
-import { confirmFolderPick } from '../ui/folder-confirm-tip.js?v=adfacb3ec6c0';
-import { enumerateDirectoryHandle, pickRecordingFolder } from './recording-folder.js?v=adfacb3ec6c0';
+import { OnDemandVideoDecoder, VideoController, releaseViewsFrames, closeEmbeddedFrames } from './video.js?v=e3e482b9a683';
+import { videoLoadFailureText } from './video-codec-diagnosis.js?v=e3e482b9a683';
+import { fileSystemAccessHint } from '../ui/browser-hints.js?v=e3e482b9a683';
+import { confirmFolderPick } from '../ui/folder-confirm-tip.js?v=e3e482b9a683';
+import { enumerateDirectoryHandle, pickRecordingFolder } from './recording-folder.js?v=e3e482b9a683';
 
 import {
     pickFiles, pickFolder, pickVideoFiles,
     parseCalibrationTOML, parseCalibrationJSON, parseSlpH5, parseSlpViaSleapIO, parseSlpWithRawFallback, checkSlpFileFormat,
     loadCalibrationFile,
-} from '../import-export/file-io.js?v=adfacb3ec6c0';
+} from '../import-export/file-io.js?v=e3e482b9a683';
 
-import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js?v=adfacb3ec6c0';
+import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js?v=e3e482b9a683';
 import {
     fileSkeletons, groupsAcrossSkeletonsRefusal, keepCameraOnOtherNodes, keepCameraOtherSkeletonFrames, keepOtherSkeletonFrames, keepOutsideFrames,
     keepOutsideColumnarFrames, keptOutsideCounts, noteVideoReaders, outsideFramesNote, outsideGroupCount, ownVideoOfColumnar,
     ownVideoOfFrames, sessionSkeletonEntry,
-} from '../import-export/outside-frames.js?v=adfacb3ec6c0';
+} from '../import-export/outside-frames.js?v=e3e482b9a683';
 // Which skeleton a per-camera folder shows, on either route.
 import {
     camerasOnOtherNodesNote, camerasRefusedNote, cameraSkeletonFit, chooseFolderSkeleton, readCameraPosesByName,
-} from './folder-skeleton.js?v=adfacb3ec6c0';
-import { keepSuggestions } from '../import-export/kept-suggestions.js?v=adfacb3ec6c0';
+} from './folder-skeleton.js?v=e3e482b9a683';
+import { keepSuggestions } from '../import-export/kept-suggestions.js?v=e3e482b9a683';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
-import { chooseCameraSlp } from './percam-slp-choice.js?v=adfacb3ec6c0';
-import { isNewerSlpFormatError, slpReadErrorStatus } from './slp-format-check.js?v=adfacb3ec6c0';
+import { chooseCameraSlp } from './percam-slp-choice.js?v=e3e482b9a683';
+import { isNewerSlpFormatError, slpReadErrorStatus } from './slp-format-check.js?v=e3e482b9a683';
 // Shared SLP grouped-reconstruction (identities + InstanceGroups + nulledNodes/
 // occlusion + 3D points). Circular ESM import (slp-import imports back
 // recomputeUploadedCameras); only invoked inside a function body.
-import { parseSlpForImport, restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups, handleLoadSlpFile } from '../import-export/slp-import.js?v=adfacb3ec6c0';
-import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js?v=adfacb3ec6c0';
+import { parseSlpForImport, restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups, handleLoadSlpFile } from '../import-export/slp-import.js?v=e3e482b9a683';
+import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js?v=e3e482b9a683';
 import {
     applyMovedGroupIdentities, lazyTrackSlotMap, reconcileSessionIdentities,
     remapFrameIdentityTrackSlots, typedSessionGroups,
-} from '../import-export/file-edits.js?v=adfacb3ec6c0';
-import { REBASED_CALIBRATION_NAME, pickCalibrationFile } from './calibration-pick.js?v=adfacb3ec6c0';
-import { parseCampyCage } from '../pose/cage-mirrors.js?v=adfacb3ec6c0';
-import { adoptIdentityMetadata } from '../import-export/detection-labels.js?v=adfacb3ec6c0';
+} from '../import-export/file-edits.js?v=e3e482b9a683';
+import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js?v=e3e482b9a683';
+import { parseCampyCage } from '../pose/cage-mirrors.js?v=e3e482b9a683';
+import { adoptIdentityMetadata } from '../import-export/detection-labels.js?v=e3e482b9a683';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
     isVideoFileName,
-} from './video-file-pick.js?v=adfacb3ec6c0';
+} from './video-file-pick.js?v=e3e482b9a683';
 
 import {
     LazyFrameLoader, shouldUseLazyH5, shouldUseLazySlp, shouldUseLazySlpFolder, getInstanceGroupsForFrame,
     ensureLazyFrameData,
-} from '../pose/triangulation.js?v=adfacb3ec6c0';
-import { SioLazyLoader } from './sio-lazy-loader.js?v=adfacb3ec6c0';
-import { fileSessionNames, fileSessionProvenance } from '../import-export/slp-provenance.js?v=adfacb3ec6c0';
+} from '../pose/triangulation.js?v=e3e482b9a683';
+import { SioLazyLoader } from './sio-lazy-loader.js?v=e3e482b9a683';
+import { fileSessionNames, fileSessionProvenance } from '../import-export/slp-provenance.js?v=e3e482b9a683';
 import {
     keepUnopenedSessions, keepUnopenedSessionsOfRead, readKeepsUnopenedSessions, seatMembersOnOpenVideos,
     hasMembersOnOpenVideos, renumberUnopenedMembers, unopenedSessionsNote,
-} from '../import-export/unopened-sessions.js?v=adfacb3ec6c0';
-import { unionTrackNames, remapTrackIdx } from './track-union.js?v=adfacb3ec6c0';
+} from '../import-export/unopened-sessions.js?v=e3e482b9a683';
+import { unionTrackNames, remapTrackIdx } from './track-union.js?v=e3e482b9a683';
 import {
     readCampyRecording, campyCameraFor, orderByCampyCameras, preferCampyVideo, campyVideoFile,
     compareCampyCameraNames, compareCalibrationSha256, sha256Hex, frameRatesDisagree,
     withCampyWarnings, findCampyManifestFiles,
-} from './campy-session.js?v=adfacb3ec6c0';
-import { readBlobArrayBuffer } from './cold-read-guard.js?v=adfacb3ec6c0';
-import { projectFolderStart } from './folder-picker-start.js?v=adfacb3ec6c0';
+} from './campy-session.js?v=e3e482b9a683';
+import { readBlobArrayBuffer } from './cold-read-guard.js?v=e3e482b9a683';
+import { projectFolderStart } from './folder-picker-start.js?v=e3e482b9a683';
 
 // Status UI moved to import-export/save-load.js in Pass 3c-1.
 import {
     setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad,
-} from '../import-export/save-load.js?v=adfacb3ec6c0';
-import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js?v=adfacb3ec6c0';
+} from '../import-export/save-load.js?v=e3e482b9a683';
+import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js?v=e3e482b9a683';
 
 // Circular import — these are still defined in app.js for now. See module
 // header note. They are only invoked inside function bodies, never at
 // module-init time, so live-binding lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js?v=adfacb3ec6c0';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=adfacb3ec6c0';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=adfacb3ec6c0';
-import { noteUnplayableVideos } from '../ui/video-codec-notice.js?v=adfacb3ec6c0';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=adfacb3ec6c0';
-import { setPageProject } from '../ui/page-title.js?v=adfacb3ec6c0';
-import { parseSkeletonJSON } from '../import-export/skeleton-json.js?v=adfacb3ec6c0';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js?v=e3e482b9a683';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=e3e482b9a683';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=e3e482b9a683';
+import { noteUnplayableVideos } from '../ui/video-codec-notice.js?v=e3e482b9a683';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=e3e482b9a683';
+import { setPageProject } from '../ui/page-title.js?v=e3e482b9a683';
+import { parseSkeletonJSON } from '../import-export/skeleton-json.js?v=e3e482b9a683';
 // Pass 3i-3: setupInteraction / setup3DViewport / setupTimeline / updateFpsDisplay /
 // hideWelcomeOverlay moved to pose/initialization.js.
 import {
     setupInteraction, setup3DViewport, setupTimeline,
     updateFpsDisplay,
     hideWelcomeOverlay,
-} from '../pose/initialization.js?v=adfacb3ec6c0';
+} from '../pose/initialization.js?v=e3e482b9a683';
 // Pass 3h: populateViewStrip / populateSessionStrip / switchSession moved to sessions-panes.js.
 import {
     populateViewStrip, populateSessionStrip, switchSession, multiSelectViews,
-} from '../ui/sessions-panes.js?v=adfacb3ec6c0';
+} from '../ui/sessions-panes.js?v=e3e482b9a683';
 // Pass 3e-1: updateSeekbar / fitTimelineToData / onPlaybackStateChange moved to ui-wiring.js.
 import {
     updateSeekbar, fitTimelineToData, onPlaybackStateChange, updateVideoGridDisplay,
-} from '../ui/ui-wiring.js?v=adfacb3ec6c0';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=adfacb3ec6c0';
-import { readVisibilityMetadata } from '../import-export/visibility-metadata.js?v=adfacb3ec6c0';
-import { readOutlineFlagsMetadata } from '../import-export/outline-flags-metadata.js?v=adfacb3ec6c0';
-import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js?v=adfacb3ec6c0';
-import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js?v=adfacb3ec6c0';
+} from '../ui/ui-wiring.js?v=e3e482b9a683';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=e3e482b9a683';
+import { readVisibilityMetadata } from '../import-export/visibility-metadata.js?v=e3e482b9a683';
+import { readOutlineFlagsMetadata } from '../import-export/outline-flags-metadata.js?v=e3e482b9a683';
+import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js?v=e3e482b9a683';
+import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js?v=e3e482b9a683';
 
 // Module-private debounce timer for the zoom-redraw callback in
 // rebuildVideoController(). app.js's setupEmptyVideoController() has its own
@@ -2387,8 +2387,11 @@ export async function handleLoadSessionFolderSingleSlp() {
                 hasCalibration = cameras.length > 0;
             } catch (e) {
                 console.error('[single-slp] Calibration parse error:', e);
+                var calibError = e;
             }
         }
+        // A present calibration file that threw or gave no cameras is said in the final status.
+        var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // No calibration.toml? Recover the calibration EMBEDDED in the project
         // .slp's sessions_json (#134). A LUCID project .slp carries its full
@@ -2786,6 +2789,10 @@ export async function handleLoadSessionFolderSingleSlp() {
         } else {
             finalMsg = 'Loaded session from ' + slpFile.name + ' (' + videoFiles.length + ' videos)';
             finalKind = 'success';
+        }
+        if (calibNote) {
+            finalMsg += ' — ' + calibNote;
+            if (finalKind === 'success') finalKind = 'warning';
         }
         var singleOutsideNote = keepsOtherSessions ? unopenedSessionsNote(slpData.sessions.length)
             : outsideFramesNote(keptOutsideCounts(session), slpData.sessions ? slpData.sessions.length : 0);
@@ -3683,10 +3690,13 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             } catch (calibErr) {
                 console.error('[session-folder] Calibration parse error:', calibErr);
                 setStatus('Warning: calibration parse failed — load separately later', 'warning');
+                var calibError = calibErr;
             }
         } else {
             console.log('[session-folder] No calibration file found — can be loaded separately');
         }
+        // A present calibration file that threw or gave no cameras is said in the final status.
+        var calibNote = calibrationReadNote(calibFile ? calibFile.name : null, cameras.length, calibError, calibText);
 
         // 2. Match camera dirs to calibration cameras
         var matchedCameraDirs = [];  // { dirName, camName, videos, slps }
@@ -4566,6 +4576,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         var folderOutsideNote = state.session ? outsideFramesNote(keptOutsideCounts(state.session)) : '';
         if (onOtherNodesNote || folderOutsideNote) {
             statusMsg += ' — ' + (onOtherNodesNote ? onOtherNodesNote + ' ' : '') + folderOutsideNote;
+            if (statusKind === 'success') statusKind = 'warning';
+        }
+        if (calibNote) {
+            statusMsg += ' — ' + calibNote;
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);

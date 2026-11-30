@@ -21,9 +21,9 @@
  *   { type: 'error', message: string, name?: string }
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=adfacb3ec6c0';   // local vendored 0.10.3 ESM
-import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=adfacb3ec6c0';
-import { guardH5Status } from './h5-status-guard.js?v=adfacb3ec6c0';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=e3e482b9a683';   // local vendored 0.10.3 ESM
+import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=e3e482b9a683';
+import { guardH5Status } from './h5-status-guard.js?v=e3e482b9a683';
 
 var h5wasmReady = false;
 var FS = null;

@@ -12,20 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=adfacb3ec6c0';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=adfacb3ec6c0';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=adfacb3ec6c0';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=adfacb3ec6c0';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=e3e482b9a683';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=e3e482b9a683';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=e3e482b9a683';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=e3e482b9a683';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=adfacb3ec6c0';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=adfacb3ec6c0';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=adfacb3ec6c0';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=adfacb3ec6c0';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=adfacb3ec6c0';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=adfacb3ec6c0';
-import { writePlaneMetadata } from './plane-metadata.js?v=adfacb3ec6c0';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=adfacb3ec6c0';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=e3e482b9a683';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=e3e482b9a683';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=e3e482b9a683';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=e3e482b9a683';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=e3e482b9a683';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=e3e482b9a683';
+import { writePlaneMetadata } from './plane-metadata.js?v=e3e482b9a683';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=e3e482b9a683';
 
 // ============================================
 // Generic file picker
@@ -141,12 +141,13 @@ export function parseCalibrationTOML(text) {
     const cameras = [];
 
     // Split into sections by [section_name] headers
-    // Match lines like [cam_0], [cam_1], [metadata], etc.
-    const sectionRegex = /^\[([^\]]+)\]\s*$/gm;
+    // Match lines like [cam_0], [cam_1], [metadata], etc. TOML also allows
+    // indentation, spaces inside the brackets and a comment after the header
+    const sectionRegex = /^[ \t]*\[([^\[\]\n]+)\][ \t]*(?:#[^\n]*)?\r?$/gm;
     const sections = [];
     let match;
     while ((match = sectionRegex.exec(text)) !== null) {
-        sections.push({ name: match[1], start: match.index + match[0].length });
+        sections.push({ name: match[1].trim(), start: match.index + match[0].length });
     }
 
     for (let i = 0; i < sections.length; i++) {
@@ -265,9 +266,26 @@ export function parseCalibrationJSON(text) {
     const data = JSON.parse(text);
     const cameras = [];
 
-    const camArray = data.cameras || data;
+    const camArray = (data && data.cameras) || data;
     if (!Array.isArray(camArray)) {
         throw new Error('JSON calibration must contain a "cameras" array or be an array');
+    }
+
+    // Each element must be a camera: an object with at least one calibration
+    // key. Anything else (a camera name, a number, another tool's K/R/t keys)
+    // would otherwise default to an identity camera at the world origin.
+    const CALIB_KEYS = ['matrix', 'dist', 'distortions', 'rvec', 'rotation', 'tvec', 'translation'];
+    for (let i = 0; i < camArray.length; i++) {
+        const c = camArray[i];
+        if (c === null || typeof c !== 'object' || Array.isArray(c)) {
+            throw new Error('JSON calibration: camera ' + i + ' is not a camera object (got '
+                + JSON.stringify(c) + ')');
+        }
+        if (!CALIB_KEYS.some(function (k) { return c[k] != null; })) {
+            throw new Error('JSON calibration: camera ' + i
+                + (c.name ? ' ("' + c.name + '")' : '')
+                + ' has none of ' + CALIB_KEYS.join(', '));
+        }
     }
 
     for (let i = 0; i < camArray.length; i++) {
@@ -2654,7 +2672,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=adfacb3ec6c0', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=e3e482b9a683', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4085,7 +4103,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=adfacb3ec6c0', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=e3e482b9a683', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4241,7 +4259,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=adfacb3ec6c0', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=e3e482b9a683', document.baseURI).href,
         });
     } catch (e) {
         return false;

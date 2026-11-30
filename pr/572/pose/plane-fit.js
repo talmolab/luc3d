@@ -19,7 +19,7 @@
 // what a plane node is — the input is a flat `points3d` and the output is a
 // centroid and a normal.
 
-import { points3dNodeCount, readPoint3d } from './pose-data.js?v=adfacb3ec6c0';
+import { points3dNodeCount, readPoint3d } from './pose-data.js?v=e3e482b9a683';
 
 /**
  * Jacobi eigenvalue algorithm for an NxN symmetric matrix.
