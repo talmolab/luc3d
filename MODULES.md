@@ -9019,8 +9019,11 @@ partial code path to drift. Four things about it:
 
 **Write access.** `Load Calibration` goes through a plain `<input type=file>`
 (bytes, no write handle) and a session-folder load gives no handles at all, so
-the user points at the file once per page session (`calibHandle`, not
-persisted; `resetCalibrationHandle()` is the test seam). Without the File System
+the user points at the file once per active session (`calibHandles`, a
+WeakMap keyed by `state.session`, not persisted; `resetCalibrationHandle()` is
+the test seam): another project or session opened in the same tab is asked
+again, never written into the first one's file
+(`tests/test-rebase-calibration-target-per-project.mjs`). Without the File System
 Access API it degrades to a plain download. Only the ACTIVE session's cameras go
 into the file, and the dialog says so.
 
@@ -9107,7 +9110,9 @@ call-time use only.
 
 **Imported by.** `ui/origin-definition.js` (which owns the button).
 
-**Tests.** `tests/e2e/set-new-calibration.mjs` — the inventory, Cancel at the
+**Tests.** `tests/test-rebase-calibration-target-per-project.mjs` (a second
+project's re-base asks for its own file and leaves the first project's alone);
+`tests/e2e/set-new-calibration.mjs` — the inventory, Cancel at the
 confirmation and mid-flight (no file written, no coordinate moved), and the
 commit to a stand-in `FileSystemFileHandle` (headless Chromium rejects
 `showSaveFilePicker` with `AbortError`): every probe point keeps its pixel, the
@@ -9689,7 +9694,10 @@ multi-video docking layout.
 - `restoreViewRotation(view)` — re-seed `view.rotation` from the session, the
   non-CSS counterpart of `applyVideoFilters` (see below).
 - `populateViewStrip`, `populateSessionsPanel`, `populateSessionStrip`.
-- `showMoveVideoModal`.
+- `showMoveVideoModal`. A calibrated view moved into a session with no camera of
+  that name gets a **copy** of the origin's `Camera` (the origin keeps its own), never
+  the object itself: a shared one let Set as New Calibration on one session re-base
+  the other's camera with that session deselected. Test: `tests/test-move-video-own-camera.mjs`.
 - `removeSession`, `switchSession` (async). A video embedded in the `.slp` (no `file`)
   has no file to reopen and its decoder is not pooled, so both keep its decoder: a
   switch only drops its decoded frames. `switchSession` sets `state.currentFrame` before
@@ -17324,12 +17332,17 @@ session's resident/total) rather than truncate silently. Covered by
 
 **Key exports.**
 - File pickers: `pickFiles`, `pickFolder`, `pickVideoFiles`.
-- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON`,
+- Calibration: `parseCalibrationTOML`, `parseCalibrationJSON` (throws on an
+  element that is not an object or has none of `matrix`/`dist`/`distortions`/
+  `rvec`/`rotation`/`tvec`/`translation`, rather than default it to an identity
+  camera at the origin; test `tests/test-calibration-json-refuses-non-cameras.mjs`),
   `loadCalibrationFile` (→ `{cameras, fileName, file}`; `file` lets
   `handleLoadCalibration` hash it for a campy recording),
   `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
   array that spans several lines (tomli_w's layout) until its brackets balance
-  (`tests/test-calibration-toml-multiline.mjs`).
+  (`tests/test-calibration-toml-multiline.mjs`), and takes any legal table
+  header (indented, spaces inside the brackets, a comment after it) as a new
+  section (`tests/test-calibration-toml-section-headers.mjs`).
 - Video matching: `matchVideosToCameras`, `buildVideoGrid`.
 - SLP build: `buildSlpExportData`, `buildPerCameraSlpJson`,
   `buildSlpLabels`, `buildSlpLabelsAllViews`,
