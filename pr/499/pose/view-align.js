@@ -35,8 +35,8 @@
 // The plane terms dominate (λ is small). Two references with DIFFERENT planes
 // fix `U` exactly at the planes' intersection — e.g. side cameras around a
 // ring all agree on gravity, and every view gets gravity up. When the planes
-// COINCIDE — the natural pair on both real rigs this was tried on (HardFight,
-// Mimica): a central top camera and a central front camera, both in the rig's
+// COINCIDE — the natural pair on both real rigs this was tried on (an 8-camera
+// fight rig, a 150 fps rig): a central top camera and a central front camera, both in the rig's
 // symmetry plane — the plane terms leave a whole plane of choices and the
 // λ-term picks, within it, the direction along the weighted SUM of the
 // references' up vectors. (It must be the sum, not squared alignments: a top

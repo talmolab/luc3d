@@ -18,7 +18,7 @@
  *
  * A batch travels as a handful of typed arrays each way, never one object or
  * buffer per detection: serializing ~2,400 small arrays per 100-frame batch cost
- * ~1 s of a 7 s Track All across the two threads (HardFight, 8 cameras) — the
+ * ~1 s of a 7 s Track All across the two threads (a fight recording, 8 cameras) — the
  * worker run was 10% SLOWER than the inline one until this went.
  *
  * Messages in:
@@ -41,8 +41,8 @@
  * live[i] is the tracker's target count after frame i (the run's `numTargets`).
  * All transferred. pose/tracker-pool.js decodes it.
  */
-import { Camera, Instance } from './pose-data.js?v=8c14f2d3fbc2';
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=8c14f2d3fbc2';
+import { Camera, Instance } from './pose-data.js?v=c438c3c5bd15';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=c438c3c5bd15';
 
 let trk = null, cams = null, camIndex = null;
 
@@ -50,7 +50,7 @@ let trk = null, cams = null, camIndex = null;
 // arrives as V8's GENERIC arrays (boxed numbers), never the unboxed double
 // arrays the main thread built, and the tracker reads these matrices in its
 // innermost loops: unboxing them took the worker's tracking from 7.7 to 7.5 s
-// on HardFight (36,000 frames, 8 cameras). Same values, so same results.
+// on a fight recording (36,000 frames, 8 cameras). Same values, so same results.
 function unboxed(v) {
     if (!Array.isArray(v)) return v;
     const out = [];

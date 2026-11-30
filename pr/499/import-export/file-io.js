@@ -12,20 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=8c14f2d3fbc2';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=8c14f2d3fbc2';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=8c14f2d3fbc2';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=8c14f2d3fbc2';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=c438c3c5bd15';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=c438c3c5bd15';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=c438c3c5bd15';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=c438c3c5bd15';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=8c14f2d3fbc2';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8c14f2d3fbc2';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=8c14f2d3fbc2';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=8c14f2d3fbc2';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=8c14f2d3fbc2';
-import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=8c14f2d3fbc2';
-import { writePlaneMetadata } from './plane-metadata.js?v=8c14f2d3fbc2';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=8c14f2d3fbc2';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=c438c3c5bd15';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c438c3c5bd15';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=c438c3c5bd15';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=c438c3c5bd15';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=c438c3c5bd15';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=c438c3c5bd15';
+import { writePlaneMetadata } from './plane-metadata.js?v=c438c3c5bd15';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=c438c3c5bd15';
 
 // ============================================
 // Generic file picker
@@ -141,12 +141,13 @@ export function parseCalibrationTOML(text) {
     const cameras = [];
 
     // Split into sections by [section_name] headers
-    // Match lines like [cam_0], [cam_1], [metadata], etc.
-    const sectionRegex = /^\[([^\]]+)\]\s*$/gm;
+    // Match lines like [cam_0], [cam_1], [metadata], etc. TOML also allows
+    // indentation, spaces inside the brackets and a comment after the header
+    const sectionRegex = /^[ \t]*\[([^\[\]\n]+)\][ \t]*(?:#[^\n]*)?\r?$/gm;
     const sections = [];
     let match;
     while ((match = sectionRegex.exec(text)) !== null) {
-        sections.push({ name: match[1], start: match.index + match[0].length });
+        sections.push({ name: match[1].trim(), start: match.index + match[0].length });
     }
 
     for (let i = 0; i < sections.length; i++) {
@@ -160,6 +161,9 @@ export function parseCalibrationTOML(text) {
         // Parse key-value pairs from the section body
         const props = parseTOMLSection(body);
 
+        // A field the file leaves out keeps its default; one it holds must be
+        // numbers of the right shape (a truncated file ends mid-array)
+        checkCalibrationFields(props, section.name);
         const name = props.name || section.name;
         const size = props.size || [640, 480];
         const matrix = props.matrix || [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -171,6 +175,26 @@ export function parseCalibrationTOML(text) {
     }
 
     return cameras;
+}
+
+const isNumberRow = (v, n) => Array.isArray(v) && (n === undefined || v.length === n)
+    && v.every(x => typeof x === 'number' && Number.isFinite(x));
+const isMatrix3 = v => Array.isArray(v) && v.length === 3 && v.every(r => isNumberRow(r, 3));
+
+/** Throw, naming the section and field, on a camera field present but not numbers of its shape. */
+function checkCalibrationFields(props, sectionName) {
+    const rules = {
+        size: [v => isNumberRow(v, 2), '2 numbers'],
+        matrix: [isMatrix3, 'a 3x3 matrix of numbers'],
+        distortions: [v => isNumberRow(v), 'an array of numbers'],
+        rotation: [v => isNumberRow(v, 3) || isMatrix3(v), '3 numbers or a 3x3 matrix'],
+        translation: [v => isNumberRow(v, 3), '3 numbers'],
+    };
+    for (const [key, [ok, want]] of Object.entries(rules)) {
+        if (!(key in props) || ok(props[key])) continue;
+        const shown = String(JSON.stringify(props[key])).replace(/(\\u0000)+/g, '…').slice(0, 60);
+        throw new Error(`Calibration [${sectionName}] ${key} is not ${want} (reads ${shown}); is the file complete?`);
+    }
 }
 
 /**
@@ -185,8 +209,8 @@ function parseTOMLSection(body) {
     const lines = body.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#') || line.startsWith('[')) continue;
+        const line = stripTOMLComment(lines[i]).trim();
+        if (!line || line.startsWith('[')) continue;
 
         const eqIdx = line.indexOf('=');
         if (eqIdx === -1) continue;
@@ -194,8 +218,19 @@ function parseTOMLSection(body) {
         const key = line.substring(0, eqIdx).trim();
         let value = line.substring(eqIdx + 1).trim();
 
-        // Remove quotes for string values
-        if (value.startsWith('"') && value.endsWith('"')) {
+        // A multi-line array (as tomli_w writes long rows) continues on the
+        // following lines until its brackets balance
+        while (value.startsWith('[') && bracketDepth(value) > 0 && i + 1 < lines.length) {
+            value += ' ' + stripTOMLComment(lines[++i]).trim();
+        }
+
+        // A "basic" string takes TOML's escapes (Python's `toml` writes `\\` and `\"`);
+        // a 'literal' string takes none
+        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+            result[key] = unescapeTOMLBasicString(value.slice(1, -1));
+            continue;
+        }
+        if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
             result[key] = value.slice(1, -1);
             continue;
         }
@@ -214,6 +249,65 @@ function parseTOMLSection(body) {
     }
 
     return result;
+}
+
+/** A TOML line without its `# comment`; a '#' inside a "basic" or 'literal' string stays. */
+function stripTOMLComment(line) {
+    let quote = null;
+    for (let k = 0; k < line.length; k++) {
+        const ch = line[k];
+        if (quote) {
+            if (ch === '\\' && quote === '"') k++;
+            else if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#') return line.substring(0, k);
+    }
+    return line;
+}
+
+const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+/** The text of a TOML basic string's body: `\\`, `\"`, `\n`, `\uXXXX`, `\UXXXXXXXX`, ... decoded; an escape TOML doesn't define stays as written. */
+function unescapeTOMLBasicString(body) {
+    return body.replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|(.))/g, (whole, u4, u8, x2, ch) => {
+        const hex = u4 || u8 || x2;
+        if (hex) {
+            const cp = parseInt(hex, 16);
+            return cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : whole;
+        }
+        return Object.prototype.hasOwnProperty.call(TOML_ESCAPES, ch) ? TOML_ESCAPES[ch] : whole;
+    });
+}
+
+/** `text` as a TOML basic string, quotes included: `\\`, `\"` and control characters escaped, all else as is. */
+function quoteTOMLString(text) {
+    return '"' + String(text).replace(/[\\"\u0000-\u001f\u007f]/g, ch => {
+        switch (ch) {
+            case '\\': return '\\\\';
+            case '"': return '\\"';
+            case '\b': return '\\b';
+            case '\t': return '\\t';
+            case '\n': return '\\n';
+            case '\f': return '\\f';
+            case '\r': return '\\r';
+            default: return '\\u' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+        }
+    }) + '"';
+}
+
+/** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */
+function bracketDepth(text) {
+    let depth = 0, inString = false;
+    for (let k = 0; k < text.length; k++) {
+        const ch = text[k];
+        if (inString) {
+            if (ch === '\\') k++;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[') depth++;
+        else if (ch === ']') depth--;
+    }
+    return depth;
 }
 
 // ============================================
@@ -244,9 +338,26 @@ export function parseCalibrationJSON(text) {
     const data = JSON.parse(text);
     const cameras = [];
 
-    const camArray = data.cameras || data;
+    const camArray = (data && data.cameras) || data;
     if (!Array.isArray(camArray)) {
         throw new Error('JSON calibration must contain a "cameras" array or be an array');
+    }
+
+    // Each element must be a camera: an object with at least one calibration
+    // key. Anything else (a camera name, a number, another tool's K/R/t keys)
+    // would otherwise default to an identity camera at the world origin.
+    const CALIB_KEYS = ['matrix', 'dist', 'distortions', 'rvec', 'rotation', 'tvec', 'translation'];
+    for (let i = 0; i < camArray.length; i++) {
+        const c = camArray[i];
+        if (c === null || typeof c !== 'object' || Array.isArray(c)) {
+            throw new Error('JSON calibration: camera ' + i + ' is not a camera object (got '
+                + JSON.stringify(c) + ')');
+        }
+        if (!CALIB_KEYS.some(function (k) { return c[k] != null; })) {
+            throw new Error('JSON calibration: camera ' + i
+                + (c.name ? ' ("' + c.name + '")' : '')
+                + ' has none of ' + CALIB_KEYS.join(', '));
+        }
     }
 
     for (let i = 0; i < camArray.length; i++) {
@@ -419,7 +530,7 @@ export function exportCalibrationTOML(cameras) {
     for (let i = 0; i < cameras.length; i++) {
         const c = cameras[i];
         toml += '[cam_' + i + ']\n';
-        toml += 'name = "' + c.name + '"\n';
+        toml += 'name = ' + quoteTOMLString(c.name) + '\n';
         toml += 'size = ' + JSON.stringify(c.size) + '\n';
         toml += 'matrix = ' + JSON.stringify(c.matrix) + '\n';
         toml += 'distortions = ' + JSON.stringify(c.dist) + '\n';
@@ -2633,7 +2744,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=8c14f2d3fbc2', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=c438c3c5bd15', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -4064,7 +4175,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=8c14f2d3fbc2', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=c438c3c5bd15', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -4220,7 +4331,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await window.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=8c14f2d3fbc2', document.baseURI).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=c438c3c5bd15', document.baseURI).href,
         });
     } catch (e) {
         return false;

@@ -7,7 +7,7 @@
  * time in its worker (`lucidReadColumn`), narrows each column there and hands it
  * over, instead of reading whole rows and transposing them on the page; a project
  * reopen also spreads the columns over a few workers (`lucidReadWorkers`, set by
- * `SioLazyLoader.openProjectSlp`). On 05mice (8 cameras) the reopen went from
+ * `SioLazyLoader.openProjectSlp`). On a 5-mouse, 8-camera project the reopen went from
  * ~14.5 s to ~2.9 s.
  *
  * Asserts, on a file whose four tables are column-chunked (>65,536 pred_points
