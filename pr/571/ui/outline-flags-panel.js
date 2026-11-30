@@ -16,26 +16,26 @@
 //             ui/loading-overlay.js, pose/outline-flags.js, pose/triangulation.js,
 //             import-export/outline-export.js, import-export/save-load.js
 
-import { state, interactionManager, videoController, isViewDocked } from './app-state.js?v=128718a3e55e';
+import { state, interactionManager, videoController, isViewDocked } from './app-state.js?v=bbef8dee9c1c';
 import {
     outlinesEnabled, outlineCameraState, ensureBackgrounds, animalsInView, drawnOutlines, outlineAnimalAt,
     computeViewOutlines, paintOutlines, currentOutlineParams, resetOutlines, BACKGROUND_FRAMES, editedEntry, entryLabels,
     scanOutlines, outlineScan, sampleFrames,
-} from './animal-outlines.js?v=128718a3e55e';
-import { formatFrameNumber } from './frame-readout.js?v=128718a3e55e';
-import { setInfoTip } from './info-tip.js?v=128718a3e55e';
-import { ICON_INFO } from './plane-definition.js?v=128718a3e55e';
-import { showLoadingProgress, hideLoading, yieldToPaint } from './loading-overlay.js?v=128718a3e55e';
+} from './animal-outlines.js?v=bbef8dee9c1c';
+import { formatFrameNumber } from './frame-readout.js?v=bbef8dee9c1c';
+import { setInfoTip } from './info-tip.js?v=bbef8dee9c1c';
+import { ICON_INFO } from './plane-definition.js?v=bbef8dee9c1c';
+import { showLoadingProgress, hideLoading, yieldToPaint } from './loading-overlay.js?v=bbef8dee9c1c';
 import {
     OUTLINE_FLAG_REASONS, OUTLINE_NOTE_MAX, outlineFlags, addOutlineFlag, removeOutlineFlag, outlineFlagReasonLabel,
-} from '../pose/outline-flags.js?v=128718a3e55e';
-import { getInstanceGroupsForFrame, ensureLazyFrameData } from '../pose/triangulation.js?v=128718a3e55e';
-import { zipStore, encodePngGray, OUTLINE_EXPORT_README, outlineEntryBase, safeFileName } from '../import-export/outline-export.js?v=128718a3e55e';
-import { markDirty, setStatus } from '../import-export/save-load.js?v=128718a3e55e';
-import { outlineEdits, outlineEditAt, revertOutlineEdit, BRUSH_MIN, BRUSH_MAX } from '../pose/outline-edits.js?v=128718a3e55e';
-import { brushState, setBrushOn, setBrushRadius, setBrushAnimal, onBrushChange } from './outline-brush.js?v=128718a3e55e';
-import { drawAllOverlays } from './rendering.js?v=128718a3e55e';
-import { keyframeIndices } from './image-embedder.js?v=128718a3e55e';
+} from '../pose/outline-flags.js?v=bbef8dee9c1c';
+import { getInstanceGroupsForFrame, ensureLazyFrameData } from '../pose/triangulation.js?v=bbef8dee9c1c';
+import { zipStore, encodePngGray, OUTLINE_EXPORT_README, outlineEntryBase, safeFileName } from '../import-export/outline-export.js?v=bbef8dee9c1c';
+import { markDirty, setStatus } from '../import-export/save-load.js?v=bbef8dee9c1c';
+import { outlineEdits, outlineEditAt, revertOutlineEdit, BRUSH_MIN, BRUSH_MAX } from '../pose/outline-edits.js?v=bbef8dee9c1c';
+import { brushState, setBrushOn, setBrushRadius, setBrushAnimal, onBrushChange } from './outline-brush.js?v=bbef8dee9c1c';
+import { drawAllOverlays } from './rendering.js?v=bbef8dee9c1c';
+import { keyframeIndices } from './image-embedder.js?v=bbef8dee9c1c';
 
 var OUTLINES_INFO = 'An outline per camera and animal, made the idtracker.ai way: pixels brighter than the camera\'s empty arena, ' +
     'grouped into blobs, each blob given to the animal whose pose is in it (split by nearest skeleton where animals touch), tails traced along their keypoints.';
