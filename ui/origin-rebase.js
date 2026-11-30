@@ -585,6 +585,28 @@ async function acquireCalibrationTarget(owner) {
     }
 }
 
+/**
+ * What an exit that wrote nothing must add to its status.
+ *
+ * The save picker does not wait for the write: once the user accepts a name,
+ * Chrome creates the file, or empties it when they chose Replace. So when the
+ * run then stops before writing (Cancel, a failed plan, a failed write), the
+ * chosen file is left empty, and the old contents of a replaced
+ * calibration-rebased.toml are gone with no way to get them back from here.
+ * Saying "the calibration was not written" alone would let the user believe
+ * that file is as it was. Says nothing when the file is not empty, when it is
+ * a download, or when its size cannot be read.
+ */
+async function emptiedTargetNote(target) {
+    if (!target || target === 'download' || typeof target.getFile !== 'function') return '';
+    var size;
+    try { size = (await target.getFile()).size; } catch (e) { return ''; }
+    if (size !== 0) return '';
+    return '. ' + target.name + ' is now empty: the save picker creates or empties the file ' +
+        'you choose, so whatever it held before is gone. Write it again with Set as New ' +
+        'Calibration or Export New Calibration, or restore it from a backup';
+}
+
 // ============================================
 // Step 3 — the blocking progress modal
 // ============================================
@@ -705,18 +727,21 @@ export async function runSetCalibration(sessions) {
         });
     } catch (e) {
         ui.close();
-        setStatus('Re-base failed: ' + (e && e.message ? e.message : e), 'error');
+        setStatus('Re-base failed: ' + (e && e.message ? e.message : e) +
+            await emptiedTargetNote(target), 'error');
         return null;
     }
 
     if (!plan) {
         ui.close();
-        setStatus('Cancelled — no points were changed and the calibration was not written', 'warning');
+        setStatus('Cancelled — no points were changed and the calibration was not written' +
+            await emptiedTargetNote(target), 'warning');
         return null;
     }
     if (plan.failed) {
         ui.close();
-        setStatus('Camera "' + plan.camera + '" has extrinsics that cannot be re-based — nothing was changed', 'error');
+        setStatus('Camera "' + plan.camera + '" has extrinsics that cannot be re-based — no points were changed' +
+            await emptiedTargetNote(target), 'error');
         return null;
     }
 
@@ -752,7 +777,7 @@ export async function runSetCalibration(sessions) {
         // The plan is dropped here, so a failed write leaves the 3D alone
         // rather than stranding it in a frame the calibration does not share.
         setStatus('Could not write the calibration: ' + (e && e.message ? e.message : e) +
-            ' — no points were changed', 'error');
+            ' — no points were changed' + await emptiedTargetNote(target), 'error');
         return null;
     }
 
