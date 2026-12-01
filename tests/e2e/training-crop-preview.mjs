@@ -9,7 +9,7 @@
  *   3. Full Configuration ▸ Centered Instance: "Auto: 112 px from your labels."; Crop Size 64 -> "64 px" and
  *      sleap-app's "only 64px after input scaling" warning in the modal and the dialog; 16 -> also "clipped";
  *   4. two models (One per view): each its own crop, and the preview draws on the shown model's views only;
- *      closing the modal drops the preview at once; Bottom-Up hides the row and drops the preview.
+ *      closing the modal (✕, which keeps the split) drops the preview at once; Bottom-Up hides the row and drops the preview.
  * Usage: node tests/e2e/training-crop-preview.mjs   (PORT= to move its server; SHOT=file.png screenshots the preview)
  */
 import { chromium } from 'playwright';
@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, addAllViewsModel } from './fixtures/training-models.js';
+import { openModels, closeModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -147,8 +147,7 @@ try {
     const s4a = await S();
     check(s4a.preview && Object.keys(s4a.preview).join() === 'cam1' && s4a.views.cam1.orange > 100 && s4a.views.cam2.orange === 0,
         'showing cam1\'s model moves the preview to cam1', { preview: s4a.preview, cam1: s4a.views.cam1.orange, cam2: s4a.views.cam2.orange });
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await closeModels(page, 'x');
     const s4b = await page.evaluate(async () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const P = await import('./ui/anchor-crop-preview.js');
@@ -158,7 +157,7 @@ try {
     });
     check(s4b.preview === null && s4b.squares === 0, 'modal closed: the preview is gone at once', s4b);
     const cards = await page.$$eval('#trnModelCards .trn-sum-card', (cs) => cs.length);
-    check(cards === 1, 'Cancel kept the one model', cards);
+    check(cards === 2, 'closing kept the split: two models on the panel', cards);
     await openModels(page);
     await page.selectOption('#trnModelType', 'bottom_up');
     const s4d = await S();

@@ -115,7 +115,7 @@ const dry = { status: 'idle', rows: [], log: [], key: '', error: null };
  *    slots,                                           slot -> {name, filename, preset: bool, doc, head, mode, checkpoint…}
  *    hp,                                              slot -> hyperparams (training-args `hyperparamsFromConfig`)
  *    activeTab, anchorPart}
- * The Models modal edits a copy (`structuredClone`) and hands it back on Apply.
+ * The Models modal edits a copy (`structuredClone`) and hands it back when it closes (every way out).
  */
 let models = [];
 /** Settings of the whole run (every model). */
@@ -786,7 +786,7 @@ function isAbsolutePath(p) { return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(String(p ||
  *  .slp recorded (when the app may read it). Re-run when the views or their files change. */
 async function resolveLocalVideos() {
     if (!fsApi || local.resolving) return;
-    // Every labelled view, checked or not: the Models modal can check a view before Apply.
+    // Every labelled view, checked or not: the Models modal can check a view before it closes.
     const sels = labelledSelections();
     const key = sels.map(function (s) {
         const f = s.videoFileInfo && s.videoFileInfo.file;
@@ -1881,7 +1881,8 @@ let runForm = null;
 let modalWork = null;             // the Models modal's working copy while it is open
 
 /**
- * Open the Models modal on a copy of the models and the run settings; Apply hands the copy back.
+ * Open the Models modal on a copy of the models and the run settings; every close (Continue, Esc, ✕, a click
+ * outside) hands the copy back.
  * @param {{modelId?: string, run?: boolean}} [o] the model to show, or the Run settings fold
  */
 function openModelsEditor(o) {
@@ -1914,6 +1915,9 @@ function openModelsEditor(o) {
         },
         isBusy: busy,
         onApply: function (w) {
+            // Every close hands the copy back (Continue, Esc, ✕, a click outside). One with no edit changes
+            // nothing: the panel keeps its models (and their crop cache), and a dry run's result stays current.
+            if (JSON.stringify([w.models, w.runCfg]) === JSON.stringify([models, runCfg])) return;
             models = w.models;
             runCfg = w.runCfg;
             dry.key = '';

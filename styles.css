@@ -8985,9 +8985,13 @@ div.track-summary-steps { padding-left: 0; }
 .trn-mm-main { gap: 10px; }
 .trn-mm-split { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .trn-mm-split .inf-mm-label { margin-right: 4px; }
+.trn-mm-split .trn-mm-addmodel { margin-left: auto; }
+.trn-mm-fold > .trn-mm-split { margin-bottom: 8px; }
 .trn-mm-models { display: flex; flex-direction: column; gap: 8px; }
+.trn-mm-fold > .trn-mm-models { margin-bottom: 10px; }
+/* A click anywhere on a card selects its model (ui/training-models-modal.js). */
 .trn-mm-card { border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-tertiary); padding: 8px 10px;
-  display: flex; flex-direction: column; gap: 7px; }
+  display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
 .trn-mm-card.hl { border-color: rgba(102, 126, 234, 0.6); }
 .trn-mm-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .trn-mm-cardtop { display: flex; align-items: center; gap: 7px; min-width: 0; }

@@ -13253,9 +13253,14 @@ a calibration or WebGL.
 ### ui/training-models-modal.js
 
 **Purpose.** Training ▸ Edit models… ("Models to train"), the reverse of Inference ▸ Assign models…. Centre column:
-Start from (One model, all views / One per view / By name: the view-name tokens; the new models start from the
-shown model's settings), MODELS as cards (swatch, name → shows its settings, type badge, ⚙, ✕; view TAGS with ✕
-and a "+ Add view" select; "follows every view" for an `auto` model; a settings line), then the Views table in a
+the Models fold (`#trnMmModelsFold`, open by default, not remembered: "Models" + the count) holding Start from (One
+model, all views / One per view / By name: the view-name tokens; the new models start from the shown model's
+settings), + New model and the cards (`#trnMmModels`: swatch, name, type badge, ⚙, ✕; view TAGS with ✕ and a
+"+ Add view" select; "follows every view" for an `auto` model; a settings line). A click ANYWHERE on a card selects
+its model (but on its ✕, a tag's ✕ or "+ Add view"): a press and a release on the same model's card, matched by
+model id on `#trnMmModels` (a `click` on the pressed node was lost whenever the cards re-rendered in between: a
+side-panel field commits its pending edit on that press). The cards are rebuilt only when their models, names,
+colours or views change; the type badge, settings line and selection update in place. Then the Views table in a
 fold (closed by default, capped at 240 px and scrolling: one row per camera with its labelled frames, a toggle chip
 per model, and which model's predictions it gets after training when several train it; tick several + Add to /
 Remove from the shown model), then the Run settings fold (built by the panel). Side panel: the shown model's name
@@ -13265,13 +13270,18 @@ placeholder `#trnMmDrawerEmpty` (`.trn-mm-drawer.empty`), and the Views fold cou
 pyramids are lit, HOVER on a card, tag, row or the camera itself lights that model's / view's cameras, a click on a
 camera puts it in the shown model or takes it out; a re-render under a still pointer cannot leave a stale hover (a
 `mouseover` on nothing hoverable clears it). A model never takes an id another had while the modal is open
-(`freshModel`); a re-render gives focus back to the control that had it (`keepFocus`, `data-fk`). Footer: the panel's status line, Cancel / Apply. Edits the
-working copy the panel passes; Apply → `onApply(work)`. Moves / resizes / ⤢ as the Inference modal;
-`data-shortcut-modal` scrim `.trn-mm-scrim` (a `layerAbove` layer, so Full Configuration over it gets Esc first).
+(`freshModel`); a re-render gives focus back to the control that had it (`keepFocus`, `data-fk`). Footer: the panel's
+status line and Continue (`#trnMmApply`; no Cancel). Edits the working copy the panel passes, and EVERY close keeps
+them (`onApply(work)`, not while busy: then every control is off): Continue, Esc, the header ✕, and a click outside
+(a press AND a release on the scrim, the press seen on the document in capture, so a drag from inside the card or a
+press on a dialog above never closes it). A field still being typed in is blurred first (its `change` commits).
+Closing never waits on a problem. Moves / resizes / ⤢ as the Inference modal; `data-shortcut-modal` scrim
+`.trn-mm-scrim` (a `layerAbove` layer, so Full Configuration over it gets Esc first; its outside click closes only it).
 
 **Key exports.** `openTrainingModelsModal({work, allViews, available, viewStats, newModel, typeLabel, metaText,
 status, buildDrawer, buildRunSettings, refreshForms, isBusy, onApply, onClose, initialModelId, openRun})` →
-`{refresh, close, selected, runCfg, modelCount, select}`, `trainingModelsModal()` (the open one or null).
+`{refresh, close, selected, runCfg, modelCount, select}` (`close()` keeps the edits too), `trainingModelsModal()`
+(the open one or null).
 
 **Imports from project modules.** `./connect/layers.js` (`trapModal`), `./models-3d-pane.js`,
 `../pose/training-models.js`.
@@ -13396,7 +13406,8 @@ Retry, New Training). MODELS (P9): the run trains one or more models (`let model
 `pose/training-models.js`), the run's own settings in `runCfg` (`unchecked`, `post`, `inferWith`). Every model-level
 helper takes the model (`setSlotConfig(m, …)`, `ensureSlots(m)`, `effectiveHp(m, slot)`, `cropInfo(m, rc)`,
 `pipelineProblem(m, rc)`, `openFullConfig(m, tab, rc)`, …). The settings are built into the Models modal
-(`ui/training-models-modal.js`, `openModelsEditor` on a `structuredClone` copy): `buildModelSettings` (the shown
+(`ui/training-models-modal.js`, `openModelsEditor` on a `structuredClone` copy, handed back on every close; a copy
+equal to the panel's (JSON) changes nothing, so a dry run's result stays current): `buildModelSettings` (the shown
 model: Model Type & Configs, Hyperparameters, Full Configuration…) in its side panel and `buildRunSettings`
 (Training data with Locate on worker, Validation split for every model, Output / Runs folder, Post-Training
 Inference) in its Run settings fold; a split or + New model copies the shown model's settings (`newTrainingModel`

@@ -82,9 +82,10 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
             start: document.getElementById('trnStart').textContent.trim(),
         };
     });
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
-    check(await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().models.length === 0), 'Cancel: still no model');
+    // Every way out keeps the edits: Delete the new model first, then close.
+    await page.click('#trnMmDelete');
+    await applyModels(page);
+    check(await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().models.length === 0), 'deleted, then Continue: still no model');
     check(t1.type === 'top_down' && t1.slots.join() === 'Preset: Centroid (Medium RF),Preset: Centered Instance (Medium RF)', 'Top-Down with the Medium RF presets', t1);
     check(t1.options.filter((o) => /\[off\]/.test(o)).length === 2 && t1.options.some((o) => /Box Detector \(needs box labels\) \[off\]/.test(o)),
         'box-detector types are disabled with "(needs box labels)"', t1.options);
@@ -98,8 +99,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     const rows2 = await page.evaluate(() => Array.from(document.querySelectorAll('#trnViews .trn-vrow')).map((r) => r.dataset.view + ':' + r.querySelector('.trn-vcount').textContent));
     check(rows2.join() === 'cam1:6 frames,cam2:6 frames', 'each view lists its 6 labelled frames (predictions do not count)', rows2);
     check(await page.evaluate(() => /^12 labelled frames · 12 user instances · 2 videos$/.test(document.getElementById('trnDataSummary').textContent)), 'summary: 12 frames, 12 instances, 2 videos');
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await applyModels(page);
     check(await page.evaluate(() => document.getElementById('trnWhy').textContent === 'Select a worker' && document.getElementById('trnStart').disabled), 'Start asks for a worker');
     await openModels(page);
     const rec = await page.evaluate(() => ({ type: document.getElementById('trnModelType').value, rec: document.getElementById('trnRecommendation').textContent,
@@ -113,8 +113,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     const picked = await page.evaluate(() => ({ type: document.getElementById('trnModelType').value, rec: document.getElementById('trnRecommendation').textContent }));
     check(picked.type === 'top_down' && /^\s*Recommended: Single Animal — Only one animal per frame$/.test(picked.rec),
         'picking Top-Down sticks; the line says what is recommended instead', picked);
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await applyModels(page);
 
     console.log('\n3. Pair, pick the worker, Locate once');
     await pair(page, worker, WS);

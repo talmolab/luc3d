@@ -3,18 +3,20 @@
  * loaded with "Load session folder (per camera)", with a USER instance on frames 0-5 of each view
  * and a prediction on frame 7, then the Training panel's label analysis refreshed. Under the
  * desktop e2e's mock Tauri (`window.__mock`) the videos are also put on its disk under /rec.
+ * `o.cams` names other views (the same frames and labels each; e.g. eight views for the Models modal's card clicks).
  *
  * @param {import('playwright').Page} page
+ * @param {{cams?: string[]}} [o]
  * @returns {Promise<{views: string[]}>}
  */
-export function loadTrainingSession(page) {
-    return page.evaluate(async () => {
+export function loadTrainingSession(page, o) {
+    return page.evaluate(async (camList) => {
         const enc = await import('./ui/video-encode.js');
         const fio = await import('./import-export/file-io.js');
         const pd = await import('./pose/pose-data.js');
         const loader = await import('./loading/session-loader.js');
         const AS = await import('./ui/app-state.js');
-        const CAMS = ['cam1', 'cam2'], W = 320, H = 240, N = 12, ROOT = 'rec';
+        const CAMS = camList || ['cam1', 'cam2'], W = 320, H = 240, N = 12, ROOT = 'rec';
         async function mp4(shade) {
             const canvas = document.createElement('canvas');
             canvas.width = W; canvas.height = H;
@@ -48,20 +50,20 @@ export function loadTrainingSession(page) {
             return fio.exportSlpClientSide(s, cam, false, { videoPath: ROOT + '/' + cam + '/' + cam + '.mp4', file: null,
                 videoWidth: W, videoHeight: H, frameCount: N }, cam + '.slp', null);
         }
-        const v1 = await mp4(10), v2 = await mp4(200);
+        const vids = [];
+        for (let i = 0; i < CAMS.length; i++) vids.push(await mp4(i % 2 ? 200 : 10));
         // Under the desktop e2e's mock Tauri: the same bytes on its "disk", in a folder the user picked
         // in the page's own dialog (what pathOfFile finds them by).
         if (window.__mock) {
-            window.__mock.put('/rec/cam1/cam1.mp4', new Uint8Array(await v1.arrayBuffer()));
-            window.__mock.put('/rec/cam2/cam2.mp4', new Uint8Array(await v2.arrayBuffer()));
+            for (let i = 0; i < CAMS.length; i++) window.__mock.put('/rec/' + CAMS[i] + '/' + CAMS[i] + '.mp4', new Uint8Array(await vids[i].arrayBuffer()));
             window.__mock.inputPick('/rec', true);
         }
-        const files = [mkFile([toml], ROOT + '/calibration.toml', 'text/plain'),
-            mkFile([v1], ROOT + '/cam1/cam1.mp4', 'video/mp4'), mkFile([v2], ROOT + '/cam2/cam2.mp4', 'video/mp4'),
-            mkFile([await slp('cam1')], ROOT + '/cam1/cam1.slp'), mkFile([await slp('cam2')], ROOT + '/cam2/cam2.slp')];
+        const files = [mkFile([toml], ROOT + '/calibration.toml', 'text/plain')];
+        CAMS.forEach((cn, i) => files.push(mkFile([vids[i]], ROOT + '/' + cn + '/' + cn + '.mp4', 'video/mp4')));
+        for (const cn of CAMS) files.push(mkFile([await slp(cn)], ROOT + '/' + cn + '/' + cn + '.slp'));
         AS.state.sessions = []; AS.state.activeSessionIdx = 0; AS.state.videoFiles = []; AS.state.session = null; AS.state.views = [];
         await loader.handleLoadSessionFolderPerCamera(files, false);
         (await import('./ui/training-panel.js'))._trainingAnalyze();
         return { views: AS.state.views.map((v) => v.name) };
-    });
+    }, (o && o.cams) || null);
 }

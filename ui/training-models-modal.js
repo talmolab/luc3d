@@ -5,10 +5,11 @@
  * each model's settings in a side panel.
  *
  * Layout:
- *   - the centre column: "Start from" (one model for all views / one per view / by name; the new models start
- *     from the shown model's settings, as + New model does), then the MODELS:
+ *   - the centre column: the Models fold (open by default): "Start from" (one model for all views / one per view /
+ *     by name; the new models start from the shown model's settings, as + New model does) and + New model, then
  *     one card per model with its view tags (✕ takes a view out, "+ Add view" puts one in), its type and a
- *     line of its settings; then the Views table, folded by default and scrolling within a capped height
+ *     line of its settings. A click anywhere on a card selects its model (but on the card's ✕, a tag's ✕ or
+ *     "+ Add view"); then the Views table, folded by default and scrolling within a capped height
  *     (one row per camera: its labelled frames, a toggle per model, and which model's predictions it gets
  *     after training when several models train it); then the run's settings, folded (built by the panel);
  *   - the side panel: the selected model's name and settings (built by the panel: Model Type & Configs,
@@ -18,8 +19,11 @@
  *     selected model's pyramids are lit, and HOVER lights a camera (a tag, a row or the camera itself in 3D)
  *     or a model's cameras (its card). A click on a camera in 3D puts it in the selected model or takes it out.
  *
- * Edits go to the working copy the panel passes (`o.work`: `{models, runCfg}`); Apply hands it back, Cancel /
- * Esc / ✕ drop it. The card moves by dragging its header and resizes from its corner; ⤢ fills the window.
+ * Edits go to the working copy the panel passes (`o.work`: `{models, runCfg}`), and EVERY way out hands it back
+ * (`onApply`): Continue, Esc, ✕, and a click on the scrim (a press AND a release on it: a drag from inside the
+ * card that ends outside never closes). Nothing discards, and closing never waits on a problem (the panel lists
+ * them). A dialog above (Full Configuration) takes Esc and its own outside click first.
+ * The card moves by dragging its header and resizes from its corner; ⤢ fills the window.
  * A `data-shortcut-modal` scrim, so no app shortcut acts on the view behind it.
  *
  * Data: `pose/training-models.js` (plain, Node-tested).
@@ -83,7 +87,7 @@ function viewSwatchBg(ms) {
  *   buildRunSettings: (container: HTMLElement) => void,
  *   refreshForms: (selected: object|null) => void,
  *   isBusy: () => boolean,
- *   onApply: (work: object) => void,
+ *   onApply: (work: object) => void,         // on every close (not while busy: then every control is off)
  *   onClose: () => void,
  *   initialModelId?: string|null,
  *   openRun?: boolean,
@@ -178,16 +182,23 @@ export function openTrainingModelsModal(o) {
     const foot = el('div', 'inf-mm-foot');
     const status = el('div', 'inf-mm-status');
     status.id = 'trnMmStatus';
-    const cancelBtn = btn('btn btn-sm', 'Cancel');
-    cancelBtn.id = 'trnMmCancel';
-    const applyBtn = btn('btn btn-sm btn-primary', 'Apply');
+    // Continue is the only button: every way out keeps the edits (nothing to cancel).
+    const applyBtn = btn('btn btn-sm btn-primary', 'Continue');
     applyBtn.id = 'trnMmApply';
     foot.appendChild(status);
-    foot.appendChild(cancelBtn);
     foot.appendChild(applyBtn);
     card.appendChild(foot);
 
-    // ---- centre: start from, models, views, run settings ----
+    // ---- centre: the Models fold (start from, + New model, the cards), views, run settings ----
+    const modelsFold = el('details', 'trn-mm-fold');
+    modelsFold.id = 'trnMmModelsFold';
+    modelsFold.open = true;
+    const modelsSum = el('summary', 'trn-mm-foldhead');
+    modelsSum.appendChild(el('span', 'inf-chevron'));
+    modelsSum.appendChild(el('span', 'inf-mm-label', 'Models'));
+    const modelsCount = el('span', 'trn-mm-foldnote');
+    modelsSum.appendChild(modelsCount);
+    modelsFold.appendChild(modelsSum);
     const splitRow = el('div', 'trn-mm-split');
     splitRow.appendChild(el('span', 'inf-mm-label', 'Start from'));
     const splitAll = btn('btn btn-sm inf-btn-outline', 'One model, all views');
@@ -196,20 +207,17 @@ export function openTrainingModelsModal(o) {
     splitEach.id = 'trnMmSplitEach';
     const splitName = btn('btn btn-sm inf-btn-outline', 'By name');
     splitName.id = 'trnMmSplitName';
+    const addBtn = btn('btn btn-sm trn-mm-addmodel', '+ New model');
+    addBtn.id = 'trnMmAddModel';
     splitRow.appendChild(splitAll);
     splitRow.appendChild(splitEach);
     splitRow.appendChild(splitName);
-    main.appendChild(splitRow);
-
-    const modelsHead = el('div', 'inf-mm-sechead');
-    modelsHead.appendChild(el('span', 'inf-mm-label', 'Models'));
-    const addBtn = btn('btn btn-sm', '+ New model');
-    addBtn.id = 'trnMmAddModel';
-    modelsHead.appendChild(addBtn);
-    main.appendChild(modelsHead);
+    splitRow.appendChild(addBtn);
+    modelsFold.appendChild(splitRow);
     const modelsBox = el('div', 'trn-mm-models');
     modelsBox.id = 'trnMmModels';
-    main.appendChild(modelsBox);
+    modelsFold.appendChild(modelsBox);
+    main.appendChild(modelsFold);
 
     const viewsFold = el('details', 'trn-mm-fold');
     viewsFold.id = 'trnMmViewsFold';
@@ -269,16 +277,31 @@ export function openTrainingModelsModal(o) {
     o.buildDrawer(drawerBody, selected);
 
     // ---- render ----
+    // The cards are REBUILT only when what they are made of changes (models, names, views, …). A new type or
+    // settings line is written into the cards in place, and the selection is a class: a side-panel field commits
+    // its pending edit when the pointer is pressed elsewhere (blur → change), and a rebuild then would replace
+    // the card (or its ✕) under that press.
     let modelsKey = '';
     function renderModels() {
         const all = allViews();
         const avail = o.available();
+        modelsCount.textContent = plural(work.models.length, 'model');
         const key = JSON.stringify([work.models.map(function (m) {
-            return [m.id, m.name, m.color, m.auto, modelViews(m, all), o.typeLabel(m), o.metaText(m)];
-        }), selectedId, drawerOpen, avail, o.isBusy()]);
-        if (key === modelsKey) return;
-        modelsKey = key;
-        keepFocus(modelsBox, function () { buildModels(all, avail); });
+            return [m.id, m.name, m.color, m.auto, modelViews(m, all)];
+        }), avail, o.isBusy()]);
+        if (key !== modelsKey) {
+            modelsKey = key;
+            keepFocus(modelsBox, function () { buildModels(all, avail); });
+        }
+        work.models.forEach(function (m) {
+            const c = modelsBox.querySelector('.trn-mm-card[data-model="' + CSS.escape(m.id) + '"]');
+            if (!c) return;
+            const badge = c.querySelector('.trn-mm-badge'), meta = c.querySelector('.trn-mm-meta');
+            const t = o.typeLabel(m), mt = o.metaText(m);
+            if (badge.textContent !== t) badge.textContent = t;
+            if (meta.textContent !== mt) meta.textContent = mt;
+            c.classList.toggle('sel', m.id === selectedId && drawerOpen);
+        });
     }
 
     function buildModels(all, avail) {
@@ -292,16 +315,18 @@ export function openTrainingModelsModal(o) {
         const busy = o.isBusy();
         work.models.forEach(function (m) {
             const views = modelViews(m, all);
-            const c = el('div', 'trn-mm-card' + (m.id === selectedId && drawerOpen ? ' sel' : ''));
+            const c = el('div', 'trn-mm-card');
             c.dataset.model = m.id;
             const top = el('div', 'trn-mm-cardtop');
             top.appendChild(swatch(m.color));
+            // The name and ⚙ select on their own click too (the keyboard's way in); a pointer anywhere on the card
+            // selects through the cards' box (below), so a mouse click on them selects twice, harmlessly.
             const name = btn('trn-mm-name', m.name);
             name.dataset.fk = 'name|' + m.id;
             name.title = 'Edit ' + m.name;
             name.addEventListener('click', function () { select(m.id); });
             top.appendChild(name);
-            top.appendChild(el('span', 'trn-mm-badge', o.typeLabel(m)));
+            top.appendChild(el('span', 'trn-mm-badge'));
             const edit = btn('inf-mm-icon trn-mm-edit', '⚙', 'Settings of ' + m.name);
             edit.dataset.fk = 'edit|' + m.id;
             edit.addEventListener('click', function () { select(m.id); });
@@ -352,11 +377,31 @@ export function openTrainingModelsModal(o) {
             }
             if (m.auto && views.length) tags.appendChild(el('span', 'trn-mm-auto', 'follows every view'));
             c.appendChild(tags);
-            c.appendChild(el('div', 'trn-mm-meta', o.metaText(m)));
+            c.appendChild(el('div', 'trn-mm-meta'));   // the type and this line: renderModels, in place
             hoverable(c, 'model', m.id);
             modelsBox.appendChild(c);
         });
     }
+
+    // A press and a release on the same model's card select it, anywhere on the card but its own controls. Matched
+    // by MODEL ID on the cards' box (never rebuilt), not by a `click` on the pressed node: a re-render between the
+    // press and the release (a structural one still rebuilds) would leave that click with no target.
+    const CARD_CONTROLS = '.trn-mm-remove, .trn-mm-tagx, .trn-mm-addview';
+    let pressedModel = null;
+    function cardModelAt(target) {
+        const c = target && target.closest ? target.closest('.trn-mm-card[data-model]') : null;
+        return c && modelsBox.contains(c) && !target.closest(CARD_CONTROLS) ? c.dataset.model : null;
+    }
+    modelsBox.addEventListener('pointerdown', function (e) {
+        pressedModel = e.button === 0 && e.isPrimary ? cardModelAt(e.target) : null;
+    });
+    modelsBox.addEventListener('pointerup', function (e) {
+        const id = e.button === 0 ? cardModelAt(e.target) : null;
+        const was = pressedModel;
+        pressedModel = null;
+        if (id && id === was && work.models.some(function (m) { return m.id === id; })) select(id);
+    });
+    modelsBox.addEventListener('pointercancel', function () { pressedModel = null; });
 
     function renderBulk() {
         bulk.textContent = '';
@@ -500,7 +545,6 @@ export function openTrainingModelsModal(o) {
         splitAll.disabled = o.isBusy() || noViews;
         splitEach.disabled = o.isBusy() || noViews;
         addBtn.disabled = o.isBusy();
-        applyBtn.disabled = o.isBusy();
     }
 
     function renderAll() {
@@ -705,24 +749,42 @@ export function openTrainingModelsModal(o) {
     head.addEventListener('dblclick', function (e) { if (!e.target.closest('button')) toggleFill(); });
     maxBtn.addEventListener('click', toggleFill);
 
+    // ---- closing: every way out keeps the edits ----
     let trap = null;
-    function close(apply) {
+    // A click outside the card closes: a press AND a release on the scrim itself. The press is seen on the document
+    // (capture), so a press on a dialog above (Full Configuration's scrim, which closes that dialog) or one that starts
+    // inside the card (selecting text in a field, resizing the card) and is released on the scrim never counts.
+    let pressOnScrim = false;
+    function onDocPress(e) { pressOnScrim = e.button === 0 && e.target === scrim; }
+    document.addEventListener('mousedown', onDocPress, true);
+    scrim.addEventListener('mouseup', function (e) {
+        const hit = pressOnScrim && e.button === 0 && e.target === scrim;
+        pressOnScrim = false;
+        if (hit) close();
+    });
+
+    /** Hand the working copy back and close. While busy (a run) every control is off, so there is nothing to keep. */
+    function close() {
         if (!scrim.isConnected) return;
-        if (apply) o.onApply(work);
+        // A field still being typed in commits on blur (its `change`); Esc moves no focus, so blur it here first.
+        const a = document.activeElement;
+        if (a && a !== card && card.contains(a) && typeof a.blur === 'function') a.blur();
+        if (!scrim.isConnected) return;
+        if (!o.isBusy()) o.onApply(work);
         current = null;
         if (trap) { trap.release(); trap.restoreFocus(); }
+        document.removeEventListener('mousedown', onDocPress, true);
         window.removeEventListener('resize', clampIntoWindow);
         pane3d.dispose();
         scrim.remove();
         o.onClose();
     }
-    closeBtn.addEventListener('click', function () { close(false); });
-    cancelBtn.addEventListener('click', function () { close(false); });
-    applyBtn.addEventListener('click', function () { if (!o.isBusy()) close(true); });
+    closeBtn.addEventListener('click', close);
+    applyBtn.addEventListener('click', close);
 
     current = {
         refresh: renderAll,
-        close: function (apply) { close(!!apply); },
+        close: close,
         selected: function () { return drawerOpen ? selected() : null; },
         runCfg: function () { return work.runCfg; },
         modelCount: function () { return work.models.length; },
@@ -731,7 +793,7 @@ export function openTrainingModelsModal(o) {
     document.body.appendChild(scrim);
     placeCentered();
     window.addEventListener('resize', clampIntoWindow);
-    trap = trapModal(scrim, card, { onEscape: function () { close(false); } });
+    trap = trapModal(scrim, card, { onEscape: function () { close(); } });
     renderAll();
     pane3d.mount(allViews().length > 0);
     paintFocus();
