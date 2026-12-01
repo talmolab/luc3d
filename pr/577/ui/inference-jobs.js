@@ -6,14 +6,15 @@
  *   { id, kind: 'inference', view, videoPath, modelPaths, frames, outputPath, args }
  * Each view runs with its own models (`config.perViewModels[view]`, set by the
  * panel's Models modal; `modelsForView` falls back to the shared list), and
- * the queue runs one job at a time, a seam for later:
+ * the queue runs one job at a time (the first job not started and not removed: the
+ * panel may reorder or remove pending jobs while it runs), a seam for later:
  *   - parallel jobs (several GPUs, a remote worker): raise `concurrency`; the
  *     desktop side already keys running processes by job id (up to 4).
  * A Training job would be another `kind` with its own args builder.
  *
  * Import-free except `./inference-args.js` (Node tests: tests/test-inference-jobs.mjs).
  */
-import { buildInferenceArgs, modelsForView } from './inference-args.js?v=368fa94a358c';
+import { buildInferenceArgs, modelsForView } from './inference-args.js?v=61521bdc0fe3';
 
 /** Filesystem-safe piece of a view name for an output file name. */
 export function safeFilePart(name) {
@@ -73,25 +74,33 @@ export function planInferenceJobs(config, views, opts) {
 }
 
 /**
- * Run `jobs` with at most `concurrency` at once, in order.
+ * Run `jobs` with at most `concurrency` at once, in order: each time a slot frees, the FIRST job of the
+ * array that has not started and is not `removed` runs next. So the caller may reorder the jobs that have
+ * not started, or mark one `removed: true` (it never runs), while the queue runs (the Inference panel's
+ * pending jobs, `pose/pending-queue.js`); untouched, the order is the array's.
  *
  * @param {Array} jobs
  * @param {(job:Object) => Promise<boolean>} runJob  resolves true on success
  * @param {{concurrency?:number, onStart?:Function, onDone?:(job, ok:boolean, err?:Error)=>(void|Promise<void>),
  *          isCancelled?:() => boolean, stopOnFailure?:boolean}} [opts]
- * @returns {Promise<{done:Object[], failed:Object[], notRun:Object[]}>}
+ * @returns {Promise<{done:Object[], failed:Object[], notRun:Object[], removed:Object[]}>}
  */
 export async function runJobQueue(jobs, runJob, opts) {
     var o = opts || {};
     var concurrency = Math.max(1, o.concurrency || 1);
     var stopOnFailure = o.stopOnFailure !== false;
     var done = [], failed = [], started = new Set();
-    var next = 0, halted = false;
+    var halted = false;
 
+    function pick() {
+        for (var i = 0; i < jobs.length; i++) if (!started.has(jobs[i]) && !jobs[i].removed) return jobs[i];
+        return null;
+    }
     async function worker() {
-        while (!halted && next < jobs.length) {
+        while (!halted) {
+            var job = pick();
+            if (!job) break;
             if (o.isCancelled && o.isCancelled()) { halted = true; break; }
-            var job = jobs[next++];
             started.add(job);
             if (o.onStart) o.onStart(job);
             var ok = false, err;
@@ -104,7 +113,11 @@ export async function runJobQueue(jobs, runJob, opts) {
     var workers = [];
     for (var w = 0; w < Math.min(concurrency, jobs.length); w++) workers.push(worker());
     await Promise.all(workers);
-    return { done: done, failed: failed, notRun: jobs.filter(function (j) { return !started.has(j); }) };
+    return {
+        done: done, failed: failed,
+        notRun: jobs.filter(function (j) { return !started.has(j) && !j.removed; }),
+        removed: jobs.filter(function (j) { return !started.has(j) && !!j.removed; }),
+    };
 }
 
 /**

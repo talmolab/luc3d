@@ -33,13 +33,13 @@
 
 import {
     state, videoController, setVideoController, paneManager,
-} from '../ui/app-state.js?v=368fa94a358c';
-import { setLoadingCancel } from '../ui/loading-overlay.js?v=368fa94a358c';
+} from '../ui/app-state.js?v=61521bdc0fe3';
+import { setLoadingCancel } from '../ui/loading-overlay.js?v=61521bdc0fe3';
 import {
     populateViewStrip, populateSessionStrip, populateSessionsPanel, refreshPaneInteractions,
-} from '../ui/sessions-panes.js?v=368fa94a358c';
-import { updateInfoPanel } from '../ui/info-panel.js?v=368fa94a358c';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=368fa94a358c';
+} from '../ui/sessions-panes.js?v=61521bdc0fe3';
+import { updateInfoPanel } from '../ui/info-panel.js?v=61521bdc0fe3';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=61521bdc0fe3';
 
 /** The status line after a cancelled folder load. */
 export var FOLDER_LOAD_CANCELLED = 'Folder load cancelled.';

@@ -15,8 +15,8 @@
  * surface.
  */
 
-import { trailFrames, trailRate } from './trail-presets.js?v=368fa94a358c';
-import { DEFAULT_TRAIL_SHADE } from './overlays.js?v=368fa94a358c';
+import { trailFrames, trailRate } from './trail-presets.js?v=61521bdc0fe3';
+import { DEFAULT_TRAIL_SHADE } from './overlays.js?v=61521bdc0fe3';
 
 export const state = {
     views: [],          // { name, decoder, canvas, ctx, overlayCanvas, overlayCtx, videoWidth, videoHeight }

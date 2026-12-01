@@ -125,4 +125,17 @@ assert.match(plan.jobs[0].id, /^[A-Za-z0-9_.:-]{1,64}$/, 'job id passes the nati
     assert.equal(r.done.length, 1);
     assert.equal(r.notRun.length, 1);
 }
+{
+    // The queue reads the array at each pick: pending jobs reordered or `removed` while it runs (pose/pending-queue.js).
+    const jobs = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }];
+    const seen = [];
+    const r = await runJobQueue(jobs, async (j) => {
+        seen.push(j.id);
+        if (j.id === 1) { jobs.splice(1, 3, jobs[3], jobs[1], jobs[2]); jobs[2].removed = true; }   // 4 first, then 2 (removed), 3
+        return true;
+    });
+    assert.deepEqual(seen, [1, 4, 3]);
+    assert.deepEqual(r.removed.map((j) => j.id), [2]);
+    assert.deepEqual(r.notRun, []);
+}
 console.log('test-inference-args: all passed');

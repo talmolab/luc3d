@@ -23,7 +23,12 @@
 //     `.multi-frame-modal` card): Enter submits, Esc cancels, the key listener
 //     is removed on close.
 //
-// Exports: askConfirm, askText, askAlert, isDesktopShell.
+// askConfirmInApp is the in-app OK/Cancel card on EVERY build (web too), for a
+// question asked while a run goes on (remove a pending Training / Inference
+// item, `ui/pending-queue.js`): the browser's `confirm()` blocks the page, so
+// the run's progress handling would wait for the answer.
+//
+// Exports: askConfirm, askConfirmInApp, askText, askAlert, isDesktopShell.
 
 /** True inside the desktop shell (src-tauri/js/lucid-desktop.js installed). */
 export function isDesktopShell() {
@@ -52,6 +57,18 @@ export function askConfirm(message, opts) {
         });
     }
     return showAskModal({ kind: 'confirm', message: message, opts: opts });
+}
+
+/**
+ * Ask an OK/Cancel question in the in-app card, on every build: never blocks the page (a run's progress
+ * keeps being handled while it is open). Esc, Cancel and a click on the scrim (outside the card) answer
+ * false. `opts.danger`: OK is a red button and Cancel has the focus, so Enter keeps (cancels).
+ * @param {string} message
+ * @param {{title?: string, okLabel?: string, cancelLabel?: string, danger?: boolean}} [opts]
+ * @returns {Promise<boolean>}
+ */
+export function askConfirmInApp(message, opts) {
+    return showAskModal({ kind: 'confirm', message: message, opts: opts || {}, outsideCancels: true });
 }
 
 /**
@@ -132,12 +149,14 @@ function showAskModal(spec) {
             actions.appendChild(cancelBtn);
         }
         var okBtn = document.createElement('button');
-        okBtn.className = 'primary ask-modal-ok';
+        okBtn.className = (opts.danger ? 'danger' : 'primary') + ' ask-modal-ok';
         okBtn.textContent = opts.okLabel || 'OK';
         actions.appendChild(okBtn);
         modal.appendChild(actions);
 
         overlay.appendChild(modal);
+        // askConfirmInApp: focus goes back where it was (the ✕ that asked) when the dialog closes.
+        var opener = spec.outsideCancels ? document.activeElement : null;
         document.body.appendChild(overlay);
 
         var settled = false;
@@ -146,6 +165,7 @@ function showAskModal(spec) {
             settled = true;
             document.removeEventListener('keydown', onKey, true);
             overlay.remove();
+            if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
             resolve(value);
         }
         function submit() {
@@ -158,14 +178,31 @@ function showAskModal(spec) {
             if (e.key === 'Escape') {
                 e.preventDefault(); e.stopPropagation(); cancel();
             } else if (e.key === 'Enter' && !e.isComposing) {
-                e.preventDefault(); e.stopPropagation(); submit();
+                e.preventDefault(); e.stopPropagation();
+                // askConfirmInApp: Enter answers only on its OK button; anywhere else (a danger question starts on
+                // Cancel) it keeps things as they are.
+                if (spec.outsideCancels) { if (document.activeElement === okBtn) submit(); else cancel(); }
+                else submit();
+            } else if (e.key === 'Tab' && spec.outsideCancels) {
+                // Focus stays on the dialog's two buttons (the panel behind keeps running, not taking keys).
+                e.preventDefault(); e.stopPropagation();
+                var order = cancelBtn ? [cancelBtn, okBtn] : [okBtn];
+                var at = order.indexOf(document.activeElement);
+                order[(at + (e.shiftKey ? order.length - 1 : 1) + order.length) % order.length].focus();
             }
         }
         document.addEventListener('keydown', onKey, true);
         okBtn.addEventListener('click', submit);
         if (cancelBtn) cancelBtn.addEventListener('click', cancel);
+        if (spec.outsideCancels) {
+            // A press AND release on the scrim (not a drag that ends there) answers Cancel.
+            var downOnScrim = false;
+            overlay.addEventListener('mousedown', function (e) { downOnScrim = e.target === overlay; });
+            overlay.addEventListener('click', function (e) { if (downOnScrim && e.target === overlay) cancel(); downOnScrim = false; });
+        }
 
         if (input) { input.focus(); input.select(); }
+        else if (opts.danger && cancelBtn) cancelBtn.focus();
         else okBtn.focus();
     });
 }

@@ -42,6 +42,11 @@
  *     behind it and traps Tab; long names keep their last 12 characters; its notice can be dismissed.
  *  8. The panel's 2 s refresh does not replace what the user is using: a focused view checkbox / model
  *     button keeps focus and stays the same element, and a click held across a refresh still lands.
+ * 12. A job still queued on the worker can be removed from the run, not moved: queued rows have a DISABLED handle
+ *     (a mouse drag on it does nothing) and a ✕, the running one neither; the ✕ asks (Esc and Keep keep it), Remove
+ *     sends `jobs.cancel {mode:"cancel"}` for THAT job only (the running one is untouched), the row says
+ *     "Removed"; the run completes with the other view and Fetch & Load merges only it. A job that started on the
+ *     worker while the dialog was open (its stream not told yet): Remove asks the worker and cancels nothing.
  *
  * Usage: node tests/e2e/connect-inference-merge.mjs   (PORT= to move its server)
  */
@@ -492,6 +497,78 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
         'a click inside the clamped card does not store its size');
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1500, height: 950 });
+
+    console.log('\n12. A queued job can be removed from the run, not moved');
+    await page.evaluate(async () => {
+        const m = await import('./pose/connect/store.js');
+        const st = m.useConnectStore.getState();
+        st.clearPathRule(st.selectedWorkerId, 'rec/cam2/cam2.mp4');
+        m.useConnectStore.setState((x) => ({ trackedJobs: x.trackedJobs.filter((j) => j.jobId !== 'other-1') }));
+    });
+    await page.click('#infRemoteDismiss').catch(() => {});
+    await page.waitForFunction(() => !document.getElementById('infRun').disabled, null, { timeout: 15000 });
+    const n12 = worker.jobs.size;
+    await page.click('#infRun');
+    await page.waitForFunction(() => document.querySelectorAll('#infRemoteJobs .inf-view .pq-remove').length === 2, null, { timeout: 15000 });
+    const [q1, q2] = [...worker.jobs.values()].slice(n12);
+    const r12 = await page.evaluate(() => Array.from(document.querySelectorAll('#infRemoteJobs .inf-view')).map((r) => {
+        const g = r.querySelector('.pq-grip');
+        return r.dataset.view + ':' + (g ? g.getAttribute('aria-disabled') + ':' + g.title : '-') + ':' + (r.querySelector('.pq-remove') ? 'x' : '-');
+    }));
+    check(r12.join() === 'cam1:true:Queued on the worker: it can be removed, not moved.:x,cam2:true:Queued on the worker: it can be removed, not moved.:x',
+        'both jobs are queued: a disabled handle ("Queued on the worker: it can be removed, not moved.") and a ✕', r12);
+    await page.locator('#infRemoteJobs').scrollIntoViewIfNeeded();
+    const gq = await page.locator('#infRemoteJobs .inf-view[data-view="cam2"] .pq-grip').boundingBox();
+    await page.mouse.move(gq.x + gq.width / 2, gq.y + gq.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(gq.x + gq.width / 2, gq.y - 40, { steps: 6 });
+    const noLine = await page.evaluate(() => !document.querySelector('#infRemoteJobs .pq-drop-line:not([hidden])') && !document.querySelector('.pq-dragging'));
+    await page.mouse.up();
+    check(noLine && (await page.evaluate(() => Array.from(document.querySelectorAll('#infRemoteJobs .inf-view')).map((r) => r.dataset.view).join())) === 'cam1,cam2',
+        'a drag on the disabled handle does nothing');
+    worker.setJobState(q1.job_id, 'running');
+    await page.waitForFunction(() => !document.querySelector('#infRemoteJobs .inf-view[data-view="cam1"] .pq-remove') && !!document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"] .pq-remove'), null, { timeout: 10000 });
+    check(true, 'the running job has no controls; the queued one keeps them');
+    const ask12 = async () => { await page.click('#infRemoteJobs .inf-view[data-view="cam2"] .pq-remove'); await page.waitForSelector('.ask-modal'); };
+    await ask12();
+    const q12 = await page.evaluate(() => document.querySelector('.ask-modal-message').textContent);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    await ask12();
+    await page.click('.ask-modal-cancel');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    await new Promise((r) => setTimeout(r, 200));
+    check(q12 === 'Remove cam2 from this run? It is queued on the worker and has not started.' && worker.jobs.get(q2.job_id).state === 'queued',
+        'the ✕ asks; Esc and Keep keep the job queued', { q12, state: worker.jobs.get(q2.job_id).state });
+    // The job starts on the worker while the dialog is open, before its stream says so: Remove asks the worker
+    // (jobs.status) and cancels nothing.
+    await ask12();
+    worker.jobs.get(q2.job_id).state = 'running';
+    const cancels0 = worker.calls.filter((c) => c.method === 'jobs.cancel').length;
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction(() => /cam2 has started/.test((document.getElementById('infRemoteLog') || {}).textContent || ''), null, { timeout: 10000 });
+    const why12 = await page.evaluate(() => document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"] .inf-view-why').textContent);
+    check(worker.calls.filter((c) => c.method === 'jobs.cancel').length === cancels0 && why12 !== 'Removed',
+        'a job that started meanwhile (the worker says running): Remove cancels nothing, the log says it has started', { why12 });
+    worker.jobs.get(q2.job_id).state = 'queued';
+    await ask12();
+    await page.click('.ask-modal-ok');
+    const t12 = Date.now();
+    while (worker.jobs.get(q2.job_id).state !== 'canceled' && Date.now() - t12 < 10000) await new Promise((r) => setTimeout(r, 100));
+    check(worker.jobs.get(q2.job_id).state === 'canceled' && worker.jobs.get(q1.job_id).state === 'running' && !worker.jobs.get(q1.job_id).cancelRequested &&
+        worker.calls.filter((c) => c.method === 'jobs.cancel').slice(-1)[0].params.job_id === q2.job_id,
+        'Remove: jobs.cancel for that job only; the running one is untouched', { q2: worker.jobs.get(q2.job_id).state, q1: worker.jobs.get(q1.job_id).state });
+    await page.waitForFunction(() => /^Removed$/.test(document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"] .inf-view-why').textContent), null, { timeout: 10000 });
+    check(true, 'the row says Removed');
+    worker.addFile(q1.spec.output_path, PRED);
+    await worker.completeJob(q1.job_id, { predictions: PRED });
+    await page.waitForFunction(() => !document.getElementById('infFetchLoad').hidden, null, { timeout: 15000 });
+    check(await page.evaluate(() => /Complete/.test(document.querySelector('#infRemoteRun .inf-status-text').textContent)), 'the run completes with the other view');
+    await page.click('#infFetchLoad');
+    await page.waitForFunction(() => /✓ cam1/.test(document.getElementById('infRemoteLog').textContent), null, { timeout: 60000 });
+    const f12 = await page.evaluate(() => ({ log: document.getElementById('infRemoteLog').textContent, fetchHidden: document.getElementById('infFetchLoad').hidden }));
+    check(!/✓ cam2/.test(f12.log) && f12.fetchHidden, 'Fetch & Load merges only cam1 (the removed view is never fetched)', f12);
+    await page.click('#infRemoteDismiss');
 
     console.log('\n9. A failed job says why; Forget leaves no stale "ready"');
     await page.evaluate(async () => {

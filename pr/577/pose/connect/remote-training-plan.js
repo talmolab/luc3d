@@ -29,7 +29,7 @@
  *
  * Imports only inside `pose/connect/` (Node tests: tests/test-remote-training-plan.mjs).
  */
-import { emptyModelProgress, applyTelemetry, withEpochSize } from './job-stream.js?v=368fa94a358c';
+import { emptyModelProgress, applyTelemetry, withEpochSize } from './job-stream.js?v=61521bdc0fe3';
 
 export const REMOTE_LABELS_WARN_BYTES = 10 * 1024 * 1024;
 export const REMOTE_LABELS_MAX_BYTES = 150 * 1024 * 1024;
@@ -126,7 +126,7 @@ export function finishRow(row, outcome) {
 /**
  * The text of a progress row's label (sleap-app's rows: "Training: Centroid (1/2)", "Centroid —
  * 12 epochs, best val_loss: 0.0031", "… — failed at epoch 3", "… — cancelled at epoch 3",
- * "… (pending)" / "(not started)").
+ * "… (pending)" / "(not started)"; LUCID: "… — removed", a pending row taken out of the run, `pose/pending-queue.js`).
  */
 export function rowText(row, index, count, running) {
     if (row.status === 'running') return 'Training: ' + row.label + ' (' + (index + 1) + '/' + count + ')';
@@ -134,6 +134,7 @@ export function rowText(row, index, count, running) {
         return row.label + ' — ' + row.epochSamples.length + ' epochs' +
             (row.bestValLoss != null ? ', best val_loss: ' + row.bestValLoss.toFixed(4) : '');
     }
+    if (row.removed) return row.label + ' — removed';
     if (row.status === 'failed') return row.label + ' — failed at epoch ' + row.epoch;
     if (row.status === 'cancelled') return row.label + ' — cancelled at epoch ' + row.epoch;
     return row.label + (running ? ' (pending)' : ' (not started)');

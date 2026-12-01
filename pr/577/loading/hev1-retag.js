@@ -36,8 +36,8 @@
  * the SAME patched File object, which ui/image-embedder.js's cache keys on.
  */
 
-import { readBlobRange } from './cold-read-guard.js?v=368fa94a358c';
-import { parseBoxHeader, codecPlayable } from './video-codec-diagnosis.js?v=368fa94a358c';
+import { readBlobRange } from './cold-read-guard.js?v=61521bdc0fe3';
+import { parseBoxHeader, codecPlayable } from './video-codec-diagnosis.js?v=61521bdc0fe3';
 
 const ENC = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 

@@ -15,12 +15,15 @@
  *  - Stop Early sends `jobs.cancel {mode:"stop"}` to the running train job only (the run carries
  *    on with the next model, as locally); Cancel sends `mode:"cancel"` to every active train job
  *    of this run.
+ *  - `submitHead` sends one head of a model at a time (the panel's queue decides which is next, so a
+ *    pending head can be removed or another model moved ahead), each job with the `run` the store's
+ *    split of the whole spec would give it; a pending head is never on the worker yet.
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=368fa94a358c';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=368fa94a358c';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=368fa94a358c';
-import { VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, sessionRootOf } from '../../pose/connect/remote-inference-plan.js?v=368fa94a358c';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=368fa94a358c';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=61521bdc0fe3';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=61521bdc0fe3';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=61521bdc0fe3';
+import { VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, sessionRootOf } from '../../pose/connect/remote-inference-plan.js?v=61521bdc0fe3';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=61521bdc0fe3';
 
 function S() { return useConnectStore.getState(); }
 
@@ -200,15 +203,30 @@ export function createRemoteTraining(host) {
     /** Begin a run: jobs submitted from now on belong to it. */
     function beginRun() { run.startedAt = Date.now() - 1; run.cancelled = false; }
 
+    /** A new run id: one per model, shared by its heads' jobs (the store's split of a whole spec gives one per spec). */
+    function newRunId() {
+        return globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function' ? globalThis.crypto.randomUUID()
+            : 'run-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    }
+
     /**
-     * Submit one group's spec and wait for its last model (the store splits it per model).
+     * Submit ONE head of a model's spec (`headIndex` into its configs) and wait for its job to end. The panel sends a
+     * model's heads one at a time (so a pending one can be removed, or another model moved ahead): the job is the one
+     * the store's split of the whole spec would send (`config_contents[headIndex]`, its model type,
+     * `run {id: runId, index: headIndex, count: heads}`), so the worker still groups a model's heads into one run.
      * @returns {Promise<{success: boolean, modelDir?: string, error?: string, jobId?: string}>}
      */
-    function submitGroup(spec, cb) {
-        return S().submitJob(spec, function (line, progress) { cb.onLog(line, progress); }, {
-            onTelemetry: cb.onTelemetry,
-            onModelComplete: cb.onModelComplete,
+    function submitHead(spec, headIndex, runId, cb) {
+        const types = spec.model_types || [];
+        const one = Object.assign({}, spec, {
+            config_contents: [spec.config_contents[headIndex]],
+            model_types: types[headIndex] ? [types[headIndex]] : [],
+        });
+        return S().submitJob(one, function (line, progress) { cb.onLog(line, progress); }, {
+            onTelemetry: cb.onTelemetry ? function (t) { cb.onTelemetry(t); } : undefined,
             projectTag: tag().id,
+            run: { id: runId },
+            runPart: { index: headIndex, count: spec.config_contents.length },
         });
     }
 
@@ -273,7 +291,7 @@ export function createRemoteTraining(host) {
         outputDir: function () { return out.dir; }, outputSource: function () { return out.source; },
         outputChecking: function () { return out.checking; },
         chooseOutputDir: chooseOutputDir, resetOutputDir: resetOutputDir,
-        beginRun: beginRun, submitGroup: submitGroup, stopCurrent: stopCurrent, cancelAll: cancelAll,
+        beginRun: beginRun, submitHead: submitHead, newRunId: newRunId, stopCurrent: stopCurrent, cancelAll: cancelAll,
         cancelled: function () { return run.cancelled; }, whyNot: whyNot,
         _state: function () { return { views: views, out: out, run: run }; },
     };

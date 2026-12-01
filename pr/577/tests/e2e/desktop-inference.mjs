@@ -41,6 +41,11 @@
  *     keeps the user label, adds 20 predictions, and pins the new frames
  *     (frameEvictionBlocker) so nothing is lost before a save; the timeline
  *     marks the new frames.
+ *  9. Pending view jobs (a 3-view session, the first job held): only pending jobs have a handle and a ✕;
+ *     a REAL mouse drag of cam3 above cam2 (drop line), then ↓ / ↑ on the focused handle, reorder them (never
+ *     above the running one) and the queue then runs cam1, cam3, cam2; in a second run the ✕ asks (Esc, Keep and a
+ *     click outside keep it), Remove takes cam2 out: it is never run nor merged, the list says "Removed" and the
+ *     run counts 2 views.
  *
  * Usage: node tests/e2e/desktop-inference.mjs   (PORT= to move its server)
  */
@@ -83,7 +88,8 @@ function installMock(cfg) {
     const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
     const mock = {
         files, dirs, grants, calls,
-        runPlan: [],                     // per run: 'ok' | {fail: stderrLine}
+        runPlan: [],                     // per run: 'ok' | 'hold' (until `release`) | {fail: stderrLine}
+        release: false,
         picks: [],                       // what input_picks reports (the macOS capture)
         pickSupported: true,
         /** Pretend the user picked `path` in a page file-input dialog (input_paths.rs). */
@@ -128,12 +134,14 @@ function installMock(cfg) {
             return f.slice(offset, offset + length).buffer;
         },
         run_python_command: async ({ program, args, onEvent, jobId }) => {
-            const plan = mock.runPlan.shift() || 'ok';
+            let plan = mock.runPlan.shift() || 'ok';
             const send = (m) => { if (onEvent && onEvent.onmessage) onEvent.onmessage(m); };
             const val = (f) => args[args.indexOf(f) + 1];
             send({ event: 'stderr', data: { line: 'objc[123]: Class AVFFrameReceiver is implemented in both a and b.\n' } });
             send({ event: 'stdout', data: { line: '{"n_processed": 4, "n_total": 10, "rate": 2.5, "eta": 2.4}\n' } });
             await new Promise((r) => setTimeout(r, 30));
+            // 'hold': runs until the test sets `release` (then as 'ok').
+            if (plan === 'hold') { while (!mock.release) await new Promise((r) => setTimeout(r, 20)); mock.release = false; plan = 'ok'; }
             if (plan !== 'ok') {
                 send({ event: 'stderr', data: { line: plan.fail + '\n' } });
                 send({ event: 'stderr', data: { line: 'objc[123]: Class AVFAudioReceiver is implemented in both a and b.\n' } });
@@ -561,6 +569,166 @@ try {
         check(p7.pinned.every((b) => b !== null), 'every frame with new predictions is pinned until saved', p7.pinned);
         check(p7.marks.every((m) => m && m.hasPredicted), 'lazy: the timeline marks every frame with new predictions right after the merge', p7.marks);
     }
+
+    // ---------------------------------------------------------------- 9
+    console.log('\n9. Pending view jobs: reorder and remove');
+    const v9 = await page.evaluate(async () => {
+        const enc = await import('/ui/video-encode.js');
+        const fio = await import('/import-export/file-io.js');
+        const pd = await import('/pose/pose-data.js');
+        const loader = await import('/loading/session-loader.js');
+        const AS = await import('/ui/app-state.js');
+        const CAMS = ['cam1', 'cam2', 'cam3'], W = 320, H = 240, N = 12, ROOT = 'rec3';
+        async function mp4(shade) {
+            const canvas = document.createElement('canvas');
+            canvas.width = W; canvas.height = H;
+            const c = canvas.getContext('2d');
+            const wr = await enc.createMp4Writer({ canvas, width: W, height: H, fps: 10, bitrate: 300000, frameCount: N, keyFrameEveryFrames: 4 });
+            for (let i = 0; i < N; i++) { c.fillStyle = 'rgb(' + shade + ',' + (10 * i) + ',80)'; c.fillRect(0, 0, W, H); await wr.addFrame(i); }
+            return (await wr.finish()).blob;
+        }
+        let toml = '';
+        CAMS.forEach((cn, i) => {
+            toml += '[cam_' + i + ']\nname = "' + cn + '"\nsize = [' + W + ', ' + H + ']\n'
+                + 'matrix = [[600.0, 0.0, 160.0], [0.0, 600.0, 120.0], [0.0, 0.0, 1.0]]\n'
+                + 'distortions = [0.0, 0.0, 0.0, 0.0, 0.0]\nrotation = [0.0, ' + (0.2 * i) + ', 0.0]\n'
+                + 'translation = [' + (15 * i) + ', 0.0, 0.0]\n\n';
+        });
+        function mkFile(bits, rel, type) {
+            const f = new File(bits, rel.split('/').pop(), { type: type || 'application/octet-stream' });
+            Object.defineProperty(f, 'webkitRelativePath', { value: rel });
+            return f;
+        }
+        async function slp(cam) {
+            const K = [[600, 0, 160], [0, 600, 120], [0, 0, 1]];
+            const cams = CAMS.map((n, i) => new pd.Camera(n, K, [0, 0, 0, 0, 0], [0, 0.2 * i, 0], [15 * i, 0, 0], [W, H]));
+            const s = new pd.Session(cams, new pd.Skeleton('sk', ['A', 'B'], [[0, 1]]), ['t0'], 'gen3');
+            const f0 = new pd.FrameGroup(0); s.addFrameGroup(f0);
+            f0.addInstance(cam, new pd.Instance([[11, 22], [33, 44]], 0, 'user', 1));
+            return fio.exportSlpClientSide(s, cam, false, { videoPath: ROOT + '/' + cam + '/' + cam + '.mp4', file: null,
+                videoWidth: W, videoHeight: H, frameCount: N }, cam + '.slp', null);
+        }
+        const vids = [await mp4(10), await mp4(120), await mp4(220)];
+        const files = [mkFile([toml], ROOT + '/calibration.toml', 'text/plain')];
+        for (let i = 0; i < CAMS.length; i++) {
+            files.push(mkFile([vids[i]], ROOT + '/' + CAMS[i] + '/' + CAMS[i] + '.mp4', 'video/mp4'));
+            files.push(mkFile([await slp(CAMS[i])], ROOT + '/' + CAMS[i] + '/' + CAMS[i] + '.slp'));
+            window.__mock.put('/rec3/' + CAMS[i] + '/' + CAMS[i] + '.mp4', new Uint8Array(await vids[i].arrayBuffer()));
+        }
+        window.__mock.put('/rec3/calibration.toml', new TextEncoder().encode(toml));
+        window.__mock.inputPick('/rec3', true);
+        AS.state.sessions = []; AS.state.activeSessionIdx = 0; AS.state.videoFiles = []; AS.state.session = null; AS.state.views = [];
+        await loader.handleLoadSessionFolderPerCamera(files, false);
+        return AS.state.views.map((v) => v.name);
+    });
+    check(v9.join() === 'cam1,cam2,cam3', 'a 3-view session', v9);
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    await page.click('#infMmAddModel');
+    await page.waitForSelector('#infMmModels');
+    await page.click('#infMmSelectAll');
+    await page.click('#infMmBulkAssign');
+    await page.click('#infMmApply');
+    await page.dispatchEvent('#tabInference', 'pointerenter');
+    await page.waitForFunction(() => document.querySelectorAll('#infViewVideos .inf-view .inf-ok').length === 3 && !document.getElementById('infRun').disabled, null, { timeout: 20000 });
+    const runsSoFar = () => page.evaluate(() => window.__mock.calls.filter((c) => c.name === 'run_python_command').length);
+    const dataPaths = (from) => page.evaluate((n) => window.__mock.calls.filter((c) => c.name === 'run_python_command').slice(n)
+        .map((c) => c.args.args[c.args.args.indexOf('--data_path') + 1]), from);
+    const order9 = () => page.evaluate(() => Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view).join());
+    const n9a = await runsSoFar();
+    await page.evaluate(() => { window.__mock.runPlan = ['hold', 'ok', 'ok']; window.__mock.release = false; });
+    await page.click('#infRun');
+    await page.waitForFunction(() => { const r = document.querySelector('#infJobs .inf-view[data-view="cam1"]'); return r && r.dataset.state === 'running'; }, null, { timeout: 30000 });
+    const c9 = await page.evaluate(() => Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view + ':' + r.dataset.state + ':' +
+        (r.querySelector('.pq-grip') ? 'grip' : '-') + ':' + (r.querySelector('.pq-remove') ? 'x' : '-')));
+    check(c9.join() === 'cam1:running:-:-,cam2:pending:grip:x,cam3:pending:grip:x', 'the run lists its view jobs; only the pending ones have a handle and a ✕', c9);
+    await page.locator('#infJobs').scrollIntoViewIfNeeded();
+    const g9 = await page.locator('#infJobs .inf-view[data-view="cam3"] .pq-grip').boundingBox();
+    const t9 = await page.locator('#infJobs .inf-view[data-view="cam2"]').boundingBox();
+    await page.mouse.move(g9.x + g9.width / 2, g9.y + g9.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g9.x + g9.width / 2, g9.y - 6, { steps: 3 });
+    await page.mouse.move(g9.x + g9.width / 2, t9.y + 1, { steps: 6 });
+    const line9 = await page.evaluate(() => !!document.querySelector('#infJobs .pq-drop-line:not([hidden])') && !!document.querySelector('#infJobs .inf-view[data-view="cam3"].pq-dragging'));
+    await page.mouse.up();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view).join() === 'cam1,cam3,cam2');
+    check(line9, 'a REAL mouse drag (drop line, the job dimmed) moved cam3 above cam2');
+    // Never above the running job.
+    const g9b = await page.locator('#infJobs .inf-view[data-view="cam2"] .pq-grip').boundingBox();
+    const t9b = await page.locator('#infJobs .inf-view[data-view="cam1"]').boundingBox();
+    await page.mouse.move(g9b.x + g9b.width / 2, g9b.y + g9b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g9b.x + g9b.width / 2, t9b.y - 10, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const o9b = await order9();
+    await page.focus('#infJobs .inf-view[data-view="cam3"] .pq-grip');
+    await page.keyboard.press('ArrowDown');
+    const o9c = await order9();
+    await page.keyboard.press('ArrowUp');
+    const o9d = await order9();
+    check(o9b === 'cam1,cam2,cam3' && o9c === 'cam1,cam2,cam3' && o9d === 'cam1,cam3,cam2',
+        'a drag toward the running job lands just below it; ↓ / ↑ on the focused handle move one place', { o9b, o9c, o9d });
+    await page.evaluate(() => { window.__mock.release = true; });
+    await page.waitForFunction(() => /Complete|Failed/.test(document.querySelector('#infProgress .inf-status-text').textContent), null, { timeout: 60000 });
+    const d9 = await dataPaths(n9a);
+    const l9 = await page.evaluate(async () => ({ status: document.querySelector('#infProgress .inf-status-text').textContent,
+        log: (await import('/ui/inference-panel.js'))._inferenceState().run.log.join('\n'),
+        controls: document.querySelectorAll('#infJobs .pq-grip, #infJobs .pq-remove').length }));
+    check(l9.status === 'Complete' && d9.join() === '/rec3/cam1/cam1.mp4,/rec3/cam3/cam3.mp4,/rec3/cam2/cam2.mp4', 'the queue ran cam1, cam3, cam2 (the new order)', { d9, status: l9.status });
+    check(/Views still to run, in their new order: cam3, cam2/.test(l9.log), 'the log gives the new order', l9.log);
+    check(l9.controls === 0, 'no handle or ✕ once the run ended');
+
+    await page.click('#infDismiss');
+    const n9b = await runsSoFar();
+    await page.evaluate(() => { window.__mock.runPlan = ['hold', 'ok', 'ok']; window.__mock.release = false; });
+    await page.click('#infRun');
+    await page.waitForFunction(() => { const r = document.querySelector('#infJobs .inf-view[data-view="cam1"]'); return r && r.dataset.state === 'running'; }, null, { timeout: 30000 });
+    const ask9 = async () => { await page.click('#infJobs .inf-view[data-view="cam2"] .pq-remove'); await page.waitForSelector('.ask-modal'); };
+    const state2 = () => page.evaluate(() => document.querySelector('#infJobs .inf-view[data-view="cam2"]').dataset.state);
+    await ask9();
+    const q9 = await page.evaluate(() => document.querySelector('.ask-modal-message').textContent);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const s1 = await state2();
+    await ask9();
+    await page.click('.ask-modal-cancel');
+    const s2 = await state2();
+    await ask9();
+    await page.mouse.click(5, 5);
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const s3 = await state2();
+    check(q9 === 'Remove cam2 from this run? It has not started.' && s1 === 'pending' && s2 === 'pending' && s3 === 'pending',
+        'the ✕ asks "Remove cam2 from this run? It has not started."; Esc, Keep and a click outside keep it', { q9, s1, s2, s3 });
+    // Keys stay in the dialog: Tab cycles its two buttons; Enter removes only on Remove, elsewhere keeps; focus
+    // goes back to the ✕ that asked.
+    await ask9();
+    const k9 = await page.evaluate(() => document.activeElement && document.activeElement.className);
+    await page.keyboard.press('Tab');
+    const k9b = await page.evaluate(() => document.activeElement && document.activeElement.className);
+    await page.keyboard.press('Tab');
+    const k9c = await page.evaluate(() => document.activeElement && document.activeElement.className);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const s4 = await state2();
+    const back9 = await page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('pq-remove'));
+    check(/ask-modal-cancel/.test(k9) && /ask-modal-ok/.test(k9b) && /ask-modal-cancel/.test(k9c) && s4 === 'pending' && back9,
+        'Tab stays on the dialog\'s buttons; Enter on Keep keeps it; focus returns to the ✕', { k9, k9b, k9c, s4, back9 });
+    await ask9();
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction(() => document.querySelector('#infJobs .inf-view[data-view="cam2"]').dataset.state === 'removed');
+    await page.evaluate(() => { window.__mock.release = true; });
+    await page.waitForFunction(() => /Complete|Failed/.test(document.querySelector('#infProgress .inf-status-text').textContent), null, { timeout: 60000 });
+    const e9 = await page.evaluate(async () => ({
+        status: document.querySelector('#infProgress .inf-status-text').textContent,
+        row: document.querySelector('#infJobs .inf-view[data-view="cam2"]').textContent,
+        jobLine: document.querySelector('#infProgress .inf-muted').textContent,
+        log: (await import('/ui/inference-panel.js'))._inferenceState().run.log.join('\n'),
+    }));
+    const d9b = await dataPaths(n9b);
+    check(e9.status === 'Complete' && d9b.join() === '/rec3/cam1/cam1.mp4,/rec3/cam3/cam3.mp4', 'Remove: cam2 never runs; the run completes with the others', { d9b, status: e9.status });
+    check(/Removed/.test(e9.row) && /View 2 of 2: cam3/.test(e9.jobLine) && /cam2 removed from the run/.test(e9.log) && !/✓ cam2/.test(e9.log) && /✓ cam3/.test(e9.log),
+        'the list says Removed, the run counts 2 views, nothing is merged for cam2', e9);
 } catch (e) {
     console.error(e);
     fails++;
