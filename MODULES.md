@@ -13545,10 +13545,14 @@ output of a failed run, Stop Early / Cancel pinned at the bottom while the shown
 time; redraws on the panel's refresh at most every 250 ms; Esc / ✕ / scrim close, Tab trapped
 (`trapModal`), `data-shortcut-modal` (playback keys off). Local runs (`readFile` given): the validation /
 train prediction images of the latest epoch, read from `<run>/viz/` (a model grant) while sleap-nn writes
-them. **Exports.** `openTrainingMonitor({row, runStatus, isActive, errorLines, onStopEarly,
-onCancel, readFile})` → `{update, close, isOpen}`, `trainingMonitor()`. **Imports.** `./connect/loss-plot.js`,
-`./connect/layers.js`, `./panel-form.js`, `../pose/training-metrics.js`. **Imported by.**
-`ui/training-panel.js`. **Tests.** `tests/e2e/training-monitor.mjs`.
+them. sleap-nn sends `epoch_end` BEFORE it saves that epoch's images, so an image is shown only once it is a
+whole PNG (`isCompletePng`: signature + IEND); until then the previous one stays up (or the previous epoch's
+when none of that kind is up, else "Waiting…"), looked for again every second while the model trains (120
+tries), 3 tries after it; never the broken-image icon. **Exports.** `openTrainingMonitor({row, runStatus,
+isActive, errorLines, onStopEarly, onCancel, readFile})` → `{update, close, isOpen}`, `trainingMonitor()`,
+`isCompletePng(bytes)`. **Imports.** `./connect/loss-plot.js`, `./connect/layers.js`, `./panel-form.js`,
+`../pose/training-metrics.js`. **Imported by.** `ui/training-panel.js`. **Tests.**
+`tests/e2e/training-monitor.mjs`, `tests/e2e/training-monitor-viz.mjs` (through the real desktop shim).
 
 ### ui/training-args.js
 

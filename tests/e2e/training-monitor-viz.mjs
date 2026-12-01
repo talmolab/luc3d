@@ -1,0 +1,190 @@
+/**
+ * training-monitor-viz.mjs — the Training Monitor's validation / train image (ui/training-monitor.js) on a
+ * local run, read through the REAL desktop shim (`lucidDesktop.fs.readFile`) over a mock Tauri disk.
+ *
+ * sleap-nn sends `epoch_end` BEFORE it draws and saves that epoch's images (its ZMQ progress callback is
+ * registered before the viz callback), so the monitor's first read finds no file or a half-written one.
+ * It used to show the broken-image icon for the rest of the epoch: path_stat says `exists: false` for a
+ * missing file, the shim read that as 0 bytes, and the monitor marked the empty PNG as shown.
+ *
+ *  1. The shim: readFile of a missing path rejects ("No such file"); of a file, its bytes.
+ *  2. `isCompletePng`: a whole PNG yes; a truncated, empty or missing one no.
+ *  3. A running model: no file → "Waiting…", never a broken image; a half-written file is not shown;
+ *     the whole file appears by itself (the monitor looks again every second).
+ *  4. The next epoch: the previous image stays up while the new one is missing or half-written, then
+ *     the new one replaces it.
+ *  5. The Train tab with nothing saved waits; it shows the previous epoch's image when only that exists,
+ *     then the newest; Validation shows its own again.
+ *  6. A finished model whose images are gone: "No image for this epoch …" after a few tries, then no more reads.
+ *
+ * Usage: node tests/e2e/training-monitor-viz.mjs   (PORT= to move its server)
+ */
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..', '..');
+const SHIM = fs.readFileSync(path.join(repoRoot, 'src-tauri', 'js', 'lucid-desktop.js'), 'utf8');
+const PNG_B64 = fs.readFileSync(path.join(repoRoot, 'tests', 'fixtures', 'sleap-nn-training', 'validation-sample.png')).toString('base64');
+const PORT = Number(process.env.PORT || 9433);
+const BASE = `http://localhost:${PORT}`;
+
+let fails = 0;
+const check = (c, m, extra) => {
+    console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || extra === undefined ? '' : '  ' + JSON.stringify(extra).slice(0, 600)));
+    if (!c) fails++;
+};
+
+/** A mock Tauri disk: path_stat / read_range over a Map, as Rust answers them (a missing file is `exists: false`). */
+function installMock() {
+    const files = new Map();
+    const disk = { files, stats: 0, put(p, b) { files.set(p, b); }, del(p) { files.delete(p); } };
+    window.__disk = disk;
+    class Channel { constructor() { this.onmessage = null; } }
+    window.__TAURI__ = { core: { Channel }, event: { listen: () => Promise.resolve(() => {}) } };
+    window.__TAURI_INTERNALS__ = {
+        invoke(cmd, args) {
+            const name = cmd.replace(/^plugin:lucid\|/, '');
+            const a = args || {};
+            if (name === 'path_stat') {
+                disk.stats++;
+                const f = files.get(a.path);
+                return Promise.resolve({ exists: !!f, isFile: !!f, isDir: false, size: f ? f.length : 0, mtimeMs: 0 });
+            }
+            if (name === 'read_range') {
+                const f = files.get(a.path);
+                return f ? Promise.resolve(f.slice(a.offset, a.offset + a.length).buffer) : Promise.reject('no such file: ' + a.path);
+            }
+            return Promise.resolve(null);
+        },
+        transformCallback() { return 0; },
+    };
+}
+
+const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
+await new Promise((r) => setTimeout(r, 1200));
+let browser;
+try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    page.setDefaultTimeout(20000);
+    page.on('pageerror', (e) => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
+    await page.addInitScript(installMock);
+    await page.addInitScript(SHIM);
+    await page.goto(`${BASE}/index.html`);
+    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.lucidDesktop && window.lucidDesktop.fs, null, { timeout: 60000 });
+    await page.evaluate((b64) => {
+        const png = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        window.__png = png;
+        window.__half = png.slice(0, Math.floor(png.length / 2));
+    }, PNG_B64);
+
+    console.log('\n1. The shim\'s readFile');
+    const r1 = await page.evaluate(async () => {
+        let missing = null;
+        try { await window.lucidDesktop.fs.readFile('/run/viz/validation.0000.png'); missing = 'resolved'; } catch (e) { missing = String(e && e.message || e); }
+        window.__disk.put('/x.png', window.__png);
+        const got = await window.lucidDesktop.fs.readFile('/x.png');
+        window.__disk.del('/x.png');
+        return { missing, same: got.length === window.__png.length && got.every((v, i) => v === window.__png[i]) };
+    });
+    check(/^No such file: \/run\/viz\/validation\.0000\.png$/.test(r1.missing), 'a missing file rejects (it used to resolve with 0 bytes)', r1);
+    check(r1.same, 'a file reads back byte for byte');
+
+    console.log('\n2. isCompletePng');
+    const r2 = await page.evaluate(async () => {
+        const { isCompletePng } = await import('./ui/training-monitor.js');
+        return [isCompletePng(window.__png), isCompletePng(window.__half), isCompletePng(new Uint8Array(0)), isCompletePng(null),
+            isCompletePng(window.__png.slice(0, window.__png.length - 1))];
+    });
+    check(r2.join() === 'true,false,false,false,false', 'whole PNG yes; half, empty, null, one byte short no', r2);
+
+    // The monitor, opened on a row the test drives (what the Training panel passes for a local run).
+    const state = () => page.evaluate(() => {
+        const img = document.querySelector('#trnMonitor .trn-mon-vizimg'), empty = document.querySelector('#trnMonitor .trn-mon-vizempty');
+        return { shown: !img.hidden, w: img.naturalWidth, label: document.querySelector('#trnMonitor .trn-mon-vizlabel').textContent,
+            empty: empty.hidden ? '' : empty.textContent, broken: !img.hidden && img.complete && img.naturalWidth === 0 };
+    });
+    const open = (status, epochs) => page.evaluate(async ({ status, epochs }) => {
+        const { openTrainingMonitor } = await import('./ui/training-monitor.js');
+        const { emptyModelProgress } = await import('./pose/connect/job-stream.js');
+        const row = Object.assign(emptyModelProgress('Centroid', 200), { status, runDir: '/run', epochStartedAt: Date.now() });
+        row.epochSamples = epochs.map((e) => ({ epoch: e, trainLoss: 0.05 / (e + 1), valLoss: 0.04 / (e + 1) }));
+        row.epoch = epochs.length;
+        window.__row = row;
+        window.__mon = openTrainingMonitor({
+            row: () => window.__row, runStatus: () => (status === 'running' ? 'running' : 'completed'), isActive: () => status === 'running',
+            errorLines: () => [], onStopEarly() {}, onCancel() {},
+            readFile: (p) => window.lucidDesktop.fs.readFile(p),
+        });
+    }, { status, epochs });
+    const put = (name, half) => page.evaluate(({ name, half }) => window.__disk.put('/run/viz/' + name, half ? window.__half : window.__png), { name, half });
+    const wait = (ms) => page.waitForTimeout(ms);
+    const waitShown = (label) => page.waitForFunction((label) => {
+        const img = document.querySelector('#trnMonitor .trn-mon-vizimg');
+        return !img.hidden && img.naturalWidth > 0 && document.querySelector('#trnMonitor .trn-mon-vizlabel').textContent === label;
+    }, label, { timeout: 5000 }).then(() => true, () => false);
+
+    console.log('\n3. A running model, epoch 0');
+    await open('running', [0]);
+    await wait(400);
+    const s3a = await state();
+    check(!s3a.shown && !s3a.broken && /^Waiting for sleap-nn to save this epoch's image/.test(s3a.empty) && s3a.label === 'validation.0000.png',
+        'no file yet: "Waiting…", no image (no broken icon)', s3a);
+    await put('validation.0000.png', true);
+    await wait(1600);
+    const s3b = await state();
+    check(!s3b.shown && !s3b.broken && /^Waiting/.test(s3b.empty), 'a half-written file is not shown', s3b);
+    await put('validation.0000.png', false);
+    check(await waitShown('validation.0000.png'), 'the whole file appears by itself (looked for again)', await state());
+
+    console.log('\n4. The next epoch');
+    await page.evaluate(() => { window.__row.epochSamples.push({ epoch: 1, trainLoss: 0.02, valLoss: 0.015 }); window.__row.epoch = 2; window.__mon.update(); });
+    await wait(1300);
+    const s4a = await state();
+    check(s4a.shown && s4a.w > 0 && s4a.label === 'validation.0000.png', 'its image missing: the previous one stays up', s4a);
+    await put('validation.0001.png', true);
+    await wait(1300);
+    const s4b = await state();
+    check(s4b.shown && s4b.label === 'validation.0000.png' && !s4b.broken, 'half-written: still the previous one', s4b);
+    await put('validation.0001.png', false);
+    check(await waitShown('validation.0001.png'), 'then the new epoch\'s image replaces it', await state());
+
+    console.log('\n5. The Train tab');
+    await page.click('#trnMonitor .trn-seg-btn[data-kind="train"]');
+    await wait(400);
+    const s5a = await state();
+    check(!s5a.shown && !s5a.broken && /^Waiting/.test(s5a.empty) && s5a.label === 'train.0001.png', 'nothing saved: waits, no image', s5a);
+    await put('train.0000.png', false);
+    check(await waitShown('train.0000.png'), 'only the previous epoch\'s image: that one, named', await state());
+    await put('train.0001.png', false);
+    check(await waitShown('train.0001.png'), 'then the newest', await state());
+    await page.click('#trnMonitor .trn-seg-btn[data-kind="validation"]');
+    check(await waitShown('validation.0001.png'), 'Validation shows its own again', await state());
+    await page.evaluate(() => window.__mon.close());
+
+    console.log('\n6. A finished model whose images are gone');
+    await page.evaluate(() => { window.__disk.files.clear(); });
+    await open('completed', [0, 1, 2, 3, 4, 5]);
+    await page.waitForFunction(() => /^No image for this epoch/.test(document.querySelector('#trnMonitor .trn-mon-vizempty').textContent), null, { timeout: 6000 })
+        .then(() => {}, () => {});
+    const s6 = await state();
+    const n0 = await page.evaluate(() => window.__disk.stats);
+    await page.evaluate(() => { for (let i = 0; i < 5; i++) window.__mon.update(); });
+    await wait(1500);
+    const n1 = await page.evaluate(() => window.__disk.stats);
+    check(!s6.shown && !s6.broken && /^No image for this epoch/.test(s6.empty) && s6.label === 'validation.0005.png', '"No image for this epoch …" after a few tries', s6);
+    check(n1 === n0, 'then it stops reading, even as the panel repaints', { before: n0, after: n1 });
+    await page.evaluate(() => window.__mon.close());
+} catch (e) {
+    console.error(e);
+    fails++;
+} finally {
+    if (browser) await browser.close();
+    server.kill();
+}
+console.log(fails ? `\n${fails} check(s) failed` : '\nAll checks passed');
+process.exit(fails ? 1 : 0);
