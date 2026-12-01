@@ -49,7 +49,7 @@
  */
 
 import { Instance, pooledPoints3d } from '../pose/pose-data.js';
-import { makePooledSioInstances } from './file-io.js';
+import { makePooledSioInstances } from './slp-labels-build.js';   // DOM-free (was file-io.js)
 import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js';
 import { shownSkeletonEntry } from '../loading/poses-not-shown.js';
 import { identityCatalogFinder, writeFileLabels } from './detection-labels.js';
@@ -430,7 +430,7 @@ export function noteVideoReaders(readers, session, entry, claimedVideos, videoId
 export function keepOtherSkeletonFrames(slpData, readers, fallback, fallbackEntry) {
     var entries = fileSkeletons(slpData);
     if (entries.length <= 1 && fallbackEntry) return;
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     var trackByName = new Map();
     function trackOf(trackIdx) {
         // `null >= 0` is true in JS.
@@ -636,7 +636,7 @@ function skeletonSignature(skeleton) {
  *   session's are its store's.
  */
 export function outsideFramesForSave(session) {
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     // A lazy session on this path (a project mixing lazy and eager sessions): its
     // store holds them, and the eager writer would otherwise leave them behind.
     var loader = session.lazyLoader;
