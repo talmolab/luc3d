@@ -7,9 +7,9 @@
  * DOM-free (Node tests: tests/test-training-models.mjs).
  *
  * A view is a camera NAME: it stands for that camera in every session (cam2 of session A and cam2 of
- * session B are one view), as Inference ▸ Assign models… maps models to views. A model made by
- * "One model, all views" (the default) is `auto`: it follows every view of the project, also views of
- * a session opened later, until its views are edited.
+ * session B are one view), as Inference ▸ Assign models… maps models to views. There is no model until the
+ * user adds one. A model made by "One model, all views" (sleap-app's training) is `auto`: it follows every
+ * view of the project, also views of a session opened later, until its views are edited.
  *
  * After training, inference runs ONE model per view (`inferenceModelOf`): the one the user picked for that
  * view, else the model of that view with the fewest views (the most specific), the first in the list on a tie.
@@ -150,12 +150,14 @@ export function splitViews(kind, views) {
 
 /**
  * What stands in the way, among `available` views: views in no model (they train nothing) and models
- * with no view (they cannot train).
+ * with no view (they cannot train). With no model at all, no view counts as unused: the one thing to do
+ * then is to add a model, not to put every view somewhere.
  */
 export function modelProblems(models, available) {
     const all = unique(available);
+    const any = !!(models && models.length);
     return {
-        unused: all.filter(function (v) { return !modelsOfView(models, v, all).length; }),
+        unused: any ? all.filter(function (v) { return !modelsOfView(models, v, all).length; }) : [],
         empty: (models || []).filter(function (m) { return !modelViews(m, all).length; }),
     };
 }

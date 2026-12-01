@@ -2824,8 +2824,8 @@ reason}`, `interpolationProblem(lists)`, `ID_MODEL_TYPES`, `BOX_MODEL_TYPES`,
 
 **Purpose.** The models a training run trains, DOM-free: each model has a name, a colour (the Inference panel's
 palette) and the camera views whose labelled frames train it; its settings are held with it by the panel. A view is a
-camera NAME (it stands for that camera in every session) and may train several models. An `auto` model ("One model,
-all views", the default) follows every view until its views are edited. Quick splits: all / per view / by name
+camera NAME (it stands for that camera in every session) and may train several models. There is no default model.
+An `auto` model ("One model, all views", sleap-app's training) follows every view until its views are edited. Quick splits: all / per view / by name
 token (`viewToken`: `Camera1_topB` → `top`). After training each view gets ONE model (`inferenceModelOf`: the
 user's pick, else the fewest views, the first on a tie). Run names follow sleap-app (`YYMMDD_HHMMSS.<head>.n=<N>`)
 and add the model's name when the run trains several; `RUN_NAME_RE` is the charset Rust will accept.
@@ -2834,7 +2834,8 @@ and add the model's name when the run trains several; `RUN_NAME_RE` is the chars
 `newModelName(models)`, `createModel(models, {name, views, auto, extra})`, `modelViews(model, available)`,
 `setModelViews` / `toggleModelView` / `addModelViews` / `removeModelViews` (mutate the model; it stops being
 `auto`), `modelsOfView(models, view, available)`, `viewToken(view)`, `viewTokens(views)`,
-`splitViews('all'|'perview'|'name', views)`, `modelProblems(models, available)` → `{unused, empty}`,
+`splitViews('all'|'perview'|'name', views)`, `modelProblems(models, available)` → `{unused, empty}` (no model at
+all: nothing `unused`),
 `inferenceModelOf(models, view, prefs, available)`, `modelRunLabel(headLabel, model, multi)`, `safeRunPart(s)`,
 `uniqueRunParts(models)` (each model's run-name part, `_2`, `_3`… when names sanitize alike),
 `trainingRunName({timestamp, head, model, multi, nFrames})`, `RUN_NAME_RE`.
@@ -13258,9 +13259,12 @@ and a "+ Add view" select; "follows every view" for an `auto` model; a settings 
 fold (closed by default, capped at 240 px and scrolling: one row per camera with its labelled frames, a toggle chip
 per model, and which model's predictions it gets after training when several train it; tick several + Add to /
 Remove from the shown model), then the Run settings fold (built by the panel). Side panel: the shown model's name
-and settings (built by the panel), Delete; it folds to a strip. 3D view: `ui/models-3d-pane.js`; the shown model's
+and settings (built by the panel), Delete; it folds to a strip. No default model: with none (a fresh panel, or the
+last one deleted; Delete then focuses + New model) the Models area shows `#trnMmNoModels` and the side panel the
+placeholder `#trnMmDrawerEmpty` (`.trn-mm-drawer.empty`), and the Views fold counts no view "in no model". 3D view: `ui/models-3d-pane.js`; the shown model's
 pyramids are lit, HOVER on a card, tag, row or the camera itself lights that model's / view's cameras, a click on a
-camera puts it in the shown model or takes it out. A model never takes an id another had while the modal is open
+camera puts it in the shown model or takes it out; a re-render under a still pointer cannot leave a stale hover (a
+`mouseover` on nothing hoverable clears it). A model never takes an id another had while the modal is open
 (`freshModel`); a re-render gives focus back to the control that had it (`keepFocus`, `data-fk`). Footer: the panel's status line, Cancel / Apply. Edits the
 working copy the panel passes; Apply → `onApply(work)`. Moves / resizes / ⤢ as the Inference modal;
 `data-shortcut-modal` scrim `.trn-mm-scrim` (a `layerAbove` layer, so Full Configuration over it gets Esc first).
@@ -13396,7 +13400,10 @@ helper takes the model (`setSlotConfig(m, …)`, `ensureSlots(m)`, `effectiveHp(
 model: Model Type & Configs, Hyperparameters, Full Configuration…) in its side panel and `buildRunSettings`
 (Training data with Locate on worker, Validation split for every model, Output / Runs folder, Post-Training
 Inference) in its Run settings fold; a split or + New model copies the shown model's settings (`newTrainingModel`
-with a template). The panel itself (`buildSummarySection`, `buildRunSummary`): Models · N + Edit models…, a card per
+with a template). There is no default model: `models` starts empty (and New Training empties it); with none the
+summary says so in one line (`#trnNoModels`), Start is off ("Add a model to train", `whyNotStart`), the problems
+list is empty, and `openFullConfig` / `_trainingState().cfg` take a null model. The panel itself
+(`buildSummarySection`, `buildRunSummary`): Models · N + Edit models…, a card per
 model (views, type, settings line, ✎), problems (views in no model, pipeline problems), the Run line + Edit, the
 Backend, Start; progress rows go under a header per model when a run has several (labels "Centroid · <model>",
 run names with the model's name). Each model trains on its views' frames (`modelFrames`, `runModels`), with its own

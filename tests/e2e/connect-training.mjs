@@ -4,10 +4,11 @@
  *
  *  Every setting lives in the Models modal (Edit models…, `#trnModelsModal`, edits a copy until Apply); the panel
  *  shows a summary, the Backend, Start and the progress.
- *  1. Web build: the Training panel sits between Inference and Connect (sleap-app's order); its one
- *     model ("All views") defaults to Top-Down with the Medium RF presets; Start waits for a session.
- *  2. A session (2 views, user labels on 6 frames of each, a prediction elsewhere): the Run settings
- *     views list shows 6 labelled frames each; Start asks for a worker.
+ *  1. Web build: the Training panel sits between Inference and Connect (sleap-app's order); it has no
+ *     model; + New model's model defaults to Top-Down with the Medium RF presets; Start waits for a session.
+ *  2. A session (2 views, user labels on 6 frames of each, a prediction elsewhere); One model, all views
+ *     ("All views") added in the Models modal: the Run settings views list shows 6 labelled frames each;
+ *     Start asks for a worker.
  *  3. Pair, pick the worker in the panel's Backend: both views are "not located on the worker yet";
  *     ONE Locate on worker… places both; the output folder is the session's folder on the worker.
  *  4. Start (Max Epochs 3): one `train` job per model, centroid first: inline `labels_content` (a
@@ -40,7 +41,7 @@
 import { FakeWorker } from '../connect/fake-worker.mjs';
 import { runConnectE2E, check, fail, watchPage, pair } from './fixtures/connect-e2e.mjs';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels, setModelType, setModelNumber } from './fixtures/training-models.js';
+import { openModels, applyModels, addAllViewsModel, setModelType, setModelNumber } from './fixtures/training-models.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +71,9 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     await page.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
     await page.waitForFunction(() => /Open a session/.test(document.getElementById('trnWhy').textContent));
     await openModels(page);
+    check(await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().work.models.length === 0 &&
+        !!document.getElementById('trnMmNoModels')), 'no default model: the modal opens empty');
+    await page.click('#trnMmAddModel');
     const t1 = await page.evaluate(async () => {
         const s = (await import('./ui/training-panel.js'))._trainingState();
         return {
@@ -80,6 +84,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     });
     await page.click('#trnMmCancel');
     await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    check(await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().models.length === 0), 'Cancel: still no model');
     check(t1.type === 'top_down' && t1.slots.join() === 'Preset: Centroid (Medium RF),Preset: Centered Instance (Medium RF)', 'Top-Down with the Medium RF presets', t1);
     check(t1.options.filter((o) => /\[off\]/.test(o)).length === 2 && t1.options.some((o) => /Box Detector \(needs box labels\) \[off\]/.test(o)),
         'box-detector types are disabled with "(needs box labels)"', t1.options);
@@ -88,6 +93,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     console.log('\n2. A session with user labels');
     const sess = await loadTrainingSession(page);
     check(sess.views.join() === 'cam1,cam2', 'session loaded', sess);
+    await addAllViewsModel(page);
     await openModels(page, { run: true });
     const rows2 = await page.evaluate(() => Array.from(document.querySelectorAll('#trnViews .trn-vrow')).map((r) => r.dataset.view + ':' + r.querySelector('.trn-vcount').textContent));
     check(rows2.join() === 'cam1:6 frames,cam2:6 frames', 'each view lists its 6 labelled frames (predictions do not count)', rows2);

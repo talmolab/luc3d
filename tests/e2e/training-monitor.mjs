@@ -18,7 +18,7 @@
 import { FakeWorker } from '../connect/fake-worker.mjs';
 import { runConnectE2E, check, fail, watchPage, pair, store } from './fixtures/connect-e2e.mjs';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { setModelType } from './fixtures/training-models.js';
+import { addAllViewsModel, setModelType } from './fixtures/training-models.js';
 
 const WS = 'ws://127.0.0.1:9643';
 
@@ -36,6 +36,7 @@ await runConnectE2E(9397, async ({ browser, BASE }) => {
     await page.waitForSelector('.panel-rail-btn[data-tab="tabTraining"]', { state: 'attached' });
     await page.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
     await loadTrainingSession(page);
+    await addAllViewsModel(page);
     await setModelType(page, 'top_down');
     await pair(page, worker, WS);
     await page.waitForFunction(() => document.querySelectorAll('#trnBackend option').length >= 1 && !document.getElementById('trnBackend').hidden);

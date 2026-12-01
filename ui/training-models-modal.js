@@ -12,7 +12,8 @@
  *     (one row per camera: its labelled frames, a toggle per model, and which model's predictions it gets
  *     after training when several models train it); then the run's settings, folded (built by the panel);
  *   - the side panel: the selected model's name and settings (built by the panel: Model Type & Configs,
- *     Hyperparameters, Full Configuration…), and Delete; it folds to a strip;
+ *     Hyperparameters, Full Configuration…), and Delete; it folds to a strip. There is no default model: with
+ *     none (a fresh panel, or the last one deleted) the Models area and the side panel say how to add one;
  *   - the 3D view (`ui/models-3d-pane.js`, the Inference modal's): each camera wears its model's colour, the
  *     selected model's pyramids are lit, and HOVER lights a camera (a tag, a row or the camera itself in 3D)
  *     or a model's cameras (its card). A click on a camera in 3D puts it in the selected model or takes it out.
@@ -91,7 +92,9 @@ function viewSwatchBg(ms) {
 export function openTrainingModelsModal(o) {
     if (current) return current;
     const work = o.work;
-    let selectedId = o.initialModelId || (work.models[0] ? work.models[0].id : null);
+    // The asked-for model when it exists, else the first; none only when there is no model at all.
+    let selectedId = o.initialModelId && work.models.some(function (m) { return m.id === o.initialModelId; })
+        ? o.initialModelId : (work.models[0] ? work.models[0].id : null);
     let drawerOpen = !!selectedId;
     let hover = null;                 // {kind: 'view'|'model', id}
     const checked = new Set();
@@ -256,10 +259,13 @@ export function openTrainingModelsModal(o) {
     drawerFoot.appendChild(delBtn);
     const strip = btn('trn-mm-strip', '');
     strip.id = 'trnMmDrawerOpen';
+    const drawerEmpty = el('p', 'inf-mm-empty trn-mm-drawerempty', 'Add a model to see its settings here.');
+    drawerEmpty.id = 'trnMmDrawerEmpty';
     drawer.appendChild(drawerHead);
     drawer.appendChild(drawerBody);
     drawer.appendChild(drawerFoot);
     drawer.appendChild(strip);
+    drawer.appendChild(drawerEmpty);
     o.buildDrawer(drawerBody, selected);
 
     // ---- render ----
@@ -392,7 +398,8 @@ export function openTrainingModelsModal(o) {
     function renderViews() {
         const all = allViews();
         const avail = o.available();
-        const unused = avail.filter(function (v) { return !modelsOfView(work.models, v, all).length; });
+        // With no model at all, no view is "in no model" (the Models area asks for a model instead).
+        const unused = work.models.length ? avail.filter(function (v) { return !modelsOfView(work.models, v, all).length; }) : [];
         viewsCount.textContent = all.length ? plural(all.length, 'view') + (unused.length ? ' · ' + unused.length + ' in no model' : '') : '';
         viewsCount.classList.toggle('warn', unused.length > 0);
         const key = JSON.stringify([all, avail, work.models.map(function (m) { return [m.id, m.name, m.color, modelViews(m, all)]; }),
@@ -469,9 +476,9 @@ export function openTrainingModelsModal(o) {
 
     function renderDrawer() {
         const m = selected();
-        const open = !!m && drawerOpen;
-        drawer.classList.toggle('collapsed', !open);
-        drawer.hidden = !m;
+        // No model to show (none at all): the placeholder instead of the settings, never folded.
+        drawer.classList.toggle('empty', !m);
+        drawer.classList.toggle('collapsed', !!m && !drawerOpen);
         if (!m) return;
         drawerSw.style.background = m.color;
         if (document.activeElement !== nameInput) nameInput.value = m.name;
@@ -522,6 +529,15 @@ export function openTrainingModelsModal(o) {
             }
         });
     }
+    // A re-render under a still pointer (a tag's ✕, + Add view) removes the hovered node, which then gets no
+    // mouseleave: once the pointer is over nothing hoverable (the 3D view keeps its own), nothing is hovered.
+    scrim.addEventListener('mouseover', function (e) {
+        if (!hover || pane3d.el.contains(e.target)) return;
+        if (!e.target.closest('.trn-mm-card[data-model], .trn-mm-tag[data-view], .trn-mm-vrow[data-view]')) {
+            hover = null;
+            paintFocus();
+        }
+    });
 
     function focusViews() {
         const all = allViews();
@@ -628,7 +644,12 @@ export function openTrainingModelsModal(o) {
     });
     foldBtn.addEventListener('click', function () { drawerOpen = false; renderAll(); });
     strip.addEventListener('click', function () { drawerOpen = true; renderAll(); });
-    delBtn.addEventListener('click', function () { const m = selected(); if (m) removeModel(m.id); });
+    delBtn.addEventListener('click', function () {
+        const m = selected();
+        if (!m) return;
+        removeModel(m.id);
+        if (!work.models.length) addBtn.focus();   // the last one: Delete is gone, + New model is the next step
+    });
     viewsFold.addEventListener('toggle', function () { viewsKey = ''; renderViews(); paintFocus(); });
 
     // ---- move / resize / fill (as the Inference modal) ----

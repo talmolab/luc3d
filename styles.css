@@ -9046,6 +9046,10 @@ div.track-summary-steps { padding-left: 0; }
 .trn-mm-drawer.collapsed > .trn-mm-strip { display: block; margin: 8px auto; writing-mode: vertical-rl; transform: rotate(180deg); background: none;
   border: 1px solid var(--border-light); border-radius: 5px; color: var(--text-secondary); font-size: 11px; padding: 10px 3px; cursor: pointer; white-space: nowrap; }
 .trn-mm-drawer.collapsed > .trn-mm-strip:hover { color: var(--text-primary); background: var(--bg-tertiary); }
+/* No model to show (none yet, or the last one deleted): a placeholder instead of the settings. */
+.trn-mm-drawerempty { display: none; }
+.trn-mm-drawer.empty > :not(.trn-mm-drawerempty) { display: none; }
+.trn-mm-drawer.empty > .trn-mm-drawerempty { display: block; margin: 12px; }
 /* Training panel: the models summary (the settings live in the Models modal). */
 .trn-sum-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .trn-sum-cards { display: flex; flex-direction: column; gap: 6px; }

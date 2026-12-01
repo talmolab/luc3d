@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels } from './fixtures/training-models.js';
+import { openModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -45,6 +45,7 @@ try {
     await page.waitForSelector('.panel-rail-btn[data-tab="tabTraining"]', { state: 'attached' });
     await page.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
     await loadTrainingSession(page);
+    await addAllViewsModel(page);
     await openModels(page);
     await page.selectOption('#trnModelType', 'top_down');
     await page.waitForFunction(() => document.getElementById('trnCrop') && !document.getElementById('trnCrop').hidden);

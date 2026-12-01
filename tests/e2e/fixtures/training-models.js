@@ -1,7 +1,7 @@
 /**
  * Shared by the Training panel e2e tests: the Models modal (Training ▸ Edit models…, `ui/training-models-modal.js`)
- * holds every model's settings and the run settings; the panel shows a summary. These open it, apply it, and set
- * the (first) model's type through it.
+ * holds every model's settings and the run settings; the panel shows a summary. These open it, apply it, add the
+ * all-views model (a fresh panel has none) and set the shown model's type through it.
  */
 
 /** Open the Models modal; `o.run`: through the Run summary's Edit (the Run settings fold opens). */
@@ -15,6 +15,17 @@ export async function openModels(page, o) {
 export async function applyModels(page) {
     await page.click('#trnMmApply');
     await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+}
+
+/**
+ * Add sleap-app's training as a user would (a fresh panel has no model): Edit models… ▸ One model, all views ▸ Apply.
+ * Needs a session open (the split is off without views).
+ */
+export async function addAllViewsModel(page) {
+    await openModels(page);
+    await page.click('#trnMmSplitAll');
+    await page.waitForSelector('#trnMmModels .trn-mm-card[data-model]');
+    await applyModels(page);
 }
 
 /** Set the shown model's Model Type in the modal and apply. */

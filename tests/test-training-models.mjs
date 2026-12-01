@@ -73,6 +73,10 @@ const ALL = ['Camera0_mid', 'Camera1_topB', 'Camera2_topC', 'Camera3_topL', 'Cam
     const p = modelProblems(ms, avail);
     assert.deepEqual(p.unused, ['Camera7_sideL']);
     assert.deepEqual(p.empty.map((m) => m.name), ['Empty']);
+    // No model at all (a fresh panel has none): nothing is "in no model"; the panel asks for a model instead.
+    assert.deepEqual(modelProblems([], avail), { unused: [], empty: [] });
+    assert.deepEqual(modelProblems(null, avail), { unused: [], empty: [] });
+    assert.equal(inferenceModelOf([], 'Camera0_mid', {}, avail), null);
     // The most specific model (fewest views) by default; the user's pick when it trains the view.
     assert.equal(inferenceModelOf(ms, 'Camera0_mid', {}, avail).name, 'Side');
     assert.equal(inferenceModelOf(ms, 'Camera0_mid', { Camera0_mid: top.id }, avail).name, 'Top');

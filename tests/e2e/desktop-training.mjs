@@ -37,8 +37,9 @@
  *
  * The settings live in the Models modal (Training ▸ Edit models…, `#trnModelsModal`): the model's type and
  * configs in its side panel, the run's (views, validation split, runs folder, post-training inference) in its
- * Run settings fold; its edits reach the run only on Apply (the runs folder picker acts at once). One model
- * ("All views") trains here, so rows carry the head only; the panel shows a summary card.
+ * Run settings fold; its edits reach the run only on Apply (the runs folder picker acts at once). The panel starts
+ * with no model; One model, all views ("All views", added first) trains here, so rows carry the head only; the
+ * panel shows a summary card.
  *
  * Usage: node tests/e2e/desktop-training.mjs   (PORT= to move its server; SHOT=file.png screenshots 7, SHOT9=file.png 9)
  */
@@ -48,7 +49,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels } from './fixtures/training-models.js';
+import { openModels, applyModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -226,6 +227,7 @@ try {
     console.log('\n1. Desktop with sleap-nn');
     await page.waitForFunction(() => /sleap-nn 0\.3\.5/.test(document.getElementById('trnEnvLine').textContent), null, { timeout: 20000 });
     await loadTrainingSession(page);
+    await addAllViewsModel(page);
     await openModels(page, { run: true });
     await page.selectOption('#trnModelType', 'top_down');
     const s1 = await page.evaluate(() => ({

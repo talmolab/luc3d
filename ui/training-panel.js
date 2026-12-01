@@ -19,7 +19,8 @@
  *     (`pose/training-models.js`). They are made and edited in the "Models to train" modal
  *     (`ui/training-models-modal.js`, Edit models…), which also holds the run settings; the panel shows
  *     a summary, Start and the progress, grouped by model. Each model trains its own model pair, one
- *     after another; one model on every view (the default) is sleap-app's training;
+ *     after another; a fresh panel has no model until the user adds one ("One model, all views" is
+ *     sleap-app's training);
  *   - the ★ recommendation reads every included view, each against its own video size
  *     (`pose/training-recommend.js`); "+ ID" types check LUCID's identities
  *     (`pose/training-data.js` `idModelProblem`); box-detector types are disabled (no box labels);
@@ -61,7 +62,7 @@ import {
 } from './training-args.js';
 import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js';
 import {
-    ALL_VIEWS_NAME, createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
+    createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
 } from '../pose/training-models.js';
 import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js';
 import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js';
@@ -134,10 +135,6 @@ function newTrainingModel(list, o, template) {
     const m = createModel(list, Object.assign({}, o, { extra: settings }));
     ensureSlots(m);
     return m;
-}
-/** sleap-app's training: one model, every view (follows views added later). */
-function defaultModels() {
-    return [newTrainingModel([], { name: ALL_VIEWS_NAME, auto: true })];
 }
 const run = {
     status: 'idle', error: null, rows: [], log: [], errorTail: [], startedAt: null, endedAt: null,
@@ -1392,7 +1389,7 @@ function resetRun(keepConfig) {
     run.groups = []; run.trainedNodes = null;
     if (postRun.status !== 'running') { postRun.status = null; postRun.message = null; }
     if (!keepConfig) {
-        models = defaultModels();
+        models = [];   // no default model: the user adds one (Edit models…)
         runCfg = { unchecked: new Set(), post: Object.assign({}, POST_TRAINING_DEFAULTS), inferWith: {} };
     }
     refresh();
@@ -1988,9 +1985,14 @@ function buildSummarySection(top) {
                 c.appendChild(el('div', 'trn-sum-meta', r.meta));
                 cards.appendChild(c);
             });
-            if (!rows.length) cards.appendChild(el('p', 'inf-muted', 'No models: Edit models… to add one.'));
+            if (!rows.length) {
+                const none = el('p', 'inf-muted', 'No models yet: Edit models… to add one.');
+                none.id = 'trnNoModels';
+                cards.appendChild(none);
+            }
         }
-        // What stands in the way: views in no model (a warning), models that cannot train (Start says why).
+        // What stands in the way: views in no model (a warning), models that cannot train (Start says why). With no
+        // model, nothing: the line above and Start's reason ask for one.
         probs.textContent = '';
         const p = modelProblems(models, avail);
         if (p.unused.length) {
@@ -2447,7 +2449,6 @@ export async function setupTrainingPanel() {
     setInterval(function () { if (pane && pane.offsetParent !== null && !document.hidden) panelRefresh(); }, 2000);
     try {
         await ensureYaml();
-        models = defaultModels();
     } catch (e) {
         run.note = 'Could not load the training presets: ' + ((e && e.message) || e);
     }

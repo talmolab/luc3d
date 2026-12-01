@@ -2,6 +2,10 @@
  * training-models-modal.mjs — Training ▸ Edit models… (`ui/training-models-modal.js`): the models a run trains, each
  * on its camera views with its own settings, and the panel's summary of them, on the shared two-view session
  * (cam1, cam2; 6 labelled frames each):
+ *   0. No default model: a fresh panel has none ("Models · 0", one line, Edit models… on), Start is off with "Add a
+ *      model to train" and the problems list is NOT a list of every view. The modal: the Models area's empty state,
+ *      the side panel's placeholder, no "in no model" on the Views fold. One model, all views ▸ Apply adds one, and
+ *      Start moves on to its next reason.
  *   1. The panel: one model "All views" (sleap-app's training) with both views, its settings line, the Run summary;
  *      no settings on the panel itself. Edit models… opens the modal on it ("follows every view").
  *   2. The Views table is folded; open, it lists each view's labelled frames and scrolls within a capped height.
@@ -16,6 +20,9 @@
  *   7. A split's new models never take an old model's id, and a config picked right after the split goes to the
  *      new model; the validation fraction survives a change of model type; a tag's ✕ by keyboard leaves focus on
  *      its card's "+ Add view".
+ *   8. Deleting every model (Delete in the side panel, real clicks) leaves zero: the empty state and the placeholder,
+ *      no default re-created; Apply hands over zero models (Start off again, no problems listed); + New model then
+ *      shows its settings again.
  * Usage: node tests/e2e/training-models-modal.mjs   (PORT= to move its server; SHOT=file.png screenshots the modal)
  */
 import { chromium } from 'playwright';
@@ -23,7 +30,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels } from './fixtures/training-models.js';
+import { openModels, applyModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -64,6 +71,51 @@ try {
         name: c.querySelector('.trn-mm-name').textContent, sel: c.classList.contains('sel'),
         tags: Array.from(c.querySelectorAll('.trn-mm-tag')).map((t) => t.dataset.view), auto: !!c.querySelector('.trn-mm-auto') })));
     const status = () => page.evaluate(() => ({ text: document.getElementById('trnMmStatus').textContent, warn: document.getElementById('trnMmStatus').classList.contains('inf-mm-warn') }));
+    // The panel with its models, Start and the problems list; the modal's empty states (null while it is closed).
+    const zero = () => page.evaluate(async () => {
+        const vis = (id) => { const e = document.getElementById(id); return !!e && e.offsetParent !== null; };
+        const probs = document.getElementById('trnProblems');
+        return {
+            models: (await import('./ui/training-panel.js'))._trainingState().models.length,
+            count: document.getElementById('trnModelCount').textContent, note: vis('trnNoModels') ? document.getElementById('trnNoModels').textContent : null,
+            cards: document.querySelectorAll('#trnModelCards .trn-sum-card').length, edit: !document.getElementById('trnEditModels').disabled,
+            start: document.getElementById('trnStart').disabled, why: document.getElementById('trnWhy').textContent,
+            probs: probs.hidden ? '' : probs.textContent,
+            modal: document.getElementById('trnModelsModal') ? {
+                empty: vis('trnMmNoModels') ? document.getElementById('trnMmNoModels').textContent : null,
+                drawer: vis('trnMmDrawerEmpty') ? document.getElementById('trnMmDrawerEmpty').textContent : null,
+                settings: vis('trnModelType') || vis('trnMmName') || vis('trnMmDelete') || vis('trnMmDrawerOpen'),
+                fold: document.querySelector('#trnMmViewsFold .trn-mm-foldnote').textContent,
+                cards: document.querySelectorAll('#trnMmModels .trn-mm-card').length,
+            } : null,
+        };
+    });
+
+    console.log('\n0. No default model');
+    await page.waitForFunction(() => /Add a model/.test(document.getElementById('trnWhy').textContent));
+    const z0 = await zero();
+    check(z0.models === 0 && z0.cards === 0 && z0.count === 'Models · 0' && z0.note === 'No models yet: Edit models… to add one.' && z0.edit,
+        'a fresh panel has no model: one line, Edit models… on', z0);
+    check(z0.start && z0.why === 'Add a model to train (Edit models…).', 'Start is off: add a model to train', z0);
+    check(z0.probs === '', 'the problems list is empty, not every view "in no model"', z0.probs);
+    await page.locator('#trnEditModels').click();
+    await page.waitForSelector('#trnModelsModal');
+    const z0m = (await zero()).modal;
+    check(z0m && z0m.cards === 0 && z0m.empty === 'No models yet. + New model, or start from a split above.', 'the modal\'s Models area: the empty state', z0m);
+    check(z0m && z0m.drawer === 'Add a model to see its settings here.' && !z0m.settings, 'the side panel: a placeholder, no model settings', z0m);
+    check(z0m && z0m.fold === '2 views', 'the Views fold counts the views, none "in no model"', z0m);
+    check((await status()).text === 'No models yet: + New model, or start from a split above.', 'footer: no models yet', await status());
+    await page.locator('#trnMmSplitAll').click();
+    await page.waitForSelector('#trnMmModels .trn-mm-card[data-model]');
+    const z0s = (await zero()).modal;
+    check(z0s.cards === 1 && z0s.drawer === null && z0s.empty === null && await page.inputValue('#trnMmName') === 'All views',
+        'One model, all views: one model, its settings in the side panel', z0s);
+    await page.locator('#trnMmApply').click();
+    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await page.waitForFunction(() => !/Add a model/.test(document.getElementById('trnWhy').textContent));
+    const z0a = await zero();
+    check(z0a.models === 1 && z0a.cards === 1 && z0a.note === null && z0a.why === 'Select a worker',
+        'applied: one model, and Start moves on to its next reason (a worker, on the web)', z0a);
 
     console.log('\n1. The panel and the modal');
     await page.waitForFunction(() => document.querySelectorAll('#trnModelCards .trn-sum-card').length === 1);
@@ -191,6 +243,35 @@ try {
     const fk = await page.evaluate(() => document.activeElement && document.activeElement.dataset.fk);
     check(fk === 'add|' + w7b[0].id, 'a tag\'s ✕ by keyboard: focus moves to its card\'s + Add view', fk);
     await page.click('#trnMmCancel');
+    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+
+    console.log('\n8. Deleting the last model');
+    await page.locator('#trnEditModels').click();
+    await page.waitForSelector('#trnModelsModal');
+    const n8 = (await mcards()).length;
+    for (let i = 0; i < n8; i++) {
+        await page.locator('#trnMmDelete').click();
+        await page.waitForFunction((n) => document.querySelectorAll('#trnMmModels .trn-mm-card').length === n, n8 - i - 1);
+    }
+    const z8 = (await zero()).modal;
+    const w8 = await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().work.models.length);
+    check(n8 === 2 && w8 === 0 && z8.cards === 0 && z8.empty && z8.drawer && !z8.settings, 'Delete on each model leaves zero: the empty state and the placeholder', { n8, w8, z8 });
+    check(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'trnMmAddModel', 'focus moves to + New model');
+    await page.locator('#trnMmApply').click();
+    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await page.waitForFunction(() => /Add a model/.test(document.getElementById('trnWhy').textContent));
+    const z8a = await zero();
+    check(z8a.models === 0 && z8a.cards === 0 && z8a.note && z8a.start && z8a.probs === '',
+        'applied: zero models on the panel (no default re-created), Start off, no problems listed', z8a);
+    await page.locator('#trnEditModels').click();
+    await page.waitForSelector('#trnModelsModal');
+    await page.locator('#trnMmAddModel').click();
+    const z8n = (await zero()).modal;
+    check(z8n.cards === 1 && z8n.drawer === null && await page.isVisible('#trnModelType') && await page.inputValue('#trnMmName') === 'Model 1',
+        '+ New model shows its settings again', z8n);
+    await page.locator('#trnMmCancel').click();
+    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    check((await zero()).models === 0, 'Cancel keeps zero models');
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));
     fails++;
