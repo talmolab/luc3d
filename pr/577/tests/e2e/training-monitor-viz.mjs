@@ -18,6 +18,10 @@
  *  6. A finished model whose images are gone: "No image for this epoch …" after a few tries, then no more reads.
  *  7. Switching models in the monitor's strip: the other model's image (same file name, its own run folder),
  *     never the first one's; a model not started yet has no images.
+ *  8. Many models (8 views × Centroid / Centered Instance, the user's 16-model run): one chip per view (a dot per
+ *     head, coloured by status) in ONE row that scrolls sideways (a wheel scrolls it; the edges fade), and a
+ *     Centroid | Centered Instance toggle for the shown view; a chip keeps the shown head; the strip is about two
+ *     rows tall, not six; a view with one head hides the toggle.
  *
  * Usage: node tests/e2e/training-monitor-viz.mjs   (PORT= to move its server)
  */
@@ -205,6 +209,68 @@ try {
     check(await page.evaluate(() => document.getElementById('trnMonViz').hidden), 'a model not started yet: no images');
     await page.click('#trnMonModels .trn-mon-model[data-index="0"]');
     check(await waitShown('validation.0000.png'), 'back to Centroid: its image again');
+    await page.evaluate(() => window.__mon.close());
+
+    console.log('\n8. Many models: view chips + head toggle');
+    await page.evaluate(async () => {
+        const { openTrainingMonitor } = await import('./ui/training-monitor.js');
+        const { emptyModelProgress } = await import('./pose/connect/job-stream.js');
+        const VIEWS = ['Camera0_mid', 'Camera1_topB', 'Camera2_topC', 'Camera3_topL', 'Camera4_topR', 'Camera5_sideR', 'Camera6_sideC', 'Camera7_sideL'];
+        const ST = { 'Camera0_mid|0': 'completed', 'Camera0_mid|1': 'running', 'Camera1_topB|0': 'running', 'Camera2_topC|0': 'failed' };
+        const rows = [];
+        VIEWS.forEach((v) => ['Centroid', 'Centered Instance'].forEach((h, hi) => {
+            const st = ST[v + '|' + hi] || 'pending';
+            rows.push(Object.assign(emptyModelProgress(h + ' · ' + v, 200), { status: st, groupId: 'm' + v, groupName: v, headLabel: h,
+                epochSamples: st === 'pending' ? [] : [{ epoch: 0, trainLoss: 0.05, valLoss: 0.04 }], epoch: st === 'pending' ? 0 : 1, epochStartedAt: Date.now() }));
+        }));
+        // The last view trains one head only (a mixed run): its chip has one dot and no head toggle.
+        rows.pop();
+        window.__rows = rows;
+        window.__mon = openTrainingMonitor({ rows: () => window.__rows, index: 1, runStatus: () => 'running', isActive: (r) => r.status === 'running',
+            errorLines: () => [], onStopEarly() {}, onCancel() {}, readFile: null });
+    });
+    const strip8 = () => page.evaluate(() => {
+        const chips = document.getElementById('trnMonChips');
+        const sel = chips.querySelector('.trn-mon-chip[aria-pressed="true"]');
+        const cr = chips.getBoundingClientRect(), sr = sel ? sel.getBoundingClientRect() : null;
+        return {
+            title: document.getElementById('trnMonTitle').textContent,
+            chips: Array.from(chips.children).map((c) => c.querySelector('.trn-mon-chipname').textContent),
+            dots: Array.from(chips.children).map((c) => Array.from(c.querySelectorAll('.trn-mon-dot')).map((d) => d.className.replace('trn-mon-dot ', '')).join('+')),
+            sel: sel ? sel.querySelector('.trn-mon-chipname').textContent : null,
+            heads: Array.from(document.querySelectorAll('#trnMonHeads .trn-mon-head')).map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')),
+            headsShown: !document.getElementById('trnMonHeads').hidden,
+            oneRow: new Set(Array.from(chips.children).map((c) => Math.round(c.getBoundingClientRect().top))).size === 1,
+            overflow: chips.scrollWidth > chips.clientWidth, scrollLeft: chips.scrollLeft,
+            selVisible: !!sr && sr.left >= cr.left - 1 && sr.right <= cr.right + 1,
+            fadeL: chips.parentElement.classList.contains('fade-l'), fadeR: chips.parentElement.classList.contains('fade-r'),
+            stripH: Math.round(document.getElementById('trnMonModels').getBoundingClientRect().height),
+        };
+    });
+    const a8 = await strip8();
+    check(a8.chips.length === 8 && a8.chips[0] === 'Camera0_mid' && a8.chips[7] === 'Camera7_sideL' && a8.oneRow,
+        'one chip per view, in one row', a8.chips);
+    check(a8.dots[0] === 'done+running' && a8.dots[1] === 'running+pending' && a8.dots[2] === 'failed+pending' && a8.dots[7] === 'pending',
+        'each chip: a dot per head, coloured by its status', a8.dots);
+    check(a8.title === 'Training Monitor — Centered Instance · Camera0_mid' && a8.sel === 'Camera0_mid' && a8.headsShown
+        && a8.heads.join() === 'Centroid,Centered Instance*', 'the shown view\'s heads: Centroid | Centered Instance', a8);
+    check(a8.overflow && !a8.fadeL && a8.fadeR && a8.stripH < 90, 'the chips scroll sideways (right edge faded); the strip is about two rows tall', a8);
+    if (process.env.SHOT_MODELS) await page.locator('#trnMonitor .trn-mon').screenshot({ path: process.env.SHOT_MODELS });   // the strip as it opens
+    await page.click('#trnMonChips .trn-mon-chip[data-group="2"]');
+    const b8 = await strip8();
+    check(b8.title === 'Training Monitor — Centered Instance · Camera2_topC' && b8.heads.join() === 'Centroid,Centered Instance*',
+        'a chip shows that view on the same head (Centered Instance stays)', b8);
+    await page.click('#trnMonHeads .trn-mon-head[data-index="4"]');
+    check((await strip8()).title === 'Training Monitor — Centroid · Camera2_topC', 'the toggle picks the head');
+    await page.evaluate(() => window.__mon.show(14));   // Camera7_sideL: one head (the last row)
+    const c8 = await strip8();
+    check(c8.sel === 'Camera7_sideL' && !c8.headsShown && c8.selVisible && c8.scrollLeft > 0 && c8.fadeL,
+        'the last view (one head): no toggle; its chip scrolled into view, the left edge faded', c8);
+    const left0 = c8.scrollLeft;
+    await page.mouse.move(...await page.evaluate(() => { const r = document.getElementById('trnMonChips').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }));
+    await page.mouse.wheel(0, -300);
+    await wait(150);
+    check((await strip8()).scrollLeft < left0, 'a vertical wheel scrolls the chips sideways', { before: left0, after: (await strip8()).scrollLeft });
     await page.evaluate(() => window.__mon.close());
 } catch (e) {
     console.error(e);

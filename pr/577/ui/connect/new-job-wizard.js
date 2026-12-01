@@ -13,21 +13,21 @@
  *  - a worker .slp is not read (no summary, no Random sample): that needs SharedArrayBuffer;
  *  - vanilla DOM modal (Esc closes, Tab trapped, `data-shortcut-modal`).
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=f45263348f18';
+import { useConnectStore } from '../../pose/connect/store.js?v=368fa94a358c';
 import {
     WORKER_FILE_INFERENCE_TARGETS, basename, groupCompletedRuns, labelPastRuns,
-} from '../../pose/connect/worker-ui-helpers.js?v=f45263348f18';
-import { timeAgo } from '../../pose/connect/timestamp.js?v=f45263348f18';
+} from '../../pose/connect/worker-ui-helpers.js?v=368fa94a358c';
+import { timeAgo } from '../../pose/connect/timestamp.js?v=368fa94a358c';
 import {
     VIDEO_EXTENSIONS, buildWorkerFileSpecs, fileSourceBlocker, inferenceTargetsFor,
     seedWizardFromRun, workerFileKind,
-} from '../../pose/connect/new-job-plan.js?v=f45263348f18';
-import { INFERENCE_DEFAULTS } from '../inference-args.js?v=f45263348f18';
-import { state as appState } from '../app-state.js?v=f45263348f18';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=f45263348f18';
-import { notify } from './notify.js?v=f45263348f18';
-import { trapModal } from './layers.js?v=f45263348f18';
-import { el, button } from './dom.js?v=f45263348f18';
+} from '../../pose/connect/new-job-plan.js?v=368fa94a358c';
+import { INFERENCE_DEFAULTS } from '../inference-args.js?v=368fa94a358c';
+import { state as appState } from '../app-state.js?v=368fa94a358c';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=368fa94a358c';
+import { notify } from './notify.js?v=368fa94a358c';
+import { trapModal } from './layers.js?v=368fa94a358c';
+import { el, button } from './dom.js?v=368fa94a358c';
 
 export { seedWizardFromRun, groupCompletedRuns, labelPastRuns, WORKER_FILE_INFERENCE_TARGETS };
 
@@ -357,7 +357,7 @@ export function openNewJobWizard(opts) {
                 if (now.selectedWorkerId !== workerId || now.connectionStatus !== 'connected') {
                     throw new Error('Connect to ' + workerLabel + ' first.');
                 }
-                const mod = await import('../inference-panel.js?v=f45263348f18');
+                const mod = await import('../inference-panel.js?v=368fa94a358c');
                 r = await mod.runRemoteInferenceWithModels(st.modelDirs.slice());
             } finally {
                 if (prev && prev !== workerId) {

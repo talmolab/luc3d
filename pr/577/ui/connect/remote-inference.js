@@ -14,25 +14,25 @@
  *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch;
  *  - Expand hands the host `fullLog` itself, so the log window follows the run while open.
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=f45263348f18';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=f45263348f18';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=f45263348f18';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=f45263348f18';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=f45263348f18';
-import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=f45263348f18';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=368fa94a358c';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=368fa94a358c';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=368fa94a358c';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=368fa94a358c';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=368fa94a358c';
+import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=368fa94a358c';
 import {
     VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, planRemoteRun, pendingFetches,
     lastProgress, lastErrorLine, sessionRootOf, unresolvedViews, progressFromLine,
-} from '../../pose/connect/remote-inference-plan.js?v=f45263348f18';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=f45263348f18';
-import { state } from '../app-state.js?v=f45263348f18';
-import { mergeViewPredictions } from '../inference-merge.js?v=f45263348f18';
-import { railIconSvg } from '../panel-rail-icons.js?v=f45263348f18';
-import { noteProgress, resetProgress } from '../progress-delta.js?v=f45263348f18';
-import { formatEta } from '../inference-args.js?v=f45263348f18';
-import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=f45263348f18';
-import { el, button, icon as baseIcon } from './dom.js?v=f45263348f18';
-import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=f45263348f18';
+} from '../../pose/connect/remote-inference-plan.js?v=368fa94a358c';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=368fa94a358c';
+import { state } from '../app-state.js?v=368fa94a358c';
+import { mergeViewPredictions } from '../inference-merge.js?v=368fa94a358c';
+import { railIconSvg } from '../panel-rail-icons.js?v=368fa94a358c';
+import { noteProgress, resetProgress } from '../progress-delta.js?v=368fa94a358c';
+import { formatEta } from '../inference-args.js?v=368fa94a358c';
+import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=368fa94a358c';
+import { el, button, icon as baseIcon } from './dom.js?v=368fa94a358c';
+import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=368fa94a358c';
 
 function icon(name, cls) { return baseIcon(name, cls, 'inf-icon'); }
 function basename(p) { return String(p).split(/[\\/]/).pop(); }

@@ -20,9 +20,9 @@
 // pose/lazy-residency.js (hydrateFrameMembers2d, releaseFrameMembers2d),
 // pose/placeholder-cameras.js (isPlaceholderCamera).
 
-import { invert3x3, triangulateAndReproject } from './triangulation-core.js?v=f45263348f18';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from './lazy-residency.js?v=f45263348f18';
-import { isPlaceholderCamera } from './placeholder-cameras.js?v=f45263348f18';
+import { invert3x3, triangulateAndReproject } from './triangulation-core.js?v=368fa94a358c';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from './lazy-residency.js?v=368fa94a358c';
+import { isPlaceholderCamera } from './placeholder-cameras.js?v=368fa94a358c';
 
 /** Frames solved per scan, at most, spread evenly over the recording. */
 export const EXAMPLE_MAX_FRAMES = 240;

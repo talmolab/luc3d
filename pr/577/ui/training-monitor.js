@@ -8,8 +8,10 @@
  * at the bottom while the shown model is the one training.
  *
  * LUCID changes:
- *  - a strip under the title switches between the run's models (Centroid | Centered Instance …); one not
- *    started yet shows "Empty" in the plot (sleap-app opens one model per dialog and none before it starts);
+ *  - under the title, the run's models: a row of chips, one per model (a dot per head for its status), that
+ *    scrolls sideways when they do not fit, and a Centroid | Centered Instance toggle for the shown model's heads
+ *    (`monitorGroups`); one not started yet shows "Empty" in the plot (sleap-app opens one model per dialog and
+ *    none before it starts);
  *  - the plot is LUCID's canvas port of `LossPlot.tsx` (`ui/connect/loss-plot.js`, the Connect job
  *    viewer's), drawn in LUCID's colours rather than on sleap-app's white plot;
  *  - vanilla DOM card (Esc / ✕ / scrim close, Tab trapped, `data-shortcut-modal`); it redraws on
@@ -20,10 +22,10 @@
  *    before it saves that epoch's images, so an image is shown only once it is a whole PNG, and the
  *    monitor looks again every second (sleap-app reads once per epoch).
  */
-import { createLossPlot } from './connect/loss-plot.js?v=f45263348f18';
-import { trapModal } from './connect/layers.js?v=f45263348f18';
-import { el, button } from './panel-form.js?v=f45263348f18';
-import { rowRuntimeLines } from '../pose/training-metrics.js?v=f45263348f18';
+import { createLossPlot } from './connect/loss-plot.js?v=368fa94a358c';
+import { trapModal } from './connect/layers.js?v=368fa94a358c';
+import { el, button } from './panel-form.js?v=368fa94a358c';
+import { rowRuntimeLines } from '../pose/training-metrics.js?v=368fa94a358c';
 
 let open = null;
 
@@ -59,6 +61,49 @@ function titleLine(text) {
 }
 
 /**
+ * The run's models for the monitor's chips: its rows grouped by model (`groupId`, in run order), each with its
+ * name and its rows' indices (one per head). A row without a `groupId` is a model of its own.
+ * @param {Object[]} rows
+ * @returns {{key: string, name: string, rows: number[]}[]}
+ */
+export function monitorGroups(rows) {
+    const out = [], byKey = new Map();
+    (rows || []).forEach(function (r, i) {
+        const key = r && r.groupId != null ? 'g:' + r.groupId : 'r:' + i;
+        let g = byKey.get(key);
+        if (!g) {
+            g = { key: key, name: (r && (r.groupId != null && r.groupName ? r.groupName : r.label)) || ('Model ' + (out.length + 1)), rows: [] };
+            byKey.set(key, g);
+            out.push(g);
+        }
+        g.rows.push(i);
+    });
+    return out;
+}
+
+/** A row's head as its head button names it ("Centroid"). */
+function headOf(r) { return (r && (r.headLabel || r.label)) || ''; }
+
+/** A row's status as a dot's class: done / running / failed / cancelled / pending. */
+function statusClass(st) {
+    if (st === 'completed') return 'done';
+    if (st === 'running') return 'running';
+    if (st === 'failed' || st === 'error') return 'failed';
+    if (st === 'cancelled' || st === 'skipped') return 'cancelled';
+    return 'pending';
+}
+
+/** A row's status in words (a chip's or head button's tooltip). */
+function statusText(r) {
+    const st = statusClass(r && r.status);
+    if (st === 'running') return 'training' + (r.epoch ? ', epoch ' + r.epoch : '');
+    if (st === 'done') return 'done';
+    if (st === 'failed') return 'failed';
+    if (st === 'cancelled') return 'cancelled';
+    return 'not started yet';
+}
+
+/**
  * Open the monitor (one at a time; opening another replaces the shown one).
  * @param {{
  *   rows?: () => Object[],          // every model of the run, in order: a strip above the plot switches between them
@@ -88,13 +133,30 @@ export function openTrainingMonitor(o) {
     x.setAttribute('aria-label', 'Close');
     head.appendChild(title); head.appendChild(x);
     card.setAttribute('aria-labelledby', 'trnMonTitle');
-    // The run's models (e.g. Centroid | Centered Instance): shown only when there are several.
+    // The run's models: a chip per model (`#trnMonChips`, scrolls sideways; shown with 2+ models) and the shown
+    // model's heads (`#trnMonHeads`: Centroid | Centered Instance; shown with 2+ heads).
     const rowsOf = o.rows || function () { const r = o.row(); return r ? [r] : []; };
-    let idx = Math.max(0, o.index || 0), modelsKey = null;
-    const models = el('div', 'trn-seg trn-mon-models');
+    let idx = Math.max(0, o.index || 0), modelsKey = null, headsKey = null, scrolledTo = -1;
+    const models = el('div', 'trn-mon-models');
     models.id = 'trnMonModels';
-    models.setAttribute('role', 'tablist');
-    models.setAttribute('aria-label', 'Models');
+    const chipsBox = el('div', 'trn-mon-chipsbox');
+    const chips = el('div', 'trn-mon-chips');
+    chips.id = 'trnMonChips';
+    chips.setAttribute('role', 'tablist');
+    chips.setAttribute('aria-label', 'Models');
+    chipsBox.appendChild(chips);
+    const heads = el('div', 'trn-seg trn-mon-heads');
+    heads.id = 'trnMonHeads';
+    heads.setAttribute('role', 'tablist');
+    heads.setAttribute('aria-label', 'Heads');
+    models.appendChild(chipsBox); models.appendChild(heads);
+    // A vertical wheel scrolls the chips sideways (a mouse has no sideways wheel); the edges fade where chips hide.
+    chips.addEventListener('wheel', function (e) {
+        if (chips.scrollWidth <= chips.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        chips.scrollLeft += e.deltaY;
+        e.preventDefault();
+    }, { passive: false });
+    chips.addEventListener('scroll', fadeChips, { passive: true });
     const body = el('div', 'trn-mon-body');
     const errBox = el('div', 'trn-errout');
     errBox.appendChild(el('span', 'inf-label', 'Training error output (sleap-nn)'));
@@ -165,25 +227,85 @@ export function openTrainingMonitor(o) {
         foot.hidden = !o.isActive(r);
     }
     function paintModels(rows) {
-        models.hidden = rows.length < 2;
-        const key = rows.map(function (r) { return r.label; }).join('\n');
+        const groups = monitorGroups(rows);
+        const gi = Math.max(0, groups.findIndex(function (g) { return g.rows.indexOf(idx) !== -1; }));
+        const g = groups[gi];
+        chipsBox.hidden = groups.length < 2;
+        heads.hidden = !g || g.rows.length < 2;
+        models.hidden = chipsBox.hidden && heads.hidden;
+        // Chips: rebuilt only when the models change (a repaint keeps the user's sideways scroll).
+        const key = groups.map(function (x) { return x.name + '=' + x.rows.join(','); }).join('\n');
         if (key !== modelsKey) {
-            modelsKey = key;
-            models.textContent = '';
-            rows.forEach(function (r, i) {
-                const b = button(r.label, 'trn-seg-btn trn-mon-model');
-                b.dataset.index = String(i);
+            modelsKey = key; headsKey = null; scrolledTo = -1;
+            chips.textContent = '';
+            groups.forEach(function (x, i) {
+                const b = button('', 'trn-mon-chip');
+                b.dataset.group = String(i);
+                // A model with one head: its chip picks that row (`.trn-mon-model`, as a head button does).
+                if (x.rows.length === 1) { b.classList.add('trn-mon-model'); b.dataset.index = String(x.rows[0]); }
                 b.setAttribute('role', 'tab');
-                b.addEventListener('click', function () { show(i); });
-                models.appendChild(b);
+                const dots = el('span', 'trn-mon-dots');
+                x.rows.forEach(function () { dots.appendChild(el('span', 'trn-mon-dot')); });
+                b.appendChild(dots);
+                b.appendChild(el('span', 'trn-mon-chipname', x.name));
+                b.addEventListener('click', function () { pickGroup(i); });
+                chips.appendChild(b);
             });
         }
-        rows.forEach(function (r, i) {
-            const b = models.children[i];
-            b.setAttribute('aria-selected', i === idx ? 'true' : 'false');
-            b.setAttribute('aria-pressed', i === idx ? 'true' : 'false');
-            b.title = r.status === 'pending' ? 'Not started yet' : '';
+        groups.forEach(function (x, i) {
+            const b = chips.children[i];
+            const on = i === gi;
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            x.rows.forEach(function (ri, k) { b.firstChild.children[k].className = 'trn-mon-dot ' + statusClass(rows[ri].status); });
+            b.title = x.rows.map(function (ri) { return headOf(rows[ri]) + ': ' + statusText(rows[ri]); }).join('\n');
         });
+        // Heads of the shown model: rebuilt when another model is shown.
+        const hk = key + '#' + gi;
+        if (hk !== headsKey) {
+            headsKey = hk;
+            heads.textContent = '';
+            (g ? g.rows : []).forEach(function (ri) {
+                const b = button('', 'trn-seg-btn trn-mon-model trn-mon-head');
+                b.dataset.index = String(ri);
+                b.setAttribute('role', 'tab');
+                b.appendChild(el('span', 'trn-mon-dot'));
+                b.appendChild(document.createTextNode(headOf(rows[ri])));
+                b.addEventListener('click', function () { show(ri); });
+                heads.appendChild(b);
+            });
+        }
+        (g ? g.rows : []).forEach(function (ri, k) {
+            const b = heads.children[k];
+            b.setAttribute('aria-selected', ri === idx ? 'true' : 'false');
+            b.setAttribute('aria-pressed', ri === idx ? 'true' : 'false');
+            b.firstChild.className = 'trn-mon-dot ' + statusClass(rows[ri].status);
+            b.title = statusText(rows[ri]);
+        });
+        // The shown model's chip is scrolled into view when it changes, not on every repaint.
+        if (!chipsBox.hidden && scrolledTo !== gi) {
+            scrolledTo = gi;
+            const c = chips.children[gi];
+            if (c) {
+                const l = c.offsetLeft - chips.offsetLeft, r = l + c.offsetWidth;
+                if (l < chips.scrollLeft + 24) chips.scrollLeft = Math.max(0, l - 24);
+                else if (r > chips.scrollLeft + chips.clientWidth - 24) chips.scrollLeft = r - chips.clientWidth + 24;
+            }
+        }
+        fadeChips();
+    }
+    function fadeChips() {
+        chipsBox.classList.toggle('fade-l', chips.scrollLeft > 2);
+        chipsBox.classList.toggle('fade-r', chips.scrollLeft + chips.clientWidth < chips.scrollWidth - 2);
+    }
+    /** A chip: show that model, on the same head as the shown one when it has it (Centroid stays Centroid). */
+    function pickGroup(i) {
+        const rows = rowsOf(), groups = monitorGroups(rows);
+        const cur = groups.find(function (x) { return x.rows.indexOf(idx) !== -1; });
+        const pos = cur ? cur.rows.indexOf(idx) : 0;
+        const to = groups[i];
+        if (!to) return;
+        show(to.rows[Math.min(pos, to.rows.length - 1)]);
     }
     /** Show the run's model `i` (its plot, runtime lines, images, Stop Early / Cancel). */
     function show(i) {
