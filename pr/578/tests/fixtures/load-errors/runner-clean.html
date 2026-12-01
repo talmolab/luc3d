@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Load-error fixture (clean)</title>
+</head>
+<body>
+    <!-- Fixture for tests/e2e/unit-runner-load-errors.mjs. The same page with only the file that loads; run-unit-tests.mjs must pass on it.
+         The run below mirrors the end of tests/test-runner.html. -->
+    <div id="results"><div class="loading">Running tests...</div></div>
+    <script src="../../test-framework.js?v=e10f079c32e2"></script>
+    <script src="good.js?v=e10f079c32e2"></script>
+    <script type="module">
+        const results = await TestFramework.runAll();
+        TestFramework.renderResults(results, document.getElementById('results'));
+        console.log('Test results:', results.passed + '/' + results.total + ' passed');
+        for (const suite of results.suites) {
+            for (const test of suite.tests) {
+                if (test.status === 'failed') console.error('  FAIL: ' + suite.name + ' > ' + test.name + ': ' + test.error);
+            }
+        }
+    </script>
+</body>
+</html>
