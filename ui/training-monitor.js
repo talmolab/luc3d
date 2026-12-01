@@ -8,6 +8,8 @@
  * at the bottom while the shown model is the one training.
  *
  * LUCID changes:
+ *  - a strip under the title switches between the run's models (Centroid | Centered Instance …); one not
+ *    started yet shows "Empty" in the plot (sleap-app opens one model per dialog and none before it starts);
  *  - the plot is LUCID's canvas port of `LossPlot.tsx` (`ui/connect/loss-plot.js`, the Connect job
  *    viewer's), drawn in LUCID's colours rather than on sleap-app's white plot;
  *  - vanilla DOM card (Esc / ✕ / scrim close, Tab trapped, `data-shortcut-modal`); it redraws on
@@ -57,16 +59,19 @@ function titleLine(text) {
 }
 
 /**
- * Open the monitor (one at a time; opening another model replaces the shown one).
+ * Open the monitor (one at a time; opening another replaces the shown one).
  * @param {{
- *   row: () => Object,              // the model's progress row (`emptyModelProgress` shape + times)
+ *   rows?: () => Object[],          // every model of the run, in order: a strip above the plot switches between them
+ *   index?: number,                 // the one shown first (default 0)
+ *   row?: () => Object,             // or one model only (a progress row: `emptyModelProgress` shape + times)
  *   runStatus: () => string,        // 'running' | 'completed' | 'error' | 'idle'
- *   isActive: () => boolean,        // the shown model is the one training now
+ *   isActive: (row: Object) => boolean,   // that model is the one training now (Stop Early / Cancel)
  *   errorLines: () => string[],
  *   onStopEarly: () => void, onCancel: () => void,
+ *   onShow?: (index: number) => void,     // another model was picked in the strip
  *   readFile?: ((path: string) => Promise<Uint8Array>) | null,   // local runs: the viz images
  * }} o
- * @returns {{update: () => void, close: () => void}}
+ * @returns {{update: () => void, close: () => void, isOpen: () => boolean, show: (index: number) => void, index: () => number}}
  */
 export function openTrainingMonitor(o) {
     if (open) open.close();
@@ -83,6 +88,13 @@ export function openTrainingMonitor(o) {
     x.setAttribute('aria-label', 'Close');
     head.appendChild(title); head.appendChild(x);
     card.setAttribute('aria-labelledby', 'trnMonTitle');
+    // The run's models (e.g. Centroid | Centered Instance): shown only when there are several.
+    const rowsOf = o.rows || function () { const r = o.row(); return r ? [r] : []; };
+    let idx = Math.max(0, o.index || 0), modelsKey = null;
+    const models = el('div', 'trn-seg trn-mon-models');
+    models.id = 'trnMonModels';
+    models.setAttribute('role', 'tablist');
+    models.setAttribute('aria-label', 'Models');
     const body = el('div', 'trn-mon-body');
     const errBox = el('div', 'trn-errout');
     errBox.appendChild(el('span', 'inf-label', 'Training error output (sleap-nn)'));
@@ -124,7 +136,7 @@ export function openTrainingMonitor(o) {
     const cancel = button('Cancel', 'btn btn-sm inf-btn-danger');
     cancel.id = 'trnMonCancel';
     foot.appendChild(stop); foot.appendChild(cancel);
-    card.appendChild(head); card.appendChild(body); card.appendChild(foot);
+    card.appendChild(head); card.appendChild(models); card.appendChild(body); card.appendChild(foot);
     scrim.appendChild(card);
     document.body.appendChild(scrim);
 
@@ -135,19 +147,60 @@ export function openTrainingMonitor(o) {
     function paint() {
         if (closed) return;
         last = Date.now();
-        const r = o.row();
+        const rows = rowsOf();
+        if (idx >= rows.length) idx = Math.max(0, rows.length - 1);
+        const r = rows[idx];
         if (!r) return;
+        paintModels(rows);
         const st = o.runStatus();
         title.textContent = 'Training Monitor — ' + r.label;
         runtime.textContent = '';
         if (r.epochSamples.length || r.status === 'running') rowRuntimeLines(r, Date.now()).forEach(function (l) { runtime.appendChild(titleLine(l)); });
-        plot.update({ model: r, status: r.status === 'running' ? 'running' : st });
+        // A model that has not started yet (the run's later ones): "Empty", not "Waiting for first epoch".
+        plot.update({ model: r, status: r.status === 'running' ? 'running' : st, emptyText: r.status === 'pending' ? 'Empty' : null });
         paintViz(r);
         const errs = st === 'error' ? o.errorLines() : [];
         errBox.hidden = errs.length === 0;
         errPre.textContent = errs.join('\n');
-        foot.hidden = !o.isActive();
+        foot.hidden = !o.isActive(r);
     }
+    function paintModels(rows) {
+        models.hidden = rows.length < 2;
+        const key = rows.map(function (r) { return r.label; }).join('\n');
+        if (key !== modelsKey) {
+            modelsKey = key;
+            models.textContent = '';
+            rows.forEach(function (r, i) {
+                const b = button(r.label, 'trn-seg-btn trn-mon-model');
+                b.dataset.index = String(i);
+                b.setAttribute('role', 'tab');
+                b.addEventListener('click', function () { show(i); });
+                models.appendChild(b);
+            });
+        }
+        rows.forEach(function (r, i) {
+            const b = models.children[i];
+            b.setAttribute('aria-selected', i === idx ? 'true' : 'false');
+            b.setAttribute('aria-pressed', i === idx ? 'true' : 'false');
+            b.title = r.status === 'pending' ? 'Not started yet' : '';
+        });
+    }
+    /** Show the run's model `i` (its plot, runtime lines, images, Stop Early / Cancel). */
+    function show(i) {
+        if (closed || i === idx || i < 0 || i >= rowsOf().length) return;
+        // The card keeps the tallest height it has had, so the strip stays under the pointer going back and forth
+        // (a model with no plot yet is shorter, and the card is centred).
+        card.style.minHeight = Math.max(parseFloat(card.style.minHeight) || 0, card.offsetHeight) + 'px';
+        idx = i;
+        vizShown = ''; vizWant = ''; vizTries = 0;
+        if (vizRetry) { clearTimeout(vizRetry); vizRetry = null; }
+        vizImg.hidden = true; vizLabel.textContent = '';
+        plot.resetZoom();
+        if (o.onShow) o.onShow(i);
+        paint();
+    }
+    /** The images' source: the shown model's run folder + Validation / Train (an image read for another is dropped). */
+    function vizKey() { const r = rowsOf()[idx]; return (r && r.runDir) + '|' + vizKind; }
     function paintViz(r) {
         viz.hidden = !o.readFile || !r.runDir;
         if (viz.hidden) return;
@@ -164,7 +217,7 @@ export function openTrainingMonitor(o) {
             return o.readFile(r.runDir + sep + 'viz' + sep + name).then(function (b) { return isCompletePng(b) ? b : null; }, function () { return null; });
         };
         // The newest image; while it is missing or half-written, the previous epoch's (when none of this kind is up).
-        const kind = vizKind, shownKind = vizShown.indexOf(vizKind + '.') === 0;
+        const key = vizKey(), shownKind = vizShown.indexOf(vizKind + '.') === 0;
         read(want).then(function (bytes) {
             if (bytes) return { name: want, bytes: bytes };
             if (shownKind || last < 1) return null;
@@ -173,7 +226,7 @@ export function openTrainingMonitor(o) {
         }).then(function (got) {
             vizBusy = false;
             if (closed) return;
-            if (kind !== vizKind) { paint(); return; }   // the other tab was picked meanwhile
+            if (key !== vizKey()) { paint(); return; }   // another model or tab was picked meanwhile
             if (got) showViz(got.name, got.bytes);
             if (got && got.name === want) return;
             vizTries++;
@@ -230,7 +283,7 @@ export function openTrainingMonitor(o) {
     scrim.addEventListener('mousedown', function (e) { if (e.target === scrim) close(); });
     stop.addEventListener('click', function () { o.onStopEarly(); });
     cancel.addEventListener('click', function () { o.onCancel(); });
-    const api = { update: update, close: close, isOpen: function () { return !closed; } };
+    const api = { update: update, close: close, isOpen: function () { return !closed; }, show: show, index: function () { return idx; } };
     open = api;
     paint();
     x.focus();

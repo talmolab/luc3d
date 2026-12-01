@@ -16,6 +16,8 @@
  *  5. The Train tab with nothing saved waits; it shows the previous epoch's image when only that exists,
  *     then the newest; Validation shows its own again.
  *  6. A finished model whose images are gone: "No image for this epoch …" after a few tries, then no more reads.
+ *  7. Switching models in the monitor's strip: the other model's image (same file name, its own run folder),
+ *     never the first one's; a model not started yet has no images.
  *
  * Usage: node tests/e2e/training-monitor-viz.mjs   (PORT= to move its server)
  */
@@ -178,6 +180,31 @@ try {
     const n1 = await page.evaluate(() => window.__disk.stats);
     check(!s6.shown && !s6.broken && /^No image for this epoch/.test(s6.empty) && s6.label === 'validation.0005.png', '"No image for this epoch …" after a few tries', s6);
     check(n1 === n0, 'then it stops reading, even as the panel repaints', { before: n0, after: n1 });
+    await page.evaluate(() => window.__mon.close());
+
+    console.log('\n7. Switching models');
+    await page.evaluate(async () => {
+        window.__disk.files.clear();
+        window.__disk.put('/runA/viz/validation.0000.png', window.__png);
+        const { openTrainingMonitor } = await import('./ui/training-monitor.js');
+        const { emptyModelProgress } = await import('./pose/connect/job-stream.js');
+        const mk = (label, dir, status, epochs) => Object.assign(emptyModelProgress(label, 200), { status, runDir: dir, epochStartedAt: Date.now(),
+            epochSamples: epochs.map((e) => ({ epoch: e, trainLoss: 0.05, valLoss: 0.04 })), epoch: epochs.length });
+        window.__rows = [mk('Centroid', '/runA', 'completed', [0]), mk('Centered Instance', '/runB', 'running', [0]), mk('Third', null, 'pending', [])];
+        window.__mon = openTrainingMonitor({ rows: () => window.__rows, index: 0, runStatus: () => 'running', isActive: (r) => r.status === 'running',
+            errorLines: () => [], onStopEarly() {}, onCancel() {}, readFile: (p) => window.lucidDesktop.fs.readFile(p) });
+    });
+    check(await waitShown('validation.0000.png'), 'Centroid: its image');
+    await page.click('#trnMonModels .trn-mon-model[data-index="1"]');
+    await wait(500);
+    const s7a = await state();
+    check(!s7a.shown && !s7a.broken && /^Waiting/.test(s7a.empty), 'Centered Instance, its file not saved yet: waits (not Centroid\'s image of the same name)', s7a);
+    await page.evaluate(() => window.__disk.put('/runB/viz/validation.0000.png', window.__png));
+    check(await waitShown('validation.0000.png'), 'then its own image');
+    await page.click('#trnMonModels .trn-mon-model[data-index="2"]');
+    check(await page.evaluate(() => document.getElementById('trnMonViz').hidden), 'a model not started yet: no images');
+    await page.click('#trnMonModels .trn-mon-model[data-index="0"]');
+    check(await waitShown('validation.0000.png'), 'back to Centroid: its image again');
     await page.evaluate(() => window.__mon.close());
 } catch (e) {
     console.error(e);

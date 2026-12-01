@@ -1326,17 +1326,16 @@ function endRow(r, outcome) {
     return out;
 }
 
-/** Open the Training Monitor on row `i` (sleap-app: click a progress row). */
+/** Open the Training Monitor on row `i` (sleap-app: click a progress row); its strip switches to the run's other models. */
 function openMonitor(i) {
     if (!run.rows[i]) return;
     monitorIndex = i;
     openTrainingMonitor({
-        row: function () { return run.rows[monitorIndex]; },
+        rows: function () { return run.rows; },
+        index: i,
+        onShow: function (j) { monitorIndex = j; },
         runStatus: function () { return run.status; },
-        isActive: function () {
-            const r = run.rows[monitorIndex];
-            return isRunning() && !!r && r.status === 'running' && !run.cancelled;
-        },
+        isActive: function (r) { return isRunning() && !!r && r.status === 'running' && !run.cancelled; },
         errorLines: function () { return run.errorTail.slice(); },
         onStopEarly: stopEarly,
         onCancel: cancelTraining,
