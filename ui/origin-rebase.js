@@ -885,6 +885,15 @@ function finishRebase() {
     renderOriginResult();
     refreshPlanePanel();
     syncPlanes3D();
+    // The cameras moved with the points (`applyOriginRebase` re-set their
+    // extrinsics in place), but their pyramids are meshes built once from the
+    // old numbers: redraw them as a session switch does, or the drawn cameras
+    // sit off the re-based points until the next switch or reload. Before
+    // `fitToScene`, which measures these meshes.
+    if (viewport3d && state.session && state.session.cameras) {
+        viewport3d.cameras = state.session.cameras;
+        viewport3d.addCameraPyramids();
+    }
     // The pose skeletons in the 3D scene are built from `points3d`, which every
     // one of them just had replaced, so the viewport has to be rebuilt rather
     // than merely re-framed. 2D is untouched but `drawAllOverlays` re-derives
