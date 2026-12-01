@@ -14,14 +14,14 @@
  *  - one scroller (the list); Lucide icons from the rail's set;
  *  - a scrim + card (`.rfb-*`): Esc and a scrim click close, Tab trapped (`trapModal`).
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=ceb10555171c';
-import { createRemoteBrowserStore } from '../../pose/connect/remote-browser-store.js?v=ceb10555171c';
+import { useConnectStore } from '../../pose/connect/store.js?v=cfc4970adbb1';
+import { createRemoteBrowserStore } from '../../pose/connect/remote-browser-store.js?v=cfc4970adbb1';
 import {
     KIND_LABELS, baseName, fileKind, filterLabel, formatModified, formatSize, joinPath, matchesFilter,
     matchesSearch, mountRootFor, normalizeFilter, parentPath, pathTrail, sortEntries,
-} from '../../pose/connect/remote-browser.js?v=ceb10555171c';
-import { trapModal } from './layers.js?v=ceb10555171c';
-import { el, button, icon as baseIcon } from './dom.js?v=ceb10555171c';
+} from '../../pose/connect/remote-browser.js?v=cfc4970adbb1';
+import { trapModal } from './layers.js?v=cfc4970adbb1';
+import { el, button, icon as baseIcon } from './dom.js?v=cfc4970adbb1';
 
 export { mountRootFor };
 

@@ -29,7 +29,7 @@
  *
  * Imports only inside `pose/connect/` (Node tests: tests/test-remote-training-plan.mjs).
  */
-import { emptyModelProgress, applyTelemetry, withEpochSize } from './job-stream.js?v=ceb10555171c';
+import { emptyModelProgress, applyTelemetry, withEpochSize } from './job-stream.js?v=cfc4970adbb1';
 
 export const REMOTE_LABELS_WARN_BYTES = 10 * 1024 * 1024;
 export const REMOTE_LABELS_MAX_BYTES = 150 * 1024 * 1024;

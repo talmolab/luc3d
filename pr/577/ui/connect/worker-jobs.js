@@ -13,22 +13,22 @@
  *  - Run again is hidden on a failed TRAIN job (Inference-only wizard);
  *  - Fetch & Load connects first when needed, then `loadJobPredictions`; confirms via `ui/ask.js`.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=ceb10555171c';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=ceb10555171c';
+import { useConnectStore } from '../../pose/connect/store.js?v=cfc4970adbb1';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=cfc4970adbb1';
 import {
     isManagedJob, siblingJobIds, jobTitle, canDeleteRun, deleteRunMessage, statusChipFor, jobStatusChip,
     jobTimeLabel, groupTimeLabel, groupJobs, jobMatches, isActiveGroup, unfinishedJobs, cancelRunConfirm,
     endJobConfirm,
-} from '../../pose/connect/job-groups.js?v=ceb10555171c';
-import { DEFAULT_POLL_MS } from '../../pose/connect/worker-ui-helpers.js?v=ceb10555171c';
-import { askConfirm } from '../ask.js?v=ceb10555171c';
-import { railIconSvg } from '../panel-rail-icons.js?v=ceb10555171c';
-import { notify } from './notify.js?v=ceb10555171c';
-import { openJobViewer } from './job-viewer.js?v=ceb10555171c';
-import { loadJobPredictions } from './merge-predictions-dialog.js?v=ceb10555171c';
-import { openProjectInfo } from './remote-inference.js?v=ceb10555171c';
-import * as wizard from './new-job-wizard.js?v=ceb10555171c';
-import { el, button, errMsg } from './dom.js?v=ceb10555171c';
+} from '../../pose/connect/job-groups.js?v=cfc4970adbb1';
+import { DEFAULT_POLL_MS } from '../../pose/connect/worker-ui-helpers.js?v=cfc4970adbb1';
+import { askConfirm } from '../ask.js?v=cfc4970adbb1';
+import { railIconSvg } from '../panel-rail-icons.js?v=cfc4970adbb1';
+import { notify } from './notify.js?v=cfc4970adbb1';
+import { openJobViewer } from './job-viewer.js?v=cfc4970adbb1';
+import { loadJobPredictions } from './merge-predictions-dialog.js?v=cfc4970adbb1';
+import { openProjectInfo } from './remote-inference.js?v=cfc4970adbb1';
+import * as wizard from './new-job-wizard.js?v=cfc4970adbb1';
+import { el, button, errMsg } from './dom.js?v=cfc4970adbb1';
 
 function confirmOpts(req) { return { title: req.title, okLabel: req.confirmLabel, cancelLabel: req.cancelLabel }; }
 

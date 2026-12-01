@@ -16,7 +16,7 @@
  * 3. none — outputs stay in the worker's job folder.
  * The user can pick another folder (Change…), remembered per project+worker.
  */
-import { isWorkerPath, translatePath } from "./path-mappings.js?v=ceb10555171c";
+import { isWorkerPath, translatePath } from "./path-mappings.js?v=cfc4970adbb1";
 
 /**
  * @typedef {"project" | "serve-folder" | "chosen"} OutputDirSource
@@ -43,7 +43,7 @@ export function projectFolderName(projectName) {
  * @param {{
  *   projectPath: string | null,
  *   projectName: string,
- *   rules: import("./path-mappings.js?v=ceb10555171c").PathMapping[],
+ *   rules: import("./path-mappings.js?v=cfc4970adbb1").PathMapping[],
  *   mounts: string[],
  *   serveFolder: string | null,
  *   isSharedFolder: (path: string) => Promise<boolean>,

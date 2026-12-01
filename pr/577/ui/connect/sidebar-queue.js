@@ -10,17 +10,17 @@
  *  - "my project" = `lucidProjectTag` of the open project, not a path;
  *  - confirms via `ui/ask.js`, toasts via `notify.js`; a response after a worker switch is dropped.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=ceb10555171c';
-import { groupJobs, isManagedJob, jobTitle, endJobConfirm, queueRunEntries, unfinishedJobs, cancelRunConfirm } from '../../pose/connect/job-groups.js?v=ceb10555171c';
+import { useConnectStore } from '../../pose/connect/store.js?v=cfc4970adbb1';
+import { groupJobs, isManagedJob, jobTitle, endJobConfirm, queueRunEntries, unfinishedJobs, cancelRunConfirm } from '../../pose/connect/job-groups.js?v=cfc4970adbb1';
 import {
     failedRunShown, loadDismissedFailedRuns, saveDismissedFailedRuns, DEFAULT_POLL_MS,
-} from '../../pose/connect/worker-ui-helpers.js?v=ceb10555171c';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=ceb10555171c';
-import { askConfirm } from '../ask.js?v=ceb10555171c';
-import { state } from '../app-state.js?v=ceb10555171c';
-import { notify } from './notify.js?v=ceb10555171c';
-import { createQueueRunList } from './worker-queue.js?v=ceb10555171c';
-import { el } from './dom.js?v=ceb10555171c';
+} from '../../pose/connect/worker-ui-helpers.js?v=cfc4970adbb1';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=cfc4970adbb1';
+import { askConfirm } from '../ask.js?v=cfc4970adbb1';
+import { state } from '../app-state.js?v=cfc4970adbb1';
+import { notify } from './notify.js?v=cfc4970adbb1';
+import { createQueueRunList } from './worker-queue.js?v=cfc4970adbb1';
+import { el } from './dom.js?v=cfc4970adbb1';
 
 function storage() {
     try { return window.localStorage; } catch (e) { return null; }
