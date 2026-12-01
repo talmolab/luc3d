@@ -8972,6 +8972,14 @@ deliberately makes no claim that a folder `.toml` beats the calibration embedded
 in the `.slp`: true of `handleLoadSessionFolderSingleSlp`, but NOT of reopening
 the `project.slp`, which never scans a folder.
 
+**After the swap, `finishRebase` redraws the 3D scene:** planes, the pose
+skeletons, the overlays and the camera pyramids. The cameras' extrinsics are
+re-set in place, but their pyramids are meshes built from the old numbers, so it
+re-assigns the active session's cameras to the viewport and calls
+`addCameraPyramids` (as a session switch does) before `fitToScene`; without that
+the drawn cameras sat off the re-based points until a switch or reload. Test:
+`tests/test-rebase-redraws-cameras.mjs`.
+
 **The project IS saved, automatically.** `autoSaveAfterRebase` runs `quickSave`
 as the commit's last step, so `project.slp` agrees with the calibration written
 beside it. It saves ONLY when `state.slpFileHandle` already exists: `quickSave`
