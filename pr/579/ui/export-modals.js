@@ -8,9 +8,9 @@
 //
 // Extracted from app.js per the consolidated Pass 3 plan, Module 13.
 
-import { noteProgress } from './progress-delta.js?v=036170f05fbd';
-import { state, viewport3d, timeline, getActiveSession } from './app-state.js?v=036170f05fbd';
-import { InstanceGroup, pooledPoints3d } from '../pose/pose-data.js?v=036170f05fbd';
+import { noteProgress } from './progress-delta.js?v=cc3ff4977eac';
+import { state, viewport3d, timeline, getActiveSession } from './app-state.js?v=cc3ff4977eac';
+import { InstanceGroup, pooledPoints3d } from '../pose/pose-data.js?v=cc3ff4977eac';
 import {
     triangulateAndReproject,
     frameHasGroupedUserInstances,
@@ -26,15 +26,15 @@ import {
     triangulationSettingsKey,
     triangulationMethodLabel,
     dropAllDerivedTriangulationState,
-} from '../pose/triangulation.js?v=036170f05fbd';
-import { Viewport3D } from './viewport3d.js?v=036170f05fbd';
-import { getTrackColor, getGroupColor } from './overlays.js?v=036170f05fbd';
-import { drawAllOverlays, setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE } from './rendering.js?v=036170f05fbd';
-import { updateInfoPanel } from './info-panel.js?v=036170f05fbd';
-import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=036170f05fbd';
-import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=036170f05fbd';
-import { createGroupSolver } from '../pose/triangulation-pool.js?v=036170f05fbd';
-import { createIdentityGroupingRun, groupFrameByIdentity } from '../pose/triangulate-all-core.js?v=036170f05fbd';
+} from '../pose/triangulation.js?v=cc3ff4977eac';
+import { Viewport3D } from './viewport3d.js?v=cc3ff4977eac';
+import { getTrackColor, getGroupColor } from './overlays.js?v=cc3ff4977eac';
+import { drawAllOverlays, setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE } from './rendering.js?v=cc3ff4977eac';
+import { updateInfoPanel } from './info-panel.js?v=cc3ff4977eac';
+import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=cc3ff4977eac';
+import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=cc3ff4977eac';
+import { createGroupSolver } from '../pose/triangulation-pool.js?v=cc3ff4977eac';
+import { createIdentityGroupingRun, groupFrameByIdentity } from '../pose/triangulate-all-core.js?v=cc3ff4977eac';
 import {
     exportSlpClientSide,
     exportSlpMultiSession,
@@ -46,22 +46,22 @@ import {
     findSkeletonMismatch,
     buildPoints3dH5,
     buildReprojH5,
-} from '../import-export/file-io.js?v=036170f05fbd';
+} from '../import-export/file-io.js?v=cc3ff4977eac';
 
 // Pass 3i-3: update3DViewport moved to pose/initialization.js.
-import { update3DViewport } from '../pose/initialization.js?v=036170f05fbd';
-import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=036170f05fbd';
-import { fileSystemAccessHint } from './browser-hints.js?v=036170f05fbd';
-import { pickExportFolder } from '../loading/folder-picker-start.js?v=036170f05fbd';
-import { chooseProofreadSource, proofreadSlpName } from '../loading/percam-slp-choice.js?v=036170f05fbd';
-import { noteTriangulateRunMarked, markTriangulatedGroups } from '../pose/run-state.js?v=036170f05fbd';
+import { update3DViewport } from '../pose/initialization.js?v=cc3ff4977eac';
+import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=cc3ff4977eac';
+import { fileSystemAccessHint } from './browser-hints.js?v=cc3ff4977eac';
+import { pickExportFolder } from '../loading/folder-picker-start.js?v=cc3ff4977eac';
+import { chooseProofreadSource, proofreadSlpName } from '../loading/percam-slp-choice.js?v=cc3ff4977eac';
+import { noteTriangulateRunMarked, markTriangulatedGroups } from '../pose/run-state.js?v=cc3ff4977eac';
 // The two video-export modals share ONE set of quality tiers, one bitrate
 // formula, one H.264 level table and one streaming threshold. They used to keep
 // private copies of all four and had silently drifted apart (a 2x bitrate floor
 // gap at the smallest tier, and two disagreeing level tables).
 import {
     RES_PRESETS, bitrateFor, estimatedBytes, h264CodecFor, shouldStreamToDisk,
-} from './overlay-export-layout.js?v=036170f05fbd';
+} from './overlay-export-layout.js?v=cc3ff4977eac';
 
 // ============================================
 // Group by Track & Triangulate All
