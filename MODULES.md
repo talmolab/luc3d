@@ -13261,8 +13261,9 @@ a calibration or WebGL.
 
 **Purpose.** Training ▸ Edit models… ("Models to train"), the reverse of Inference ▸ Assign models…. Centre column:
 the Models fold (`#trnMmModelsFold`, open by default, not remembered: "Models" + the count) holding Start from (One
-model, all views / One per view / By name: the view-name tokens; the new models start from the shown model's
-settings), + New model and the cards (`#trnMmModels`: swatch, name, type badge, ⚙, ✕; view TAGS with ✕ and a
+model, all views / One per view / By name: the view-name tokens; over the views that will train, labelled and
+checked (`splitViewList`; every view while none is labelled), so a view with no label gets no model; the new models
+start from the shown model's settings), + New model and the cards (`#trnMmModels`: swatch, name, type badge, ⚙, ✕; view TAGS with ✕ and a
 "+ Add view" select; "follows every view" for an `auto` model; a settings line). A click ANYWHERE on a card selects
 its model (but on its ✕, a tag's ✕ or "+ Add view"): a press and a release on the same model's card, matched by
 model id on `#trnMmModels` (a `click` on the pressed node was lost whenever the cards re-rendered in between: a

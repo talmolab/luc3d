@@ -53,6 +53,9 @@
  *      head's values. A one-head model (Bottom-Up): the same fields, no tabs and no frame.
  *  17. A long name: a model named with the field's full 60 characters copies to "<cut> copy" and "<cut> copy 2",
  *      each at most 60 characters, whole in the name field and on its card.
+ *  18. Start from covers only the views that will train: with five views, two of them unlabelled (the user's case: a
+ *      second session's "cameras" that are sleap-nn run folders, no label), One per view makes three models, By name
+ *      groups only the labelled views, and a view unchecked in Run settings gets no model either.
  * Usage: node tests/e2e/training-models-modal.mjs   (PORT= to move its server; SHOT=file.png screenshots the modal;
  *        SHOT_HEADS=file.png the side panel with a Top-Down model's heads' box)
  */
@@ -710,6 +713,37 @@ try {
     check(shown17.value === L60.slice(0, 53) + ' copy 2' && (await mcards()).some((c) => c.name === shown17.value),
         'the newest copy\'s whole name is in the name field and on its card', shown17.value);
     await applyModels(page);
+
+    console.log('\n18. Start from: only the views that will train');
+    const page18 = await context.newPage();
+    page18.setDefaultTimeout(30000);
+    page18.on('pageerror', (e) => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
+    await page18.goto(`${BASE}/index.html`);
+    await page18.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 60000 });
+    await page18.waitForSelector('.panel-rail-btn[data-tab="tabTraining"]', { state: 'attached' });
+    await page18.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
+    const CAMS18 = ['Camera0_mid', 'Camera1_topB', 'Camera5_sideR', '261124_233647.centered_instance.n=800', '261124_233647.centroid.n=800'];
+    const r18load = await loadTrainingSession(page18, { cams: CAMS18, unlabelled: CAMS18.slice(3) });
+    await openModels(page18);
+    const names18 = () => page18.$$eval('#trnMmModels .trn-mm-card .trn-mm-name', (ns) => ns.map((n) => n.textContent));
+    const byName18 = await page18.$eval('#trnMmSplitName', (b) => b.textContent);
+    check(r18load.views.length === 5 && byName18 === 'By name: mid · top · side',
+        'five views (two unlabelled): By name groups only the labelled ones', { views: r18load.views, byName18 });
+    await page18.locator('#trnMmSplitEach').click();
+    const each18 = await names18();
+    check(each18.join() === 'Camera0_mid,Camera1_topB,Camera5_sideR', 'One per view: one model per labelled view, none for the two unlabelled', each18);
+    await page18.locator('#trnMmSplitName').click();
+    check((await names18()).join() === 'Mid views,Top views,Side views', 'By name: one model per word of the labelled views', await names18());
+    // Uncheck a labelled view in Run settings: it will not train, so One per view leaves it out too.
+    await page18.click('#trnMmRunFold > summary');
+    const box18 = page18.locator('#trnMmRunFold .trn-vrow[data-view="Camera1_topB"] input[type="checkbox"]').first();
+    const hasBox = await box18.count();
+    if (hasBox) await box18.uncheck();
+    await page18.locator('#trnMmSplitEach').click();
+    const each18b = await names18();
+    check(hasBox > 0 && each18b.join() === 'Camera0_mid,Camera5_sideR', 'a view unchecked in Run settings gets no model either', { hasBox, each18b });
+    await closeModels(page18);
+    await page18.close();
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));
     fails++;

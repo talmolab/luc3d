@@ -4,13 +4,14 @@
  * and a prediction on frame 7, then the Training panel's label analysis refreshed. Under the
  * desktop e2e's mock Tauri (`window.__mock`) the videos are also put on its disk under /rec.
  * `o.cams` names other views (the same frames and labels each; e.g. eight views for the Models modal's card clicks).
+ * `o.unlabelled` names views among them that get a video and no `.slp` (no label at all).
  *
  * @param {import('playwright').Page} page
- * @param {{cams?: string[]}} [o]
+ * @param {{cams?: string[], unlabelled?: string[]}} [o]
  * @returns {Promise<{views: string[]}>}
  */
 export function loadTrainingSession(page, o) {
-    return page.evaluate(async (camList) => {
+    return page.evaluate(async ({ camList, unlabelled }) => {
         const enc = await import('./ui/video-encode.js');
         const fio = await import('./import-export/file-io.js');
         const pd = await import('./pose/pose-data.js');
@@ -60,10 +61,10 @@ export function loadTrainingSession(page, o) {
         }
         const files = [mkFile([toml], ROOT + '/calibration.toml', 'text/plain')];
         CAMS.forEach((cn, i) => files.push(mkFile([vids[i]], ROOT + '/' + cn + '/' + cn + '.mp4', 'video/mp4')));
-        for (const cn of CAMS) files.push(mkFile([await slp(cn)], ROOT + '/' + cn + '/' + cn + '.slp'));
+        for (const cn of CAMS) if (unlabelled.indexOf(cn) === -1) files.push(mkFile([await slp(cn)], ROOT + '/' + cn + '/' + cn + '.slp'));
         AS.state.sessions = []; AS.state.activeSessionIdx = 0; AS.state.videoFiles = []; AS.state.session = null; AS.state.views = [];
         await loader.handleLoadSessionFolderPerCamera(files, false);
         (await import('./ui/training-panel.js'))._trainingAnalyze();
         return { views: AS.state.views.map((v) => v.name) };
-    }, (o && o.cams) || null);
+    }, { camList: (o && o.cams) || null, unlabelled: (o && o.unlabelled) || [] });
 }
