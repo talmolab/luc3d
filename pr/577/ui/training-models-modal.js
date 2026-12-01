@@ -33,11 +33,11 @@
  *
  * Data: `pose/training-models.js` (plain, Node-tested).
  */
-import { trapModal } from './connect/layers.js?v=76114a9fba64';
-import { createModels3DPane } from './models-3d-pane.js?v=76114a9fba64';
+import { trapModal } from './connect/layers.js?v=ceb10555171c';
+import { createModels3DPane } from './models-3d-pane.js?v=ceb10555171c';
 import {
     modelViews, modelsOfView, toggleModelView, addModelViews, removeModelViews, splitViews, viewTokens, inferenceModelOf, copyModel,
-} from '../pose/training-models.js?v=76114a9fba64';
+} from '../pose/training-models.js?v=ceb10555171c';
 
 const UNASSIGNED_COLOR = '#6b6b6b';
 

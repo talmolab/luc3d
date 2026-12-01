@@ -16,11 +16,11 @@
  *    on with the next model, as locally); Cancel sends `mode:"cancel"` to every active train job
  *    of this run.
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=76114a9fba64';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=76114a9fba64';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=76114a9fba64';
-import { VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, sessionRootOf } from '../../pose/connect/remote-inference-plan.js?v=76114a9fba64';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=76114a9fba64';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=ceb10555171c';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=ceb10555171c';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=ceb10555171c';
+import { VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, sessionRootOf } from '../../pose/connect/remote-inference-plan.js?v=ceb10555171c';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=ceb10555171c';
 
 function S() { return useConnectStore.getState(); }
 

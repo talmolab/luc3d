@@ -8978,7 +8978,20 @@ div.track-summary-steps { padding-left: 0; }
 .trn-seg-btn:last-child { border-right: none; }
 .trn-seg-btn[aria-pressed="true"] { background: var(--accent-dim); color: var(--text-primary); }
 .trn-seg-btn:disabled { cursor: default; opacity: 0.6; }
-.trn-tabs { margin-bottom: 2px; }
+/* The shown model's heads (Top-Down: Centroid | Centered Instance): a tabbed card. The tabs sit on its top edge, the
+   selected one joined to it (same fill, over the card's border), and the card holds only that head's own fields; the
+   model's own fields (Anchor Part) stay above it. One head: no tabs, no frame. */
+.trn-headbox { display: flex; flex-direction: column; }
+.trn-headtabs { display: flex; align-items: flex-end; gap: 3px; padding: 0 8px; margin-bottom: -1px; position: relative; z-index: 1; }
+.trn-headtab { flex: none; padding: 4px 12px; font-size: 10.5px; color: var(--text-muted); background: var(--bg-primary); cursor: pointer;
+  border: 1px solid var(--border-color); border-bottom: none; border-radius: 5px 5px 0 0; box-shadow: inset 0 -1px 0 var(--border-light); }
+.trn-headtab:hover { color: var(--text-primary); }
+.trn-headtab[aria-selected="true"] { background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border-light);
+  box-shadow: inset 0 2px 0 var(--accent); }
+.trn-headtab:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.trn-headbody { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border-light); border-radius: 6px;
+  background: var(--bg-secondary); }
+.trn-headbox-one .trn-headbody { padding: 0; border: none; border-radius: 0; background: none; }
 .trn-chips { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
 /* Training ▸ Models to train… (ui/training-models-modal.js): models in the centre, the views folded, a settings side panel, the 3D view. */
 .trn-mm { min-width: 760px; min-height: 420px; }

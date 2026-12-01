@@ -11,27 +11,28 @@
  *
  * LUCID changes:
  *  - one job per view; another session's result is refused until that session is current;
- *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch.
+ *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch;
+ *  - Expand hands the host `fullLog` itself, so the log window follows the run while open.
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=76114a9fba64';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=76114a9fba64';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=76114a9fba64';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=76114a9fba64';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=76114a9fba64';
-import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=76114a9fba64';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=ceb10555171c';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=ceb10555171c';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=ceb10555171c';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=ceb10555171c';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=ceb10555171c';
+import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=ceb10555171c';
 import {
     VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, planRemoteRun, pendingFetches,
     lastProgress, lastErrorLine, sessionRootOf, unresolvedViews, progressFromLine,
-} from '../../pose/connect/remote-inference-plan.js?v=76114a9fba64';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=76114a9fba64';
-import { state } from '../app-state.js?v=76114a9fba64';
-import { mergeViewPredictions } from '../inference-merge.js?v=76114a9fba64';
-import { railIconSvg } from '../panel-rail-icons.js?v=76114a9fba64';
-import { noteProgress, resetProgress } from '../progress-delta.js?v=76114a9fba64';
-import { formatEta } from '../inference-args.js?v=76114a9fba64';
-import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=76114a9fba64';
-import { el, button, icon as baseIcon } from './dom.js?v=76114a9fba64';
-import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=76114a9fba64';
+} from '../../pose/connect/remote-inference-plan.js?v=ceb10555171c';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=ceb10555171c';
+import { state } from '../app-state.js?v=ceb10555171c';
+import { mergeViewPredictions } from '../inference-merge.js?v=ceb10555171c';
+import { railIconSvg } from '../panel-rail-icons.js?v=ceb10555171c';
+import { noteProgress, resetProgress } from '../progress-delta.js?v=ceb10555171c';
+import { formatEta } from '../inference-args.js?v=ceb10555171c';
+import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=ceb10555171c';
+import { el, button, icon as baseIcon } from './dom.js?v=ceb10555171c';
+import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=ceb10555171c';
 
 function icon(name, cls) { return baseIcon(name, cls, 'inf-icon'); }
 function basename(p) { return String(p).split(/[\\/]/).pop(); }
@@ -131,7 +132,7 @@ export async function fetchAndLoadJobs(jobs, o) {
  *   getProjectInfo: () => {fileName: string | null, sessionFolders: string[]},
  *   mergeFile: (file: File, view: string, mode: string) => Promise<{instances: number, frames: number, deleted: number}>,
  *   getMode: () => string,
- *   openLogDialog?: (lines: string[]) => void,
+ *   openLogDialog?: (lines: () => string[]) => void,   // the full log, re-read while the dialog is open
  *   onChange: () => void,
  * }} host
  */
@@ -633,11 +634,12 @@ export function createRemoteInference(host) {
         logHead.appendChild(el('span', 'inf-label', 'Log'));
         const expand = button('btn btn-sm inf-btn-ghost'); expand.id = 'infRemoteLogExpand';
         expand.append(icon('maximize-2'), ' Expand');
-        expand.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog()); });
+        // fullLog itself, not a copy: the dialog re-reads it, so it follows the run while open.
+        expand.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog); });
         logHead.appendChild(expand);
         const logPre = el('pre', 'inf-log'); logPre.id = 'infRemoteLog';
         logPre.title = 'Click to open the full log';
-        logPre.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog()); });
+        logPre.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog); });
         logWrap.append(logHead, logPre);
         const copyBtn = button('btn btn-sm inf-btn-outline'); copyBtn.id = 'infRemoteLogCopy';
         copyBtn.append(icon('copy'), ' Copy Log');

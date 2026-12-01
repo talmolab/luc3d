@@ -53,12 +53,12 @@
  * streams from the columnar store untouched.
  */
 
-import { _buildSioPoints } from './file-io.js?v=76114a9fba64';
-import { points3dNodeCount } from '../pose/pose-data.js?v=76114a9fba64';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=76114a9fba64';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=76114a9fba64';
-import { writePlaneMetadata } from './plane-metadata.js?v=76114a9fba64';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=76114a9fba64';
+import { _buildSioPoints } from './file-io.js?v=ceb10555171c';
+import { points3dNodeCount } from '../pose/pose-data.js?v=ceb10555171c';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=ceb10555171c';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=ceb10555171c';
+import { writePlaneMetadata } from './plane-metadata.js?v=ceb10555171c';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=ceb10555171c';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;

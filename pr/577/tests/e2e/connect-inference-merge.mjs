@@ -265,6 +265,10 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     await page.click('#infRemoteLogExpand');
     const dlg = await page.evaluate(() => document.querySelector('#infLogDialog .inf-log-full').textContent);
     check(/\$ Remote \(2 videos\): \[/.test(dlg) && /"data_path": "\/data\/sess\/cam1\/cam1\.mp4"/.test(dlg) && /-> |→ cam1 submitted/.test(dlg), 'Expand shows the whole log: the echoed spec and the submit lines', dlg.slice(0, 200));
+    worker.log(j2.job_id, 'A line logged while the full log is open', {});
+    await page.waitForFunction(() => /\[cam2\] A line logged while the full log is open/.test(document.querySelector('#infLogDialog .inf-log-full').textContent), null, { timeout: 10000 })
+        .then(() => check(true, 'the open full log follows the run: a line logged after it opened shows up'),
+            () => check(false, 'the open full log follows the run: a line logged after it opened shows up'));
     await page.keyboard.press('Escape');
     check(await page.evaluate(() => !document.getElementById('infLogDialog') && document.getElementById('infRemoteLogCopy').hidden), 'Esc closes it; Copy Log waits for the run to end');
     check(await page.evaluate(() => document.getElementById('infFetchLoad').hidden), 'no Fetch while running');

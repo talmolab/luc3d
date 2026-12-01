@@ -39,22 +39,23 @@
  * `window.lucidDesktop` (src-tauri/js/lucid-desktop.js), looked up inside
  * `setupInferencePanel` and never on the web; it imports no desktop code.
  */
-import { state } from './app-state.js?v=76114a9fba64';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=76114a9fba64';
-import { railIconSvg } from './panel-rail-icons.js?v=76114a9fba64';
-import { setInfoTip } from './info-tip.js?v=76114a9fba64';
-import { noteProgress, resetProgress } from './progress-delta.js?v=76114a9fba64';
+import { state } from './app-state.js?v=ceb10555171c';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=ceb10555171c';
+import { railIconSvg } from './panel-rail-icons.js?v=ceb10555171c';
+import { setInfoTip } from './info-tip.js?v=ceb10555171c';
+import { noteProgress, resetProgress } from './progress-delta.js?v=ceb10555171c';
 import {
     defaultInferenceConfig, INFERENCE_DEFAULTS, targetFrames, sampleFrames, pickInferenceSubcommand,
     parseProgressLine, formatDuration, formatEta, framesToSpec,
-} from './inference-args.js?v=76114a9fba64';
-import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=76114a9fba64';
-import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=76114a9fba64';
-import { mergeViewPredictions } from './inference-merge.js?v=76114a9fba64';
-import { createRemoteInference } from './connect/remote-inference.js?v=76114a9fba64';
-import { createBackendPicker } from './connect/backend-picker.js?v=76114a9fba64';
-import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=76114a9fba64';
-import { openModelsModal } from './inference-models-modal.js?v=76114a9fba64';
+} from './inference-args.js?v=ceb10555171c';
+import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=ceb10555171c';
+import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=ceb10555171c';
+import { mergeViewPredictions } from './inference-merge.js?v=ceb10555171c';
+import { createRemoteInference } from './connect/remote-inference.js?v=ceb10555171c';
+import { createBackendPicker } from './connect/backend-picker.js?v=ceb10555171c';
+import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=ceb10555171c';
+import { openModelsModal } from './inference-models-modal.js?v=ceb10555171c';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=ceb10555171c';
 
 export const INFERENCE_TAB_ID = 'tabInference';
 
@@ -748,31 +749,13 @@ function canRun() {
 // Log window (sleap-app LogTerminalDialog)
 // ---------------------------------------------------------------------------
 
+/**
+ * The full log; it follows the run while open. `lines`: the remote run's log (a function that
+ * rebuilds it, or a fixed array); none = the local run's (`run.log` is replaced at each Run).
+ */
 function openLogDialog(lines) {
-    if (document.getElementById('infLogDialog')) return;
-    const text = Array.isArray(lines) ? lines : run.log;
-    const scrim = el('div', 'inf-log-scrim');
-    scrim.id = 'infLogDialog';
-    scrim.setAttribute('data-shortcut-modal', '1');
-    const box = el('div', 'inf-log-dialog');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Inference log');
-    const head = el('div', 'inf-log-head');
-    head.appendChild(el('span', null, 'Inference log'));
-    const close = el('button', 'btn btn-sm', 'Close');
-    close.type = 'button';
-    head.appendChild(close);
-    const pre = el('pre', 'inf-log-full', text.join('\n'));
-    box.appendChild(head);
-    box.appendChild(pre);
-    scrim.appendChild(box);
-    document.body.appendChild(scrim);
-    pre.scrollTop = pre.scrollHeight;
-    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(); } }
-    function done() { document.removeEventListener('keydown', onKey, true); scrim.remove(); }
-    close.addEventListener('click', done);
-    scrim.addEventListener('click', function (e) { if (e.target === scrim) done(); });
-    document.addEventListener('keydown', onKey, true);
+    openLiveLogDialog({ id: 'infLogDialog', title: 'Inference log',
+        lines: lines != null ? lines : function () { return run.log; } });
 }
 
 // ---------------------------------------------------------------------------

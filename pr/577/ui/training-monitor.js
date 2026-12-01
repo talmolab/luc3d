@@ -16,10 +16,10 @@
  *    run folder's `viz/` while sleap-nn writes them (it deletes them when the run ends unless
  *    `keep_viz`); a worker's run folder is not reachable from the page.
  */
-import { createLossPlot } from './connect/loss-plot.js?v=76114a9fba64';
-import { trapModal } from './connect/layers.js?v=76114a9fba64';
-import { el, button } from './panel-form.js?v=76114a9fba64';
-import { rowRuntimeLines } from '../pose/training-metrics.js?v=76114a9fba64';
+import { createLossPlot } from './connect/loss-plot.js?v=ceb10555171c';
+import { trapModal } from './connect/layers.js?v=ceb10555171c';
+import { el, button } from './panel-form.js?v=ceb10555171c';
+import { rowRuntimeLines } from '../pose/training-metrics.js?v=ceb10555171c';
 
 let open = null;
 

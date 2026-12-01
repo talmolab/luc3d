@@ -48,43 +48,44 @@
  * Loaded on every build: `pose/initialization.js` imports it after the Inference panel. It talks
  * to native code only through `window.lucidDesktop`, inside `setupTrainingPanel`.
  */
-import { state } from './app-state.js?v=76114a9fba64';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=76114a9fba64';
-import { railIconSvg } from './panel-rail-icons.js?v=76114a9fba64';
-import { noteProgress, resetProgress } from './progress-delta.js?v=76114a9fba64';
-import { askConfirm } from './ask.js?v=76114a9fba64';
-import { createPanelForm, el, icon, button } from './panel-form.js?v=76114a9fba64';
+import { state } from './app-state.js?v=ceb10555171c';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=ceb10555171c';
+import { railIconSvg } from './panel-rail-icons.js?v=ceb10555171c';
+import { noteProgress, resetProgress } from './progress-delta.js?v=ceb10555171c';
+import { askConfirm } from './ask.js?v=ceb10555171c';
+import { createPanelForm, el, icon, button } from './panel-form.js?v=ceb10555171c';
 import {
     MODEL_TYPE_OPTIONS, MODEL_TYPE_HINT, DEFAULT_MODEL_TYPE, getConfigSlots, getSlotLabel, slotToHeadType, headLabel,
     profilesForHead, defaultProfile, detectHeadType, hyperparamsFromConfig, applyPanelSettings, finalizeConfig,
     anchorChoices, ROTATION_OPTIONS, MAX_EPOCHS_HINT, BATCH_SIZE_HINT, ROTATION_HINT, SCALE_HINT, ANCHOR_HINT, CROP_HINT,
     detectTrainingMode, applyTrainingMode, checkpointProblem, pickCheckpointFile,
-} from './training-args.js?v=76114a9fba64';
-import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=76114a9fba64';
+} from './training-args.js?v=ceb10555171c';
+import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=ceb10555171c';
 import {
     createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
-} from '../pose/training-models.js?v=76114a9fba64';
-import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js?v=76114a9fba64';
-import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js?v=76114a9fba64';
-import { recommendPipeline, skeletonCompatibility, arborescenceProblems, arborescenceMessage } from '../pose/training-recommend.js?v=76114a9fba64';
-import { countUserLabels, collectGroupLabels, buildTrainingLabels, trainingSlpBytes } from '../import-export/training-slp.js?v=76114a9fba64';
-import { findSkeletonMismatch } from '../import-export/file-io.js?v=76114a9fba64';
-import { createBackendPicker } from './connect/backend-picker.js?v=76114a9fba64';
-import { createRemoteTraining } from './connect/remote-training.js?v=76114a9fba64';
-import { bytesToBase64, payloadCheck, buildTrainSpec, initialRows, rowWithTelemetry, finishRow, rowText } from '../pose/connect/remote-training-plan.js?v=76114a9fba64';
-import { configureConnect } from '../pose/connect/store.js?v=76114a9fba64';
-import { formatRunTimestamp, formatDuration } from '../pose/connect/timestamp.js?v=76114a9fba64';
-import { plateauSettings } from '../pose/training-metrics.js?v=76114a9fba64';
-import { openTrainingMonitor, trainingMonitor } from './training-monitor.js?v=76114a9fba64';
-import { rowWithLocalProgress } from '../pose/training-local-progress.js?v=76114a9fba64';
+} from '../pose/training-models.js?v=ceb10555171c';
+import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js?v=ceb10555171c';
+import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js?v=ceb10555171c';
+import { recommendPipeline, skeletonCompatibility, arborescenceProblems, arborescenceMessage } from '../pose/training-recommend.js?v=ceb10555171c';
+import { countUserLabels, collectGroupLabels, buildTrainingLabels, trainingSlpBytes } from '../import-export/training-slp.js?v=ceb10555171c';
+import { findSkeletonMismatch } from '../import-export/file-io.js?v=ceb10555171c';
+import { createBackendPicker } from './connect/backend-picker.js?v=ceb10555171c';
+import { createRemoteTraining } from './connect/remote-training.js?v=ceb10555171c';
+import { bytesToBase64, payloadCheck, buildTrainSpec, initialRows, rowWithTelemetry, finishRow, rowText } from '../pose/connect/remote-training-plan.js?v=ceb10555171c';
+import { configureConnect } from '../pose/connect/store.js?v=ceb10555171c';
+import { formatRunTimestamp, formatDuration } from '../pose/connect/timestamp.js?v=ceb10555171c';
+import { plateauSettings } from '../pose/training-metrics.js?v=ceb10555171c';
+import { openTrainingMonitor, trainingMonitor } from './training-monitor.js?v=ceb10555171c';
+import { rowWithLocalProgress } from '../pose/training-local-progress.js?v=ceb10555171c';
 import { POST_TRAINING_TARGETS, POST_TRAINING_DEFAULTS, POST_TRAINING_TARGET_HINT, inferencePipelineFor, trainedModels,
-    skeletonChangeProblem, handoffPlan } from '../pose/training-handoff.js?v=76114a9fba64';
-import { runTrainedModels, showInferencePanel } from './inference-panel.js?v=76114a9fba64';
-import { openTrainingConfigDialog, trainingConfigDialog } from './training-config-dialog.js?v=76114a9fba64';
-import { openTrainingMetricsDialog } from './training-metrics-dialog.js?v=76114a9fba64';
-import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js?v=76114a9fba64';
-import { setAnchorCropPreview } from './anchor-crop-preview.js?v=76114a9fba64';
-import { drawAllOverlays } from './rendering.js?v=76114a9fba64';
+    skeletonChangeProblem, handoffPlan } from '../pose/training-handoff.js?v=ceb10555171c';
+import { runTrainedModels, showInferencePanel } from './inference-panel.js?v=ceb10555171c';
+import { openTrainingConfigDialog, trainingConfigDialog } from './training-config-dialog.js?v=ceb10555171c';
+import { openTrainingMetricsDialog } from './training-metrics-dialog.js?v=ceb10555171c';
+import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js?v=ceb10555171c';
+import { setAnchorCropPreview } from './anchor-crop-preview.js?v=ceb10555171c';
+import { drawAllOverlays } from './rendering.js?v=ceb10555171c';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=ceb10555171c';
 
 export const TRAINING_TAB_ID = 'tabTraining';
 
@@ -1399,28 +1400,9 @@ function resetRun(keepConfig) {
 // Log window (sleap-app LogTerminalDialog)
 // ---------------------------------------------------------------------------
 
+/** The full log; it follows the run while open (`run.log` is replaced at each Start, so read it each time). */
 function openLogDialog() {
-    if (document.getElementById('trnLogDialog')) return;
-    const scrim = el('div', 'inf-log-scrim');
-    scrim.id = 'trnLogDialog';
-    scrim.setAttribute('data-shortcut-modal', '1');
-    const box = el('div', 'inf-log-dialog');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Training log');
-    const head = el('div', 'inf-log-head');
-    head.appendChild(el('span', null, 'Training log'));
-    const close = button('Close', 'btn btn-sm');
-    head.appendChild(close);
-    const pre = el('pre', 'inf-log-full', run.log.join('\n'));
-    box.appendChild(head); box.appendChild(pre);
-    scrim.appendChild(box);
-    document.body.appendChild(scrim);
-    pre.scrollTop = pre.scrollHeight;
-    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(); } }
-    function done() { document.removeEventListener('keydown', onKey, true); scrim.remove(); }
-    close.addEventListener('click', done);
-    scrim.addEventListener('click', function (e) { if (e.target === scrim) done(); });
-    document.addEventListener('keydown', onKey, true);
+    openLiveLogDialog({ id: 'trnLogDialog', title: 'Training log', lines: function () { return run.log; } });
 }
 
 function copyText(text) {
@@ -1586,7 +1568,8 @@ function buildModelSettings(box, f, dm, rc) {
     hsec.appendChild(f.shownIf(body, function () { const m = dm(); return !!m && hasAllConfigs(m); }));
 
     // sleap-app AnchorPartField: each node with how often it is visible in this model's labels, and the eye that
-    // previews the crop on this model's views; LUC3D adds the crop's size under it.
+    // previews the crop on this model's views. One per model (Top-Down: both heads take it, `effectiveHp`), so it
+    // stays above the heads' box; the crop's size is in the Centered Instance tab.
     const anchor = f.selectField(body, 'Anchor Part', ANCHOR_HINT, function () {
         const m = dm();
         const names = analysis.nodeNames || [];
@@ -1600,20 +1583,36 @@ function buildModelSettings(box, f, dm, rc) {
     eye.addEventListener('click', function () { crop.preview = !crop.preview; refresh(); });
     anchor.appendChild(eye);
     anchor.classList.add('trn-anchor-row');
+
+    // The heads' box: a tabbed card (Top-Down: Centroid | Centered Instance) holding only the shown head's own
+    // fields (`m.hp[slot]`), so each head's set reads apart. One head: no tabs and no frame.
+    const headBox = el('div', 'trn-headbox');
+    headBox.id = 'trnHeadBox';
+    body.appendChild(headBox);
+    const tabs = el('div', 'trn-headtabs trn-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Model in the pipeline');
+    headBox.appendChild(tabs);
+    const headBody = el('div', 'trn-headbody');
+    headBody.id = 'trnHeadBody';
+    headBox.appendChild(headBody);
+
+    // Crop Size: the centered-instance head's crop (`cropInfo`), so it is in that head's tab (as in Full Configuration).
     const cropRow = el('div', 'inf-row');
     cropRow.id = 'trnCrop';
     cropRow.appendChild(f.fieldLabel('Crop Size', CROP_HINT));
     const cropVal = el('span', 'trn-crop-size');
     cropRow.appendChild(cropVal);
-    body.appendChild(cropRow);
+    headBody.appendChild(cropRow);
     const cropWarn = el('div', 'trn-crop-warn');
     cropWarn.id = 'trnCropWarnings';
-    body.appendChild(cropWarn);
+    headBody.appendChild(cropWarn);
     let warnKey = '';
     f.onRefresh(function () {
         const m = dm();
         const on = cropsAround(m);
-        cropRow.hidden = !on;
+        const shown = on && m.activeTab === 'centered_instance';
+        cropRow.hidden = !shown;
         if (!on) crop.preview = false;
         const info = on ? cropInfo(m, rc()) : null;
         if (!info) crop.preview = false;
@@ -1624,7 +1623,7 @@ function buildModelSettings(box, f, dm, rc) {
         eye.setAttribute('aria-pressed', crop.preview ? 'true' : 'false');
         eye.disabled = !info || isRunning();
         const warnings = info ? info.warnings : [];
-        cropWarn.hidden = !warnings.length;
+        cropWarn.hidden = !shown || !warnings.length;
         if (warnings.join('\n') !== warnKey) {
             warnKey = warnings.join('\n');
             cropWarn.textContent = '';
@@ -1632,37 +1631,42 @@ function buildModelSettings(box, f, dm, rc) {
         }
     });
 
-    const tabs = el('div', 'trn-seg trn-tabs');
-    body.appendChild(tabs);
     f.onRefresh(function () {
         const m = dm();
         if (!m) return;
         const slots = getConfigSlots(m.modelType);
-        tabs.hidden = slots.length < 2;
+        const one = slots.length < 2;
+        headBox.classList.toggle('trn-headbox-one', one);
+        tabs.hidden = one;
         const key = slots.join(',');
         if (tabs.dataset.key !== key) {
             tabs.dataset.key = key;
             tabs.textContent = '';
             for (const slot of slots) {
-                const b = button(getSlotLabel(slot).replace(' Config', ''), 'trn-seg-btn');
+                const b = button(getSlotLabel(slot).replace(' Config', ''), 'trn-headtab');
+                b.id = 'trnHeadTab-' + slot;
                 b.dataset.slot = slot;
+                b.setAttribute('role', 'tab');
+                b.setAttribute('aria-controls', headBody.id);
                 b.addEventListener('click', function () { const mm = dm(); if (mm) mm.activeTab = slot; refresh(); });
                 tabs.appendChild(b);
             }
         }
-        for (const b of tabs.children) b.setAttribute('aria-pressed', b.dataset.slot === m.activeTab ? 'true' : 'false');
+        for (const b of tabs.children) b.setAttribute('aria-selected', b.dataset.slot === m.activeTab ? 'true' : 'false');
+        if (one) { headBody.removeAttribute('role'); headBody.removeAttribute('aria-labelledby'); }
+        else { headBody.setAttribute('role', 'tabpanel'); headBody.setAttribute('aria-labelledby', 'trnHeadTab-' + m.activeTab); }
     });
     function hp() { const m = dm(); return m ? m.hp[m.activeTab] || m.hp[firstSlot(m)] || null : null; }
-    f.numField(body, 'Max Epochs', MAX_EPOCHS_HINT, function () { const h = hp(); return h ? h.maxEpochs : null; },
+    f.numField(headBody, 'Max Epochs', MAX_EPOCHS_HINT, function () { const h = hp(); return h ? h.maxEpochs : null; },
         function (v) { const h = hp(); if (h) h.maxEpochs = v; }, { min: 1, max: 1000, integer: true, id: 'trnMaxEpochs' });
-    f.numField(body, 'Batch Size', BATCH_SIZE_HINT, function () { const h = hp(); return h ? h.batchSize : null; },
+    f.numField(headBody, 'Batch Size', BATCH_SIZE_HINT, function () { const h = hp(); return h ? h.batchSize : null; },
         function (v) { const h = hp(); if (h) h.batchSize = v; }, { min: 1, max: 512, integer: true, id: 'trnBatchSize' });
-    f.selectField(body, 'Rotation Augmentation', ROTATION_HINT, ROTATION_OPTIONS, function () { const h = hp(); return h ? h.rotationPreset : 'off'; },
+    f.selectField(headBody, 'Rotation Augmentation', ROTATION_HINT, ROTATION_OPTIONS, function () { const h = hp(); return h ? h.rotationPreset : 'off'; },
         function (v) { const h = hp(); if (h) h.rotationPreset = v; }, { id: 'trnRotation' });
-    const custom = f.numField(body, 'Rotation (± degrees)', null, function () { const h = hp(); return h ? h.rotationCustomAngle : null; },
+    const custom = f.numField(headBody, 'Rotation (± degrees)', null, function () { const h = hp(); return h ? h.rotationCustomAngle : null; },
         function (v) { const h = hp(); if (h) h.rotationCustomAngle = v; }, { min: 0, max: 180, integer: true });
     f.shownIf(custom, function () { const h = hp(); return !!h && h.rotationPreset === 'custom'; });
-    f.check(body, 'Scale Augmentation', SCALE_HINT, function () { const h = hp(); return !!h && h.scaleEnabled; },
+    f.check(headBody, 'Scale Augmentation', SCALE_HINT, function () { const h = hp(); return !!h && h.scaleEnabled; },
         function (v) { const h = hp(); if (h) h.scaleEnabled = v; });
 
     // sleap-app: "Full Configuration..." once there are configs; not while a run goes.

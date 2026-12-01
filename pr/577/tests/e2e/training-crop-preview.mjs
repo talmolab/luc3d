@@ -2,8 +2,9 @@
  * training-crop-preview.mjs — a model's crop size and crop preview in the Models modal (Training ▸ Edit models…;
  * sleap-app AnchorPartField, `cropWarnings.ts`; sizes from pose/training-crop-size.js), on the shared two-view
  * session (cam1, cam2, 320x240, user instances A=(11+f, 22) B=(33+f, 44) on frames 0-5):
- *   1. Top-Down: "Crop Size 112 px (Auto)" (100 px floor + 56 px padding for ±180° / scale 1.1, stride 16), each
- *      Anchor Part node with its visibility (100%);
+ *   1. Top-Down: "Crop Size 112 px (Auto)" (100 px floor + 56 px padding for ±180° / scale 1.1, stride 16) in the
+ *      heads' box on the Centered Instance tab only (Anchor Part, both heads', above the box), each Anchor Part node
+ *      with its visibility (100%);
  *   2. the eye draws a dashed orange square around each animal in every view (pixels on the overlay canvas),
  *      centred on the centre of mass (Auto) or the anchor node, 112 video px wide; off again clears it;
  *   3. Full Configuration ▸ Centered Instance: "Auto: 112 px from your labels."; Crop Size 64 -> "64 px" and
@@ -48,7 +49,14 @@ try {
     await addAllViewsModel(page);
     await openModels(page);
     await page.selectOption('#trnModelType', 'top_down');
+    // Crop Size is the centered-instance head's: in that tab of the heads' box only.
+    const cropHidden = () => page.evaluate(() => document.getElementById('trnCrop').hidden);
+    await page.click('#trnMmDrawer .trn-headtab[data-slot="centroid"]');
+    check(await cropHidden(), 'Centroid tab: no Crop Size (it is the centered-instance head\'s)');
+    await page.click('#trnMmDrawer .trn-headtab[data-slot="centered_instance"]');
     await page.waitForFunction(() => document.getElementById('trnCrop') && !document.getElementById('trnCrop').hidden);
+    check(await page.evaluate(() => document.getElementById('trnCrop').closest('#trnHeadBody') !== null
+        && document.getElementById('trnAnchor').closest('#trnHeadBox') === null), 'Crop Size is inside the heads\' box, Anchor Part (both heads) above it');
 
     /** The panel's crop line, the eye, the preview and each view's orange pixels (redrawn first unless `noRedraw`). */
     const S = (noRedraw) => page.evaluate(async (noRedraw) => {
@@ -138,6 +146,7 @@ try {
     await page.click('#trnMmModels .trn-mm-card:nth-child(2) .trn-mm-name');
     await page.waitForFunction(() => document.getElementById('trnMmName').value === 'cam2');
     await page.selectOption('#trnModelType', 'top_down');
+    await page.click('#trnMmDrawer .trn-headtab[data-slot="centered_instance"]');
     await page.waitForFunction(() => document.getElementById('trnCrop') && !document.getElementById('trnCrop').hidden);
     await page.click('#trnCropPreview');
     const s4 = await S();
