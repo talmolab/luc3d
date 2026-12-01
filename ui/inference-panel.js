@@ -55,6 +55,7 @@ import { createRemoteInference } from './connect/remote-inference.js';
 import { createBackendPicker } from './connect/backend-picker.js';
 import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js';
 import { openModelsModal } from './inference-models-modal.js';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js';
 
 export const INFERENCE_TAB_ID = 'tabInference';
 
@@ -748,31 +749,13 @@ function canRun() {
 // Log window (sleap-app LogTerminalDialog)
 // ---------------------------------------------------------------------------
 
+/**
+ * The full log; it follows the run while open. `lines`: the remote run's log (a function that
+ * rebuilds it, or a fixed array); none = the local run's (`run.log` is replaced at each Run).
+ */
 function openLogDialog(lines) {
-    if (document.getElementById('infLogDialog')) return;
-    const text = Array.isArray(lines) ? lines : run.log;
-    const scrim = el('div', 'inf-log-scrim');
-    scrim.id = 'infLogDialog';
-    scrim.setAttribute('data-shortcut-modal', '1');
-    const box = el('div', 'inf-log-dialog');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Inference log');
-    const head = el('div', 'inf-log-head');
-    head.appendChild(el('span', null, 'Inference log'));
-    const close = el('button', 'btn btn-sm', 'Close');
-    close.type = 'button';
-    head.appendChild(close);
-    const pre = el('pre', 'inf-log-full', text.join('\n'));
-    box.appendChild(head);
-    box.appendChild(pre);
-    scrim.appendChild(box);
-    document.body.appendChild(scrim);
-    pre.scrollTop = pre.scrollHeight;
-    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(); } }
-    function done() { document.removeEventListener('keydown', onKey, true); scrim.remove(); }
-    close.addEventListener('click', done);
-    scrim.addEventListener('click', function (e) { if (e.target === scrim) done(); });
-    document.addEventListener('keydown', onKey, true);
+    openLiveLogDialog({ id: 'infLogDialog', title: 'Inference log',
+        lines: lines != null ? lines : function () { return run.log; } });
 }
 
 // ---------------------------------------------------------------------------

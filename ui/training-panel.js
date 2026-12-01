@@ -85,6 +85,7 @@ import { openTrainingMetricsDialog } from './training-metrics-dialog.js';
 import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js';
 import { setAnchorCropPreview } from './anchor-crop-preview.js';
 import { drawAllOverlays } from './rendering.js';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js';
 
 export const TRAINING_TAB_ID = 'tabTraining';
 
@@ -1399,28 +1400,9 @@ function resetRun(keepConfig) {
 // Log window (sleap-app LogTerminalDialog)
 // ---------------------------------------------------------------------------
 
+/** The full log; it follows the run while open (`run.log` is replaced at each Start, so read it each time). */
 function openLogDialog() {
-    if (document.getElementById('trnLogDialog')) return;
-    const scrim = el('div', 'inf-log-scrim');
-    scrim.id = 'trnLogDialog';
-    scrim.setAttribute('data-shortcut-modal', '1');
-    const box = el('div', 'inf-log-dialog');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Training log');
-    const head = el('div', 'inf-log-head');
-    head.appendChild(el('span', null, 'Training log'));
-    const close = button('Close', 'btn btn-sm');
-    head.appendChild(close);
-    const pre = el('pre', 'inf-log-full', run.log.join('\n'));
-    box.appendChild(head); box.appendChild(pre);
-    scrim.appendChild(box);
-    document.body.appendChild(scrim);
-    pre.scrollTop = pre.scrollHeight;
-    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(); } }
-    function done() { document.removeEventListener('keydown', onKey, true); scrim.remove(); }
-    close.addEventListener('click', done);
-    scrim.addEventListener('click', function (e) { if (e.target === scrim) done(); });
-    document.addEventListener('keydown', onKey, true);
+    openLiveLogDialog({ id: 'trnLogDialog', title: 'Training log', lines: function () { return run.log; } });
 }
 
 function copyText(text) {
@@ -1586,7 +1568,8 @@ function buildModelSettings(box, f, dm, rc) {
     hsec.appendChild(f.shownIf(body, function () { const m = dm(); return !!m && hasAllConfigs(m); }));
 
     // sleap-app AnchorPartField: each node with how often it is visible in this model's labels, and the eye that
-    // previews the crop on this model's views; LUC3D adds the crop's size under it.
+    // previews the crop on this model's views. One per model (Top-Down: both heads take it, `effectiveHp`), so it
+    // stays above the heads' box; the crop's size is in the Centered Instance tab.
     const anchor = f.selectField(body, 'Anchor Part', ANCHOR_HINT, function () {
         const m = dm();
         const names = analysis.nodeNames || [];
@@ -1600,20 +1583,36 @@ function buildModelSettings(box, f, dm, rc) {
     eye.addEventListener('click', function () { crop.preview = !crop.preview; refresh(); });
     anchor.appendChild(eye);
     anchor.classList.add('trn-anchor-row');
+
+    // The heads' box: a tabbed card (Top-Down: Centroid | Centered Instance) holding only the shown head's own
+    // fields (`m.hp[slot]`), so each head's set reads apart. One head: no tabs and no frame.
+    const headBox = el('div', 'trn-headbox');
+    headBox.id = 'trnHeadBox';
+    body.appendChild(headBox);
+    const tabs = el('div', 'trn-headtabs trn-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Model in the pipeline');
+    headBox.appendChild(tabs);
+    const headBody = el('div', 'trn-headbody');
+    headBody.id = 'trnHeadBody';
+    headBox.appendChild(headBody);
+
+    // Crop Size: the centered-instance head's crop (`cropInfo`), so it is in that head's tab (as in Full Configuration).
     const cropRow = el('div', 'inf-row');
     cropRow.id = 'trnCrop';
     cropRow.appendChild(f.fieldLabel('Crop Size', CROP_HINT));
     const cropVal = el('span', 'trn-crop-size');
     cropRow.appendChild(cropVal);
-    body.appendChild(cropRow);
+    headBody.appendChild(cropRow);
     const cropWarn = el('div', 'trn-crop-warn');
     cropWarn.id = 'trnCropWarnings';
-    body.appendChild(cropWarn);
+    headBody.appendChild(cropWarn);
     let warnKey = '';
     f.onRefresh(function () {
         const m = dm();
         const on = cropsAround(m);
-        cropRow.hidden = !on;
+        const shown = on && m.activeTab === 'centered_instance';
+        cropRow.hidden = !shown;
         if (!on) crop.preview = false;
         const info = on ? cropInfo(m, rc()) : null;
         if (!info) crop.preview = false;
@@ -1624,7 +1623,7 @@ function buildModelSettings(box, f, dm, rc) {
         eye.setAttribute('aria-pressed', crop.preview ? 'true' : 'false');
         eye.disabled = !info || isRunning();
         const warnings = info ? info.warnings : [];
-        cropWarn.hidden = !warnings.length;
+        cropWarn.hidden = !shown || !warnings.length;
         if (warnings.join('\n') !== warnKey) {
             warnKey = warnings.join('\n');
             cropWarn.textContent = '';
@@ -1632,37 +1631,42 @@ function buildModelSettings(box, f, dm, rc) {
         }
     });
 
-    const tabs = el('div', 'trn-seg trn-tabs');
-    body.appendChild(tabs);
     f.onRefresh(function () {
         const m = dm();
         if (!m) return;
         const slots = getConfigSlots(m.modelType);
-        tabs.hidden = slots.length < 2;
+        const one = slots.length < 2;
+        headBox.classList.toggle('trn-headbox-one', one);
+        tabs.hidden = one;
         const key = slots.join(',');
         if (tabs.dataset.key !== key) {
             tabs.dataset.key = key;
             tabs.textContent = '';
             for (const slot of slots) {
-                const b = button(getSlotLabel(slot).replace(' Config', ''), 'trn-seg-btn');
+                const b = button(getSlotLabel(slot).replace(' Config', ''), 'trn-headtab');
+                b.id = 'trnHeadTab-' + slot;
                 b.dataset.slot = slot;
+                b.setAttribute('role', 'tab');
+                b.setAttribute('aria-controls', headBody.id);
                 b.addEventListener('click', function () { const mm = dm(); if (mm) mm.activeTab = slot; refresh(); });
                 tabs.appendChild(b);
             }
         }
-        for (const b of tabs.children) b.setAttribute('aria-pressed', b.dataset.slot === m.activeTab ? 'true' : 'false');
+        for (const b of tabs.children) b.setAttribute('aria-selected', b.dataset.slot === m.activeTab ? 'true' : 'false');
+        if (one) { headBody.removeAttribute('role'); headBody.removeAttribute('aria-labelledby'); }
+        else { headBody.setAttribute('role', 'tabpanel'); headBody.setAttribute('aria-labelledby', 'trnHeadTab-' + m.activeTab); }
     });
     function hp() { const m = dm(); return m ? m.hp[m.activeTab] || m.hp[firstSlot(m)] || null : null; }
-    f.numField(body, 'Max Epochs', MAX_EPOCHS_HINT, function () { const h = hp(); return h ? h.maxEpochs : null; },
+    f.numField(headBody, 'Max Epochs', MAX_EPOCHS_HINT, function () { const h = hp(); return h ? h.maxEpochs : null; },
         function (v) { const h = hp(); if (h) h.maxEpochs = v; }, { min: 1, max: 1000, integer: true, id: 'trnMaxEpochs' });
-    f.numField(body, 'Batch Size', BATCH_SIZE_HINT, function () { const h = hp(); return h ? h.batchSize : null; },
+    f.numField(headBody, 'Batch Size', BATCH_SIZE_HINT, function () { const h = hp(); return h ? h.batchSize : null; },
         function (v) { const h = hp(); if (h) h.batchSize = v; }, { min: 1, max: 512, integer: true, id: 'trnBatchSize' });
-    f.selectField(body, 'Rotation Augmentation', ROTATION_HINT, ROTATION_OPTIONS, function () { const h = hp(); return h ? h.rotationPreset : 'off'; },
+    f.selectField(headBody, 'Rotation Augmentation', ROTATION_HINT, ROTATION_OPTIONS, function () { const h = hp(); return h ? h.rotationPreset : 'off'; },
         function (v) { const h = hp(); if (h) h.rotationPreset = v; }, { id: 'trnRotation' });
-    const custom = f.numField(body, 'Rotation (± degrees)', null, function () { const h = hp(); return h ? h.rotationCustomAngle : null; },
+    const custom = f.numField(headBody, 'Rotation (± degrees)', null, function () { const h = hp(); return h ? h.rotationCustomAngle : null; },
         function (v) { const h = hp(); if (h) h.rotationCustomAngle = v; }, { min: 0, max: 180, integer: true });
     f.shownIf(custom, function () { const h = hp(); return !!h && h.rotationPreset === 'custom'; });
-    f.check(body, 'Scale Augmentation', SCALE_HINT, function () { const h = hp(); return !!h && h.scaleEnabled; },
+    f.check(headBody, 'Scale Augmentation', SCALE_HINT, function () { const h = hp(); return !!h && h.scaleEnabled; },
         function (v) { const h = hp(); if (h) h.scaleEnabled = v; });
 
     // sleap-app: "Full Configuration..." once there are configs; not while a run goes.

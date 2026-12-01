@@ -13155,7 +13155,9 @@ predictions back. A replica of sleap-app's Inference panel (`InferencePanel.tsx`
 (Track only, Pipeline, Models, Data, Inference, Tracking › Advanced,
 Post-processing, Remote), same defaults, labels and hints, same progress block
 (status + elapsed, bar with `n / total frames` and %, fps, ETA, error box,
-Cancel, Load Results, log tail + Expand window, Copy Log, Dismiss).
+Cancel, Load Results, log tail + Expand window, Copy Log, Dismiss). The Expand
+window is `ui/log-dialog.js`: it follows the log while open (local `run.log`, or
+the remote run's `fullLog` re-read).
 LUCID differences: one sleap-nn job PER VIEW, each view with ITS model:
 Models ▸ **Assign models…** opens `ui/inference-models-modal.js` (one model per
 view, one model for several views; every view starts with no model, and a view
@@ -13193,7 +13195,7 @@ once the jobs are submitted; `skipped: true` when nothing could start, with the 
 **Imports from project modules.** `./app-state.js`, `./panel-rail.js`,
 `./panel-rail-icons.js`, `./info-tip.js`, `./progress-delta.js`,
 `./inference-args.js`, `./inference-jobs.js`, `./inference-video-paths.js`,
-`./inference-merge.js`, `./inference-model-assignment.js`, `./inference-models-modal.js`.
+`./inference-merge.js`, `./inference-model-assignment.js`, `./inference-models-modal.js`, `./log-dialog.js`.
 
 **Imported by.** `pose/initialization.js` (dynamic `import()`, desktop only), `ui/training-panel.js` (`runTrainedModels`, `showInferencePanel`).
 
@@ -13413,7 +13415,7 @@ renderer's visibility settings). **Imports.** `./overlays.js`
 order), training on this machine (desktop with sleap-nn: Local, the default there) or a paired worker: a
 replica of sleap-app's `TrainingPanel.tsx` (Model Type & Configs with the ★ recommendation and
 auto-select, config slots with the presets / Browse / drop a YAML, Data, Hyperparameters with Anchor Part
-and per-model tabs, Remote = Backend picker, Start Remote Training, Stop Early / Cancel, one progress row
+and the heads' box, Remote = Backend picker, Start Remote Training, Stop Early / Cancel, one progress row
 per model, Log with Expand / Copy, Error output (sleap-nn), Complete / Failed blocks with Train Again,
 Retry, New Training). MODELS (P9): the run trains one or more models (`let models`, each
 `{id, name, color, views, auto, modelType, modelTypeTouched, slots, hp, activeTab, anchorPart}`;
@@ -13459,9 +13461,14 @@ never goes to a worker, a typed worker path never runs locally); Choose… picks
 warning on a head mismatch from its `training_config.yaml`. The runs folder's trained runs (`scanTrainedRuns`, after
 picking it and after each local run) are "[Trained] <run> (training_config.yaml)" slot entries of their head
 (`selectTrainedRun` loads the config and offers the run's checkpoint; listed for local runs only; one scan at a
-time, rescanning when asked meanwhile). Anchor Part (Top-Down) lists each node with its visibility % in the model's
+time, rescanning when asked meanwhile). Hyperparameters: the model's own fields first, then the HEADS' BOX
+(`#trnHeadBox`, a tabbed card: the head tabs `.trn-headtab` (role tab, Top-Down's Centroid | Centered Instance) on its
+top edge, the selected one joined to it, and `#trnHeadBody` (the tabpanel) holding only that head's `m.hp[activeTab]`
+fields: Max Epochs, Batch Size, Rotation / Scale Augmentation; a one-head model gets no tabs and no frame,
+`trn-headbox-one`). Anchor Part (Top-Down; one per model, every head takes it via `effectiveHp`, so above the box)
+lists each node with its visibility % in the model's
 frames and has sleap-app's crop preview eye (`ui/anchor-crop-preview.js`, the shown model's views, drawn while the
-Models modal is open); under it Crop Size is the centered-instance crop the model trains on (`cropInfo`: the config's
+Models modal is open); the Centered Instance tab's Crop Size is the centered-instance crop the model trains on (`cropInfo`: the config's
 Crop Size, or Auto as sleap-nn computes it from that model's labels, `pose/training-crop-size.js`) with sleap-app's crop
 warnings; Full Configuration shows the same under its Crop Size (`host.cropInfo`) and the model's name in its title
 when the run has several (`host.title`). View Metrics (after a completed run) opens
@@ -13472,7 +13479,7 @@ config's plateau settings for its runtime lines. The label counts walk every laz
 every 15 s while the panel shows, not on each 2 s refresh. Loaded on every build by one literal dynamic
 import in `pose/initialization.js`, after the Inference panel. **Exports.** `TRAINING_TAB_ID`,
 `setupTrainingPanel()`, `showTrainingPanel()`, `_trainingState()`, `_trainingAnalyze()` (tests).
-**Imports.** `./app-state.js`, `./panel-rail.js`, `./panel-rail-icons.js`, `./progress-delta.js`,
+**Imports.** `./app-state.js`, `./panel-rail.js`, `./panel-rail-icons.js`, `./progress-delta.js`, `./log-dialog.js` (Expand: the full log, following the run),
 `./ask.js`, `./panel-form.js`, `./training-args.js`, `../lib/sleap-app-profiles/profiles.js`,
 `../pose/training-models.js`, `./training-models-modal.js`, `../pose/training-data.js`, `../pose/training-recommend.js`,
 `../import-export/training-slp.js`, `../import-export/file-io.js` (`findSkeletonMismatch`),
@@ -13569,6 +13576,18 @@ Inference panel's own helpers: `el`, `icon`, `button`, and `createPanelForm({isB
 sets null) and `placeholder`; `clear` drops the refreshers of a view that rebuilds its rows). Used by the
 Training panel and its Full Configuration dialog; the Inference panel keeps its own copy for now. **Imports.**
 `./info-tip.js`, `./panel-rail-icons.js`. **Imported by.** `ui/training-panel.js`, `ui/training-config-dialog.js`.
+
+### ui/log-dialog.js
+
+**Purpose.** The full-log window of the Training and Inference panels (sleap-app's LogTerminalDialog: Expand,
+or a click on the log tail). It FOLLOWS the log while open: `lines` (an array, or a function for a log that is
+replaced or rebuilt) is re-read every 300 ms and the text replaced when it changed; a reader at the bottom stays
+at the bottom, one who scrolled up keeps their place, and nothing is replaced while text inside is selected (so a
+line can be copied mid-run). Esc, Close or a click on the scrim closes it and stops the timer. **Exports.**
+`openLogDialog({id, title, lines})` → `{update, close}` (null when that id is already open). **Imports.** None.
+**Imported by.** `ui/training-panel.js` (`#trnLogDialog`), `ui/inference-panel.js` (`#infLogDialog`; the remote
+run's log through `ui/connect/remote-inference.js`). **Tests.** `tests/e2e/log-dialog-follow.mjs`,
+`tests/e2e/connect-training.mjs` §4, `tests/e2e/connect-inference-merge.mjs` §3.
 
 ### ui/panel-rail-icons.js
 
@@ -13690,7 +13709,8 @@ until every checked view is on the worker and a finished run is Dismissed (sleap
 and `!isDone`); each job records the Existing-predictions `mergeMode` at submit, which Fetch & Load uses
 (a job without one uses the panel's current mode). Progress shows frames / percent / fps / ETA
 ("Initializing..." first); the log holds the echoed spec (`$ Remote (N videos): …`), submit / fetch lines
-and each job's worker output (`[cam1] …`), with Expand and Copy Log. **Exports.**
+and each job's worker output (`[cam1] …`), with Expand (hands the host `fullLog` itself, so the window
+follows the run) and Copy Log. **Exports.**
 `createRemoteInference(host)` (`pickModel`, `getAssignment`, `setAssignment`, `connected`, `workerVideo`, `isDone`, `dismiss`, `hasUnloaded` (the current session's unloaded results), …), and for the Connect window's Jobs tab: `fetchAndLoadJobs(jobs, {mode, mergeFile?, onLog?})`
 (the Fetch & Load loop: overlay per job, Esc cancels, `{loaded, failures, cancelled}`; the panel's own button runs
 through it), `fetchJobPredictions(workerId, jobId, {name, onProgress})` (blob or `fs.read` of the job's `output_path` →

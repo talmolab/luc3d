@@ -47,7 +47,12 @@
  *      else (Top-Down, its tab, 17 epochs, anchor); again "X copy 2" right after X; a copy of the copy "X copy 3" right
  *      after it. Editing a copy (epochs, a view added, its type) changes no other model; their run names stay apart.
  *  15. Delete from the menu takes out that model (no question, as its ✕); deleting the shown one shows the first.
- * Usage: node tests/e2e/training-models-modal.mjs   (PORT= to move its server; SHOT=file.png screenshots the modal)
+ *  16. The heads' box: on a Top-Down model the head tabs (Centroid | Centered Instance) and that head's own fields
+ *      (Max Epochs, Batch Size, Rotation / Scale Augmentation) share one framed container, the selected tab labels
+ *      it; the model's own fields (Model Type, Anchor Part, Full Configuration…) are outside it; each tab shows its
+ *      head's values. A one-head model (Bottom-Up): the same fields, no tabs and no frame.
+ * Usage: node tests/e2e/training-models-modal.mjs   (PORT= to move its server; SHOT=file.png screenshots the modal;
+ *        SHOT_HEADS=file.png the side panel with a Top-Down model's heads' box)
  */
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
@@ -572,7 +577,7 @@ try {
     console.log('\n14. Make copy');
     // The original (names12[0], shown) with settings of its own: Top-Down, the instance tab, 17 epochs on it, an anchor.
     await page.selectOption('#trnModelType', 'top_down');
-    await page.locator('#trnMmDrawer .trn-seg-btn[data-slot="centered_instance"]').click();
+    await page.locator('#trnMmDrawer .trn-headtab[data-slot="centered_instance"]').click();
     await setModelNumber(page, '#trnMaxEpochs', 17);
     const anchorOpt = await page.$$eval('#trnAnchor option', (os) => (os.find((o) => o.value) || {}).value || null);
     if (anchorOpt) await page.selectOption('#trnAnchor', anchorOpt);
@@ -640,6 +645,49 @@ try {
         'deleting the shown model shows the first one (focus on its card)', { names: w15c.map((m) => m.name), r15b, fk15 });
     await applyModels(page);
     check((await cards()).map((c) => c.name).join('|') === w15c.map((m) => m.name).join('|'), 'Continue hands the three models to the panel', await cards());
+
+    console.log('\n16. The heads\' box');
+    await openModels(page);
+    await page.selectOption('#trnModelType', 'top_down');
+    await page.locator('#trnMmDrawer .trn-headtab[data-slot="centroid"]').click();
+    await setModelNumber(page, '#trnMaxEpochs', 11);
+    await page.locator('#trnMmDrawer .trn-headtab[data-slot="centered_instance"]').click();
+    await setModelNumber(page, '#trnMaxEpochs', 22);
+    const boxState = () => page.evaluate(() => {
+        const box = document.getElementById('trnHeadBox');
+        const inBox = (id) => !!document.getElementById(id) && box.contains(document.getElementById(id));
+        const tabs = Array.from(box.querySelectorAll('[role="tablist"] .trn-headtab'));
+        const body = document.getElementById('trnHeadBody');
+        const cs = getComputedStyle(body);
+        return {
+            tabs: tabs.map((t) => t.textContent), tabsShown: tabs.length > 0 && !tabs[0].parentElement.hidden,
+            selected: tabs.filter((t) => t.getAttribute('aria-selected') === 'true').map((t) => t.dataset.slot),
+            labelledBy: body.getAttribute('aria-labelledby'), role: body.getAttribute('role'),
+            inside: ['trnMaxEpochs', 'trnBatchSize', 'trnRotation'].filter(inBox).concat(Array.from(body.querySelectorAll('.inf-check')).some((l) => /Scale Augmentation/.test(l.textContent)) ? ['scale'] : []),
+            outside: ['trnModelType', 'trnAnchor', 'trnFullConfig'].filter((id) => document.getElementById(id) && !inBox(id)),
+            border: cs.borderTopWidth + ' ' + cs.borderTopStyle, epochs: document.getElementById('trnMaxEpochs').value,
+        };
+    });
+    const b16 = await boxState();
+    check(b16.tabsShown && b16.tabs.join('|') === 'Centroid|Centered Instance' && b16.selected.join() === 'centered_instance'
+        && b16.role === 'tabpanel' && b16.labelledBy === 'trnHeadTab-centered_instance',
+        'Top-Down: the head tabs sit on the box, the selected one labels its panel', b16);
+    check(b16.inside.join() === 'trnMaxEpochs,trnBatchSize,trnRotation,scale' && b16.border === '1px solid',
+        'the per-head fields share the framed box with the tabs', b16);
+    check(b16.outside.join() === 'trnModelType,trnAnchor,trnFullConfig', 'the model\'s own fields (Model Type, Anchor Part, Full Configuration) are outside it', b16);
+    check(b16.epochs === '22', 'the Centered Instance tab shows its head\'s Max Epochs', b16.epochs);
+    if (process.env.SHOT_HEADS) {
+        await page.locator('#trnHeadBox').scrollIntoViewIfNeeded();
+        await page.locator('#trnMmDrawer').screenshot({ path: process.env.SHOT_HEADS });
+    }
+    await page.locator('#trnMmDrawer .trn-headtab[data-slot="centroid"]').click();
+    const b16b = await boxState();
+    check(b16b.selected.join() === 'centroid' && b16b.labelledBy === 'trnHeadTab-centroid' && b16b.epochs === '11', 'the Centroid tab shows the centroid head\'s', b16b);
+    await page.selectOption('#trnModelType', 'bottom_up');
+    const b16c = await boxState();
+    check(!b16c.tabsShown && b16c.role === null && b16c.inside.join() === 'trnMaxEpochs,trnBatchSize,trnRotation,scale' && b16c.border.startsWith('0px'),
+        'one head (Bottom-Up): the same fields, no tabs and no frame', b16c);
+    await applyModels(page);
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));
     fails++;

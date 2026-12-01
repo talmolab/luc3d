@@ -144,7 +144,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     console.log('\n4. Start: one train job per model');
     await openModels(page);
     await setModelNumber(page, '#trnMaxEpochs', 3);
-    await page.click('.trn-tabs .trn-seg-btn[data-slot="centered_instance"]');
+    await page.click('.trn-tabs .trn-headtab[data-slot="centered_instance"]');
     await setModelNumber(page, '#trnMaxEpochs', 3);
     await applyModels(page);
     await page.waitForFunction(() => !document.getElementById('trnStart').disabled, null, { timeout: 20000 });
@@ -172,6 +172,17 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     }, null, { timeout: 20000 });
     check(true, 'telemetry fills the row: Training: Centroid (1/2), 1 / 3 epochs, loss 0.0200');
     check(await page.evaluate(() => /Centered Instance \(pending\)/.test(document.querySelectorAll('#trnRows .trn-row')[1].textContent)), 'the second model is pending');
+    // The expanded log follows the run while it is open.
+    await page.click('#trnLog');
+    await page.waitForSelector('#trnLogDialog .inf-log-full', { timeout: 5000 });
+    check(await page.evaluate(() => /Epoch 0: 100%/.test(document.querySelector('#trnLogDialog .inf-log-full').textContent)), 'the log tail opens the full log');
+    worker.log(j1.job_id, 'A line logged while the full log is open');
+    await page.waitForFunction(() => /A line logged while the full log is open/.test(document.querySelector('#trnLogDialog .inf-log-full').textContent), null, { timeout: 10000 })
+        .then(() => check(true, 'the open full log shows a line logged after it opened'),
+            () => check(false, 'the open full log shows a line logged after it opened'));
+    check(await page.evaluate(() => { const p = document.querySelector('#trnLogDialog .inf-log-full'); return p.scrollHeight - p.scrollTop - p.clientHeight <= 24; }), 'and stays scrolled to the bottom');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => !document.getElementById('trnLogDialog')), 'Esc closes the full log');
 
     console.log('\n5. Stop Early, then the next model');
     await page.click('#trnStopEarly');

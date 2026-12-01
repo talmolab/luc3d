@@ -11,7 +11,8 @@
  *
  * LUCID changes:
  *  - one job per view; another session's result is refused until that session is current;
- *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch.
+ *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch;
+ *  - Expand hands the host `fullLog` itself, so the log window follows the run while open.
  */
 import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js';
 import { shallowEqual } from '../../pose/connect/mini-store.js';
@@ -131,7 +132,7 @@ export async function fetchAndLoadJobs(jobs, o) {
  *   getProjectInfo: () => {fileName: string | null, sessionFolders: string[]},
  *   mergeFile: (file: File, view: string, mode: string) => Promise<{instances: number, frames: number, deleted: number}>,
  *   getMode: () => string,
- *   openLogDialog?: (lines: string[]) => void,
+ *   openLogDialog?: (lines: () => string[]) => void,   // the full log, re-read while the dialog is open
  *   onChange: () => void,
  * }} host
  */
@@ -633,11 +634,12 @@ export function createRemoteInference(host) {
         logHead.appendChild(el('span', 'inf-label', 'Log'));
         const expand = button('btn btn-sm inf-btn-ghost'); expand.id = 'infRemoteLogExpand';
         expand.append(icon('maximize-2'), ' Expand');
-        expand.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog()); });
+        // fullLog itself, not a copy: the dialog re-reads it, so it follows the run while open.
+        expand.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog); });
         logHead.appendChild(expand);
         const logPre = el('pre', 'inf-log'); logPre.id = 'infRemoteLog';
         logPre.title = 'Click to open the full log';
-        logPre.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog()); });
+        logPre.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog); });
         logWrap.append(logHead, logPre);
         const copyBtn = button('btn btn-sm inf-btn-outline'); copyBtn.id = 'infRemoteLogCopy';
         copyBtn.append(icon('copy'), ' Copy Log');
