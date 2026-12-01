@@ -6,7 +6,8 @@
  *
  * Layout:
  *   - the centre column: the Models fold (open by default): "Start from" (one model for all views / one per view /
- *     by name; the new models start from the shown model's settings, as + New model does) and + New model, then
+ *     by name, over the views that will train: labelled and checked, every view while none is; the new models
+ *     start from the shown model's settings, as + New model does) and + New model, then
  *     one card per model with its view tags (✕ takes a view out, "+ Add view" puts one in), its type and a
  *     line of its settings. A click anywhere on a card selects its model (but on the card's ✕, a tag's ✕ or
  *     "+ Add view"); a right-click anywhere on it (its controls too) opens its menu: Rename (the side panel's name
@@ -33,12 +34,12 @@
  *
  * Data: `pose/training-models.js` (plain, Node-tested).
  */
-import { trapModal } from './connect/layers.js?v=676f2039b8df';
-import { createModels3DPane } from './models-3d-pane.js?v=676f2039b8df';
+import { trapModal } from './connect/layers.js?v=f45263348f18';
+import { createModels3DPane } from './models-3d-pane.js?v=f45263348f18';
 import {
     modelViews, modelsOfView, toggleModelView, addModelViews, removeModelViews, splitViews, viewTokens, inferenceModelOf, copyModel,
     MODEL_NAME_MAX,
-} from '../pose/training-models.js?v=676f2039b8df';
+} from '../pose/training-models.js?v=f45263348f18';
 
 const UNASSIGNED_COLOR = '#6b6b6b';
 
@@ -147,6 +148,15 @@ export function openTrainingModelsModal(o) {
 
     function selected() { return work.models.find(function (m) { return m.id === selectedId; }) || null; }
     function allViews() { return o.allViews(); }
+    /** The views Start from splits: those that will train (labelled and checked), in the Views table's order, or
+     * every view while none can train yet (nothing labelled). A view with no labelled frame, such as a camera of a
+     * session opened by mistake, gets no model of its own. */
+    function splitViewList() {
+        const all = allViews();
+        const avail = o.available();
+        const can = all.filter(function (v) { return avail.indexOf(v) !== -1; });
+        return can.length ? can : all;
+    }
 
     // ---- shell ----
     const scrim = el('div', 'inf-mm-scrim trn-mm-scrim');
@@ -653,7 +663,7 @@ export function openTrainingModelsModal(o) {
         const st = o.status();
         status.textContent = st.text;
         status.classList.toggle('inf-mm-warn', !!st.warn);
-        const tokens = viewTokens(allViews());
+        const tokens = viewTokens(splitViewList());
         splitName.disabled = tokens.length < 2 || o.isBusy();
         splitName.textContent = tokens.length >= 2 ? 'By name: ' + tokens.join(' · ') : 'By name';
         splitName.title = tokens.length >= 2 ? 'One model per word the view names share' : 'The view names share no word to group by.';
@@ -766,7 +776,7 @@ export function openTrainingModelsModal(o) {
         renderAll();
     }
     function split(kind) {
-        const parts = splitViews(kind, allViews());
+        const parts = splitViews(kind, splitViewList());
         if (!parts.length) return;
         // The new models start from the shown model's settings (a split keeps the recipe).
         const template = selected() || work.models[0] || null;

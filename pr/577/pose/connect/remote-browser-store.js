@@ -15,12 +15,12 @@
  *    fields are written, never the actions. A missing, corrupt or wrong-version blob loads as
  *    the defaults; storage failures never throw. `now` (default `Date.now`) stamps Recents.
  *
- * @typedef {import("./remote-browser.js?v=676f2039b8df").BrowserView} BrowserView
- * @typedef {import("./remote-browser.js?v=676f2039b8df").SortSpec} SortSpec
+ * @typedef {import("./remote-browser.js?v=f45263348f18").BrowserView} BrowserView
+ * @typedef {import("./remote-browser.js?v=f45263348f18").SortSpec} SortSpec
  * @typedef {{ path: string, isDir: boolean, openedAt: number }} RecentItem `openedAt` is `Date.now()` when it was last picked.
  */
-import { createStore, persist } from "./mini-store.js?v=676f2039b8df";
-import { DEFAULT_SORT } from "./remote-browser.js?v=676f2039b8df";
+import { createStore, persist } from "./mini-store.js?v=f45263348f18";
+import { DEFAULT_SORT } from "./remote-browser.js?v=f45263348f18";
 
 export const MAX_RECENTS = 10;
 export const REMOTE_BROWSER_STORAGE_KEY = "lucid-connect-remote-browser";

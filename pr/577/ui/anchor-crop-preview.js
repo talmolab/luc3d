@@ -10,9 +10,9 @@
  * own model's crop, and a view no model trains on shows none. Drawn by `drawAllOverlays` (`ui/rendering.js`) after
  * the planes, through the same transform; the panel sets and clears it.
  */
-import { makeVideoToCanvasTransform } from './overlays.js?v=676f2039b8df';
-import { overlayDrawSize } from './overlay-window.js?v=676f2039b8df';
-import { cropCentre, frameScale } from '../pose/training-crop-size.js?v=676f2039b8df';
+import { makeVideoToCanvasTransform } from './overlays.js?v=f45263348f18';
+import { overlayDrawSize } from './overlay-window.js?v=f45263348f18';
+import { cropCentre, frameScale } from '../pose/training-crop-size.js?v=f45263348f18';
 
 const COLOR = '#f97316';
 

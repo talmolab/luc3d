@@ -18,98 +18,102 @@
  * can then be retargeted.
  */
 
-import { withCompactNote } from '../import-export/compact-save.js?v=676f2039b8df';
+import { withCompactNote } from '../import-export/compact-save.js?v=f45263348f18';
 import {
     state, videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, VIEW_NAMES, buildRememberedSkeleton, setProjectSkeleton,
     isViewDocked,
-} from '../ui/app-state.js?v=676f2039b8df';
+} from '../ui/app-state.js?v=f45263348f18';
 
 import {
     Session, Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
-} from '../pose/pose-data.js?v=676f2039b8df';
+} from '../pose/pose-data.js?v=f45263348f18';
 import {
     makePlaceholderCamera, hasRealCalibration, ensurePlaceholderCameras,
-} from '../pose/placeholder-cameras.js?v=676f2039b8df';
+} from '../pose/placeholder-cameras.js?v=f45263348f18';
 
-import { OnDemandVideoDecoder, VideoController, releaseViewsFrames } from './video.js?v=676f2039b8df';
-import { videoLoadFailureText } from './video-codec-diagnosis.js?v=676f2039b8df';
-import { withHev1RetagNote } from './hev1-retag.js?v=676f2039b8df';
-import { fileSystemAccessHint, canReadDirectoryHandles } from '../ui/browser-hints.js?v=676f2039b8df';
-import { directoryHandleFromFileList } from './file-list-directory.js?v=676f2039b8df';
-import { confirmFolderPick } from '../ui/folder-confirm-tip.js?v=676f2039b8df';
-import { enumerateDirectoryHandle, pickRecordingFolder } from './recording-folder.js?v=676f2039b8df';
+import { OnDemandVideoDecoder, VideoController, releaseViewsFrames } from './video.js?v=f45263348f18';
+import { videoLoadFailureText } from './video-codec-diagnosis.js?v=f45263348f18';
+import { withHev1RetagNote } from './hev1-retag.js?v=f45263348f18';
+import { fileSystemAccessHint, canReadDirectoryHandles } from '../ui/browser-hints.js?v=f45263348f18';
+import { directoryHandleFromFileList } from './file-list-directory.js?v=f45263348f18';
+import { confirmFolderPick } from '../ui/folder-confirm-tip.js?v=f45263348f18';
+import { enumerateDirectoryHandle, pickRecordingFolder } from './recording-folder.js?v=f45263348f18';
+import {
+    createFolderLoadCancel, isFolderLoadCancelled, snapshotForFolderLoad, rollbackFolderLoad,
+    FOLDER_LOAD_CANCELLED,
+} from './folder-load-cancel.js?v=f45263348f18';
 
 import {
     pickFiles, pickFolder, pickVideoFiles,
     parseCalibrationTOML, parseCalibrationJSON, parseSlpH5, parseSlpViaSleapIO,
     loadCalibrationFile,
-} from '../import-export/file-io.js?v=676f2039b8df';
+} from '../import-export/file-io.js?v=f45263348f18';
 
-import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js?v=676f2039b8df';
+import { resolveImportTrackIdx, nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js?v=f45263348f18';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
-import { chooseCameraSlp } from './percam-slp-choice.js?v=676f2039b8df';
+import { chooseCameraSlp } from './percam-slp-choice.js?v=f45263348f18';
 // Shared SLP grouped-reconstruction (identities + InstanceGroups + nulledNodes/
 // occlusion + 3D points). Circular ESM import (slp-import imports back
 // recomputeUploadedCameras); only invoked inside a function body.
-import { restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups } from '../import-export/slp-import.js?v=676f2039b8df';
-import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js?v=676f2039b8df';
-import { REBASED_CALIBRATION_NAME, pickCalibrationFile } from './calibration-pick.js?v=676f2039b8df';
+import { restoreGroupingAndUnlink, reconstructInstanceGroupsFromSessionLazy, stampFrameIdentitiesFromGroups } from '../import-export/slp-import.js?v=f45263348f18';
+import { readFrameIdentityMetadata } from '../import-export/frame-identity-metadata.js?v=f45263348f18';
+import { REBASED_CALIBRATION_NAME, pickCalibrationFile } from './calibration-pick.js?v=f45263348f18';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
-} from './video-file-pick.js?v=676f2039b8df';
+} from './video-file-pick.js?v=f45263348f18';
 
 import {
     LazyFrameLoader, shouldUseLazyH5, shouldUseLazySlp, shouldUseLazySlpFolder, getInstanceGroupsForFrame,
     ensureLazyFrameData,
-} from '../pose/triangulation.js?v=676f2039b8df';
-import { SioLazyLoader } from './sio-lazy-loader.js?v=676f2039b8df';
-import { fileSessionNames, fileSessionProvenance } from '../import-export/slp-provenance.js?v=676f2039b8df';
-import { unionTrackNames, remapTrackIdx } from './track-union.js?v=676f2039b8df';
+} from '../pose/triangulation.js?v=f45263348f18';
+import { SioLazyLoader } from './sio-lazy-loader.js?v=f45263348f18';
+import { fileSessionNames, fileSessionProvenance } from '../import-export/slp-provenance.js?v=f45263348f18';
+import { unionTrackNames, remapTrackIdx } from './track-union.js?v=f45263348f18';
 import {
     readCampyRecording, campyCameraFor, orderByCampyCameras, preferCampyVideo, campyVideoFile,
     compareCampyCameraNames, compareCalibrationSha256, sha256Hex, frameRatesDisagree,
     withCampyWarnings, findCampyManifestFiles,
-} from './campy-session.js?v=676f2039b8df';
-import { readBlobArrayBuffer } from './cold-read-guard.js?v=676f2039b8df';
-import { projectFolderStart } from './folder-picker-start.js?v=676f2039b8df';
+} from './campy-session.js?v=f45263348f18';
+import { readBlobArrayBuffer } from './cold-read-guard.js?v=f45263348f18';
+import { projectFolderStart } from './folder-picker-start.js?v=f45263348f18';
 
 // Status UI moved to import-export/save-load.js in Pass 3c-1.
 import {
     setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad,
-} from '../import-export/save-load.js?v=676f2039b8df';
-import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js?v=676f2039b8df';
+} from '../import-export/save-load.js?v=f45263348f18';
+import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js?v=f45263348f18';
 
 // Circular import — these are still defined in app.js for now. See module
 // header note. They are only invoked inside function bodies, never at
 // module-init time, so live-binding lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js?v=676f2039b8df';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=676f2039b8df';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=676f2039b8df';
-import { noteUnplayableVideos } from '../ui/video-codec-notice.js?v=676f2039b8df';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=676f2039b8df';
-import { parseSkeletonJSON } from '../import-export/skeleton-json.js?v=676f2039b8df';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js?v=f45263348f18';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=f45263348f18';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=f45263348f18';
+import { noteUnplayableVideos } from '../ui/video-codec-notice.js?v=f45263348f18';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=f45263348f18';
+import { parseSkeletonJSON } from '../import-export/skeleton-json.js?v=f45263348f18';
 // Pass 3i-3: setupInteraction / setup3DViewport / setupTimeline / updateFpsDisplay /
 // hideWelcomeOverlay moved to pose/initialization.js.
 import {
     setupInteraction, setup3DViewport, setupTimeline,
     updateFpsDisplay,
     hideWelcomeOverlay,
-} from '../pose/initialization.js?v=676f2039b8df';
+} from '../pose/initialization.js?v=f45263348f18';
 // Pass 3h: populateViewStrip / populateSessionStrip / switchSession moved to sessions-panes.js.
 import {
     populateViewStrip, populateSessionStrip, switchSession, multiSelectViews,
-} from '../ui/sessions-panes.js?v=676f2039b8df';
+} from '../ui/sessions-panes.js?v=f45263348f18';
 // Pass 3e-1: updateSeekbar / fitTimelineToData / onPlaybackStateChange moved to ui-wiring.js.
 import {
     updateSeekbar, fitTimelineToData, onPlaybackStateChange, updateVideoGridDisplay,
-} from '../ui/ui-wiring.js?v=676f2039b8df';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=676f2039b8df';
-import { readVisibilityMetadata } from '../import-export/visibility-metadata.js?v=676f2039b8df';
-import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js?v=676f2039b8df';
-import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js?v=676f2039b8df';
+} from '../ui/ui-wiring.js?v=f45263348f18';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=f45263348f18';
+import { readVisibilityMetadata } from '../import-export/visibility-metadata.js?v=f45263348f18';
+import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js?v=f45263348f18';
+import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js?v=f45263348f18';
 
 // Module-private debounce timer for the zoom-redraw callback in
 // rebuildVideoController(). app.js's setupEmptyVideoController() has its own
@@ -1682,8 +1686,10 @@ export async function handleLoadMultiSession() {
             console.log('[multi-session] Session', sess.name, '— files:', sessionFiles.length);
             // Only a real (readable) handle is a recording folder for Save's
             // `startIn`; one rebuilt from Files by `directoryHandleFromFileList` is not.
+            // Not cancellable session by session: a cancel would undo one
+            // session of the several this load adds.
             await handleLoadSessionFolderPerCamera(sessionFiles, si > 0,
-                canReadDirectoryHandles() ? sess.handle : null);
+                canReadDirectoryHandles() ? sess.handle : null, { cancellable: false });
         }
 
         hideLoading();
@@ -1753,14 +1759,22 @@ export async function handleLoadMultiSession() {
  */
 /**
  * Show a popup with one or more sections of missing files, each with per-item Import buttons.
+ * Continue (or Enter) goes on with what was imported. With `opts.cancellable`
+ * it also has Cancel (or Esc), which resolves null: the load stops (a wrong
+ * folder picked by accident usually shows here first, as a list of cameras).
  * @param {Array<{title: string, subtitle: string, items: Array<{name: string, type: string}>}>} sections
- * @returns {Promise<Map<string, File>>} Map of item name -> imported File
+ * @param {{cancellable?: boolean}} [opts]
+ * @returns {Promise<?Map<string, File>>} Map of item name -> imported File; null when cancelled
  */
-export function showMissingFilesPopup(sections) {
+export function showMissingFilesPopup(sections, opts) {
+    var cancellable = !!(opts && opts.cancellable);
     return new Promise(function (resolve) {
         var imported = new Map();
 
         var overlay = document.createElement('div');
+        overlay.className = 'missing-files-overlay';
+        // a modal that owns the keyboard: no app shortcut or playback key acts under it (ui/keyboard-target.js)
+        overlay.setAttribute('data-shortcut-modal', '');
         overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.85);z-index:10000;display:flex;flex-direction:column;align-items:center;justify-content:center;';
 
         var card = document.createElement('div');
@@ -1821,23 +1835,39 @@ export function showMissingFilesPopup(sections) {
         }
 
         var btnRow = document.createElement('div');
-        btnRow.style.cssText = 'display:flex;justify-content:flex-end;margin-top:16px;';
+        btnRow.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:16px;';
 
         var continueBtn = document.createElement('button');
+        continueBtn.className = 'missing-files-continue';
         continueBtn.style.cssText = 'padding:10px 24px;font-size:14px;font-weight:600;cursor:pointer;background:var(--accent,#4a9eff);color:#fff;border:none;border-radius:6px;';
         continueBtn.textContent = 'Continue';
 
-        function dismiss() {
+        var done = false;
+        function close(result) {
+            if (done) return;
+            done = true;
             overlay.remove();
-            document.removeEventListener('keydown', onKeyDown);
-            resolve(imported);
+            window.removeEventListener('keydown', onKeyDown, true);
+            resolve(result);
         }
+        function dismiss() { close(imported); }
         continueBtn.addEventListener('click', dismiss);
+        // Capture phase, stopped there: Enter / Esc answer the popup and nothing under it.
         function onKeyDown(e) {
-            if (e.key === 'Enter') { e.preventDefault(); dismiss(); }
+            if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); dismiss(); }
+            else if (e.key === 'Escape' && cancellable) { e.preventDefault(); e.stopImmediatePropagation(); close(null); }
         }
-        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('keydown', onKeyDown, true);
 
+        if (cancellable) {
+            var cancelBtn = document.createElement('button');
+            cancelBtn.className = 'missing-files-cancel';
+            cancelBtn.style.cssText = 'padding:10px 24px;font-size:14px;cursor:pointer;background:var(--bg-tertiary,#2a2a2a);color:var(--text-primary,#e0e0e0);border:1px solid var(--border-color,#444);border-radius:6px;';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.title = 'Stop loading this folder';
+            cancelBtn.addEventListener('click', function () { close(null); });
+            btnRow.appendChild(cancelBtn);
+        }
         btnRow.appendChild(continueBtn);
         card.appendChild(btnRow);
         overlay.appendChild(card);
@@ -2139,7 +2169,22 @@ export function handleEmptySession() {
     setStatus('Created empty session "' + sessionName + '"', 'success');
 }
 
+/**
+ * Load Single Session Folder in its single-.slp mode: the project file at the
+ * folder's root, the videos in `videos/` (or where a campy session.json says).
+ *
+ * Cancellable (the loading card's Cancel / Esc, `loading/folder-load-cancel.js`)
+ * while it scans the folder, reads the .slp and the calibration: nothing in
+ * the app has changed yet then, so a cancel just stops. From the first change
+ * (the skeleton file, the plane state) the Cancel button goes away and the
+ * load finishes; a large .slp hands over to `handleLoadProjectSlpLazy`, which
+ * has no Cancel.
+ */
 export async function handleLoadSessionFolderSingleSlp() {
+    var cancel = createFolderLoadCancel();
+    var showCard = function (msg) { showLoading(msg); cancel.arm(); };
+    // a read a cancel stopped waiting for still reports: not onto a card that is gone
+    var progress = function (msg) { if (!cancel.cancelled) showLoading(msg); };
     try {
         if (!(await confirmFolderPick())) {
             setStatus('No folder selected', 'warning');
@@ -2147,14 +2192,22 @@ export async function handleLoadSessionFolderSingleSlp() {
         }
         setStatus('Pick session folder...', 'warning');
         // With showDirectoryPicker the folder's handle comes too: Save opens there.
-        var picked = await pickRecordingFolder(pickFolder);
+        var picked = await cancel.race(pickRecordingFolder(pickFolder, {
+            signal: cancel.signal,
+            onPicked: function () { showCard('Scanning folder...'); },
+            onFile: function (n) {
+                if (n % 50 === 0) progress('Scanning folder: ' + n.toLocaleString('en-US') + ' files…');
+            },
+        }));
+        cancel.check();
         var allFiles = picked.files;
         if (allFiles.length === 0) {
+            hideLoading();
             setStatus('No folder selected', 'warning');
             return;
         }
 
-        showLoading('Scanning folder...');
+        showCard('Scanning folder...');
 
         // Find root-level SLP, calibration, skeleton, and videos/ subdirectory
         var calibFile = null, skeletonFile = null, slpFile = null;
@@ -2201,6 +2254,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         // without session.json) loads exactly as before.
         var campyRec = null;
         try { campyRec = await readCampyRecording(allFiles); } catch (e) { campyRec = null; }
+        cancel.check();
         // campy-live-export also leaves points3d.h5 beside campy-live.slp: the
         // .slp is the project, whichever the folder listed last.
         if (campyRec && /\.h5$/i.test(slpFile.name)) {
@@ -2263,13 +2317,16 @@ export async function handleLoadSessionFolderSingleSlp() {
         // from it. Fall back to the raw worker only if the typed reader throws.
         showLoading('Reading SLP: ' + slpFile.name + '...');
         var slpData;
+        // A read cannot be stopped: a cancel stops waiting for it, and its result is dropped.
         try {
-            slpData = await parseSlpViaSleapIO(slpFile, function (msg) { showLoading(msg); });
+            slpData = await cancel.race(parseSlpViaSleapIO(slpFile, progress));
         } catch (typedErr) {
+            if (isFolderLoadCancelled(typedErr)) throw typedErr;
             console.warn('[single-slp] typed SLP read failed — falling back to raw h5wasm worker:', typedErr);
             try {
-                slpData = await parseSlpH5(slpFile, function (msg) { showLoading(msg); });
+                slpData = await cancel.race(parseSlpH5(slpFile, progress));
             } catch (parseErr) {
+                if (isFolderLoadCancelled(parseErr)) throw parseErr;
                 hideLoading();
                 setStatus('SLP parse error: ' + parseErr.message, 'error');
                 return;
@@ -2282,6 +2339,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         if (calibFile) {
             showLoading('Loading calibration...');
             var calibText = await calibFile.text();
+            cancel.check();
             try {
                 if (calibFile.name.toLowerCase().endsWith('.toml')) {
                     cameras = parseCalibrationTOML(calibText);
@@ -2324,6 +2382,10 @@ export async function handleLoadSessionFolderSingleSlp() {
                     ' for', cameras.length, 'camera(s) from project .slp');
             }
         }
+
+        // The last chance to cancel: the steps below change the project (its
+        // skeleton, its plane state), and the load then finishes.
+        cancel.commit();
 
         // Build session from SLP data
         var skelData = slpData.skeleton || { name: 'skeleton', nodes: [], edges: [] };
@@ -2641,6 +2703,12 @@ export async function handleLoadSessionFolderSingleSlp() {
         setStatus(campyFinal.message, campyFinal.kind);
         noteUnplayableVideos(codecFailures, videoFiles.length);
     } catch (err) {
+        if (cancel.cancelled || isFolderLoadCancelled(err)) {
+            // Cancelled before the load changed anything: nothing to undo.
+            hideLoading();
+            setStatus(FOLDER_LOAD_CANCELLED);
+            return;
+        }
         console.error('[single-slp] Error:', err);
         hideLoading();
         setStatus('Load error: ' + err.message, 'error');
@@ -3190,7 +3258,38 @@ export function addColumnarFramesToSession(session, camName, col, trackRemap) {
     }
 }
 
-export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVideos, folderHandle) {
+/**
+ * File ▸ Load Single Session Folder (and the Sessions list's Add session
+ * folder, and each session of a multi-session load): one folder, one camera
+ * per subdirectory.
+ *
+ * Cancellable from the pick to the end of the video step (`opts.cancellable`,
+ * default true; a multi-session load passes false): the loading card's Cancel
+ * and Esc (`loading/folder-load-cancel.js`), and the missing-files popup's
+ * Cancel. The scan, the calibration and the camera matching change nothing in
+ * the app, so a cancel there just stops; from the first change on (the
+ * previous session's detach) a cancel rolls everything back
+ * (`rollbackFolderLoad`). Past the video step (`commit`) the load finishes.
+ *
+ * @param {File[]} [preloadedFiles]  the folder's files (no pick)
+ * @param {boolean} [deferVideos]    keep the videos' files, open no decoders
+ * @param {FileSystemDirectoryHandle} [folderHandle]
+ * @param {{cancellable?: boolean}} [opts]
+ */
+export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVideos, folderHandle, opts) {
+    var cancel = (opts && opts.cancellable === false) ? null : createFolderLoadCancel();
+    var checkpoint = function () { if (cancel) cancel.check(); };
+    var race = function (p) { return cancel ? cancel.race(p) : p; };
+    var showCard = function (msg) { showLoading(msg); if (cancel) cancel.arm(); };
+    // Work a cancel stopped waiting for (a parse, a lazy open, a decoder init,
+    // a file of the scan) still reports when it lands: after a cancel that
+    // must not bring the card back.
+    // `ended`: the load gave up (an error path returned); late progress from an un-abortable step must
+    // not re-show the card. `committed`: past the last cancel point (a rollback no longer applies).
+    var ended = false, committed = false;
+    var live = function () { return !ended && !(cancel && cancel.cancelled); };
+    var snap = null;                                    // the app as it was, just before the first change
+    var owned = { lazyLoader: null, lazyOpening: null, decoders: [] };   // opened by this load
     try {
         var allFiles;
         if (preloadedFiles) {
@@ -3202,32 +3301,30 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             }
             setStatus('Pick session folder...', 'warning');
             // With showDirectoryPicker the folder's handle comes too: Save opens there.
-            var picked = await pickRecordingFolder(pickFolder);
+            // Its files are read after the pick, behind the card: a deep folder
+            // picked by mistake can be cancelled while it is being read.
+            // `race`: a cancel ends the wait at once, even on a directory read
+            // that hangs (the walk then stops at its next entry).
+            var picked = await race(pickRecordingFolder(pickFolder, cancel ? {
+                signal: cancel.signal,
+                onPicked: function () { showCard('Scanning folder...'); },
+                onFile: function (n) {
+                    if (n % 50 === 0 && live()) showLoading('Scanning folder: ' + n.toLocaleString('en-US') + ' files…');
+                },
+            } : null));
+            checkpoint();
             allFiles = picked.files;
             folderHandle = picked.dirHandle;
             if (allFiles.length === 0) {
+                hideLoading();
                 setStatus('No folder selected', 'warning');
                 return;
             }
         }
 
-        showLoading('Scanning folder...');
-
-        // For multi-session: save previous session's UI state before loading new one
-        var previousSession = state.session;
-        if (previousSession) {
-            previousSession.lastFrame = state.currentFrame;
-            previousSession.triangulationResults = state.triangulationResults;
-            previousSession._views = state.views;
-            previousSession._videoController = videoController;
-            releaseViewsFrames(state.views);   // off screen now: drop its decoded frames
-        }
-        // Start fresh for the new session
-        state.session = null;
-        state.views = [];
-        state.triangulationResults = new Map();
+        showCard('Scanning folder...');
+        // Paused, as every load does (the session itself is detached further down).
         if (videoController && state.isPlaying) videoController.stopPlayback();
-        setVideoController(null);
 
         // Derive folder name from first file's relative path
         var folderName = null;
@@ -3314,6 +3411,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         // for any other folder, which then loads exactly as before.
         var campyRec = null;
         try { campyRec = await readCampyRecording(allFiles); } catch (e) { campyRec = null; }
+        checkpoint();
         if (campyRec) {
             for (var cpd in cameraDirs) {
                 var cpCam = campyCameraFor(campyRec, cpd, cpd);
@@ -3346,6 +3444,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         if (calibFile) {
             showLoading('Loading calibration...');
             var calibText = await calibFile.text();
+            checkpoint();
             try {
                 if (calibFile.name.toLowerCase().endsWith('.toml')) {
                     cameras = parseCalibrationTOML(calibText);
@@ -3360,6 +3459,14 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             }
         } else {
             console.log('[session-folder] No calibration file found — can be loaded separately');
+        }
+
+        // The skeleton file is read now, while a cancel still has nothing to
+        // undo; it is applied (step 5b) after the cameras' poses.
+        var skeletonText = null, skeletonReadErr = null;
+        if (skeletonFile) {
+            try { skeletonText = await skeletonFile.text(); } catch (e) { skeletonReadErr = e; }
+            checkpoint();
         }
 
         // 2. Match camera dirs to calibration cameras
@@ -3447,7 +3554,12 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                     items: missingVideoItems
                 });
             }
-            var allImported = await showMissingFilesPopup(popupSections);
+            // Cancel there (or Esc) stops the load: a wrong folder shows here first.
+            var allImported = await showMissingFilesPopup(popupSections, { cancellable: !!cancel });
+            if (allImported === null) {
+                cancel.cancel();
+                checkpoint();
+            }
 
             // Apply imported files
             for (var [impName, impFile] of allImported) {
@@ -3471,10 +3583,12 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                     }
                 }
             }
-            showLoading('Loading session...');
+            showCard('Loading session...');
         }
 
         if (matchedCameraDirs.length === 0) {
+            // Nothing changed yet (the previous session is detached below), so
+            // the session that was open stays open.
             hideLoading();
             setStatus('No camera directories with videos found in folder', 'error');
             return;
@@ -3490,6 +3604,26 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
 
         console.log('[session-folder] Matched camera dirs:', matchedCameraDirs.length);
+
+        // ---- From here the load changes the app: a cancel (or the lazy-open
+        // failure below) restores this snapshot (`rollbackFolderLoad`). ----
+        snap = snapshotForFolderLoad();
+
+        // For multi-session: save previous session's UI state before loading new one
+        var previousSession = state.session;
+        if (previousSession) {
+            previousSession.lastFrame = state.currentFrame;
+            previousSession.triangulationResults = state.triangulationResults;
+            previousSession._views = state.views;
+            previousSession._videoController = videoController;
+            releaseViewsFrames(state.views);   // off screen now: drop its decoded frames
+        }
+        // Start fresh for the new session
+        state.session = null;
+        state.views = [];
+        state.triangulationResults = new Map();
+        if (videoController && state.isPlaying) videoController.stopPlayback();
+        setVideoController(null);
 
         // Cache camera-to-subdirectory mapping for export
         state.cameraDirMap = {};
@@ -3624,6 +3758,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         var annotationsLabel = anyLazy ? 'Opening annotation files' : 'Parsing annotations';
         var onAnnotationDone = function () {
             annotationsDone++;
+            if (!live()) return;
             showLoadingProgress(annotationsLabel, annotationsDone, nAnnotations,
                 loadStep(1, 'cameras', anyLazy ? 'Lazy mode' : null));
         };
@@ -3648,30 +3783,39 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                 return /\.slp$/i.test(job.file.name);
             });
             lazyLoader = lazyAreSlp ? new SioLazyLoader() : new LazyFrameLoader();
+            owned.lazyLoader = lazyLoader;
+            var lazyOpens = lazyJobs.map(function (job) {
+                return lazyLoader.open(job.camName, job.file).then(function (r) {
+                    onAnnotationDone();
+                    return r;
+                });
+            });
+            owned.lazyOpening = Promise.allSettled(lazyOpens);
             try {
-                await Promise.all(lazyJobs.map(function (job) {
-                    return lazyLoader.open(job.camName, job.file).then(function (r) {
-                        onAnnotationDone();
-                        return r;
-                    });
-                }));
+                await race(Promise.all(lazyOpens));
             } catch (lazyErr) {
+                if (isFolderLoadCancelled(lazyErr)) throw lazyErr;
                 // Do NOT fall back to eager parseSlpH5 — a 100+ MB file would OOM
-                // the tab (the very thing lazy mode avoids). Surface the error.
+                // the tab (the very thing lazy mode avoids). Surface the error,
+                // with the session that was open put back (it was detached above).
                 console.error('[session-folder] Lazy load failed:', lazyErr);
+                ended = true;   // the other opens may still finish: their progress must not re-show the card
+                rollbackFolderLoad(snap, owned);
                 hideLoading();
                 setStatus('Failed to load annotations (lazy): ' + (lazyErr && lazyErr.message || lazyErr), 'error');
                 return;
             }
         }
 
-        var parseResults = await Promise.all(parseJobs.map(function (j) { return j.promise; }));
+        // A worker parse cannot be stopped: a cancel stops waiting for it, and its result is dropped.
+        var parseResults = await race(Promise.all(parseJobs.map(function (j) { return j.promise; })));
         // Building runs on the main thread (~0.25 s per 36k-frame camera on the
         // HardFight set), so report + yield between cameras on the pacer's clock.
         var buildPacer = createProgressPacer();
         if (parseJobs.length > 0) {
             showLoadingProgress('Building session', 0, parseJobs.length, loadStep(2, 'cameras'));
             await yieldToPaint();
+            checkpoint();
         } else {
             showLoading('Building session data...');
         }
@@ -3689,6 +3833,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             if (pri > 0 && buildPacer.due()) {
                 showLoadingProgress('Building session', pri, parseJobs.length, loadStep(2, 'cameras'));
                 await buildPacer.yield();
+                checkpoint();
             }
             var slpData = parseResults[pri];
             if (!slpData) continue;
@@ -3814,16 +3959,21 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         var videoInits = matchedCameraDirs.map(function (cd) {
             if (deferVideos || cd.videos.length === 0) return null;
             var dec = new OnDemandVideoDecoder({ cacheSize: 60, lookahead: 10 });
-            return dec.init(cd.videos[0]).then(function () {
+            var settled = dec.init(cd.videos[0]).then(function () {
                 return { decoder: dec };
             }, function (err) {
                 return { error: err };
             }).then(function (r) {
                 videosLoaded++;
-                showLoadingProgress('Loading videos', videosLoaded, nVideosToLoad,
-                    loadStep(LOAD_STEPS, 'videos'));
+                if (live()) {
+                    showLoadingProgress('Loading videos', videosLoaded, nVideosToLoad,
+                        loadStep(LOAD_STEPS, 'videos'));
+                }
                 return r;
             });
+            // a cancel closes it, once its init settles if it is still opening
+            owned.decoders.push({ decoder: dec, settled: settled });
+            return settled;
         });
         if (nVideosToLoad > 0) {
             showLoadingProgress('Loading videos', 0, nVideosToLoad, loadStep(LOAD_STEPS, 'videos'));
@@ -3891,8 +4041,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                         state.session.videoFileIndices.push(loadedVfIdx);
                     }
                 } else {
+                    // Outside the try below: a cancel is not a video failure.
+                    var initResult = await race(videoInits[vdi]);
+                    checkpoint();
                     try {
-                        var initResult = await videoInits[vdi];
                         if (initResult.error) throw initResult.error;
                         var decoder = initResult.decoder;
                         state.decoderPool.push(decoder);
@@ -3982,6 +4134,12 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             await yieldToPaint();
         }
 
+        // The last chance to cancel: from here the load finishes (the steps
+        // below change the project skeleton, the 3D view and the timeline,
+        // which a rollback does not restore).
+        if (cancel) cancel.commit();
+        committed = true;
+
         // Check SLP version consistency across cameras
         var loadedVersions = Object.values(slpVersionsLoaded);
         if (loadedVersions.length > 1) {
@@ -4026,12 +4184,13 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             console.log('[session-folder] Prepared unlinked instances:', ulUserCount, 'user,', ulPredCount, 'predicted');
         }
 
-        // 5b. Load skeleton JSON override if found in session folder
+        // 5b. Load skeleton JSON override if found in session folder (read
+        // before the first change, while a cancel had nothing to undo).
         if (skeletonFile && state.session) {
             try {
                 showLoading('Loading skeleton file...');
-                var skelText = await skeletonFile.text();
-                var loadedSkeleton = parseSkeletonJSON(skelText);
+                if (skeletonReadErr) throw skeletonReadErr;
+                var loadedSkeleton = parseSkeletonJSON(skeletonText);
                 if (loadedSkeleton && loadedSkeleton.nodes.length > 0) {
                     setProjectSkeleton(loadedSkeleton); // one skeleton per project
                     console.log('[session-folder] Overrode skeleton from ' + skeletonFile.name +
@@ -4175,16 +4334,21 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         noteUnplayableVideos(videoFailures, nVideosToLoad);
 
     } catch (err) {
-        console.error('[session-folder] Error:', err);
-        // Restore previous session if new one failed
-        if (!state.session && previousSession) {
-            state.session = previousSession;
-            if (previousSession._views) {
-                state.views = previousSession._views;
-                setVideoController(previousSession._videoController);
-            }
-            state.triangulationResults = previousSession.triangulationResults || new Map();
+        if ((cancel && cancel.cancelled) || isFolderLoadCancelled(err)) {
+            // Cancelled: the app goes back to exactly what it was (nothing to
+            // undo before the snapshot). Not an error, so no error status.
+            ended = true;
+            if (snap) rollbackFolderLoad(snap, owned);
+            hideLoading();
+            setStatus(FOLDER_LOAD_CANCELLED);
+            return;
         }
+        console.error('[session-folder] Error:', err);
+        // An error before the last cancel point undoes the load as a cancel does (the whole
+        // snapshot: the half-built session, its decoders, views, panes); after it, the steps
+        // that ran (skeleton, 3D, timeline) are not undone, so the session stays.
+        ended = true;
+        if (snap && !committed) rollbackFolderLoad(snap, owned);
         hideLoading();
         setStatus('Session folder error: ' + err.message, 'error');
     }

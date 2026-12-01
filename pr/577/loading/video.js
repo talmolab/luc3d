@@ -8,10 +8,10 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnorePlaybackKey } from '../ui/keyboard-target.js?v=676f2039b8df';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=676f2039b8df';
-import { readBlobRange, guardedRangeSource } from './cold-read-guard.js?v=676f2039b8df';
-import { playbackSourceFor } from './hev1-retag.js?v=676f2039b8df';
+import { shouldIgnorePlaybackKey } from '../ui/keyboard-target.js?v=f45263348f18';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=f45263348f18';
+import { readBlobRange, guardedRangeSource } from './cold-read-guard.js?v=f45263348f18';
+import { playbackSourceFor } from './hev1-retag.js?v=f45263348f18';
 
 // ---------------------------------------------------------------------------
 // Logging helper

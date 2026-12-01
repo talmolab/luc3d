@@ -20,10 +20,10 @@
  *    before it saves that epoch's images, so an image is shown only once it is a whole PNG, and the
  *    monitor looks again every second (sleap-app reads once per epoch).
  */
-import { createLossPlot } from './connect/loss-plot.js?v=676f2039b8df';
-import { trapModal } from './connect/layers.js?v=676f2039b8df';
-import { el, button } from './panel-form.js?v=676f2039b8df';
-import { rowRuntimeLines } from '../pose/training-metrics.js?v=676f2039b8df';
+import { createLossPlot } from './connect/loss-plot.js?v=f45263348f18';
+import { trapModal } from './connect/layers.js?v=f45263348f18';
+import { el, button } from './panel-form.js?v=f45263348f18';
+import { rowRuntimeLines } from '../pose/training-metrics.js?v=f45263348f18';
 
 let open = null;
 
