@@ -73,18 +73,18 @@
 //
 // The handle is remembered for the page session, so the picker appears once.
 
-import { noteProgress } from './progress-delta.js?v=0109d56b5353';
-import { state, viewport3d } from './app-state.js?v=0109d56b5353';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=0109d56b5353';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=0109d56b5353';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=0109d56b5353';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=0109d56b5353';
+import { noteProgress } from './progress-delta.js?v=116f7bce32d1';
+import { state, viewport3d } from './app-state.js?v=116f7bce32d1';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=116f7bce32d1';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=116f7bce32d1';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=116f7bce32d1';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=116f7bce32d1';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=0109d56b5353';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=0109d56b5353';
-import { drawAllOverlays } from './rendering.js?v=0109d56b5353';
-import { update3DViewport } from '../pose/initialization.js?v=0109d56b5353';
+import { originState, renderOriginResult } from './origin-definition.js?v=116f7bce32d1';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=116f7bce32d1';
+import { drawAllOverlays } from './rendering.js?v=116f7bce32d1';
+import { update3DViewport } from '../pose/initialization.js?v=116f7bce32d1';
 
 /**
  * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
@@ -885,6 +885,15 @@ function finishRebase() {
     renderOriginResult();
     refreshPlanePanel();
     syncPlanes3D();
+    // The cameras moved with the points (`applyOriginRebase` re-set their
+    // extrinsics in place), but their pyramids are meshes built once from the
+    // old numbers: redraw them as a session switch does, or the drawn cameras
+    // sit off the re-based points until the next switch or reload. Before
+    // `fitToScene`, which measures these meshes.
+    if (viewport3d && state.session && state.session.cameras) {
+        viewport3d.cameras = state.session.cameras;
+        viewport3d.addCameraPyramids();
+    }
     // The pose skeletons in the 3D scene are built from `points3d`, which every
     // one of them just had replaced, so the viewport has to be rebuilt rather
     // than merely re-framed. 2D is untouched but `drawAllOverlays` re-derives
