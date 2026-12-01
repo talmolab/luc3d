@@ -13,25 +13,25 @@
  *  - one job per view; another session's result is refused until that session is current;
  *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch.
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=e30962438fc6';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=e30962438fc6';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=e30962438fc6';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=e30962438fc6';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=e30962438fc6';
-import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=e30962438fc6';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=93318e482348';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=93318e482348';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=93318e482348';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=93318e482348';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=93318e482348';
+import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=93318e482348';
 import {
     VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, planRemoteRun, pendingFetches,
     lastProgress, lastErrorLine, sessionRootOf, unresolvedViews, progressFromLine,
-} from '../../pose/connect/remote-inference-plan.js?v=e30962438fc6';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=e30962438fc6';
-import { state } from '../app-state.js?v=e30962438fc6';
-import { mergeViewPredictions } from '../inference-merge.js?v=e30962438fc6';
-import { railIconSvg } from '../panel-rail-icons.js?v=e30962438fc6';
-import { noteProgress, resetProgress } from '../progress-delta.js?v=e30962438fc6';
-import { formatEta } from '../inference-args.js?v=e30962438fc6';
-import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=e30962438fc6';
-import { el, button, icon as baseIcon } from './dom.js?v=e30962438fc6';
-import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=e30962438fc6';
+} from '../../pose/connect/remote-inference-plan.js?v=93318e482348';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=93318e482348';
+import { state } from '../app-state.js?v=93318e482348';
+import { mergeViewPredictions } from '../inference-merge.js?v=93318e482348';
+import { railIconSvg } from '../panel-rail-icons.js?v=93318e482348';
+import { noteProgress, resetProgress } from '../progress-delta.js?v=93318e482348';
+import { formatEta } from '../inference-args.js?v=93318e482348';
+import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=93318e482348';
+import { el, button, icon as baseIcon } from './dom.js?v=93318e482348';
+import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=93318e482348';
 
 function icon(name, cls) { return baseIcon(name, cls, 'inf-icon'); }
 function basename(p) { return String(p).split(/[\\/]/).pop(); }
@@ -303,6 +303,11 @@ export function createRemoteInference(host) {
         }).sort(function (a, b) { return a.submittedAt - b.submittedAt; });
     }
     function pending() { return pendingFetches(S().trackedJobs, { projectTagId: tag().id }); }
+    /** Whether the current session has finished results on a worker that Fetch & Load has not loaded yet. */
+    function hasUnloaded() {
+        const session = host.getSession();
+        return !!session && pending().some(function (j) { return j.sessionId === session.name; });
+    }
 
     function ensureStreams(jobs) {
         jobs.forEach(function (j) {
@@ -700,7 +705,7 @@ export function createRemoteInference(host) {
     }
 
     return {
-        pickModel, getAssignment, setAssignment, connected, workerVideo, buildViews, buildRun, sync, start, cancel, fetchAndLoad, canRun, whyNot, isRunning, onChange, refreshUi,
+        pickModel, getAssignment, setAssignment, connected, workerVideo, buildViews, buildRun, sync, start, cancel, fetchAndLoad, canRun, whyNot, isRunning, isDone, dismiss, hasUnloaded, onChange, refreshUi,
         _state: function () { return { views: views, out: out, run: run, log: log, runIds: runIds, assignment: assignment }; },
     };
 }

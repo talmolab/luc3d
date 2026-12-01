@@ -26,7 +26,7 @@
  *    subscribe is still awaiting invalidates it; that subscribe unsubscribes what it got and
  *    installs nothing, so no second subscription or interval leaks.
  *
- * @typedef {import("./client.js?v=e30962438fc6").WorkerEvent} WorkerEvent
+ * @typedef {import("./client.js?v=93318e482348").WorkerEvent} WorkerEvent
  * @typedef {"unknown" | "queued" | "running" | "completed" | "failed" | "canceled"} JobStreamStatus
  * @typedef {{ epoch: number, trainLoss: number | null, valLoss: number | null }} EpochSample
  * @typedef {{ globalBatch: number, loss: number }} BatchSample
@@ -57,8 +57,8 @@
  * @property {Record<string, any> | null} result
  * @property {number} lastSeq Highest event `seq` applied so far.
  */
-import { parseJobTelemetry } from "./job-telemetry.js?v=e30962438fc6";
-import { MAX_LOG_LINES } from "./process-log.js?v=e30962438fc6";
+import { parseJobTelemetry } from "./job-telemetry.js?v=93318e482348";
+import { MAX_LOG_LINES } from "./process-log.js?v=93318e482348";
 
 // ── trainingStore.ts pieces (verbatim) ──────────────────────────────
 
@@ -158,8 +158,12 @@ function parseStatus(raw) {
     : null;
 }
 
-/** @param {ModelProgress} model @param {NonNullable<ReturnType<typeof parseJobTelemetry>>} telemetry @returns {ModelProgress} */
-function applyTelemetry(model, telemetry) {
+/**
+ * LUCID: exported for the Training panel's remote run (`pose/connect/remote-training-plan.js`), which
+ * folds the same telemetry into its progress rows (sleap-app `trainingStore.applyRemoteTelemetry`).
+ * @param {ModelProgress} model @param {NonNullable<ReturnType<typeof parseJobTelemetry>>} telemetry @returns {ModelProgress}
+ */
+export function applyTelemetry(model, telemetry) {
   switch (telemetry.kind) {
     case "epoch": {
       const sample = {
@@ -208,7 +212,7 @@ function applyTelemetry(model, telemetry) {
  * replaces the running estimate instead of only ever growing it.
  */
 /** @param {ModelProgress} model @param {boolean} [exact] @returns {ModelProgress} */
-function withEpochSize(model, exact = false) {
+export function withEpochSize(model, exact = false) {
   const lastX = model.batchSamples[model.batchSamples.length - 1]?.globalBatch;
   const lastEpoch = model.epochSamples[model.epochSamples.length - 1]?.epoch;
   if (lastX === undefined || lastEpoch === undefined) return model;

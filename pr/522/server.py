@@ -121,6 +121,12 @@ class LucidHandler(SimpleHTTPRequestHandler):
     # hung on "Initializing...". So If-Modified-Since is dropped before the
     # stdlib sees it, regular files are served here with a strong ETag, and only
     # an If-None-Match naming that exact ETag gets a 304.
+    #
+    # No response carries Last-Modified either. A cached entry with no date can
+    # only be revalidated by its ETag, whichever server answers next: one that
+    # compares dates (even ignoring If-None-Match) has no date to compare. The
+    # stdlib, and so every server.py before this, already skips the date check
+    # when If-None-Match is present; this does not rely on it.
     def send_head(self):
         del self.headers["If-Modified-Since"]
         path = self._plain_file_path()
@@ -141,8 +147,7 @@ class LucidHandler(SimpleHTTPRequestHandler):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-type", self.guess_type(path))
             self.send_header("Content-Length", str(st.st_size))
-            self.send_header("Last-Modified", self.date_time_string(st.st_mtime))
-            self.send_header("ETag", etag)
+            self.send_header("ETag", etag)          # no Last-Modified (above)
             self.end_headers()
             return f
         except BaseException:
@@ -232,7 +237,8 @@ class LucidHandler(SimpleHTTPRequestHandler):
         # change when --offline is toggled, but the body does, so a file-based
         # validator would hand the browser a cached CDN body while serving
         # offline (or the reverse) and half the app would point at the wrong
-        # place. If-Modified-Since is never consulted here either.
+        # place. If-Modified-Since is never consulted here either, and no
+        # Last-Modified is sent (see send_head).
         etag = body_etag(body)
         if self._etag_matches(etag):
             self._send_not_modified(etag)
@@ -240,7 +246,6 @@ class LucidHandler(SimpleHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", self.guess_type(fs_path))
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Last-Modified", self.date_time_string(os.stat(fs_path).st_mtime))
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()

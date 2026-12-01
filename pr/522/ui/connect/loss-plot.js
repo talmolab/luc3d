@@ -11,8 +11,8 @@
  *  - a one-line title (epoch / loss / best val): wall-clock metrics do not exist for a replayed job.
  */
 
-import { downloadBytes } from '../../import-export/file-io.js?v=e30962438fc6';
-import { el, button } from './dom.js?v=e30962438fc6';
+import { downloadBytes } from '../../import-export/file-io.js?v=93318e482348';
+import { el, button } from './dom.js?v=93318e482348';
 
 /** Cap on drawn batch dots (a 20k-point scatter is not legible and costs a frame). */
 const MAX_BATCH_DOTS = 2000;
@@ -82,7 +82,8 @@ export function lossTitle(m) {
 
 /**
  * @param {HTMLElement} container
- * @param {{height?: number}} [props]
+ * @param {{height?: number, titleLines?: false}} [props] - `titleLines: false` hides the one-line title (the
+ *   Training Monitor shows sleap-app's runtime lines above the plot instead)
  * @returns {{ update: (p: {model: any, status: string}) => void, destroy: () => void }}
  */
 export function createLossPlot(container, props) {
@@ -139,6 +140,7 @@ export function createLossPlot(container, props) {
         tool('PNG', 'Export the plot as a PNG image', exportPng, 'cjLossPng'),
         tool('CSV', 'Export the loss values as CSV', exportCsv, 'cjLossCsv'));
     opts.append(check('Log scale', true, function (v) { logScale = v; }), check('Ignore outliers', false, function (v) { ignoreOutliers = v; }), batchLab, tools);
+    if (props && props.titleLines === false) title.hidden = true;
     root.append(title, legend, empty, wrap, opts);
     container.appendChild(root);
 

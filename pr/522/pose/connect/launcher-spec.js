@@ -27,7 +27,7 @@
  * @typedef {string} ModelType
  * @typedef {{ filename?: string, content: string, modelType: string, slot: string,
  *   hyperparams: Record<string, any>, checkpointPath?: string | null } & Record<string, any>} ConfigFile
- * @typedef {import("./project-tag.js?v=e30962438fc6").JobProject} JobProject
+ * @typedef {import("./project-tag.js?v=93318e482348").JobProject} JobProject
  * @typedef {Record<string, any>} TrackJobSpec
  * @typedef {Record<string, any>} TrainJobSpec
  * @typedef {Record<string, any>} InferenceConfig
@@ -43,8 +43,8 @@
  * @property {(content: string, filename: string, slot: string) => ConfigFile | null} [parseYamlConfig] Only `seedFromJobSpec`.
  * @property {() => string} [formatRunTimestamp]
  */
-import { formatRunTimestamp as defaultFormatRunTimestamp } from "./timestamp.js?v=e30962438fc6";
-import { buildRemoteTrackSpecs as defaultBuildRemoteTrackSpecs } from "./remote-track-spec.js?v=e30962438fc6";
+import { formatRunTimestamp as defaultFormatRunTimestamp } from "./timestamp.js?v=93318e482348";
+import { buildRemoteTrackSpecs as defaultBuildRemoteTrackSpecs } from "./remote-track-spec.js?v=93318e482348";
 
 /**
  * Quote a value for use inside a Hydra CLI override so that `=`, spaces, commas,

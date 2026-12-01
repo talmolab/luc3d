@@ -38,9 +38,9 @@
  *
  * Imports only inside `pose/connect/` (Node tests: tests/test-connect-remote-inference-plan.mjs).
  */
-import { isWorkerPath, translatePath } from "./path-mappings.js?v=e30962438fc6";
-import { checkVideoVisibility, inferRuleFromLocate } from "./remote-visibility.js?v=e30962438fc6";
-import { buildRemoteTrackSpecs } from "./remote-track-spec.js?v=e30962438fc6";
+import { isWorkerPath, translatePath } from "./path-mappings.js?v=93318e482348";
+import { checkVideoVisibility, inferRuleFromLocate } from "./remote-visibility.js?v=93318e482348";
+import { buildRemoteTrackSpecs } from "./remote-track-spec.js?v=93318e482348";
 
 export const VIDEO_EXTENSIONS = [".mp4", ".avi", ".mov", ".mkv", ".m4v"];
 

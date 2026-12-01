@@ -10,11 +10,11 @@
  *    outside or the window closing close it;
  *  - each row says "Browser" / "Desktop app" + version; only THIS device names its client ("LUC3D <version>").
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=e30962438fc6';
-import { sortDevices, describeError, DEVICE_NAME_MAX, clientAgentLabel } from '../../pose/connect/worker-ui-helpers.js?v=e30962438fc6';
-import { timeAgo } from '../../pose/connect/timestamp.js?v=e30962438fc6';
-import { layerAbove } from './layers.js?v=e30962438fc6';
-import { el, button, icon, releaseVersion } from './dom.js?v=e30962438fc6';
+import { useConnectStore } from '../../pose/connect/store.js?v=93318e482348';
+import { sortDevices, describeError, DEVICE_NAME_MAX, clientAgentLabel } from '../../pose/connect/worker-ui-helpers.js?v=93318e482348';
+import { timeAgo } from '../../pose/connect/timestamp.js?v=93318e482348';
+import { layerAbove } from './layers.js?v=93318e482348';
+import { el, button, icon, releaseVersion } from './dom.js?v=93318e482348';
 
 /**
  * @param {HTMLElement} container

@@ -10,15 +10,15 @@
  *    standing in for sleap-app's unmount whenever it is hidden;
  *  - the Open button calls the `openConnectWindow` handed in; Forget confirms through `ui/ask.js`.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=e30962438fc6';
-import { forgetWorkerConfirm } from '../../pose/connect/worker-ui-helpers.js?v=e30962438fc6';
-import { preferredTransport } from '../../pose/connect/pairing-plan.js?v=e30962438fc6';
-import { irohTransportAvailable, transportLabel } from '../../pose/connect/transport.js?v=e30962438fc6';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=e30962438fc6';
-import { getClientIdentity } from '../../pose/connect/identity.js?v=e30962438fc6';
-import { askConfirm } from '../ask.js?v=e30962438fc6';
-import { createPairWorkerForm } from './pair-worker-form.js?v=e30962438fc6';
-import { el, button, icon } from './dom.js?v=e30962438fc6';
+import { useConnectStore } from '../../pose/connect/store.js?v=93318e482348';
+import { forgetWorkerConfirm } from '../../pose/connect/worker-ui-helpers.js?v=93318e482348';
+import { preferredTransport } from '../../pose/connect/pairing-plan.js?v=93318e482348';
+import { irohTransportAvailable, transportLabel } from '../../pose/connect/transport.js?v=93318e482348';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=93318e482348';
+import { getClientIdentity } from '../../pose/connect/identity.js?v=93318e482348';
+import { askConfirm } from '../ask.js?v=93318e482348';
+import { createPairWorkerForm } from './pair-worker-form.js?v=93318e482348';
+import { el, button, icon } from './dom.js?v=93318e482348';
 
 /** Forget after the user confirms (forgetWorker.ts `forgetWorkerWithConfirm`). Resolves whether it was forgotten. */
 const forgetting = new Set();
