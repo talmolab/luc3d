@@ -4556,10 +4556,12 @@ input[type="range"]::-moz-range-track {
 .progress-hint ol { margin: 6px 0; padding-left: 18px; }
 .progress-hint li + li { margin-top: 2px; }
 
-/* Dismiss (a startup error, pose/initialization.js) — right-aligned, as the
-   image check's Cancel. */
+/* Dismiss (a startup error, pose/initialization.js) and Cancel (an operation
+   that can stop part-way: ui/loading-overlay.js setLoadingCancel) —
+   right-aligned, as the image check's Cancel. */
 .loading-actions { display: flex; justify-content: flex-end; }
-.loading-actions #loadingDismiss { margin-top: 16px; }
+.loading-actions #loadingDismiss, .loading-actions #loadingCancel { margin-top: 16px; }
+.loading-actions #loadingCancel[hidden] { display: none; }
 
 /* --------------------------------------------------------------------------
    Keyboard Key

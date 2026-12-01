@@ -4656,7 +4656,7 @@ Calibration and `envSkeleton` remain per-session.
 **Imported by.** `pose/initialization.js`, `pose/triangulation.js`,
 `pose/tracker.js`, `import-export/save-load.js`,
 `import-export/slp-import.js`, `import-export/plane-metadata.js`,
-`loading/session-loader.js`, and most of `ui/` (info-panel, rendering,
+`loading/session-loader.js`, `loading/folder-load-cancel.js`, and most of `ui/` (info-panel, rendering,
 identity-assignment, export-modals, sessions-panes, layout-controls, ui-wiring,
 view-align-modal, the plane panels, origin-definition / origin-rebase,
 id-switch-modal / id-switch-highlight, image-embedder, identity-gallery,
@@ -5147,7 +5147,7 @@ import-free, so the text half runs in Node.
 
 **Imported by.** `ui/ui-wiring.js`, `ui/sessions-panes.js`,
 `pose/initialization.js`, `loading/session-loader.js`,
-`import-export/slp-import.js`, `import-export/save-load.js`.
+`import-export/slp-import.js`, `import-export/save-load.js`, `loading/folder-load-cancel.js`.
 
 **Coverage.** `tests/test-frame-readout.mjs` (the text, incl. agreement with
 `seekbarTooltipText`) and `tests/e2e/frame-readout.mjs` (real app: seekbar
@@ -5783,7 +5783,7 @@ In-memory only; see `ui/app-state.js`.
 
 **Imported by.** `pose/initialization.js`, `pose/tracker.js`,
 `pose/triangulation.js`, `import-export/save-load.js`,
-`import-export/slp-import.js`, `loading/session-loader.js`,
+`import-export/slp-import.js`, `loading/session-loader.js`, `loading/folder-load-cancel.js`,
 `ui/rendering.js`, `ui/identity-assignment.js`, `ui/export-modals.js`,
 `ui/sessions-panes.js`, `ui/ui-wiring.js`.
 
@@ -6070,7 +6070,7 @@ handler calls `e.stopPropagation()` (the toolbar's action menus,
 bridges into both test runners and unit-tests against plain object stubs.
 
 **Imported by.** `ui/ui-wiring.js`, `ui/settings.js`, `ui/interaction.js`,
-`loading/video.js`.
+`loading/video.js`, `ui/loading-overlay.js`.
 
 **Modal owns the keyboard.** `shouldIgnoreShortcut` is true while any element with
 `data-shortcut-modal` is in the document (`shortcutModalOpen`; the worker file browser and the
@@ -6226,7 +6226,20 @@ no bar. Pinned by `tests/e2e/fixtures/progress-card.js`.
   restarts it). `estimateRemainingMs(samples, done, total)`,
   `formatRemaining(ms)` and the clock hook `__setLoadingOverlayClock(fn)` are
   exported for tests; the raw estimate is `#loadingEta[data-ms]`.
-- `hideLoading()` — hides the overlay and resets the bar (and stops `setLoadingCpu`).
+- `hideLoading()` — hides the overlay and resets the bar (and stops `setLoadingCpu`,
+  and takes away Cancel).
+- **Cancel** (opt-in): `setLoadingCancel(onCancel)`, or `opts.onCancel` on
+  `showLoading` / `showLoadingProgress`, shows the card's `#loadingCancel`
+  button and takes Esc until `hideLoading()` or `setLoadingCancel(null)`; later
+  calls of the same run need not repeat it (arming again with the same function
+  keeps a cancel already asked for). A click or Esc calls `onCancel` ONCE,
+  disables the button, and the main line reads `CANCELLING_TEXT`
+  ("Cancelling…") whatever the run writes next, until the card hides; the
+  operation stops at its own next checkpoint. Esc is a `window` capture-phase
+  listener that stops the event (no other Esc handler acts on it), except while
+  a dialog (`MODAL_LAYER_SELECTOR`, above the card) is open, which keeps its Esc;
+  a hidden card takes no Esc. A card without it looks and behaves as before.
+  Used by the session-folder loads (`loading/folder-load-cancel.js`).
 - `setLoadingCpu(source)` — a CPU line and last-minute graph under the detail
   line (`#loadingHardware` = `#loadingCpu` + `#loadingGraph`), sampled every
   `CPU_SAMPLE_MS` as busy thread-ms / cores via `createLoadMeter`; the tooltip
@@ -6261,7 +6274,8 @@ no bar. Pinned by `tests/e2e/fixtures/progress-card.js`.
 - `PROGRESS_INTERVAL_MS` (250), `CPU_SAMPLE_MS` (1000).
 
 **Imports from project modules.** `./progress-delta.js` (`noteProgress` — the
-bar's lit stretch, called from `_setFill`; import-free), `./load-graph.js` (`createLoadMeter`,
+bar's lit stretch, called from `_setFill`; import-free), `./keyboard-target.js`
+(`MODAL_LAYER_SELECTOR`, for Cancel's Esc; import-free), `./load-graph.js` (`createLoadMeter`,
 `createBusyClock`, `createLoadGraph`, `formatCpuLoad`, `setLoadLine`, `cpuCores` —
 itself import-free and DOM-free at load), `./browser-hints.js`
 (`renderBraveFingerprintingHint`; also import-free and DOM-free at load). Safe under the Node test stubs: every DOM access is
@@ -6271,7 +6285,7 @@ null-guarded (no `#loadingHardware` → `setLoadingCpu` does nothing), and with 
 **Imported by.** `import-export/save-load.js` (re-exports `showLoading`/
 `hideLoading`), `pose/tracker.js`, `pose/triangulation.js`, `ui/export-modals.js`,
 `ui/id-switch-modal.js`, `loading/session-loader.js` (Load Single Session
-Folder's three-step progress).
+Folder's three-step progress), `loading/folder-load-cancel.js` (`setLoadingCancel`).
 
 **Notes / caveats.**
 - **The fill animates `transform: scaleX()`** under a 250 ms linear transition
@@ -9373,7 +9387,7 @@ multi-video docking layout.
 **Imported by.** `pose/initialization.js`, `ui/info-panel.js`,
 `ui/ui-wiring.js`, `ui/view-align-modal.js`
 (`syncRotationUI`), `loading/session-loader.js`, `import-export/save-load.js`,
-`import-export/slp-import.js`.
+`import-export/slp-import.js`, `loading/folder-load-cancel.js`.
 
 **Decoder pool cold reserve.** `switchSession` keeps `state._decoderPoolCold[]`
 beside `state.decoderPool[]`: when the incoming session has fewer cameras,
@@ -14018,15 +14032,21 @@ has no recording folder: Save writes that file, Save As opens beside it.
 **Key exports.**
 - `RECORDING_FOLDER_PICKER_ID` (`'lucid-recording-folder'`): the folder
   picker's own memory, so the next recording's pick opens beside the last one.
-- `pickRecordingFolder(fallbackPick)` → `{files, dirHandle}`: files as
+- `pickRecordingFolder(fallbackPick, opts?)` → `{files, dirHandle}`: files as
   `pickFolder` gives them (`webkitRelativePath` = `<folder>/…`); a cancel gives
   no files; without a readable `showDirectoryPicker`, `fallbackPick()`'s files and no handle.
+  `opts` is for the walk after a `showDirectoryPicker` pick: `onPicked()` once
+  the folder is chosen, before it is read (the loaders show their cancellable
+  card there), `signal` / `onFile(count)` passed to `enumerateDirectoryHandle`.
   An automated browser (`navigator.webdriver`) keeps the input while its
   `showDirectoryPicker` is native code (Playwright cannot answer the native
   dialog; the e2e suites fill the input); a stubbed picker takes the picker path.
-- `enumerateDirectoryHandle(dirHandle, rootName, prefix)`: every file under a
+- `enumerateDirectoryHandle(dirHandle, rootName, prefix, opts?)`: every file under a
   directory handle, wrapped with `webkitRelativePath` (moved here from
-  `session-loader.js`, which re-exports it).
+  `session-loader.js`, which re-exports it). `opts.signal` (AbortSignal) stops
+  the walk before its next entry, rejecting with the signal's reason (an
+  `AbortError`): a deep folder picked by mistake, read over a share, can be
+  cancelled. `opts.onFile(count)` after each file.
 - `saveStartFolder(state, previousFile)`: the save picker's `startIn` — the
   active session's `_recordingFolder`, else `previousFile` if it is a file
   handle, else null.
@@ -14034,7 +14054,56 @@ has no recording folder: Save writes that file, Save As opens beside it.
 **Imported by.** `loading/session-loader.js`, `import-export/save-load.js`.
 Imports `canReadDirectoryHandles` from `ui/browser-hints.js`.
 
-**Tests.** `tests/e2e/save-opens-in-recording-folder.mjs`, `tests/e2e/desktop-read-fallback.mjs`.
+**Tests.** `tests/e2e/save-opens-in-recording-folder.mjs`, `tests/e2e/desktop-read-fallback.mjs`,
+`tests/e2e/session-folder-cancel.mjs` (the walk stopped by a cancel).
+
+### loading/folder-load-cancel.js
+
+**Purpose.** Cancelling a session-folder load, so a folder picked by accident
+(a folder of sleap-nn training runs, loading as a session of a dozen bogus
+cameras) can be stopped and leaves the app exactly as it was.
+
+**Key exports.**
+- `createFolderLoadCancel()` → `{signal, cancelled, arm(), cancel(), check(),
+  race(promise), commit()}`: `arm()` offers Cancel on the card now showing
+  (`setLoadingCancel`; again after anything hid it); `check()` throws
+  `folderLoadCancelledError()` once cancelled (the load's checkpoints);
+  `race(p)` ends a wait on work that cannot be aborted (worker parse, lazy
+  open, decoder init, the folder walk) the moment the user cancels, its result
+  then ignored; `cancel()` cancels from elsewhere (the missing-files popup);
+  `commit()` (checks first) takes Cancel away past the point where the load
+  finishes regardless.
+- `folderLoadCancelledError()`, `isFolderLoadCancelled(err)`,
+  `FOLDER_LOAD_CANCELLED` (the status line: "Folder load cancelled.").
+- `snapshotForFolderLoad()`: sessions (array copy), active index and session
+  (with the four fields the load's detach writes on it), views, video
+  controller, triangulation results, frame, frame count, fps, `cameraDirMap`,
+  the lengths of `state.videoFiles` / `state.decoderPool`, and the dock layout
+  (`paneManager.api.toJSON()`).
+- `rollbackFolderLoad(snap, owned)`: a load only APPENDS, so what lies past the
+  snapshot is what it added: sessions not in the snapshot lose their lazy
+  loader, the new `videoFiles` entries are dropped and the new pool decoders
+  closed. `owned = {lazyLoader, lazyOpening, decoders: [{decoder, settled}]}`
+  is what the load opened that may not be in the state yet: each is closed
+  once its open/init settles (they cannot be aborted), each object once. Then
+  the snapshot's state comes back and the dock is rebuilt from its layout
+  (`fromJSON` + `syncDockedViews`, as View ▸ Grid restores one; a grid if that
+  fails), the view strip, session strip and Sessions panel repopulated, and
+  `refreshPaneInteractions` re-attaches and repaints at the same frame. The 3D
+  view, the timeline and the project skeleton are NOT restored: the loaders
+  `commit()` before they touch them. The dirty flag is never touched (a folder
+  load does not mark it).
+
+**Imports from project modules.** `../ui/app-state.js`, `../ui/loading-overlay.js`
+(`setLoadingCancel`), `../ui/sessions-panes.js` (`populateViewStrip`,
+`populateSessionStrip`, `populateSessionsPanel`, `refreshPaneInteractions`),
+`../ui/info-panel.js` (`updateInfoPanel`), `../ui/frame-readout.js`
+(`refreshReadoutTotals`). Circular through `session-loader.js`; only called in
+function bodies.
+
+**Imported by.** `loading/session-loader.js`.
+
+**Tests.** `tests/e2e/session-folder-cancel.mjs`.
 
 ### loading/campy-session.js
 
@@ -14347,16 +14416,45 @@ project open in `save-load.js`, relink) log it to the console only.
   removing a video BEFORE the solo'd one slides the next camera into its slot;
   removing the solo'd view itself falls back to the clamp AND re-renders the
   dock (`updateVideoGridDisplay`). Covered by `tests/e2e/videos-panel-buttons.mjs`.
-- Session-mode UI: `showSessionModeModal`, `showMissingFilesPopup`.
+- Session-mode UI: `showSessionModeModal`, `showMissingFilesPopup(sections,
+  opts?)` — the missing camera folders / videos popup: Continue (or Enter) goes
+  on with what was imported; with `opts.cancellable` it also has Cancel (or
+  Esc), resolving `null`. Its overlay carries `data-shortcut-modal` (no app
+  shortcut acts under it) and its keys are a `window` capture listener.
+- **Cancelling a folder load** (`./folder-load-cancel.js`; test
+  `tests/e2e/session-folder-cancel.mjs`). `handleLoadSessionFolderPerCamera`
+  is cancellable from the pick to the end of its video step — the loading
+  card's Cancel / Esc, the missing-files popup's Cancel / Esc — unless called
+  with `opts.cancellable === false` (`handleLoadMultiSession`, one session of
+  several). The scan (a `showDirectoryPicker` folder is read behind the card,
+  "Scanning folder: N files…", the walk stopped by the signal), campy,
+  calibration and skeleton-file reads and the camera matching change nothing,
+  so a cancel there just stops; the previous session is detached only after
+  them, right after `snapshotForFolderLoad()`, and a cancel from there on runs
+  `rollbackFolderLoad`. Checkpoints after every wait; worker parses, lazy
+  opens and decoder inits are `race`d (a cancel is immediate, their results
+  dropped, and their late progress never re-shows the card); `commit()` before
+  step 4 (project skeleton, 3D, timeline), so the steps a rollback does not
+  restore never run before a cancel. The skeleton file is therefore read early
+  and applied at 5b. A cancel is no error: status "Folder load cancelled.", no
+  dirty flag. The "No camera directories…" exit now keeps the open session
+  (nothing detached yet), a lazy-open failure and an error before the new
+  session exists roll back the same way (both used to leave no session and
+  blank panes). `handleLoadSessionFolderSingleSlp` is cancellable only while
+  nothing has changed (scan, the `.slp` read, calibration): `commit()` before
+  its skeleton / plane / session steps; its lazy hand-off has no Cancel.
+  `handleLoadMultiSession` is not cancellable.
 - Filesystem: `enumerateDirectoryHandle` (re-exported from `./recording-folder.js`).
 - **Recording folder for Save.** The per-camera and single-SLP folder loaders
-  pick through `pickRecordingFolder` (`./recording-folder.js`):
+  pick through `pickRecordingFolder` (`./recording-folder.js`; with `opts` for the
+  cancellable scan):
   `showDirectoryPicker` when it can READ folders (`canReadDirectoryHandles()`),
   else `<input webkitdirectory>` (`pickFolder`). With a handle, the new session keeps it as
   `session._recordingFolder` (in memory only, never in the `.slp`), and
   File ▸ Save / Save As open there. `handleLoadSessionFolderPerCamera(files,
-  deferVideos, folderHandle)` takes the handle as its third argument, which
-  `handleLoadMultiSession` passes for each session subfolder. Test:
+  deferVideos, folderHandle, opts)` takes the handle as its third argument, which
+  `handleLoadMultiSession` passes for each session subfolder (with
+  `{cancellable: false}`). Test:
   `tests/e2e/save-opens-in-recording-folder.mjs`.
 - **Folder READS never use a handle that cannot be read.** Every read site asks
   `canReadDirectoryHandles()` (`ui/browser-hints.js`), not `typeof
@@ -14605,7 +14703,9 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `../import-export/skeleton-json.js` (`parseSkeletonJSON`),
   `../import-export/slp-import.js`, `../ui/loading-progress-modal.js`,
   `../ui/loading-overlay.js` (`showLoadingProgress`, `createProgressPacer`,
-  `yieldToPaint`), `../import-export/import-track-resolve.js`,
+  `yieldToPaint`), `./folder-load-cancel.js` (`createFolderLoadCancel`,
+  `isFolderLoadCancelled`, `snapshotForFolderLoad`, `rollbackFolderLoad`,
+  `FOLDER_LOAD_CANCELLED`), `../import-export/import-track-resolve.js`,
   `../pose/initialization.js`, `../ui/sessions-panes.js`, `../ui/ui-wiring.js`,
   `../import-export/visibility-metadata.js` (`readVisibilityMetadata`),
   `../import-export/smoothing-metadata.js` (`readSmoothingMetadata`),

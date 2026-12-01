@@ -17,7 +17,11 @@
  *   - `createProgressPacer().due()` is clock-gated, and `yield()` never waits on
  *     an animation frame unless the page is visible (Node, a hidden tab);
  *   - the sweep reports monotonic positions that end exactly at `total`, in both
- *     branches, even when most frames have no data.
+ *     branches, even when most frames have no data;
+ *   - Cancel (`setLoadingCancel` / `opts.onCancel`, a session-folder load): the
+ *     button and Esc call the handler ONCE, the line then reads "Cancelling…"
+ *     whatever the run writes next, Esc is left to a dialog open over the card,
+ *     and `hideLoading` takes the button and the key listener away.
  *
  * Run:  node tests/test-loading-overlay.mjs
  */
@@ -65,6 +69,7 @@ const els = {
     loadingSpinner: fakeEl('loadingSpinner'),
     loadingPct: fakeEl('loadingPct', ['hidden']),
     loadingProgressHead: fakeEl('loadingProgressHead'),
+    loadingCancel: Object.assign(fakeEl('loadingCancel'), { hidden: true, disabled: false, onclick: null }),
 };
 globalThis.__BENCH = { nodeWeights: {}, thresholds: {} };
 globalThis.document = { getElementById: (id) => els[id] || null };
@@ -73,7 +78,8 @@ globalThis.window = globalThis;
 register(pathToFileURL(path.join(ROOT, 'scripts', 'bench', 'hooks.mjs')).href);
 const overlay = await import(pathToFileURL(path.join(ROOT, 'ui', 'loading-overlay.js')).href);
 const { showLoading, hideLoading, showLoadingProgress, createProgressPacer,
-        estimateRemainingMs, formatRemaining, __setLoadingOverlayClock } = overlay;
+        estimateRemainingMs, formatRemaining, __setLoadingOverlayClock,
+        setLoadingCancel, CANCELLING_TEXT } = overlay;
 const { state } = await import(pathToFileURL(path.join(ROOT, 'ui', 'app-state.js')).href);
 const { sweepLazyFrameWindows } =
     await import(pathToFileURL(path.join(ROOT, 'pose', 'triangulation.js')).href);
@@ -163,6 +169,92 @@ group('the card\'s title: set by an operation, kept to hideLoading');
     showLoading('Loading project…');
     ok(hidden('loadingTitle'), '…as a load that names none shows none');
     hideLoading();
+}
+
+group('Cancel — opt-in, once, "Cancelling…", Esc, removed with the card');
+{
+    // a window just big enough for the key listener
+    const keyListeners = [];
+    globalThis.addEventListener = (type, fn, capture) => { if (type === 'keydown') keyListeners.push({ fn, capture }); };
+    globalThis.removeEventListener = (type, fn, capture) => {
+        const i = keyListeners.findIndex((l) => l.fn === fn && l.capture === capture);
+        if (type === 'keydown' && i >= 0) keyListeners.splice(i, 1);
+    };
+    const press = (key) => {
+        const e = { key, defaultPrevented: false, stopped: false,
+            preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+        keyListeners.slice().forEach((l) => l.fn(e));
+        return e;
+    };
+    const btn = els.loadingCancel;
+    try {
+        hideLoading();
+        showLoading('Loading project…');
+        ok(btn.hidden && keyListeners.length === 0, 'a card without onCancel has no Cancel and takes no key');
+        eq(press('Escape').defaultPrevented, false, '…so Esc goes on to the app');
+
+        let calls = 0;
+        const onCancel = () => { calls++; };
+        showLoading('Scanning folder...', { onCancel });
+        ok(!btn.hidden && !btn.disabled, 'onCancel shows the Cancel button');
+        eq(keyListeners.length, 1, 'one key listener');
+        ok(keyListeners[0].capture === true, 'in the capture phase, ahead of the app\'s own Esc handlers');
+        showLoadingProgress('Parsing annotations', 1, 4, { unit: 'cameras' });
+        ok(!btn.hidden && keyListeners.length === 1, 'kept across the run\'s later calls, which need not repeat it');
+        showLoading('Loading calibration...', { onCancel });
+        eq(keyListeners.length, 1, 'arming again with the same handler adds no second listener');
+
+        btn.onclick();
+        eq(calls, 1, 'the button calls onCancel');
+        eq(els.loadingStatus.textContent, CANCELLING_TEXT, 'the line reads "Cancelling…"');
+        ok(btn.disabled, 'the button is disabled once cancelled');
+        btn.onclick();
+        const e = press('Escape');
+        eq(calls, 1, 'a second click / Esc does not call it again');
+        ok(e.defaultPrevented && e.stopped, 'Esc on a cancellable card is still taken (not passed to the app)');
+        showLoadingProgress('Loading videos', 2, 4, { unit: 'videos' });
+        eq(els.loadingStatus.textContent, CANCELLING_TEXT, 'progress written after the cancel keeps "Cancelling…"');
+        showLoading('Building session data...');
+        eq(els.loadingStatus.textContent, CANCELLING_TEXT, '…as does a message');
+        showLoading('Loading calibration...', { onCancel });
+        eq(els.loadingStatus.textContent, CANCELLING_TEXT, 're-arming with the same handler keeps the cancel asked for');
+
+        hideLoading();
+        ok(btn.hidden && keyListeners.length === 0 && btn.onclick === null, 'hideLoading removes the button and the key listener');
+        showLoading('Next operation');
+        eq(els.loadingStatus.textContent, 'Next operation', 'the next card starts afresh');
+
+        // Esc
+        let escCalls = 0;
+        setLoadingCancel(() => { escCalls++; });
+        eq(press('a').defaultPrevented, false, 'other keys pass');
+        const esc = press('Escape');
+        ok(escCalls === 1 && esc.defaultPrevented && esc.stopped, 'Esc cancels, and is stopped there');
+        hideLoading();
+
+        // a dialog over the card keeps its own Esc
+        let underDialog = 0;
+        showLoading('Scanning folder...', { onCancel: () => { underDialog++; } });
+        globalThis.document.querySelectorAll = () => [{ getClientRects: () => [1] }];
+        eq(press('Escape').defaultPrevented, false, 'with a dialog open over the card, Esc is the dialog\'s');
+        eq(underDialog, 0, '…and does not cancel');
+        globalThis.document.querySelectorAll = () => [{ getClientRects: () => [] }];
+        press('Escape');
+        eq(underDialog, 1, 'a hidden dialog layer does not count');
+        delete globalThis.document.querySelectorAll;
+
+        // the card hidden: Esc is not the card's
+        showLoading('x', { onCancel: () => { underDialog++; } });
+        els.loadingOverlay.classList.add('hidden');
+        press('Escape');
+        eq(underDialog, 1, 'a hidden card takes no Esc');
+        setLoadingCancel(null);
+        ok(btn.hidden && keyListeners.length === 0, 'setLoadingCancel(null) takes Cancel away without hiding the card');
+        hideLoading();
+    } finally {
+        delete globalThis.addEventListener;
+        delete globalThis.removeEventListener;
+    }
 }
 
 group('time remaining — formatting');
