@@ -82,8 +82,9 @@ export function buildTrainSpec(o) {
 }
 
 /**
- * The progress rows of a run: one per model of each group, in run order.
- * @param {Array<{group: {id: string, name: string}, models: Array<{label: string, head: string, maxEpochs: number}>}>} plan
+ * The progress rows of a run: one per model of each group, in run order. A row carries its group's id and name
+ * (`groupId`, `groupName`) and its head's own label (`headLabel`: "Centroid"), which the Training Monitor groups by.
+ * @param {Array<{group: {id: string, name: string}, models: Array<{label: string, head: string, maxEpochs: number, headLabel?: string}>}>} plan
  */
 export function initialRows(plan) {
     const rows = [];
@@ -91,7 +92,9 @@ export function initialRows(plan) {
         for (const m of g.models) {
             const p = emptyModelProgress(m.label, m.maxEpochs);
             p.groupId = g.group.id;
+            p.groupName = g.group.name;
             p.head = m.head;
+            p.headLabel = m.headLabel || m.label;
             p.modelDir = null;
             rows.push(p);
         }

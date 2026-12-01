@@ -4529,7 +4529,8 @@ inference config (one spec, or one per video for `random` / a restricted
 spec per training group (`buildTrainSpec`: the group's configs in training order, `model_types`, the
 group's training `.slp` inline as `labels_content`, project tag, `output_dir`; the store's `submitJob`
 splits it per model and hoists each config's run name), the payload limits (`payloadCheck`: warn above
-10 MB, refuse above 150 MB, sleap-app's), chunked `bytesToBase64`, and the progress rows (`initialRows`,
+10 MB, refuse above 150 MB, sleap-app's), chunked `bytesToBase64`, and the progress rows (`initialRows`: each row
+carries `groupId`, `groupName`, `head` and `headLabel`, which the Training Monitor groups by;
 `rowWithTelemetry` over `job-stream.js`'s reducer, `finishRow`, `rowText` with sleap-app's row texts). No
 `val_labels_path`: the protocol takes a validation file only as a worker path, so sleap-nn splits at
 random on the worker. **Imports.** `./job-stream.js`. **Imported by.** `ui/training-panel.js`.
@@ -13557,9 +13558,13 @@ by.** `ui/training-config-dialog.js`. **Tests.** `tests/test-training-config-fie
 **Purpose.** The Training Monitor (port of sleap-app `LossViewerDialog.tsx`): opened from a progress row of
 the Training panel, "Training Monitor — <model>", sleap-app's runtime lines (`pose/training-metrics.js`,
 numbers bold like `renderTitleLine`), the loss plot (`ui/connect/loss-plot.js`, LUCID colours), the error
-output of a failed run, Stop Early / Cancel pinned at the bottom while the shown model trains. A strip under
-the title (`#trnMonModels`, shown with 2+ models) switches between the run's models (Centroid | Centered
-Instance …; `rows` + `index`, `onShow(i)` tells the panel); a model not started yet shows "Empty" in the plot
+output of a failed run, Stop Early / Cancel pinned at the bottom while the shown model trains. Under the title
+(`#trnMonModels`) the run's models (`rows` + `index`, `onShow(i)` tells the panel), grouped by model
+(`monitorGroups`: the rows' `groupId` / `groupName`): a chip per model (`#trnMonChips`, shown with 2+ models: a
+status dot per head, done / training / failed / cancelled / not started) in ONE row that scrolls sideways (hidden
+scrollbar, a vertical wheel scrolls it, the edges fade where chips hide; the shown chip is scrolled into view when it
+changes), then the shown model's heads (`#trnMonHeads`: Centroid | Centered Instance from the rows' `headLabel`,
+shown with 2+ heads). A chip keeps the shown head. A model not started yet shows "Empty" in the plot
 (`emptyText`), no runtime lines, no images; the card keeps its tallest height so the strip does not move. One at a
 time; redraws on the panel's refresh at most every 250 ms; Esc / ✕ / scrim close, Tab trapped
 (`trapModal`), `data-shortcut-modal` (playback keys off). Local runs (`readFile` given): the validation /
@@ -13569,7 +13574,8 @@ whole PNG (`isCompletePng`: signature + IEND); until then the previous one stays
 when none of that kind is up, else "Waiting…"), looked for again every second while the model trains (120
 tries), 3 tries after it; never the broken-image icon; an image read for another model or tab is dropped.
 **Exports.** `openTrainingMonitor({rows | row, index, runStatus, isActive(row), errorLines, onStopEarly, onCancel,
-onShow, readFile})` → `{update, close, isOpen, show(i), index()}`, `trainingMonitor()`, `isCompletePng(bytes)`. **Imports.** `./connect/loss-plot.js`, `./connect/layers.js`, `./panel-form.js`,
+onShow, readFile})` → `{update, close, isOpen, show(i), index()}`, `trainingMonitor()`, `isCompletePng(bytes)`,
+`monitorGroups(rows)` → `[{key, name, rows: [index]}]`. **Imports.** `./connect/loss-plot.js`, `./connect/layers.js`, `./panel-form.js`,
 `../pose/training-metrics.js`. **Imported by.** `ui/training-panel.js`. **Tests.**
 `tests/e2e/training-monitor.mjs`, `tests/e2e/training-monitor-viz.mjs` (through the real desktop shim).
 

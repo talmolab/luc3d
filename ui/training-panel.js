@@ -894,7 +894,7 @@ function headRows(x, slots, runNames, multi) {
     return slots.map(function (s, i) {
         const h = m.slots[s].head;
         const pl = plateauSettings(m.slots[s].doc);
-        return { head: h, label: modelRunLabel(headLabel(h), m, multi), maxEpochs: m.hp[s].maxEpochs, runName: runNames[i],
+        return { head: h, headLabel: headLabel(h), label: modelRunLabel(headLabel(h), m, multi), maxEpochs: m.hp[s].maxEpochs, runName: runNames[i],
             plateauPatience: pl.patience, plateauMinDelta: pl.minDelta };
     });
 }
