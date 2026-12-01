@@ -2779,7 +2779,11 @@ pre-smoothing 3D (`gatherTrajectory`), then every sample's covariance
 where `triangulateAndReproject` would take it: a camera of `session.cameras`
 the solve may use (`cameraIncludedInSolves`, the Camera Views hook), the node
 placed and not nulled, with the reprojection threshold
-(`solveReprojErrorThreshold`) — all read once per run (`ataContext`). A
+(`solveReprojErrorThreshold`) — all read once per run (`ataContext`). The
+views go in `session.cameras` order, never the group's member order: a nearly
+degenerate point's covariance turns the sums' rounding into a gate decision,
+so member order once moved a point of a real recording 134 mm (test: "the
+order a group's members were added in"). A
 released member of a lazy project (`_lazy2d`) is read straight from its store
 row (`SioLazyLoader.storeRowPoints`), so no frame is hydrated; a loader without
 it gets the frame hydrated around the read (`hydrateFrameMembers2d` /
