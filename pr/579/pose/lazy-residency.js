@@ -66,8 +66,8 @@
  * app state.
  */
 
-import { Instance, lazyPlaceholderXY } from './pose-data.js?v=cdbd6df8f365';
-import { nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js?v=cdbd6df8f365';
+import { Instance, lazyPlaceholderXY } from './pose-data.js?v=036170f05fbd';
+import { nulledNodesFromOcclusion } from '../import-export/import-track-resolve.js?v=036170f05fbd';
 
 /** Frames the playback loader keeps hydrated ahead of the playhead. */
 export const LAZY_PLAYBACK_AHEAD = 600;

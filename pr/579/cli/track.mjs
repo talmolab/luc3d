@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
  * track.mjs — the command-line LUCID: Track All, then Triangulate All, then
- * save, in plain Node (no browser, no video). For cluster array jobs.
+ * Temporal Smoothing, then save, in plain Node (no browser, no video). For
+ * cluster array jobs.
  *
  * It runs the app's own code, not a copy: the readers that build sessions
  * (import-export/slp-session-build.js, slp-read.js, calibration-parse.js), Track
  * All's pass (pose/track-all-core.js), Triangulate All's (pose/triangulate-all-
- * core.js, routed as the toolbar routes it), and File ▸ Save's eager writer
+ * core.js, routed as the toolbar routes it), the Smooth button's all-frames run
+ * (pose/temporal-smoothing.js), and File ▸ Save's eager writer
  * (import-export/slp-labels-build.js through sleap-io.js's saveSlpToBytes).
  * cli/node-platform.mjs gives those readers the browser APIs they use (a Web
  * Worker on worker_threads, lazily read Files); cli/node-resolve.mjs gives Node
@@ -18,10 +20,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { registerImportMap } from './node-resolve.mjs?v=cdbd6df8f365';
-import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs?v=cdbd6df8f365';
+import { registerImportMap } from './node-resolve.mjs?v=036170f05fbd';
+import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs?v=036170f05fbd';
 
-const HELP = `LUCID command line: Track All, then Triangulate All, then save — no browser, no video.
+const HELP = `LUCID command line: Track All, then Triangulate All, then Temporal Smoothing, then save —
+no browser, no video.
 
 Usage:
   node cli/track.mjs --slp <project.slp> --num-animals <N|auto> --out <tracked.slp> [options]
@@ -56,10 +59,14 @@ Options:
                             reads the rate from the video; without --fps the
                             check is skipped. Needs 60 s or more of tracking.
   --no-size-check           do not run that check
-  --no-triangulate          stop after Track All
-  --settings <file.json>    tracking / triangulation settings: the JSON the app
-                            keeps in its browser storage under "lucid.settings.v1"
-                            (Settings > Tracking Wizard, Triangulation): copy it
+  --no-triangulate          stop after Track All (no smoothing either)
+  --no-smooth               do not run Temporal Smoothing after Triangulate All
+                            (the toolbar's Smooth, all frames: by default the
+                            Adaptive method, as Settings > Temporal Smoothing says)
+  --settings <file.json>    tracking / triangulation / smoothing settings: the JSON
+                            the app keeps in its browser storage under
+                            "lucid.settings.v1" (Settings > Tracking Wizard,
+                            Triangulation, Temporal Smoothing): copy it
                             in the browser console with
                               copy(localStorage['lucid.settings.v1'])
                             Without it, the app's defaults.
@@ -67,8 +74,9 @@ Options:
   --verbose                 also the app's own console output
   -h, --help                this help
 
-The output opens in LUCID as if Track All and Triangulate All had been run and
-the project saved. Not run (it needs the videos): the ID-switch check by images.
+The output opens in LUCID as if Track All, Triangulate All and Smooth had been
+run and the project saved: the smoothed 3D shows, and Smooth > Remove smoothing
+gives back the 3D from before it. Not run (it needs the videos): the ID-switch check by images.
 `;
 
 function fail(msg, code) {
@@ -79,7 +87,7 @@ function fail(msg, code) {
 /** Parse argv into options (exits on a usage error). */
 export function parseArgs(argv) {
     const o = { slp: [], calibration: null, numAnimals: undefined, out: null, frames: null,
-        triangulate: true, settings: null, fps: null, sizeCheck: true, quiet: false, verbose: false, help: false };
+        triangulate: true, smooth: true, settings: null, fps: null, sizeCheck: true, quiet: false, verbose: false, help: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         const value = () => {
@@ -109,6 +117,7 @@ export function parseArgs(argv) {
             o.fps = Number(v);
         } else if (a === '--no-size-check') o.sizeCheck = false;
         else if (a === '--no-triangulate') o.triangulate = false;
+        else if (a === '--no-smooth') o.smooth = false;
         else if (a === '--settings') o.settings = value();
         else if (a === '--quiet') o.quiet = true;
         else if (a === '--verbose') o.verbose = true;
@@ -160,29 +169,31 @@ export async function main(argv) {
     registerImportMap();
     const { baseURI } = installNodePlatform();
     setWorkerConsoleQuiet(!opts.verbose);
-    const SIO = await import(new URL('lib/sleap-io/index.browser.js?v=cdbd6df8f365', baseURI).href);
+    const SIO = await import(new URL('lib/sleap-io/index.browser.js?v=036170f05fbd', baseURI).href);
     globalThis.SleapIO = SIO;   // the app reads it from window.SleapIO
-    const { setAppBaseURI } = await import('../import-export/slp-read.js?v=cdbd6df8f365');
+    const { setAppBaseURI } = await import('../import-export/slp-read.js?v=036170f05fbd');
     setAppBaseURI(baseURI);
 
-    const settings = await import('../ui/settings.js?v=cdbd6df8f365');
+    const settings = await import('../ui/settings.js?v=036170f05fbd');
     if (opts.settings) settings.useSettingsSnapshot(readSettingsFile(opts.settings, settings.SETTINGS_STORAGE_KEY));
-    const { Skeleton, Session } = await import('../pose/pose-data.js?v=cdbd6df8f365');
-    const build = await import('../import-export/slp-session-build.js?v=cdbd6df8f365');
-    const { parseSlpH5 } = await import('../import-export/slp-read.js?v=cdbd6df8f365');
-    const { parseCalibrationTOML, parseCalibrationJSON } = await import('../import-export/calibration-parse.js?v=cdbd6df8f365');
-    const { resetPlaneState } = await import('../import-export/plane-metadata.js?v=cdbd6df8f365');
-    const { unionTrackNames } = await import('../loading/track-union.js?v=cdbd6df8f365');
-    const { hasRealCalibration } = await import('../pose/placeholder-cameras.js?v=cdbd6df8f365');
-    const trackCore = await import('../pose/track-all-core.js?v=cdbd6df8f365');
-    const { checkSizeSwitches } = await import('../pose/id-switch-check.js?v=cdbd6df8f365');
-    const switchReview = await import('../ui/id-switch-review.js?v=cdbd6df8f365');
-    const triCore = await import('../pose/triangulate-all-core.js?v=cdbd6df8f365');
-    const { createGroupSolver } = await import('../pose/triangulation-pool.js?v=cdbd6df8f365');
-    const { buildProjectSlpLabels } = await import('../import-export/slp-labels-build.js?v=cdbd6df8f365');
-    const { cameraOfClaimedVideos } = await import('../import-export/slp-merge.js?v=cdbd6df8f365');
-    const { readCameraPosesByName } = await import('../loading/folder-skeleton.js?v=cdbd6df8f365');
-    const { keepCameraOnOtherNodes } = await import('../import-export/outside-frames.js?v=cdbd6df8f365');
+    const { Skeleton, Session } = await import('../pose/pose-data.js?v=036170f05fbd');
+    const build = await import('../import-export/slp-session-build.js?v=036170f05fbd');
+    const { parseSlpH5 } = await import('../import-export/slp-read.js?v=036170f05fbd');
+    const { parseCalibrationTOML, parseCalibrationJSON } = await import('../import-export/calibration-parse.js?v=036170f05fbd');
+    const { resetPlaneState } = await import('../import-export/plane-metadata.js?v=036170f05fbd');
+    const { unionTrackNames } = await import('../loading/track-union.js?v=036170f05fbd');
+    const { hasRealCalibration } = await import('../pose/placeholder-cameras.js?v=036170f05fbd');
+    const trackCore = await import('../pose/track-all-core.js?v=036170f05fbd');
+    const { checkSizeSwitches } = await import('../pose/id-switch-check.js?v=036170f05fbd');
+    const switchReview = await import('../ui/id-switch-review.js?v=036170f05fbd');
+    const triCore = await import('../pose/triangulate-all-core.js?v=036170f05fbd');
+    const smoothing = await import('../pose/temporal-smoothing.js?v=036170f05fbd');
+    const { noteSmoothingRun } = await import('../import-export/smoothing-metadata.js?v=036170f05fbd');
+    const { createGroupSolver } = await import('../pose/triangulation-pool.js?v=036170f05fbd');
+    const { buildProjectSlpLabels } = await import('../import-export/slp-labels-build.js?v=036170f05fbd');
+    const { cameraOfClaimedVideos } = await import('../import-export/slp-merge.js?v=036170f05fbd');
+    const { readCameraPosesByName } = await import('../loading/folder-skeleton.js?v=036170f05fbd');
+    const { keepCameraOnOtherNodes } = await import('../import-export/outside-frames.js?v=036170f05fbd');
 
     // --- load ---
     const inputs = opts.slp.map(splitCameraArg);
@@ -381,6 +392,32 @@ export async function main(argv) {
                     ' groups across ' + st.triangulatedFrames.length.toLocaleString('en-US') + ' frames, mean error ' +
                     (st.errN ? (st.errSum / st.errN).toFixed(2) + ' px' : 'n/a') + ' in ' + ((performance.now() - tt) / 1000).toFixed(1) + ' s');
             }
+        }
+    }
+
+    // --- Temporal Smoothing, all frames (the toolbar's Smooth: ui/ui-wiring.js runTemporalSmoothing) ---
+    // Each run filters the 3D from before any smoothing, and the save keeps that 3D
+    // beside the smoothed (/session_data/unsmoothed_points_3d), so the app's
+    // Smooth > Remove smoothing gives it back.
+    if (opts.triangulate && opts.smooth) {
+        const params = settings.getSmoothingParams();
+        const cfg = smoothing.resolveSmoothingParams(params);
+        const described = smoothing.describeSmoothingConfig(cfg);
+        for (const session of sessions) {
+            const label = sessions.length > 1 ? '[' + session.name + '] ' : '';
+            if (!cfg.enabled) { log(label + 'Temporal Smoothing: skipped — off in the settings (Settings > Temporal Smoothing)'); continue; }
+            const ts = performance.now();
+            const st = await smoothing.smoothSessionAsync(session, params);
+            if (st.frames === 0) { log(label + 'Temporal Smoothing: no triangulated tracks to smooth'); continue; }
+            noteSmoothingRun(session, 'all', cfg);
+            const windowNote = cfg.method === smoothing.SMOOTH_METHOD_ADAPTIVE && st.points
+                ? '; mean window ' + st.meanWindow.toFixed(1) + ' frames' + (st.fallbackPoints
+                    ? ', ' + st.fallbackPoints.toLocaleString('en-US') + ' of ' + st.points.toLocaleString('en-US') +
+                      ' points weighed by their node\'s spread (under 2 views)' : '')
+                : '';
+            log(label + 'Temporal Smoothing: ' + st.frames.toLocaleString('en-US') + ' poses across ' +
+                st.tracks.toLocaleString('en-US') + ' track' + (st.tracks === 1 ? '' : 's') + ' (' + described + windowNote +
+                ') in ' + ((performance.now() - ts) / 1000).toFixed(1) + ' s');
         }
     }
 

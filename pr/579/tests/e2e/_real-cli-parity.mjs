@@ -1,8 +1,8 @@
 /**
  * _real-cli-parity.mjs — tests/e2e/cli-parity.mjs's pass A on a real recording
  * folder (an investigation tool, not part of the suite): the app loads the
- * folder (Load Session Folder, videos deferred), runs Track All and the
- * toolbar's Triangulate All and saves; the CLI runs on the folder's per-camera
+ * folder (Load Session Folder, videos deferred), runs Track All, the toolbar's
+ * Triangulate All and its Smooth (all frames) and saves; the CLI runs on the folder's per-camera
  * `.slp` files and calibration; both files are compared by digest.
  *
  * A large folder (over the app's 150 MB lazy threshold) is LAZY in the app —
@@ -101,6 +101,9 @@ try {
     if (info.fps !== FPS) throw new Error('the app checked ID switches at ' + info.fps + ' fps, the CLI at ' + FPS + ': set FPS=' + info.fps);
     await page.evaluate(() => { document.getElementById('statusText').textContent = ''; document.getElementById('tbTriangulateAll').click(); });
     await page.waitForFunction(() => /^(Grouped|Triangulated)/.test(document.getElementById('statusText').textContent));
+    await page.evaluate(() => { document.getElementById('statusText').textContent = ''; document.getElementById('tbSmooth').click(); });
+    await page.waitForFunction(() => /^(Smoothed|Temporal smoothing)/.test(document.getElementById('statusText').textContent), null, { timeout: 600000 });
+    console.log('  app: ' + (await page.evaluate(() => document.getElementById('statusText').textContent)).slice(0, 200));
     const dl = page.waitForEvent('download');
     await page.evaluate(async () => { const sl = await import('/import-export/save-load.js'); await sl.saveProjectSlp(); });
     await (await dl).saveAs(path.join(tmp, 'app.slp'));
@@ -115,11 +118,19 @@ const a = await digestSlp(path.join(tmp, 'app.slp')), b = await digestSlp(path.j
 const review = (d) => (d.text.match(/^idSwitchReview .*$/m) || ['(none)'])[0];
 console.log('ID-switch checklist: ' + (review(a) === review(b) ? 'identical' : 'DIFFERENT') + ', ' + review(a).slice(0, 160));
 const diff = firstDifference(a.text, b.text);
-const c3 = compare3d(a, b, 1e-9);
+// The 3D going into smoothing is held to 1e-9 (the engines' last-bit differences, see compare3d).
+// Smoothing carries those differences on: its adaptive windows and weights depend on the
+// 3D, so a value 1e-13 apart can come out further apart. On a real 6-camera recording the
+// eager app and the CLI agreed bit for bit on 2,403,662 of 2,403,855 smoothed values, the
+// rest within 2.65e-6 relative. So the smoothed 3D is held to 1e-5.
+const c3 = compare3d(a, b, 1e-5), u3 = compare3d(a, b, 1e-9, 'unsmoothed3d');
+console.log('Smoothed groups: app ' + a.smoothed.toLocaleString('en-US') + ', CLI ' + b.smoothed.toLocaleString('en-US') +
+    '; 3D from before smoothing: ' + u3.exact.toLocaleString('en-US') + ' of ' + u3.n.toLocaleString('en-US') + ' bit-identical' +
+    (u3.ok ? ' (within 1e-9)' : ' (OVER 1e-9)'));
 console.log((diff ? 'DIFFERENT' : 'IDENTICAL') + ' identities, per-frame identities, groups, members and unlinked poses: ' +
     a.groups.toLocaleString('en-US') + ' groups, ' + a.with3d.toLocaleString('en-US') + ' with 3D, identities ' + a.identities.join(','));
 if (diff) console.log(JSON.stringify(diff, null, 1));
 console.log('3D: ' + c3.exact.toLocaleString('en-US') + ' of ' + c3.n.toLocaleString('en-US') + ' values bit-identical, largest relative difference ' +
-    c3.maxRel.toExponential(2) + (c3.nanMismatch ? ', ' + c3.nanMismatch + ' NaN mismatches' : '') + (c3.ok ? ' (within 1e-9)' : ' (OVER 1e-9)'));
+    c3.maxRel.toExponential(2) + (c3.nanMismatch ? ', ' + c3.nanMismatch + ' NaN mismatches' : '') + (c3.ok ? ' (within 1e-5)' : ' (OVER 1e-5)'));
 console.log('files in ' + tmp);
-process.exit(diff || !c3.ok ? 1 : 0);
+process.exit(diff || !c3.ok || !u3.ok || a.smoothed !== b.smoothed ? 1 : 0);

@@ -1,15 +1,18 @@
 /**
  * cli-parity.mjs — the command-line LUCID (cli/track.mjs) writes the same
- * project as the app: Track All, then the toolbar's Triangulate All, then
- * File ▸ Save, in a headless browser, against the CLI in plain Node on the same
+ * project as the app: Track All, then the toolbar's Triangulate All, then its
+ * Smooth (Temporal Smoothing, all frames, Adaptive by default), then File ▸
+ * Save, in a headless browser, against the CLI in plain Node on the same
  * input. Both files are read back with the app's reader and compared as a
  * digest of every identity, per-frame identity entry, group member, unlinked
- * pose and 3D coordinate (tests/e2e/fixtures/slp-digest.mjs). The same code runs
+ * pose and 3D coordinate, smoothed and as saved from before smoothing
+ * (tests/e2e/fixtures/slp-digest.mjs). The same code runs
  * on both sides: everything must be identical, and the 3D bit-identical up to
  * the engines' own last-bit differences — Chrome's and Node's V8 builds can
  * disagree by an ulp in Math.atan2 / cos / sin / exp / log, which the DLT
- * solve's Jacobi fallback uses — so 3D is held to 1e-9 relative and the
- * count of bit-identical values is reported (`compare3d`).
+ * solve's Jacobi fallback uses — so 3D is held to 1e-9 relative, smoothed 3D
+ * (which carries such a difference on) to 1e-5, and the count of
+ * bit-identical values is reported (`compare3d`).
  *
  * Input: sample_session's four cameras (their clips, the demo rig's
  * calibration) with seeded, untidy 3-animal predictions, one `.slp` per camera
@@ -28,6 +31,8 @@
  *     in the digest). Without `--fps` the CLI skips the check and saves none.
  *  E. Negative control: B's CLI output against a DLT run of the CLI on the
  *     same project differs (the comparison sees the 3D), and A's against C's.
+ *  F. Without smoothing: A's app file saved before Smooth against
+ *     `--no-smooth`, and the smoothed files' saved source against those.
  * Not compared: video paths and shapes (the app writes the videos it opened,
  * the CLI the ones the input referenced) and provenance timestamps.
  *
@@ -66,14 +71,21 @@ function cli(args) {
 
 // 3D values may differ by an ulp between Chrome's and Node's V8 (see compare3d).
 const REL_TOL_3D = 1e-9;
+// Smoothing carries such a difference on (its adaptive windows and weights depend on
+// the 3D): on a real 6-camera recording 193 of 2.4M smoothed values differed, by at
+// most 2.65e-6 relative, from inputs within 1e-11. Smoothed 3D is held to this.
+const REL_TOL_SMOOTHED = 1e-5;
 
 async function compare(label, appFile, cliFile) {
     const a = await digestSlp(appFile), b = await digestSlp(cliFile);
+    check(a.smoothed === b.smoothed, label + ': both smoothed the same groups (' + a.smoothed.toLocaleString('en-US') + ')');
+    const u = compare3d(a, b, REL_TOL_3D, 'unsmoothed3d');
+    check(u.ok, label + ': and saved the same 3D from before smoothing', u.ok ? undefined : u);
     const diff = firstDifference(a.text, b.text);
     check(!diff, label + ': app and CLI files hold the same identities, per-frame identities, groups, members and ' +
         'unlinked poses (' + a.groups.toLocaleString('en-US') + ' groups, ' + a.with3d.toLocaleString('en-US') +
         ' with 3D, identities ' + a.identities.join(',') + ')', diff || undefined);
-    const c = compare3d(a, b, REL_TOL_3D);
+    const c = compare3d(a, b, a.smoothed ? REL_TOL_SMOOTHED : REL_TOL_3D);
     check(c.ok, label + ': and the same 3D: ' + c.exact.toLocaleString('en-US') + ' of ' + c.n.toLocaleString('en-US') +
         ' values bit-identical' + (c.exact < c.n ? ', the rest within ' + c.maxRel.toExponential(1) + ' relative' : ''), c.ok ? undefined : c);
     return { a, b, c };
@@ -116,6 +128,16 @@ try {
             document.getElementById('tbTriangulateAll').click();
         });
         await page.waitForFunction(() => /^(Grouped|Triangulated)/.test(document.getElementById('statusText').textContent),
+            null, { timeout: 120000 });
+        return page.evaluate(() => document.getElementById('statusText').textContent);
+    }
+    // The toolbar's Smooth button (all frames), until the run's status line.
+    async function smoothAll(page) {
+        await page.evaluate(() => {
+            document.getElementById('statusText').textContent = '';
+            document.getElementById('tbSmooth').click();
+        });
+        await page.waitForFunction(() => /^(Smoothed|Temporal smoothing)/.test(document.getElementById('statusText').textContent),
             null, { timeout: 120000 });
         return page.evaluate(() => document.getElementById('statusText').textContent);
     }
@@ -162,6 +184,9 @@ try {
     check(await trackAll(page, scene.animals), 'app: Track All finished');
     const triA = await triangulateAll(page);
     check(/^Grouped/.test(triA), 'app: Triangulate All grouped by identity (DLT): ' + triA.slice(0, 120));
+    await save(page, out('A-app-unsmoothed.slp'));   // F's
+    const smA = await smoothAll(page);
+    check(/^Smoothed [\d,]+ poses/.test(smA), 'app: Smooth ran on all frames: ' + smA.slice(0, 120));
     await save(page, out('A-app.slp'));
     check(page.errs.length === 0, 'app: no page errors', page.errs);
     await page.context().close();
@@ -180,6 +205,7 @@ try {
     check(await trackAll(page, scene.animals), 'app: Track All finished');
     const triB = await triangulateAll(page);
     check(/^Triangulated/.test(triB) && /Refined/.test(triB), 'app: Triangulate All ran Refined on every group: ' + triB.slice(0, 120));
+    await smoothAll(page);
     await save(page, out('B-app.slp'));
     check(page.errs.length === 0, 'app: no page errors', page.errs);
     await page.context().close();
@@ -201,6 +227,7 @@ try {
     });
     check(rangeOk, 'app: Track Frame Range 100-299 finished');
     await triangulateAll(page);
+    await smoothAll(page);
     await save(page, out('C-app.slp'));
     await page.context().close();
     r = cli(['--slp', projectFile, '--num-animals', '3', '--frames', '100-299', '--out', out('C-cli.slp'), '--quiet']);
@@ -233,6 +260,7 @@ try {
     check(appFps > 0, 'app: loaded the 120 s scene, fps ' + appFps);
     check(await trackAll(page, sizeScene.animals), 'app: Track All finished (and ran its size check)');
     await triangulateAll(page);
+    await smoothAll(page);
     await save(page, out('D-app.slp'));
     check(page.errs.length === 0, 'app: no page errors', page.errs);
     await page.context().close();
@@ -258,6 +286,16 @@ try {
     const dlt = await digestSlp(out('B-cli-dlt.slp'));
     check(!compare3d(dlt, B.b, REL_TOL_3D).ok, 'a DLT run differs from the Refined one in 3D (the comparison sees the 3D)');
     check(firstDifference(A.b.text, C.b.text) != null, 'a frame-range run differs from a whole-project run');
+
+    // ---- F. without smoothing ----
+    console.log('\n-- F. without smoothing (--no-smooth) --');
+    r = cli(['--slp', ...camFiles, '--calibration', path.join(sceneDir, 'calibration.toml'),
+        '--num-animals', String(scene.animals), '--no-smooth', '--out', out('A-cli-unsmoothed.slp'), '--quiet']);
+    check(r.status === 0, 'CLI: --no-smooth run exited 0');
+    const F = await compare('F', out('A-app-unsmoothed.slp'), out('A-cli-unsmoothed.slp'));
+    check(F.a.smoothed === 0 && A.a.smoothed > 0, 'F: nothing smoothed there; A smoothed ' + A.a.smoothed.toLocaleString('en-US') + ' groups');
+    check(compare3d(A.b, F.b, 0, 'unsmoothed3d').ok && !compare3d(A.b, F.b, REL_TOL_3D).ok,
+        'F: the source A\'s CLI file saved with its smoothed 3D is --no-smooth\'s 3D, bit for bit, and the smoothing moved it');
 } finally {
     if (browser) await browser.close();
     server.kill();

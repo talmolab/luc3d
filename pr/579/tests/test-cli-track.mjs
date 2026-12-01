@@ -14,7 +14,11 @@
  *  6. --fps runs Track All's ID-switch check by body size and saves its
  *     checklist, without changing the tracking; --no-size-check, the settings'
  *     autoSwitchCheck 0 and a missing --fps skip it; a bad --fps is refused.
- *  7. the platform: DiskFile reads lazily and slices like a File, and the
+ *  7. Temporal Smoothing runs after Triangulate All by default (the toolbar's
+ *     Smooth, all frames): the smoothed 3D is saved with its source and the
+ *     run's settings; --no-smooth saves exactly that source; smoothing off in
+ *     --settings skips it, and so does --no-triangulate.
+ *  8. the platform: DiskFile reads lazily and slices like a File, and the
  *     import map resolves the page's bare specifiers.
  */
 import fs from 'node:fs';
@@ -48,8 +52,11 @@ try {
     check(r.status === 0, 'exit 0', r.stderr.slice(-400));
     check(/Track All: 3 identities/.test(r.stderr) && /Triangulate All \(DLT\)/.test(r.stderr), 'reports Track All and Triangulate All');
     const a = await digestSlp(path.join(tmp, 'a.slp'));
+    a.stderrText = r.stderr;
     check(a.identities.join(',') === 'id_0,id_1,id_2', '3 identities: ' + a.identities.join(','));
     check(a.groups > 0 && a.with3d === a.groups, 'every group has 3D (' + a.with3d + ' of ' + a.groups + ')');
+    // The `metadata.lucid` keys line: what a run saves beyond the poses (a smoothing run, an ID-switch checklist).
+    const noKeys = (d) => d.text.replace(/^lucidKeys .*\n/mg, '');
     check(/numAnimals 3/.test(a.text), 'the animal count is saved with the project');
     check(/^ {2}G id_\d dlt /m.test(a.text), 'groups are DLT-triangulated (Group by Identity & Triangulate All)');
     check(/^session rec cameras back,mid,side,top /m.test(a.text), 'session named after the recording folder, cameras in calibration order');
@@ -69,10 +76,11 @@ try {
     console.log('-- 3. --no-triangulate --');
     r = run(['--slp', ...cams, '--calibration', calib, '--num-animals', '3', '--no-triangulate', '--out', path.join(tmp, 'c.slp'), '--quiet']);
     const c = await digestSlp(path.join(tmp, 'c.slp'));
-    check(r.status === 0 && !/Triangulate All/.test(r.stderr), 'stops after Track All');
+    check(r.status === 0 && !/Triangulate All|Temporal Smoothing/.test(r.stderr) && c.smoothed === 0,
+        'stops after Track All: no Triangulate All, no smoothing');
     // Same groups, but Track All's own 3D (its normalized-coordinate solve), not Triangulate All's.
     // (A reopened file calls every group's 3D DLT: the method is not saved, only 'ba' is.)
-    check(!firstDifference(a.text, c.text) && !compare3d(a, c, 0).ok, "the same groups, with Track All's 3D");
+    check(!firstDifference(noKeys(a), noKeys(c)) && !compare3d(a, c, 0, 'unsmoothed3d').ok, "the same groups, with Track All's 3D");
 
     console.log('-- 4. --frames --');
     r = run(['--slp', ...cams, '--calibration', calib, '--num-animals', '3', '--frames', '50-149', '--out', path.join(tmp, 'd.slp'), '--quiet']);
@@ -133,7 +141,25 @@ try {
     r = run(sizeArgs('--fps', 'fast', '--out', path.join(tmp, 'x.slp')));
     check(r.status === 2 && /--fps must be a positive number/.test(r.stderr), 'a bad --fps is refused');
 
-    console.log('-- 7. the Node platform --');
+    console.log('-- 7. Temporal Smoothing --');
+    check(/Temporal Smoothing: [\d,]+ poses across 3 tracks \(adaptive, gate 3 SD, up to 31 frames; mean window /.test(a.stderrText || ''),
+        'runs after Triangulate All, Adaptive by default: ' + ((a.stderrText || '').match(/Temporal Smoothing.*$/m) || [''])[0]);
+    check(a.smoothed > 0 && a.smoothed === a.with3d && /lucidKeys .*temporalSmoothing/.test(a.text),
+        'every group with 3D is saved smoothed (' + a.smoothed + ' of ' + a.with3d + '), with the run\'s settings (metadata.lucid.temporalSmoothing)');
+    r = run(['--slp', ...cams, '--calibration', calib, '--num-animals', '3', '--no-smooth', '--out', path.join(tmp, 'n.slp')]);
+    const n = await digestSlp(path.join(tmp, 'n.slp'));
+    check(r.status === 0 && !/Temporal Smoothing/.test(r.stderr) && n.smoothed === 0 && !/temporalSmoothing/.test(n.text),
+        '--no-smooth: no smoothing, nothing saved for it');
+    check(!firstDifference(noKeys(a), noKeys(n)), 'smoothing changes nothing but the 3D (same identities, groups, members)');
+    const moved = compare3d(a, n, 0), source = compare3d(a, n, 0, 'unsmoothed3d');
+    check(!moved.ok && source.ok, 'the smoothed 3D differs, and the source saved with it is the unsmoothed run\'s 3D, bit for bit (' +
+        (moved.n - moved.exact).toLocaleString('en-US') + ' of ' + moved.n.toLocaleString('en-US') + ' values moved)');
+    fs.writeFileSync(path.join(tmp, 'nosmooth.json'), JSON.stringify({ smoothingParams: { smoothAtaHmax: 0 } }));
+    r = run(['--slp', ...cams, '--calibration', calib, '--num-animals', '3', '--settings', path.join(tmp, 'nosmooth.json'), '--out', path.join(tmp, 'n2.slp')]);
+    check(r.status === 0 && /Temporal Smoothing: skipped — off in the settings/.test(r.stderr) &&
+        (await digestSlp(path.join(tmp, 'n2.slp'))).smoothed === 0, 'smoothing off in --settings (longest half-window 0): skipped, and it says so');
+
+    console.log('-- 8. the Node platform --');
     const f = new DiskFile(calib);
     const text = fs.readFileSync(calib, 'utf8');
     check(f.size === Buffer.byteLength(text) && (await f.text()) === text, 'DiskFile: size and text');

@@ -6,7 +6,9 @@
  * Per session: its name, cameras, skeleton, tracks, identities, numAnimals,
  * the `metadata.lucid` keys, the per-frame identity map, and frame by frame
  * every group (identity, method, members by camera) and every unlinked pose;
- * the groups' 3D comes separately, as numbers (`compare3d`). A pose is named by
+ * the groups' 3D comes separately, as numbers (`compare3d`), and so does each
+ * group's 3D from before Temporal Smoothing (`unsmoothed3d`: its saved source,
+ * or its 3D when it is not smoothed) with the count of smoothed groups. A pose is named by
  * its content (type, track, score and every keypoint), so two files agree
  * only if the same poses landed in the same groups with the same identities.
  *
@@ -52,10 +54,11 @@ function poseKey(inst) {
 }
 
 /**
- * @returns {Promise<{text: string, points3d: Float64Array, sessions: number, groups: number,
- *   with3d: number, identities: string[]}>}  `text` is everything but the 3D
- *   coordinates (each group line says how many it has); `points3d` is every
- *   group's 3D in the text's order.
+ * @returns {Promise<{text: string, points3d: Float64Array, unsmoothed3d: Float64Array,
+ *   sessions: number, groups: number, with3d: number, smoothed: number, identities: string[]}>}
+ *   `text` is everything but the 3D coordinates (each group line says how many it
+ *   has); `points3d` is every group's 3D in the text's order; `unsmoothed3d` the
+ *   same with each smoothed group's 3D from before smoothing (`smoothed` of them).
  */
 export async function digestSlp(file) {
     const { build, pd, planes } = await platform();
@@ -67,8 +70,8 @@ export async function digestSlp(file) {
         const sk = slpData.skeleton || { name: 'skeleton', nodes: [], edges: [] };
         const skeleton = new pd.Skeleton(sk.name, sk.nodes, sk.edges);
         const out = [];
-        let groups = 0, with3d = 0, idNames = [];
-        const p3 = [];   // every group's 3D, in the text's order
+        let groups = 0, with3d = 0, smoothed = 0, idNames = [];
+        const p3 = [], u3 = [];   // every group's 3D, and before smoothing, in the text's order
         const nSess = (slpData.sessions && slpData.sessions.length) || 0;
         for (let si = 0; si < nSess; si++) {
             const { session: s } = await build.buildSessionFromSlpData(slpData, si, skeleton, {});
@@ -98,10 +101,13 @@ export async function digestSlp(file) {
                     mem.sort();
                     groups++;
                     if (g.points3d && pd.someValidPoint3d(g.points3d)) with3d++;
+                    const src = g.points3d ? pd.unsmoothedPoints3d(g.points3d) : null;
+                    if (src) smoothed++;
                     return ['G ' + name.get(g.identityId) + ' ' + (g.triangulationMethod || '-') + ' {' + mem.join(' ') + '} ' +
-                        (g.points3d ? g.points3d.length + ' 3D' : 'no 3D'), g.points3d ? Array.from(g.points3d) : []];
+                        (g.points3d ? g.points3d.length + ' 3D' : 'no 3D'), g.points3d ? Array.from(g.points3d) : [],
+                        src ? Array.from(src) : (g.points3d ? Array.from(g.points3d) : [])];
                 }).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
-                for (const g of gs) for (const v of g[1]) p3.push(v);
+                for (const g of gs) { for (const v of g[1]) p3.push(v); for (const v of g[2]) u3.push(v); }
                 const fg = s.frameGroups.get(fi);
                 const un = [];
                 if (fg) fg.unlinkedInstances.forEach((list, cam) => list.forEach(x => un.push(cam + ':' + poseKey(x.instance))));
@@ -109,7 +115,8 @@ export async function digestSlp(file) {
                 out.push(fi + '\n  ' + gs.map(g => g[0]).join('\n  ') + '\n  U ' + un.join(' '));
             }
         }
-        return { text: out.join('\n'), points3d: Float64Array.from(p3), sessions: nSess, groups, with3d, identities: idNames };
+        return { text: out.join('\n'), points3d: Float64Array.from(p3), unsmoothed3d: Float64Array.from(u3),
+            sessions: nSess, groups, with3d, smoothed, identities: idNames };
     } finally {
         console.log = quiet.log; console.warn = quiet.warn;
     }
@@ -136,9 +143,10 @@ export function firstDifference(a, b) {
  * 8-camera, 18,058-frame session: 46 of 53,419 groups differed, by about
  * 1e-13 relative; re-solving the app file's own groups in Node gave the CLI's
  * values and in Chrome the app's, so the difference is the engine's.
+ * `field` = 'unsmoothed3d' compares the 3D from before smoothing instead.
  */
-export function compare3d(a, b, relTol) {
-    const x = a.points3d, y = b.points3d;
+export function compare3d(a, b, relTol, field) {
+    const x = a[field || 'points3d'], y = b[field || 'points3d'];
     if (x.length !== y.length) return { ok: false, n: Math.max(x.length, y.length), exact: 0, maxRel: Infinity, lengths: [x.length, y.length] };
     let exact = 0, maxRel = 0, nanMismatch = 0;
     for (let i = 0; i < x.length; i++) {
@@ -157,6 +165,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     fs.writeFileSync(prefix + '.txt', d.text);
     fs.writeFileSync(prefix + '.sha256', crypto.createHash('sha256').update(d.text).digest('hex') + '\n');
     fs.writeFileSync(prefix + '.f64', Buffer.from(d.points3d.buffer));
-    console.log(JSON.stringify({ groups: d.groups, with3d: d.with3d, identities: d.identities, values3d: d.points3d.length }));
+    console.log(JSON.stringify({ groups: d.groups, with3d: d.with3d, smoothed: d.smoothed, identities: d.identities, values3d: d.points3d.length }));
     process.exit(0);
 }

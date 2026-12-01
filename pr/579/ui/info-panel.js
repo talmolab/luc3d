@@ -5,46 +5,46 @@
 
 import {
     Skeleton, Camera, Session,
-} from '../pose/pose-data.js?v=cdbd6df8f365';
-import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=cdbd6df8f365';
-import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=cdbd6df8f365';
-import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=cdbd6df8f365';
-import { isInteractiveClickTarget } from './interaction.js?v=cdbd6df8f365';
-import { persistSectionState } from './section-state.js?v=cdbd6df8f365';
-import { renderRecordingInfo } from './recording-info.js?v=cdbd6df8f365';
-import { buildLazySelect } from './lazy-select.js?v=cdbd6df8f365';
+} from '../pose/pose-data.js?v=036170f05fbd';
+import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=036170f05fbd';
+import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=036170f05fbd';
+import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=036170f05fbd';
+import { isInteractiveClickTarget } from './interaction.js?v=036170f05fbd';
+import { persistSectionState } from './section-state.js?v=036170f05fbd';
+import { renderRecordingInfo } from './recording-info.js?v=036170f05fbd';
+import { buildLazySelect } from './lazy-select.js?v=036170f05fbd';
 import { confirmSkeletonEdit, isSkeletonEditWarningSuppressed,
-         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=cdbd6df8f365';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=cdbd6df8f365';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=cdbd6df8f365';
-import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=cdbd6df8f365';
-import { createVideoTableCounter } from './video-table-counts.js?v=cdbd6df8f365';
+         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=036170f05fbd';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=036170f05fbd';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=036170f05fbd';
+import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=036170f05fbd';
+import { createVideoTableCounter } from './video-table-counts.js?v=036170f05fbd';
 import { state, timeline, interactionManager, rememberSkeleton, buildRememberedSkeleton,
-         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=cdbd6df8f365';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=cdbd6df8f365';
-import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=cdbd6df8f365';
+         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=036170f05fbd';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=036170f05fbd';
+import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=036170f05fbd';
 import {
     handleLoadVideos, handleLoadCalibration, autoAssignVideosToCameras,
     createViewForVideoFile, rebuildVideoController, fitCanvasesToCells,
     loadSingleSessionFromCache, removeVideoFile,
-} from '../loading/session-loader.js?v=cdbd6df8f365';
+} from '../loading/session-loader.js?v=036170f05fbd';
 
 // Circular import — these are still defined in app.js for now. They will be
 // retargeted as later passes land:
 // - swapAssignTrack, propagateIdentityForward, unlinkGroup, showGroupContextMenu
 //   → ui/identity-assignment.js (Pass 3f)
 // Pass 3e-1: unlinkGroup + showGroupContextMenu moved to ui-wiring.js.
-import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=cdbd6df8f365';
+import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=036170f05fbd';
 // Pass 3f: swapAssignTrack + propagateIdentityForward moved to identity-assignment.js.
 // luc3d #172: every manual identity switch routes through applyIdentitySwitch,
 // which subsumes this file's former direct propagateIdentityForward calls.
 import {
     swapAssignTrack, applyIdentitySwitch, describeIdentitySwitch,
-} from './identity-assignment.js?v=cdbd6df8f365';
+} from './identity-assignment.js?v=036170f05fbd';
 // Pass 3h: populateSessionsPanel / populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import {
     populateSessionsPanel, populateViewStrip, populateSessionStrip,
-} from './sessions-panes.js?v=cdbd6df8f365';
+} from './sessions-panes.js?v=036170f05fbd';
 // Block 2 (Prompt 4): per-session timeline visibility toggles.
 import {
     toggleCameraVisibility,
@@ -53,7 +53,7 @@ import {
     getCameraVisibilityList,
     getTrackVisibilityList,
     getIdentityVisibilityList,
-} from './timeline-visibility.js?v=cdbd6df8f365';
+} from './timeline-visibility.js?v=036170f05fbd';
 
 // ============================================
 // Inline name entry for "+ New Track" / "+ New Identity"

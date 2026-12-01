@@ -18,9 +18,9 @@
  * Depends on: pose/pose-data.js, pose/triangulation-core.js, ui/settings.js
  */
 
-import { InstanceGroup, UnlinkedInstance, pooledPoints3d, someValidPoint3d, isPoints3dSmoothed } from './pose-data.js?v=cdbd6df8f365';
-import { triangulateAndReproject, setTriangulationSettingsHooks } from './triangulation-core.js?v=cdbd6df8f365';
-import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js?v=cdbd6df8f365';
+import { InstanceGroup, UnlinkedInstance, pooledPoints3d, someValidPoint3d, isPoints3dSmoothed } from './pose-data.js?v=036170f05fbd';
+import { triangulateAndReproject, setTriangulationSettingsHooks } from './triangulation-core.js?v=036170f05fbd';
+import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js?v=036170f05fbd';
 
 // The core reads these two settings through hooks (it cannot import ui/settings.js
 // and stay worker-loadable).
