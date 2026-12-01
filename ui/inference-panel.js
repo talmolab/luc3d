@@ -32,7 +32,10 @@
  *     remote-only, as sleap-app's browser build is. With a worker selected, the
  *     settings its track job cannot carry (Max instances, Bottom-Up grouping,
  *     Post-processing, advanced tracking, Optical Flow / Kalman) are hidden;
- *   - the Views list skips calibration cameras that have no video.
+ *   - the Views list skips calibration cameras that have no video;
+ *   - a running local run lists its view jobs; a pending one can be removed (✕, asked first) or
+ *     dragged to run earlier or later (`ui/pending-queue.js`, rules `pose/pending-queue.js`); a
+ *     worker run's queued job can be removed, not moved (`ui/connect/remote-inference.js`).
  *
  * Loaded on every build: `pose/initialization.js` imports it dynamically after
  * the rail exists. The local paths talk to native code only through
@@ -56,6 +59,8 @@ import { createBackendPicker } from './connect/backend-picker.js';
 import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js';
 import { openModelsModal } from './inference-models-modal.js';
 import { openLogDialog as openLiveLogDialog } from './log-dialog.js';
+import { isPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove } from '../pose/pending-queue.js';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js';
 
 export const INFERENCE_TAB_ID = 'tabInference';
 
@@ -105,6 +110,7 @@ const videos = {
 const run = {
     status: 'idle', error: null, progress: null, log: [], stderrTail: [], startedAt: null, endedAt: null,
     jobIndex: 0, jobCount: 0, view: null, pendingMerges: [], cancelled: false, merging: false,
+    jobs: [],   // the run's view jobs in run order (`status` pending | running | completed | failed | cancelled; `removed`)
 };
 const refreshers = [];
 let elapsedTimer = null;
@@ -603,7 +609,7 @@ async function startInference() {
     syncVideosToSession();
     run.status = 'running'; run.error = null; run.progress = null; run.log = []; run.stderrTail = [];
     run.startedAt = Date.now(); run.endedAt = null; run.cancelled = false; run.pendingMerges = [];
-    run.jobIndex = 0; run.jobCount = 0; run.view = null;
+    run.jobIndex = 0; run.jobCount = 0; run.view = null; run.jobs = [];
     startElapsed();
     refresh();
     try {
@@ -630,16 +636,22 @@ async function startInference() {
             }
         }
         run.jobCount = plan.jobs.length;
-        const res = await runJobQueue(plan.jobs, runOneJob, {
+        // The queue reads `run.jobs` at each pick: pending jobs may be removed or reordered while it runs.
+        plan.jobs.forEach(function (j) { j.block = j.id; j.status = 'pending'; });
+        run.jobs = plan.jobs;
+        refresh();
+        const res = await runJobQueue(run.jobs, runOneJob, {
             concurrency: 1,
             isCancelled: function () { return run.cancelled; },
             onStart: function (job) {
+                job.status = 'running';
                 run.jobIndex++; run.view = job.view; run.progress = null; run.stderrTail = [];
                 appendLog('── View ' + run.jobIndex + ' of ' + run.jobCount + ': ' + job.view + ' ──');
                 appendLog('$ sleap-nn ' + job.args.join(' '));
                 refresh();
             },
             onDone: async function (job, ok, err) {
+                job.status = ok ? 'completed' : run.cancelled ? 'cancelled' : 'failed';
                 if (!ok) {
                     if (run.cancelled) return;
                     run.error = err ? 'Failed to start inference: ' + err.message : failureMessage(job.view, job.exitCode);
@@ -709,7 +721,30 @@ async function retryMerges() {
 
 function dismiss() {
     Object.assign(run, { status: 'idle', error: null, progress: null, log: [], stderrTail: [], startedAt: null,
-        endedAt: null, jobIndex: 0, jobCount: 0, view: null, pendingMerges: [] });
+        endedAt: null, jobIndex: 0, jobCount: 0, view: null, pendingMerges: [], jobs: [] });
+    refresh();
+}
+
+/** The ✕ of a pending view job: ask, then take it out of the run (unless it started meanwhile). */
+async function askRemoveJob(id) {
+    const job = run.jobs.find(function (j) { return j.id === id; });
+    if (!job || run.status !== 'running' || !canRemove(run.jobs, id)) return;
+    if (!(await confirmQueueRemoval(job.view))) return;
+    if (run.status !== 'running' || !canRemove(run.jobs, id)) return;
+    job.removed = true;
+    job.status = 'cancelled';
+    run.jobCount--;
+    appendLog('\u2014 ' + job.view + ' removed from the run');
+    refresh();
+}
+
+/** Move pending view job `id` before job `before` (null: last); the queue then runs it in that place. */
+function moveJob(id, before) {
+    if (run.status !== 'running') return;
+    const next = moveBlock(run.jobs, id, before);
+    if (!next) return;
+    run.jobs.splice.apply(run.jobs, [0, run.jobs.length].concat(next));   // in place: the queue holds this array
+    appendLog('\u2014 Views still to run, in their new order: ' + run.jobs.filter(isPending).map(function (j) { return j.view; }).join(', '));
     refresh();
 }
 
@@ -1189,6 +1224,16 @@ function buildPanel(root) {
     prog.appendChild(head);
     const jobLine = el('div', 'inf-muted');
     prog.appendChild(jobLine);
+    // The run's view jobs: a pending one has a handle (drag, or ↑ / ↓ on it) and a ✕ while the run goes.
+    const jobList = el('div', 'inf-view-list inf-jobs');
+    jobList.id = 'infJobs';
+    prog.appendChild(jobList);
+    enableQueueDrag(jobList, {
+        targets: function (id) { return run.status === 'running' ? dropTargets(run.jobs, id) : []; },
+        step: function (id, dir) { return run.status === 'running' ? stepTarget(run.jobs, id, dir) : undefined; },
+        onDrop: moveJob,
+    });
+    let jobsSig = null;
     const bar = el('div', 'inf-bar');
     const fill = el('div', 'inf-bar-fill');
     bar.appendChild(fill);
@@ -1260,6 +1305,27 @@ function buildPanel(root) {
         }
         elapsed.textContent = run.startedAt ? formatDuration((run.endedAt || Date.now()) - run.startedAt) : '';
         jobLine.textContent = run.jobCount ? 'View ' + run.jobIndex + ' of ' + run.jobCount + (run.view ? ': ' + run.view : '') : '';
+        const live = run.status === 'running';
+        const sig = JSON.stringify([live, run.jobs.map(function (j) { return [j.id, j.status, !!j.removed]; })]);
+        if (sig !== jobsSig && !isQueueDragging()) {
+            jobsSig = sig;
+            jobList.textContent = '';
+            run.jobs.forEach(function (j) {
+                const r = el('div', 'inf-view inf-job' + (j.removed ? ' inf-view-removed' : ''));
+                r.dataset.view = j.view;
+                r.dataset.state = j.removed ? 'removed' : j.status;
+                r.setAttribute('data-pq-block', j.id);
+                const pend = live && isPending(j);
+                if (pend && canMoveBlock(run.jobs, j.id)) r.appendChild(queueGrip({ name: j.view }));
+                r.appendChild(el('span', 'inf-view-name', j.view));
+                r.appendChild(el('span', 'inf-view-file inf-view-why', j.removed ? 'Removed' : j.status === 'running' ? 'Running\u2026'
+                    : j.status === 'completed' ? 'Done' : j.status === 'failed' ? 'Failed' : j.status === 'cancelled' ? 'Cancelled'
+                        : live ? 'Pending' : 'Not run'));
+                if (pend) r.appendChild(queueRemoveButton({ name: j.view, onRemove: function () { askRemoveJob(j.id); } }));
+                jobList.appendChild(r);
+            });
+        }
+        jobList.hidden = run.jobs.length === 0;
         const p = run.progress;
         const pct = p && p.nTotal > 0 ? (p.nProcessed / p.nTotal) * 100 : 0;
         const frac = Math.max(0, Math.min(1, pct / 100));

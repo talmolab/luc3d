@@ -38,6 +38,10 @@
  *     validation split is LUCID's by moment (a separate validation file);
  *   - progress rows stay in the panel while the run goes (no RemoteRunCard / Watch Live); a row
  *     opens the Training Monitor (`ui/training-monitor.js`, with the validation images locally);
+ *   - while a run goes, a pending head can be removed (✕, asked in-app) and a model none of whose
+ *     heads started can be dragged to train earlier or later (`ui/pending-queue.js`, rules
+ *     `pose/pending-queue.js`): both loops take the first pending row when the previous one ends;
+ *     a model is staged locally when its turn comes, and a worker gets one head at a time;
  *   - post-training inference hands the trained models to the Inference panel (`runTrainedModels`),
  *     which runs them on the current session's views each was trained for, with its usual progress,
  *     Cancel and (worker) Fetch & Load; targets and defaults in `pose/training-handoff.js` (Random
@@ -86,6 +90,8 @@ import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, c
 import { setAnchorCropPreview } from './anchor-crop-preview.js';
 import { drawAllOverlays } from './rendering.js';
 import { openLogDialog as openLiveLogDialog } from './log-dialog.js';
+import { isPending, isRemoved, nextPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove, pendingOfBlock } from '../pose/pending-queue.js';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js';
 
 export const TRAINING_TAB_ID = 'tabTraining';
 
@@ -947,17 +953,18 @@ function plainError(e) {
     return String((e && e.message) || e).replace(/^(TRAINING_NOT_ALLOWED|CONFIG_NOT_ALLOWED|NOT_GRANTED): /, '');
 }
 
-/** One model of a prepared local run; resolves to the `finished` event's data. */
-function runLocalModel(token, index, k, dryRun, onLine) {
+/** One model of a prepared local run (its progress goes to row `rowId`); resolves to the `finished` event's data. */
+function runLocalModel(token, index, rowId, dryRun, onLine) {
     return new Promise(function (resolve) {
         let fin = null;
         sn.training.run(token, index, function (msg) {
             const d = msg && msg.data;
             if (!msg || !d) return;
+            const k = rowId == null ? -1 : rowIndex(rowId);
             if (msg.event === 'stdout' || msg.event === 'stderr') {
                 const line = String(d.line || '');
                 onLine(line.replace(/\r$/, ''), /\r$/.test(line), msg.event === 'stderr');
-            } else if (msg.event === 'progress' && k != null && run.rows[k]) {
+            } else if (msg.event === 'progress' && k !== -1) {
                 run.rows[k] = rowWithLocalProgress(run.rows[k], d);
                 if (run.rows[k].status !== 'running') markRunning(k);
                 scheduleRefresh();
@@ -989,6 +996,7 @@ async function startLocalTraining() {
         return;
     }
     run.rows = initialRows(plans);
+    stampRows(plans);
     let ri = 0;
     plans.forEach(function (p) {
         p.models.forEach(function (m) {
@@ -1001,49 +1009,67 @@ async function startLocalTraining() {
     });
     startElapsed();
     refresh();
-    let base = 0;
-    outer:
-    for (const p of plans) {
+    // The queue: what runs next is the first pending row, read when the previous one ends, so the user can
+    // remove pending heads or move pending models (`pose/pending-queue.js`). Rust stages a model's heads together
+    // (`prepare`) and runs them in that order; a model is staged when its first pending head is next.
+    const planOf = new Map(plans.map(function (p) { return [p.group.id, p]; }));
+    let staged = null;   // {block, token, ids: the staged heads' row ids, next: the index Rust runs next}
+    for (;;) {
         if (run.cancelled) break;
-        let token;
-        try {
-            token = await sn.training.prepare(p.args);
-        } catch (e) {
-            run.error = plainError(e);
+        const r = nextPending(run.rows);
+        if (!r) break;
+        if (staged && !(staged.block === r.block && staged.ids[staged.next] === r.id)) {
+            // The staged model's next head was removed: Rust cannot skip it, so its staging goes.
+            await releaseStaged(staged.token);
+            staged = null;
+        }
+        if (!staged) {
+            const p = planOf.get(r.block);
+            const heads = pendingOfBlock(run.rows, r.block);
+            const args = heads.length === p.models.length ? p.args
+                : Object.assign({}, p.args, { models: heads.map(function (h) { return p.args.models[h.headIndex]; }) });
+            let token;
+            try {
+                token = await sn.training.prepare(args);
+            } catch (e) {
+                run.error = plainError(e);
+                break;
+            }
+            staged = { block: r.block, token: token, ids: heads.map(function (h) { return h.id; }), next: 0 };
+            local.token = token;
+            continue;   // the queue may have changed while Rust staged it
+        }
+        const id = r.id;
+        const i = staged.next++;
+        markRunning(rowIndex(id));
+        refresh();
+        const fin = await runLocalModel(staged.token, i, id, false, function (line, progress, err) {
+            appendLog(line, progress);
+            if (err && !progress && !ERROR_LINE_RE.test(line) && line.trim() && !isNoise(line)) {
+                run.errorTail.push(line);
+                if (run.errorTail.length > 20) run.errorTail.shift();
+            }
+            scheduleRefresh();
+        });
+        const k = rowIndex(id);
+        if (fin.success) {
+            run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: fin.modelDir });
+            if (fin.modelDir) run.modelDirs.push(fin.modelDir);
+        } else {
+            run.rows[k] = endRow(run.rows[k], { status: fin.cancelled || run.cancelled ? 'cancelled' : 'failed' });
+            if (!(fin.cancelled || run.cancelled)) {
+                const last = run.errorTail.length ? run.errorTail[run.errorTail.length - 1] : '';
+                run.error = 'Training ' + run.rows[k].label + ' failed' + (fin.error ? ': ' + fin.error : fin.code != null ? ' (exit code ' + fin.code + ')' : '') +
+                    (last && !fin.error ? ' — ' + last : '');
+            }
+            await releaseStaged(staged.token);
+            staged = null;
             break;
         }
-        local.token = token;
-        for (let i = 0; i < p.models.length; i++) {
-            const k = base + i;
-            if (run.cancelled) break outer;
-            markRunning(k);
-            refresh();
-            const fin = await runLocalModel(token, i, k, false, function (line, progress, err) {
-                appendLog(line, progress);
-                if (err && !progress && !ERROR_LINE_RE.test(line) && line.trim() && !isNoise(line)) {
-                    run.errorTail.push(line);
-                    if (run.errorTail.length > 20) run.errorTail.shift();
-                }
-                scheduleRefresh();
-            });
-            if (fin.success) {
-                run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: fin.modelDir });
-                if (fin.modelDir) run.modelDirs.push(fin.modelDir);
-            } else {
-                run.rows[k] = endRow(run.rows[k], { status: fin.cancelled || run.cancelled ? 'cancelled' : 'failed' });
-                if (!(fin.cancelled || run.cancelled)) {
-                    const last = run.errorTail.length ? run.errorTail[run.errorTail.length - 1] : '';
-                    run.error = 'Training ' + run.rows[k].label + ' failed' + (fin.error ? ': ' + fin.error : fin.code != null ? ' (exit code ' + fin.code + ')' : '') +
-                        (last && !fin.error ? ' — ' + last : '');
-                }
-                try { await sn.training.release(token); } catch (e) { /* already gone */ }
-                local.token = null;
-                break outer;
-            }
-        }
-        local.token = null;
-        base += p.models.length;
+        // Rust releases a staging after its last model.
+        if (staged.next >= staged.ids.length) { staged = null; local.token = null; }
     }
+    if (staged) await releaseStaged(staged.token);
     run.endedAt = Date.now();
     if (run.cancelled) {
         run.status = 'error';
@@ -1058,6 +1084,12 @@ async function startLocalTraining() {
         scanTrainedRuns();   // the new runs become [Trained] entries
         await postTrainingInference(false);
     }
+}
+
+/** Release a staged local model (its heads not run); it may be gone already. */
+async function releaseStaged(token) {
+    try { await sn.training.release(token); } catch (e) { /* already gone */ }
+    if (local.token === token) local.token = null;
 }
 
 function joinRunDir(root, name) {
@@ -1164,6 +1196,7 @@ async function startRemoteTraining() {
         return;
     }
     run.rows = initialRows(plans);
+    stampRows(plans);
     let ri = 0;
     plans.forEach(function (p) { p.models.forEach(function (m) { run.rows[ri].plateauPatience = m.plateauPatience; run.rows[ri].plateauMinDelta = m.plateauMinDelta; ri++; }); });
     plans.forEach(function (p) {
@@ -1174,36 +1207,36 @@ async function startRemoteTraining() {
     remote.beginRun();
     startElapsed();
     refresh();
-    let base = 0;
+    // The queue: each head is one job, sent when the previous one ends (as the store's split of a model's spec
+    // sends them), to the first pending row; a pending head is never on the worker, so removing it sends nothing.
+    const planOf = new Map(plans.map(function (p) { return [p.group.id, p]; }));
+    const runIds = new Map();   // model -> the run id its heads' jobs share
     try {
-        for (const p of plans) {
+        for (;;) {
             if (run.cancelled) break;
-            let inGroup = 0;
-            markRunning(base);
+            const r = nextPending(run.rows);
+            if (!r) break;
+            const p = planOf.get(r.block);
+            if (!runIds.has(r.block)) runIds.set(r.block, remote.newRunId());
+            const id = r.id;
+            markRunning(rowIndex(id));
             refresh();
-            const res = await remote.submitGroup(p.spec, {
+            const res = await remote.submitHead(p.spec, r.headIndex, runIds.get(r.block), {
                 onLog: function (line, progress) { appendLog(line, progress); scheduleRefresh(); },
-                onTelemetry: function (t, i) {
-                    const k = base + i;
-                    if (!run.rows[k]) return;
+                onTelemetry: function (t) {
+                    const k = rowIndex(id);
+                    if (k === -1) return;
                     run.rows[k] = rowWithTelemetry(run.rows[k], t);
                     if (run.rows[k].status !== 'running') markRunning(k);
                     if (t.kind === 'epoch') run.rows[k].epochStartedAt = Date.now();
                     scheduleRefresh();
                 },
-                onModelComplete: function (r) {
-                    const k = base + inGroup;
-                    run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: r.modelDir });
-                    if (r.modelDir) run.modelDirs.push(r.modelDir);
-                    inGroup++;
-                    if (run.rows[base + inGroup]) markRunning(base + inGroup);
-                    refresh();
-                },
             });
-            const k = base + inGroup;
+            const k = rowIndex(id);
             if (res && res.success) {
                 run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: res.modelDir });
                 if (res.modelDir) run.modelDirs.push(res.modelDir);
+                refresh();
             } else {
                 run.rows[k] = endRow(run.rows[k], { status: run.cancelled ? 'cancelled' : 'failed' });
                 if (!run.cancelled) {
@@ -1212,7 +1245,6 @@ async function startRemoteTraining() {
                 }
                 break;
             }
-            base += p.models.length;
         }
     } catch (e) {
         if (!run.cancelled) run.error = (e && e.message) || String(e);
@@ -1255,7 +1287,7 @@ async function postTrainingInference(remoteRun) {
         appendLog('\u2014 Post-training inference skipped: ' + msg);
         refresh();
     };
-    if (!tm.models.length) return skip('no trained model reported its folder.');
+    if (!tm.models.length) return skip(tm.removed.length && !tm.incomplete.length ? 'every model was removed from the run.' : 'no trained model reported its folder.');
     const sk = skeletonChangeProblem(run.trainedNodes, currentNodeNames());
     if (sk) return skip(sk);
     postRun.status = 'running'; postRun.message = null;
@@ -1273,6 +1305,7 @@ async function postTrainingInference(remoteRun) {
     }
     if (seq !== postSeq) return;   // a new run started meanwhile; the Inference panel still shows this one
     const left = (tm.incomplete.length ? ' No model folder for: ' + tm.incomplete.join(', ') + '.' : '') +
+        (tm.removed.length ? ' Removed from the run (not run): ' + tm.removed.join(', ') + '.' : '') +
         (plan.skipped.length ? ' Not run (another model type; run it from the Inference panel): ' + plan.skipped.join(', ') + '.' : '');
     if (r.ok) {
         postRun.status = 'completed';
@@ -1308,6 +1341,85 @@ function openMetrics() {
         runDirs: dirs, io: io,
         addModels: rem || !sn ? null : async function () { const d = await sn.pickModelDirectory('Add Trained Model(s)'); return d ? [d] : []; },
     });
+}
+
+/** The index of row `id` now (rows move when the user reorders pending models). */
+function rowIndex(id) {
+    for (let i = 0; i < run.rows.length; i++) if (run.rows[i].id === id) return i;
+    return -1;
+}
+
+/** Each row's id (kept through reorders), its block (its model: what moves) and its head's place in the model's plan. */
+function stampRows(plans) {
+    let i = 0;
+    plans.forEach(function (p) {
+        p.models.forEach(function (m, h) {
+            const r = run.rows[i++];
+            r.id = p.group.id + '#' + h;
+            r.block = p.group.id;
+            r.headIndex = h;
+        });
+    });
+}
+
+/** The run's model of block `block` (`run.groups` entry). */
+function runGroup(block) { return run.groups.find(function (g) { return g.id === block; }) || null; }
+
+/** Pending rows leave the run before they start: each stays in the list, 'cancelled' and `removed`, and never runs. */
+function removeRows(ids, what) {
+    let n = 0;
+    ids.forEach(function (id) {
+        const k = rowIndex(id);
+        if (k === -1 || !canRemove(run.rows, id)) return;
+        run.rows[k] = Object.assign({}, run.rows[k], { status: 'cancelled', removed: true, endedAt: Date.now() });
+        n++;
+    });
+    if (n) appendLog('\u2014 Removed from the run: ' + what);
+    refresh();
+}
+
+/** The ✕ of a pending row: ask, then remove it (unless it started meanwhile). */
+async function askRemoveRow(id) {
+    const k = rowIndex(id);
+    if (k === -1 || !isRunning() || !canRemove(run.rows, id)) return;
+    const label = run.rows[k].label;
+    if (!(await confirmQueueRemoval(label))) return;
+    if (!isRunning() || !canRemove(run.rows, id)) return;
+    removeRows([id], label);
+}
+
+/** Whether none of model `block`'s heads has started (removed ones have not). */
+function modelUnstarted(block) {
+    return !run.rows.some(function (x) { return x.block === block && !isPending(x) && !isRemoved(x); });
+}
+
+/** The ✕ of a pending model's header: ask, then remove its heads (unless one started meanwhile). */
+async function askRemoveModel(block) {
+    const g = runGroup(block);
+    const heads = pendingOfBlock(run.rows, block);
+    if (!g || !heads.length || !isRunning() || !modelUnstarted(block)) return;
+    const name = 'model ' + g.name + ' (' + heads.map(function (r) { return r.headLabel || r.label; }).join(', ') + ')';
+    if (!(await confirmQueueRemoval(name))) return;
+    if (!isRunning() || !modelUnstarted(block)) return;
+    removeRows(pendingOfBlock(run.rows, block).map(function (r) { return r.id; }), 'model ' + g.name);
+}
+
+/** Move pending model `block` before model `before` (null: last); it then runs in that place. */
+function moveModel(block, before) {
+    if (!isRunning()) return;
+    const next = moveBlock(run.rows, block, before);
+    if (!next) return;
+    const shown = monitorIndex != null && run.rows[monitorIndex] ? run.rows[monitorIndex].id : null;
+    run.rows = next;
+    if (shown != null) {
+        monitorIndex = rowIndex(shown);
+        const mon = trainingMonitor();
+        if (mon && mon.index() !== monitorIndex) mon.show(monitorIndex);
+    }
+    const order = [];
+    run.rows.forEach(function (r) { if (isPending(r) && order.indexOf(r.block) === -1) order.push(r.block); });
+    appendLog('\u2014 Models still to train, in their new order: ' + order.map(function (b) { const g = runGroup(b); return g ? g.name : b; }).join(', '));
+    refresh();
 }
 
 /** A row starts: its clocks start (the monitor's runtime lines). */
@@ -2257,6 +2369,12 @@ function buildProgress(root) {
     const rowsBox = el('div', 'trn-rows');
     rowsBox.id = 'trnRows';
     prog.appendChild(rowsBox);
+    // A running run's pending models move by drag (their header's handle) or ↑ / ↓ on it (`ui/pending-queue.js`).
+    enableQueueDrag(rowsBox, {
+        targets: function (block) { return isRunning() ? dropTargets(run.rows, block) : []; },
+        step: function (block, dir) { return isRunning() ? stepTarget(run.rows, block, dir) : undefined; },
+        onDrop: moveModel,
+    });
     const logHead = el('div', 'inf-row');
     logHead.appendChild(el('span', 'inf-label', 'Log'));
     const logBtns = el('span', 'trn-logbtns');
@@ -2308,11 +2426,14 @@ function buildProgress(root) {
         banner.hidden = run.status !== 'completed';
         banner.innerHTML = '';
         banner.appendChild(el('b', null, 'Training complete! '));
-        banner.appendChild(document.createTextNode(run.rows.length > 1 ? 'All ' + run.rows.length + ' models trained successfully.' : 'Model trained successfully.'));
+        const nRemoved = run.rows.filter(isRemoved).length;
+        banner.appendChild(document.createTextNode(nRemoved ? (run.rows.length - nRemoved).toLocaleString('en-US') + ' of ' + run.rows.length.toLocaleString('en-US') +
+            ' models trained; ' + nRemoved.toLocaleString('en-US') + ' removed from the run.'
+            : run.rows.length > 1 ? 'All ' + run.rows.length + ' models trained successfully.' : 'Model trained successfully.'));
 
-        // Rows: rebuilt only when their shape changes, the bars updated in place.
-        const shape = run.rows.map(function (r) { return r.label + '|' + r.status; }).join(',') + '|' + grouped;
-        if (rowsBox.dataset.shape !== shape) {
+        // Rows: rebuilt only when their shape changes (never mid-drag), the bars updated in place.
+        const shape = run.rows.map(function (r) { return r.id + '|' + r.label + '|' + r.status + '|' + (r.removed ? 1 : 0); }).join(',') + '|' + grouped + '|' + running;
+        if (rowsBox.dataset.shape !== shape && !isQueueDragging()) {
             rowsBox.dataset.shape = shape;
             rowsBox.textContent = '';
             fills.clear();
@@ -2325,24 +2446,41 @@ function buildProgress(root) {
                     if (g) {
                         const gh = el('div', 'trn-group-head');
                         gh.dataset.model = g.id;
+                        gh.setAttribute('data-pq-block', r.block);
+                        // A model none of whose heads has started: a handle (when it has somewhere to go) and a ✕ for all its heads.
+                        const heads = pendingOfBlock(run.rows, r.block);
+                        const fresh = running && heads.length > 0 && modelUnstarted(r.block);
+                        if (fresh && canMoveBlock(run.rows, r.block)) {
+                            gh.appendChild(queueGrip({ name: 'model ' + g.name, tip: 'Drag to train this model earlier or later (or focus it and press ↑ / ↓).' }));
+                        }
                         const sw = el('span', 'inf-mm-swatch');
                         sw.style.background = g.color;
                         gh.appendChild(sw);
                         gh.appendChild(el('span', 'trn-group-name', g.name));
                         gh.appendChild(el('span', 'trn-group-views', g.views.length + ' view' + (g.views.length === 1 ? '' : 's')));
                         gh.title = g.views.join(', ');
+                        if (fresh && heads.length > 1) {
+                            gh.appendChild(queueRemoveButton({ name: 'model ' + g.name, tip: 'Remove this model from the run (it has not started)',
+                                onRemove: function () { askRemoveModel(r.block); } }));
+                        }
                         rowsBox.appendChild(gh);
                     }
                 }
+                const removed = isRemoved(r);
                 const row = el('div', 'trn-row' + (r.status === 'completed' && running ? ' trn-row-done' : '') + (grouped ? ' trn-row-grouped' : ''));
                 row.dataset.index = String(i);
-                const lab = el('div', 'trn-row-lab trn-' + r.status);
+                row.dataset.row = r.id || '';
+                if (grouped && r.block != null) row.setAttribute('data-pq-block', r.block);
+                const lab = el('div', 'trn-row-lab trn-' + r.status + (removed ? ' trn-removed' : ''));
                 const ic = r.status === 'completed' ? 'circle-check' : r.status === 'failed' ? 'circle-x' : r.status === 'cancelled' ? 'ban'
                     : r.status === 'running' ? 'loader-circle' : null;
                 if (ic) lab.appendChild(icon(ic, r.status === 'running' ? 'inf-spin' : ''));
                 else lab.appendChild(el('span', 'trn-dot'));
                 lab.appendChild(el('span', 'trn-row-text'));
-                if (r.status !== 'pending') {
+                if (running && isPending(r)) {
+                    lab.appendChild(queueRemoveButton({ name: r.label, onRemove: function () { askRemoveRow(r.id); } }));
+                }
+                if (r.status !== 'pending' && !removed) {
                     // sleap-app: a row with a chart opens the Training Monitor.
                     lab.classList.add('trn-row-open');
                     lab.setAttribute('role', 'button');
@@ -2363,10 +2501,13 @@ function buildProgress(root) {
                 fills.set(i, { fill: fill, last: 0 });
             });
         }
+        // "Training: Centroid (2/3)": its place among the rows that run (removed ones do not).
+        const counted = run.rows.filter(function (r) { return !isRemoved(r); });
         run.rows.forEach(function (r, i) {
             const row = rowEls[i];
             if (!row) return;
-            row.querySelector('.trn-row-text').textContent = rowText(grouped ? Object.assign({}, r, { label: headLabel(r.head) }) : r, i, run.rows.length, running);
+            row.querySelector('.trn-row-text').textContent = rowText(grouped ? Object.assign({}, r, { label: headLabel(r.head) }) : r,
+                Math.max(0, counted.indexOf(r)), counted.length, running);
             const frac = r.maxEpochs > 0 ? Math.max(0, Math.min(1, r.epoch / r.maxEpochs)) : 0;
             const f = fills.get(i);
             if (f) {
@@ -2376,7 +2517,7 @@ function buildProgress(root) {
                 f.last = frac;
             }
             const stats = row.querySelector('.trn-stats');
-            const shown = r.status !== 'pending';
+            const shown = r.status !== 'pending' && !isRemoved(r);
             stats.hidden = !shown;
             stats.textContent = '';
             if (shown) {

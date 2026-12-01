@@ -9135,6 +9135,25 @@ div.track-summary-steps { padding-left: 0; }
 .trn-row-open { cursor: pointer; }
 .trn-row-open:hover .trn-row-text, .trn-row-open:focus-visible .trn-row-text { text-decoration: underline; }
 .trn-row-chart { margin-left: auto; opacity: 0.6; flex-shrink: 0; }
+/* A running run's pending items (ui/pending-queue.js): a drag handle and a remove ✕ (Training rows, Inference jobs). */
+.pq-list { position: relative; }
+.pq-grip, .pq-remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 3px; background: transparent; color: var(--text-muted); flex-shrink: 0; cursor: pointer; }
+.pq-grip { cursor: grab; touch-action: none; }
+.pq-grip[aria-disabled="true"] { cursor: default; opacity: 0.35; }
+.pq-icon { display: inline-flex; }
+.pq-icon svg { width: 12px; height: 12px; }
+.pq-grip:not([aria-disabled="true"]):hover { color: var(--text-primary); background: var(--bg-tertiary); }
+.pq-remove:hover { color: var(--error-color); background: var(--bg-tertiary); }
+.pq-grip:focus-visible, .pq-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pq-dragging { opacity: 0.4; }
+.pq-drop-line { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 1; }
+body.pq-drag-active, body.pq-drag-active * { cursor: grabbing !important; user-select: none; }
+.trn-row-lab .pq-remove, .trn-group-head .pq-remove, .inf-view .pq-remove { margin-left: auto; }
+.trn-row-chart + .pq-remove { margin-left: 2px; }
+.trn-removed .trn-row-text, .inf-view-removed .inf-view-name { text-decoration: line-through; }
+.inf-view-removed { opacity: 0.6; }
+.inference-panel .inf-job { cursor: default; }
 .trn-mon-scrim { position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.55); display: flex;
   align-items: center; justify-content: center; padding: 16px; }
 .trn-mon { width: min(760px, 100%); max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;

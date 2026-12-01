@@ -20,6 +20,8 @@
  *  - Jobs may carry `{sessionId, camera, projectTag, mergeMode}` (one job per (session, camera)); absent when not given.
  *  - `fetchResultBlob(ref, options)` forwards `{fsFallback}` to `WorkerClient.fetchBlob`.
  *  - `submitJobsOn(workerId, spec, {run?, label?})`, `fetchResultBlobOn`, `markJobFetched` (unfetched tagged jobs survive `capTrackedJobs`).
+ *  - `submitJob(oneModelSpec, …, {run: {id}, runPart: {index, count}})` sends one model of a split train spec on its own,
+ *    with the `run` the split would give it (the Training panel's queue: pending heads can be removed or moved).
  *  - `watchTrackedJob` persists `lastSeq` at most every 2 s; a state change persists at once.
  *  - `planPairingForText` (non-throwing, for the form's status line); `readCodeInfo` re-exported from worker-ui-helpers.
  *  - The selection subscription is installed at creation, so a later `rehydrate()` writes the selection to sessionStorage.
@@ -146,6 +148,7 @@ export {
  * @property {(result: any) => void} [onModelComplete]
  * @property {(telemetry: any, jobIndex: number) => void} [onTelemetry]
  * @property {{ id: string, stage?: "inference" }} [run]
+ * @property {{ index: number, count: number }} [runPart] LUCID: this one-model spec's place in its run
  * @property {string} [sessionId] LUCID
  * @property {string} [camera] LUCID
  * @property {string} [projectTag] LUCID
@@ -1568,10 +1571,14 @@ export const useConnectStore = createStore(
           return finalResult;
         }
 
+        // LUCID: `options.runPart` ({index, count}): this spec is ONE model of a split train spec, sent on its own
+        // (the Training panel sends a model's heads one at a time, so pending ones can be removed or moved); its
+        // job carries the `run` the split above would give it (with `options.run.id` shared by its siblings).
+        const part = options?.runPart;
         return submitSingleJob(
           _client,
           selectedWorkerId,
-          { ...spec, run: makeRun(0, 1) },
+          { ...spec, run: part ? makeRun(part.index, part.count) : makeRun(0, 1) },
           onProgress,
           set,
           options?.onTelemetry && ((t) => options.onTelemetry(t, 0)),
