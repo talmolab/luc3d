@@ -10,11 +10,11 @@
  *  - never shows a blank / disabled Local: "Select a worker…", or on the web with nothing paired
  *    sleap-app's empty-state text.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=072ce52d32ec';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=072ce52d32ec';
-import { transportLabel } from '../../pose/connect/transport.js?v=072ce52d32ec';
-import { setInfoTip } from '../info-tip.js?v=072ce52d32ec';
-import { el, button } from './dom.js?v=072ce52d32ec';
+import { useConnectStore } from '../../pose/connect/store.js?v=676f2039b8df';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=676f2039b8df';
+import { transportLabel } from '../../pose/connect/transport.js?v=676f2039b8df';
+import { setInfoTip } from '../info-tip.js?v=676f2039b8df';
+import { el, button } from './dom.js?v=676f2039b8df';
 
 const LOCAL_VALUE = '__local__';
 

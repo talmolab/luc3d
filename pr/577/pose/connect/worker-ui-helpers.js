@@ -18,18 +18,18 @@
  *  - `clientDisplayName`/`clientAgentLabel` name a device's client by its hello agent (sleap-app hardcodes `sleap-app <version>`).
  *  - Tailwind class strings kept verbatim; LUCID's CSS keys off `bucket` / the status.
  *
- * @typedef {import("./job-groups.js?v=072ce52d32ec").JobSummary} JobSummary
- * @typedef {import("./remote-visibility.js?v=072ce52d32ec").VideoVisibility} VideoVisibility
+ * @typedef {import("./job-groups.js?v=676f2039b8df").JobSummary} JobSummary
+ * @typedef {import("./remote-visibility.js?v=676f2039b8df").VideoVisibility} VideoVisibility
  * @typedef {{ title: string, message: string, confirmLabel: string, cancelLabel?: string, destructive?: boolean }} ConfirmRequest
  * @typedef {"idle" | "busy" | "offline"} WorkerStatusBucket
  * @typedef {{ bucket: WorkerStatusBucket, dotClass: string, label: string, identityMismatch: boolean, unpaired?: boolean }} WorkerStatusInfo
  */
-import { WorkerProtocolError, PROTO_UNKNOWN_METHOD } from "./errors.js?v=072ce52d32ec";
-import { DEVICE_NAME_MAX } from "./device-name.js?v=072ce52d32ec";
-import { classifyVisibility } from "./remote-visibility.js?v=072ce52d32ec";
-import { modelRunTimestamp, timeAgo } from "./timestamp.js?v=072ce52d32ec";
-import { decodePairCode, isPairCode } from "./pair-code.js?v=072ce52d32ec";
-import { parseTicketIroh } from "./transport.js?v=072ce52d32ec";
+import { WorkerProtocolError, PROTO_UNKNOWN_METHOD } from "./errors.js?v=676f2039b8df";
+import { DEVICE_NAME_MAX } from "./device-name.js?v=676f2039b8df";
+import { classifyVisibility } from "./remote-visibility.js?v=676f2039b8df";
+import { modelRunTimestamp, timeAgo } from "./timestamp.js?v=676f2039b8df";
+import { decodePairCode, isPairCode } from "./pair-code.js?v=676f2039b8df";
+import { parseTicketIroh } from "./transport.js?v=676f2039b8df";
 
 export { DEVICE_NAME_MAX };
 

@@ -13,18 +13,18 @@
  *    waits), skeleton-checked first, Replace mode, then marked fetched;
  *  - no Open predictions; Download .slp goes through `downloadBytes`; Esc waits while merging.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=072ce52d32ec';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=072ce52d32ec';
-import { state } from '../app-state.js?v=072ce52d32ec';
-import { parseSlpForImport } from '../../import-export/slp-import.js?v=072ce52d32ec';
-import { validateSkeletonCompatibility } from '../../import-export/slp-merge.js?v=072ce52d32ec';
-import { downloadBytes } from '../../import-export/file-io.js?v=072ce52d32ec';
-import { mergeViewPredictions } from '../inference-merge.js?v=072ce52d32ec';
-import { fetchAndLoadJobs, fetchJobPredictions, openProjectInfo } from './remote-inference.js?v=072ce52d32ec';
-import { notify } from './notify.js?v=072ce52d32ec';
-import { railIconSvg } from '../panel-rail-icons.js?v=072ce52d32ec';
-import { trapModal } from './layers.js?v=072ce52d32ec';
-import { el, button, errMsg } from './dom.js?v=072ce52d32ec';
+import { useConnectStore } from '../../pose/connect/store.js?v=676f2039b8df';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=676f2039b8df';
+import { state } from '../app-state.js?v=676f2039b8df';
+import { parseSlpForImport } from '../../import-export/slp-import.js?v=676f2039b8df';
+import { validateSkeletonCompatibility } from '../../import-export/slp-merge.js?v=676f2039b8df';
+import { downloadBytes } from '../../import-export/file-io.js?v=676f2039b8df';
+import { mergeViewPredictions } from '../inference-merge.js?v=676f2039b8df';
+import { fetchAndLoadJobs, fetchJobPredictions, openProjectInfo } from './remote-inference.js?v=676f2039b8df';
+import { notify } from './notify.js?v=676f2039b8df';
+import { railIconSvg } from '../panel-rail-icons.js?v=676f2039b8df';
+import { trapModal } from './layers.js?v=676f2039b8df';
+import { el, button, errMsg } from './dom.js?v=676f2039b8df';
 
 const DEFAULT_MODE = 'replace';
 const NONE = 'No predictions were found for this job.';

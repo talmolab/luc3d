@@ -22,8 +22,8 @@
 // Depends on: ui/app-state.js (state), pose/lazy-residency.js
 // (hydrateFrameMembers2d, releaseFrameMembers2d).
 
-import { state } from './app-state.js?v=072ce52d32ec';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=072ce52d32ec';
+import { state } from './app-state.js?v=676f2039b8df';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=676f2039b8df';
 
 /** Sample images per identity. */
 export const GALLERY_SAMPLES = 5;
