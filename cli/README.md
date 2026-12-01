@@ -87,7 +87,9 @@ every group with the Refined method.
   of Settings ▸ Temporal Smoothing (Adaptive by default). The file keeps the 3D
   from before smoothing beside the smoothed, as the app saves it, so in the app
   Smooth ▸ Remove smoothing gives it back. `--no-smooth` skips it, and so does a
-  longest half-window of 0 in `--settings`.
+  longest half-window of 0 in `--settings`. Other tools (SLEAP, Python
+  sleap-io) read only the smoothed 3D (`points_3d`); for the 3D straight from
+  Triangulate All, run with `--no-smooth`.
 - **Save:** `import-export/slp-labels-build.js` and sleap-io.js's
   `saveSlpToBytes`, File ▸ Save's in-memory writer. With no video open, each
   camera's video is written from the file's own record of it, as the app saves

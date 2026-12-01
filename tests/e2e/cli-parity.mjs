@@ -71,10 +71,9 @@ function cli(args) {
 
 // 3D values may differ by an ulp between Chrome's and Node's V8 (see compare3d).
 const REL_TOL_3D = 1e-9;
-// Smoothing carries such a difference on (its adaptive windows and weights depend on
-// the 3D): on a real 6-camera recording 193 of 2.4M smoothed values differed, by at
-// most 2.65e-6 relative, from inputs within 1e-11. Smoothed 3D is held to this.
-const REL_TOL_SMOOTHED = 1e-5;
+// Smoothed 3D is held to the same bound here: these synthetic recordings smooth
+// bit-identically. On real recordings smoothing carries an ulp on (its adaptive
+// windows and weights depend on the 3D), so `_real-cli-parity.mjs` allows 1e-5.
 
 async function compare(label, appFile, cliFile) {
     const a = await digestSlp(appFile), b = await digestSlp(cliFile);
@@ -85,7 +84,7 @@ async function compare(label, appFile, cliFile) {
     check(!diff, label + ': app and CLI files hold the same identities, per-frame identities, groups, members and ' +
         'unlinked poses (' + a.groups.toLocaleString('en-US') + ' groups, ' + a.with3d.toLocaleString('en-US') +
         ' with 3D, identities ' + a.identities.join(',') + ')', diff || undefined);
-    const c = compare3d(a, b, a.smoothed ? REL_TOL_SMOOTHED : REL_TOL_3D);
+    const c = compare3d(a, b, REL_TOL_3D);
     check(c.ok, label + ': and the same 3D: ' + c.exact.toLocaleString('en-US') + ' of ' + c.n.toLocaleString('en-US') +
         ' values bit-identical' + (c.exact < c.n ? ', the rest within ' + c.maxRel.toExponential(1) + ' relative' : ''), c.ok ? undefined : c);
     return { a, b, c };
