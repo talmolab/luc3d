@@ -37,6 +37,7 @@ import { trapModal } from './connect/layers.js';
 import { createModels3DPane } from './models-3d-pane.js';
 import {
     modelViews, modelsOfView, toggleModelView, addModelViews, removeModelViews, splitViews, viewTokens, inferenceModelOf, copyModel,
+    MODEL_NAME_MAX,
 } from '../pose/training-models.js';
 
 const UNASSIGNED_COLOR = '#6b6b6b';
@@ -266,7 +267,7 @@ export function openTrainingModelsModal(o) {
     nameInput.type = 'text';
     nameInput.id = 'trnMmName';
     nameInput.setAttribute('aria-label', 'Model name');
-    nameInput.maxLength = 60;
+    nameInput.maxLength = MODEL_NAME_MAX;
     const foldBtn = btn('inf-mm-icon', '⟩', 'Hide the model settings');
     foldBtn.id = 'trnMmDrawerFold';
     drawerHead.appendChild(drawerSw);

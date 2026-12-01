@@ -51,6 +51,8 @@
  *      (Max Epochs, Batch Size, Rotation / Scale Augmentation) share one framed container, the selected tab labels
  *      it; the model's own fields (Model Type, Anchor Part, Full Configuration…) are outside it; each tab shows its
  *      head's values. A one-head model (Bottom-Up): the same fields, no tabs and no frame.
+ *  17. A long name: a model named with the field's full 60 characters copies to "<cut> copy" and "<cut> copy 2",
+ *      each at most 60 characters, whole in the name field and on its card.
  * Usage: node tests/e2e/training-models-modal.mjs   (PORT= to move its server; SHOT=file.png screenshots the modal;
  *        SHOT_HEADS=file.png the side panel with a Top-Down model's heads' box)
  */
@@ -687,6 +689,26 @@ try {
     const b16c = await boxState();
     check(!b16c.tabsShown && b16c.role === null && b16c.inside.join() === 'trnMaxEpochs,trnBatchSize,trnRotation,scale' && b16c.border.startsWith('0px'),
         'one head (Bottom-Up): the same fields, no tabs and no frame', b16c);
+    await applyModels(page);
+
+    console.log('\n17. Copies of a long name fit the name field');
+    await openModels(page);
+    const L60 = 'Top-down mice in the arena, cameras one to four, overnight A';
+    const maxLen = await page.$eval('#trnMmName', (n) => n.maxLength);
+    await page.locator('#trnMmName').fill(L60);
+    await page.keyboard.press('Enter');
+    const long17 = (await W14()).find((m) => m.name === L60);
+    check(maxLen === 60 && L60.length === 60 && !!long17, 'the name field takes a 60-character name', { maxLen, names: (await W14()).map((m) => m.name) });
+    await copyOf(long17.id);
+    await copyOf(long17.id);
+    const w17 = await W14();
+    const copies17 = w17.filter((m) => m.id !== long17.id && m.name.startsWith(L60.slice(0, 50)));
+    const shown17 = await nameState();
+    check(copies17.map((m) => m.name).sort().join('|') === [L60.slice(0, 53) + ' copy 2', L60.slice(0, 55) + ' copy'].sort().join('|')
+        && copies17.every((m) => m.name.length <= 60),
+        'its copies are "<cut> copy" and "<cut> copy 2", at most 60 characters each', copies17.map((m) => [m.name, m.name.length]));
+    check(shown17.value === L60.slice(0, 53) + ' copy 2' && (await mcards()).some((c) => c.name === shown17.value),
+        'the newest copy\'s whole name is in the name field and on its card', shown17.value);
     await applyModels(page);
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));

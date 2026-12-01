@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     MODEL_COLORS, ALL_VIEWS_NAME, orderedViews, freeColor, newModelName, createModel, modelViews, setModelViews, toggleModelView,
     addModelViews, removeModelViews, modelsOfView, viewToken, viewTokens, splitViews, modelProblems, inferenceModelOf, modelRunLabel,
-    trainingRunName, safeRunPart, RUN_NAME_RE, uniqueRunParts, copyModelName, copyModel,
+    trainingRunName, safeRunPart, RUN_NAME_RE, uniqueRunParts, copyModelName, copyModel, MODEL_NAME_MAX,
 } from '../pose/training-models.js';
 
 const ALL = ['Camera0_mid', 'Camera1_topB', 'Camera2_topC', 'Camera3_topL', 'Camera4_topR', 'Camera5_sideR', 'Camera6_sideC', 'Camera7_sideL'];
@@ -130,6 +130,32 @@ const ALL = ['Camera0_mid', 'Camera1_topB', 'Camera2_topC', 'Camera3_topL', 'Cam
     assert.equal(copyModelName('copy', named('copy')), 'copy copy');
     assert.equal(copyModelName('Camera1 copycat', named('Camera1 copycat')), 'Camera1 copycat copy');
     assert.equal(copyModelName('  Side  ', named('Side')), 'Side copy');
+
+    // A long name: the copy keeps its whole suffix and fits MODEL_NAME_MAX (the name field's limit), the end of "X" cut.
+    assert.equal(MODEL_NAME_MAX, 60);
+    const L60 = 'Top-down mice in the arena, cameras one to four, overnight A';
+    assert.equal(L60.length, 60);
+    const c1 = copyModelName(L60, named(L60));
+    assert.equal(c1, L60.slice(0, 55) + ' copy');
+    const c2 = copyModelName(L60, named(L60, c1));
+    assert.equal(c2, L60.slice(0, 53) + ' copy 2');
+    assert.equal(copyModelName(c1, named(L60, c1, c2)), L60.slice(0, 53) + ' copy 3', 'a copy of a cut copy is named from the same "X"');
+    assert.equal(copyModelName(c2, named(L60, c1, c2)), L60.slice(0, 53) + ' copy 3', '… and of "<cut> copy 2": not "<cut> copy"');
+    assert.equal(copyModelName(c2, named(c1, c2, L60)), L60.slice(0, 53) + ' copy 3', 'the original found wherever it is in the list');
+    assert.equal(copyModelName(c2, named(c2)), L60.slice(0, 53) + ' copy', 'the original gone: named from the cut "X"');
+    assert.equal(copyModelName(c2, named(c1, c2)), L60.slice(0, 53) + ' copy 3', '… or from another copy that holds more of it');
+    assert.equal(copyModelName('Top copy', named('Top', 'Top copy', 'Top views')), 'Top copy 2', 'a longer name is the original only if it cuts to the copy');
+    let names = named(L60);
+    for (let i = 0; i < 120; i++) names.push({ name: copyModelName(L60, names) });
+    assert.ok(names.every((m) => m.name.length <= MODEL_NAME_MAX), 'every copy fits, also "copy 100" and up');
+    assert.equal(new Set(names.map((m) => m.name.toLowerCase())).size, names.length, 'and they are all different');
+    assert.equal(names[names.length - 1].name, L60.slice(0, 51) + ' copy 120');
+    const L55 = 'x'.repeat(55);
+    assert.equal(copyModelName(L55, named(L55)), L55 + ' copy', 'exactly 60: not cut');
+    assert.equal(copyModelName(L55, named(L55, L55 + ' copy')), 'x'.repeat(53) + ' copy 2');
+    assert.equal(copyModelName('a'.repeat(54) + ' bcdef', named('x')), 'a'.repeat(54) + ' copy', 'no space left before the suffix');
+    assert.equal(copyModelName('😀'.repeat(30), named('x')), '😀'.repeat(27) + ' copy', 'never half an emoji (a surrogate pair)');
+    assert.equal(copyModelName('B'.repeat(80), named('x')), 'B'.repeat(55) + ' copy', 'a name already past the limit is cut too');
 
     const src = createModel([], { name: 'Top', views: ['cam1', 'cam3'], auto: false, extra: {
         modelType: 'top_down', modelTypeTouched: true, activeTab: 'centered_instance', anchorPart: 'thorax',

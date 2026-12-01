@@ -2828,12 +2828,13 @@ camera NAME (it stands for that camera in every session) and may train several m
 An `auto` model ("One model, all views", sleap-app's training) follows every view until its views are edited. A copy
 (`copyModel`, the modal's right-click Make copy) is a `structuredClone` of everything the model holds with a fresh id, the
 first free colour and a Finder-style name (`copyModelName`: "X copy", then the first free "X copy N", names compared
-ignoring case; a copy of "X copy" / "X copy N" is named from "X"). Quick splits: all / per view / by name
+ignoring case; a copy of "X copy" / "X copy N" is named from "X"; a name that would pass `MODEL_NAME_MAX` (60, the
+name field's limit) loses the end of "X", never its suffix). Quick splits: all / per view / by name
 token (`viewToken`: `Camera1_topB` → `top`). After training each view gets ONE model (`inferenceModelOf`: the
 user's pick, else the fewest views, the first on a tie). Run names follow sleap-app (`YYMMDD_HHMMSS.<head>.n=<N>`)
 and add the model's name when the run trains several; `RUN_NAME_RE` is the charset Rust will accept.
 
-**Exports.** `MODEL_COLORS`, `ALL_VIEWS_NAME`, `orderedViews(list, allViews)`, `freeColor(models)`,
+**Exports.** `MODEL_COLORS`, `ALL_VIEWS_NAME`, `MODEL_NAME_MAX`, `orderedViews(list, allViews)`, `freeColor(models)`,
 `newModelName(models)`, `createModel(models, {name, views, auto, extra})`, `copyModelName(name, models)`,
 `copyModel(model, models, id)`, `modelViews(model, available)`,
 `setModelViews` / `toggleModelView` / `addModelViews` / `removeModelViews` (mutate the model; it stops being
