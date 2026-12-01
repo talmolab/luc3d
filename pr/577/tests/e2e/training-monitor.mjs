@@ -7,6 +7,9 @@
  *     Validation Loss: 2.000e-2", "Best Epoch Validation Loss: 2.000e-2 (epoch 2)", numbers bold),
  *     the loss plot (legend, canvas drawn, Log scale / Ignore outliers / Batches / Reset zoom / PNG /
  *     CSV) and Stop Early / Cancel pinned at the bottom.
+ *  1b. A strip under the title switches between the run's models (Centroid | Centered Instance): the
+ *     one not started yet shows "Empty" in the plot, no runtime lines and no Stop / Cancel; back again
+ *     shows the running one; the panel follows the shown model.
  *  2. New telemetry redraws it live (epoch 3 → "Training Epoch 4", "Epochs in Plateau: 1 / 10" when
  *     the validation loss stops improving).
  *  3. Stop Early in the monitor sends jobs.cancel {mode: "stop"}; once that model is done its monitor
@@ -80,6 +83,31 @@ await runConnectE2E(9397, async ({ browser, BASE }) => {
         'Log scale, Ignore outliers, Batches, Reset zoom, PNG, CSV', m1.tools);
     check(m1.drawn && m1.oneLineTitleHidden, 'the plot is drawn; its one-line title gives way to the runtime lines');
     check(m1.stop, 'Stop Early / Cancel are pinned at the bottom while this model trains');
+
+    console.log('\n1b. Switch between the run\'s models');
+    const shown = () => page.evaluate(async () => ({
+        title: document.getElementById('trnMonTitle').textContent,
+        strip: Array.from(document.querySelectorAll('#trnMonModels .trn-mon-model')).map((b) => b.textContent + (b.getAttribute('aria-selected') === 'true' ? '*' : '')),
+        stripShown: !document.getElementById('trnMonModels').hidden,
+        empty: (() => { const e = document.querySelector('#trnMonitor .cj-loss-empty'); return e && e.style.display !== 'none' ? e.textContent : ''; })(),
+        drawn: (() => { const c = document.querySelector('#trnMonitor canvas'); return !!c && c.offsetParent !== null; })(),
+        lines: document.querySelectorAll('#trnMonRuntime > div').length,
+        stop: !document.querySelector('#trnMonitor .trn-mon-foot').hidden,
+        panel: (await import('./ui/training-panel.js'))._trainingState().monitorIndex,
+        stripTop: Math.round(document.getElementById('trnMonModels').getBoundingClientRect().top),
+    }));
+    const s0 = await shown();
+    check(s0.stripShown && s0.strip.join() === 'Centroid*,Centered Instance', 'the strip lists the run\'s models, the shown one selected', s0.strip);
+    await page.click('#trnMonModels .trn-mon-model[data-index="1"]');
+    const s1 = await shown();
+    check(s1.title === 'Training Monitor — Centered Instance' && s1.strip.join() === 'Centroid,Centered Instance*', 'Centered Instance: its title, selected in the strip', s1);
+    check(s1.empty === 'Empty' && !s1.drawn && s1.lines === 0 && !s1.stop, 'not started yet: "Empty", no plot, no runtime lines, no Stop / Cancel', s1);
+    check(s1.panel === 1, 'the panel follows the shown model', s1.panel);
+    check(s1.stripTop === s0.stripTop, 'the strip stays where it was (the card does not shrink)', { before: s0.stripTop, after: s1.stripTop });
+    await page.click('#trnMonModels .trn-mon-model[data-index="0"]');
+    const s2 = await shown();
+    check(s2.title === 'Training Monitor — Centroid' && s2.drawn && !s2.empty && s2.lines > 0 && s2.stop && s2.panel === 0,
+        'back to Centroid: its plot, runtime lines and Stop / Cancel', s2);
 
     console.log('\n2. Live redraw');
     worker.epoch(j1.job_id, 2, 0.025, 0.021);

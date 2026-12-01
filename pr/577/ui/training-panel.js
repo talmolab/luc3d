@@ -48,44 +48,44 @@
  * Loaded on every build: `pose/initialization.js` imports it after the Inference panel. It talks
  * to native code only through `window.lucidDesktop`, inside `setupTrainingPanel`.
  */
-import { state } from './app-state.js?v=cfc4970adbb1';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=cfc4970adbb1';
-import { railIconSvg } from './panel-rail-icons.js?v=cfc4970adbb1';
-import { noteProgress, resetProgress } from './progress-delta.js?v=cfc4970adbb1';
-import { askConfirm } from './ask.js?v=cfc4970adbb1';
-import { createPanelForm, el, icon, button } from './panel-form.js?v=cfc4970adbb1';
+import { state } from './app-state.js?v=072ce52d32ec';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=072ce52d32ec';
+import { railIconSvg } from './panel-rail-icons.js?v=072ce52d32ec';
+import { noteProgress, resetProgress } from './progress-delta.js?v=072ce52d32ec';
+import { askConfirm } from './ask.js?v=072ce52d32ec';
+import { createPanelForm, el, icon, button } from './panel-form.js?v=072ce52d32ec';
 import {
     MODEL_TYPE_OPTIONS, MODEL_TYPE_HINT, DEFAULT_MODEL_TYPE, getConfigSlots, getSlotLabel, slotToHeadType, headLabel,
     profilesForHead, defaultProfile, detectHeadType, hyperparamsFromConfig, applyPanelSettings, finalizeConfig,
     anchorChoices, ROTATION_OPTIONS, MAX_EPOCHS_HINT, BATCH_SIZE_HINT, ROTATION_HINT, SCALE_HINT, ANCHOR_HINT, CROP_HINT,
     detectTrainingMode, applyTrainingMode, checkpointProblem, pickCheckpointFile,
-} from './training-args.js?v=cfc4970adbb1';
-import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=cfc4970adbb1';
+} from './training-args.js?v=072ce52d32ec';
+import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=072ce52d32ec';
 import {
     createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
-} from '../pose/training-models.js?v=cfc4970adbb1';
-import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js?v=cfc4970adbb1';
-import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js?v=cfc4970adbb1';
-import { recommendPipeline, skeletonCompatibility, arborescenceProblems, arborescenceMessage } from '../pose/training-recommend.js?v=cfc4970adbb1';
-import { countUserLabels, collectGroupLabels, buildTrainingLabels, trainingSlpBytes } from '../import-export/training-slp.js?v=cfc4970adbb1';
-import { findSkeletonMismatch } from '../import-export/file-io.js?v=cfc4970adbb1';
-import { createBackendPicker } from './connect/backend-picker.js?v=cfc4970adbb1';
-import { createRemoteTraining } from './connect/remote-training.js?v=cfc4970adbb1';
-import { bytesToBase64, payloadCheck, buildTrainSpec, initialRows, rowWithTelemetry, finishRow, rowText } from '../pose/connect/remote-training-plan.js?v=cfc4970adbb1';
-import { configureConnect } from '../pose/connect/store.js?v=cfc4970adbb1';
-import { formatRunTimestamp, formatDuration } from '../pose/connect/timestamp.js?v=cfc4970adbb1';
-import { plateauSettings } from '../pose/training-metrics.js?v=cfc4970adbb1';
-import { openTrainingMonitor, trainingMonitor } from './training-monitor.js?v=cfc4970adbb1';
-import { rowWithLocalProgress } from '../pose/training-local-progress.js?v=cfc4970adbb1';
+} from '../pose/training-models.js?v=072ce52d32ec';
+import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js?v=072ce52d32ec';
+import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js?v=072ce52d32ec';
+import { recommendPipeline, skeletonCompatibility, arborescenceProblems, arborescenceMessage } from '../pose/training-recommend.js?v=072ce52d32ec';
+import { countUserLabels, collectGroupLabels, buildTrainingLabels, trainingSlpBytes } from '../import-export/training-slp.js?v=072ce52d32ec';
+import { findSkeletonMismatch } from '../import-export/file-io.js?v=072ce52d32ec';
+import { createBackendPicker } from './connect/backend-picker.js?v=072ce52d32ec';
+import { createRemoteTraining } from './connect/remote-training.js?v=072ce52d32ec';
+import { bytesToBase64, payloadCheck, buildTrainSpec, initialRows, rowWithTelemetry, finishRow, rowText } from '../pose/connect/remote-training-plan.js?v=072ce52d32ec';
+import { configureConnect } from '../pose/connect/store.js?v=072ce52d32ec';
+import { formatRunTimestamp, formatDuration } from '../pose/connect/timestamp.js?v=072ce52d32ec';
+import { plateauSettings } from '../pose/training-metrics.js?v=072ce52d32ec';
+import { openTrainingMonitor, trainingMonitor } from './training-monitor.js?v=072ce52d32ec';
+import { rowWithLocalProgress } from '../pose/training-local-progress.js?v=072ce52d32ec';
 import { POST_TRAINING_TARGETS, POST_TRAINING_DEFAULTS, POST_TRAINING_TARGET_HINT, inferencePipelineFor, trainedModels,
-    skeletonChangeProblem, handoffPlan } from '../pose/training-handoff.js?v=cfc4970adbb1';
-import { runTrainedModels, showInferencePanel } from './inference-panel.js?v=cfc4970adbb1';
-import { openTrainingConfigDialog, trainingConfigDialog } from './training-config-dialog.js?v=cfc4970adbb1';
-import { openTrainingMetricsDialog } from './training-metrics-dialog.js?v=cfc4970adbb1';
-import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js?v=cfc4970adbb1';
-import { setAnchorCropPreview } from './anchor-crop-preview.js?v=cfc4970adbb1';
-import { drawAllOverlays } from './rendering.js?v=cfc4970adbb1';
-import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=cfc4970adbb1';
+    skeletonChangeProblem, handoffPlan } from '../pose/training-handoff.js?v=072ce52d32ec';
+import { runTrainedModels, showInferencePanel } from './inference-panel.js?v=072ce52d32ec';
+import { openTrainingConfigDialog, trainingConfigDialog } from './training-config-dialog.js?v=072ce52d32ec';
+import { openTrainingMetricsDialog } from './training-metrics-dialog.js?v=072ce52d32ec';
+import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js?v=072ce52d32ec';
+import { setAnchorCropPreview } from './anchor-crop-preview.js?v=072ce52d32ec';
+import { drawAllOverlays } from './rendering.js?v=072ce52d32ec';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=072ce52d32ec';
 
 export const TRAINING_TAB_ID = 'tabTraining';
 
@@ -1326,17 +1326,16 @@ function endRow(r, outcome) {
     return out;
 }
 
-/** Open the Training Monitor on row `i` (sleap-app: click a progress row). */
+/** Open the Training Monitor on row `i` (sleap-app: click a progress row); its strip switches to the run's other models. */
 function openMonitor(i) {
     if (!run.rows[i]) return;
     monitorIndex = i;
     openTrainingMonitor({
-        row: function () { return run.rows[monitorIndex]; },
+        rows: function () { return run.rows; },
+        index: i,
+        onShow: function (j) { monitorIndex = j; },
         runStatus: function () { return run.status; },
-        isActive: function () {
-            const r = run.rows[monitorIndex];
-            return isRunning() && !!r && r.status === 'running' && !run.cancelled;
-        },
+        isActive: function (r) { return isRunning() && !!r && r.status === 'running' && !run.cancelled; },
         errorLines: function () { return run.errorTail.slice(); },
         onStopEarly: stopEarly,
         onCancel: cancelTraining,

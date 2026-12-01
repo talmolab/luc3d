@@ -19,12 +19,12 @@
  *
  * Data: `ui/inference-model-assignment.js` (plain, Node-tested).
  */
-import { trapModal } from './connect/layers.js?v=cfc4970adbb1';
-import { createModels3DPane } from './models-3d-pane.js?v=cfc4970adbb1';
+import { trapModal } from './connect/layers.js?v=072ce52d32ec';
+import { createModels3DPane } from './models-3d-pane.js?v=072ce52d32ec';
 import {
     cloneAssignment, addModel, addFolderToModel, removeModel, assignView, assignViews, clearAssignments,
     modelOfView, viewsOfModel, modelLabel, foldersNeeded, pruneViews,
-} from './inference-model-assignment.js?v=cfc4970adbb1';
+} from './inference-model-assignment.js?v=072ce52d32ec';
 
 const UNASSIGNED_COLOR = '#6b6b6b';
 const NO_VIEWS_TEXT = 'Import a session or project first.';

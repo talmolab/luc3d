@@ -39,23 +39,23 @@
  * `window.lucidDesktop` (src-tauri/js/lucid-desktop.js), looked up inside
  * `setupInferencePanel` and never on the web; it imports no desktop code.
  */
-import { state } from './app-state.js?v=cfc4970adbb1';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=cfc4970adbb1';
-import { railIconSvg } from './panel-rail-icons.js?v=cfc4970adbb1';
-import { setInfoTip } from './info-tip.js?v=cfc4970adbb1';
-import { noteProgress, resetProgress } from './progress-delta.js?v=cfc4970adbb1';
+import { state } from './app-state.js?v=072ce52d32ec';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=072ce52d32ec';
+import { railIconSvg } from './panel-rail-icons.js?v=072ce52d32ec';
+import { setInfoTip } from './info-tip.js?v=072ce52d32ec';
+import { noteProgress, resetProgress } from './progress-delta.js?v=072ce52d32ec';
 import {
     defaultInferenceConfig, INFERENCE_DEFAULTS, targetFrames, sampleFrames, pickInferenceSubcommand,
     parseProgressLine, formatDuration, formatEta, framesToSpec,
-} from './inference-args.js?v=cfc4970adbb1';
-import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=cfc4970adbb1';
-import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=cfc4970adbb1';
-import { mergeViewPredictions } from './inference-merge.js?v=cfc4970adbb1';
-import { createRemoteInference } from './connect/remote-inference.js?v=cfc4970adbb1';
-import { createBackendPicker } from './connect/backend-picker.js?v=cfc4970adbb1';
-import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=cfc4970adbb1';
-import { openModelsModal } from './inference-models-modal.js?v=cfc4970adbb1';
-import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=cfc4970adbb1';
+} from './inference-args.js?v=072ce52d32ec';
+import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=072ce52d32ec';
+import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=072ce52d32ec';
+import { mergeViewPredictions } from './inference-merge.js?v=072ce52d32ec';
+import { createRemoteInference } from './connect/remote-inference.js?v=072ce52d32ec';
+import { createBackendPicker } from './connect/backend-picker.js?v=072ce52d32ec';
+import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=072ce52d32ec';
+import { openModelsModal } from './inference-models-modal.js?v=072ce52d32ec';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=072ce52d32ec';
 
 export const INFERENCE_TAB_ID = 'tabInference';
 
