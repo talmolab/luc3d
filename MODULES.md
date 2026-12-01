@@ -18927,12 +18927,14 @@ cluster array jobs. Usage and cluster notes: `cli/README.md`.
 
 **Purpose.** `node cli/track.mjs --slp <project.slp | per-camera .slp files>
 [--calibration calibration.toml] --num-animals N|auto --out tracked.slp
-[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--settings settings.json]`. Loads like File ▸
+[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--settings settings.json]`. Loads like File ▸
 Load SLP (`buildSessionFromSlpData`) or Load Session Folder
 (`parseSlpH5` columnar + `addCameraSlpDataToSession` + `moveInstancesToUnlinked`,
 files matched to calibration cameras by folder, then file name, or `CAM=path`),
 tracks like `runTrackingPass` (whole project, or Track Frame Range with
-`--frames`, 0-based), triangulates by `triangulateAllRoute` and saves like
+`--frames`, 0-based), triangulates by `triangulateAllRoute`, smooths every frame
+as the toolbar's Smooth does (`smoothSessionAsync` with `getSmoothingParams()`,
+then `noteSmoothingRun`; `--no-smooth` skips it) and saves like
 `buildSlpBytes`'s eager branch with no video open (each camera's video from the
 file's record of it). Eager only. After Track All, with `--fps`, it runs the
 ID-switch check by body size as `runTrackingPass` does (`autoSwitchCheck`, on the

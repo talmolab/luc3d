@@ -1,9 +1,10 @@
 # LUCID on the command line
 
-`cli/track.mjs` runs **Track All**, then **Triangulate All**, then **saves**, in
-plain Node: no browser, no Playwright, no video. The `.slp` it writes opens in
-LUCID as if you had run those steps in the app and saved. It runs the app's own
-code (the same loaders, tracker, triangulation and writer), not a copy; see
+`cli/track.mjs` runs **Track All**, then **Triangulate All**, then **Temporal
+Smoothing**, then **saves**, in plain Node: no browser, no Playwright, no video.
+The `.slp` it writes opens in LUCID as if you had run those steps in the app and
+saved, so the smoothed 3D is what you see first. It runs the app's own code (the
+same loaders, tracker, triangulation, smoothing and writer), not a copy; see
 "What it runs" below.
 
 Needs Node 22.15 or newer. No `npm install`: everything it uses is in the repo.
@@ -43,8 +44,9 @@ node cli/track.mjs --slp project.slp --num-animals 3 --out tracked.slp
 | `--frames <a-b>` | Track Frame Range a..b, inclusive; frames outside keep what the input had. Triangulate All still covers the project. **Frames are 0-based**, like `.slp` `frame_idx` and the sleap / sleap-nn CLIs (the app's frame readout counts from 1) |
 | `--fps <rate>` | the recording's frame rate. With it, Track All's ID-switch check by body size runs (below) |
 | `--no-size-check` | don't run that check |
-| `--no-triangulate` | stop after Track All |
-| `--settings <file.json>` | tracking and triangulation settings (below); without it, the app's defaults |
+| `--no-triangulate` | stop after Track All (no smoothing either) |
+| `--no-smooth` | don't run Temporal Smoothing after Triangulate All |
+| `--settings <file.json>` | tracking, triangulation and smoothing settings (below); without it, the app's defaults |
 | `--quiet`, `--verbose` | only errors / also the app's own console output |
 
 ### Settings
@@ -80,6 +82,12 @@ every group with the Refined method.
 - **Track All:** `pose/track-all-core.js`, as `pose/tracker.js` runs it.
 - **Triangulate All:** `pose/triangulate-all-core.js`, choosing the pass as the
   toolbar does (`triangulateAllRoute`).
+- **Temporal Smoothing:** the toolbar's Smooth on all frames
+  (`pose/temporal-smoothing.js` `smoothSessionAsync`), with the method and windows
+  of Settings ▸ Temporal Smoothing (Adaptive by default). The file keeps the 3D
+  from before smoothing beside the smoothed, as the app saves it, so in the app
+  Smooth ▸ Remove smoothing gives it back. `--no-smooth` skips it, and so does a
+  longest half-window of 0 in `--settings`.
 - **Save:** `import-export/slp-labels-build.js` and sleap-io.js's
   `saveSlpToBytes`, File ▸ Save's in-memory writer. With no video open, each
   camera's video is written from the file's own record of it, as the app saves

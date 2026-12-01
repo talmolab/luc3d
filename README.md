@@ -42,8 +42,8 @@ python3 server.py --offline
 ```
 
 ## Command line
-`cli/track.mjs` runs Track All, Triangulate All and Save in plain Node (no
-browser, no video), e.g. on a cluster:
+`cli/track.mjs` runs Track All, Triangulate All, Temporal Smoothing and Save in
+plain Node (no browser, no video), e.g. on a cluster:
 ```bash
 node cli/track.mjs --slp rec/*/*.predictions.slp --calibration rec/calibration.toml --num-animals 3 --fps 30 --out rec/tracked.slp
 ```
