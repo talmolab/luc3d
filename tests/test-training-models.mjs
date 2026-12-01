@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
     MODEL_COLORS, ALL_VIEWS_NAME, orderedViews, freeColor, newModelName, createModel, modelViews, setModelViews, toggleModelView,
     addModelViews, removeModelViews, modelsOfView, viewToken, viewTokens, splitViews, modelProblems, inferenceModelOf, modelRunLabel,
-    trainingRunName, safeRunPart, RUN_NAME_RE, uniqueRunParts,
+    trainingRunName, safeRunPart, RUN_NAME_RE, uniqueRunParts, copyModelName, copyModel,
 } from '../pose/training-models.js';
 
 const ALL = ['Camera0_mid', 'Camera1_topB', 'Camera2_topC', 'Camera3_topL', 'Camera4_topR', 'Camera5_sideR', 'Camera6_sideC', 'Camera7_sideL'];
@@ -112,6 +112,53 @@ const ALL = ['Camera0_mid', 'Camera1_topB', 'Camera2_topC', 'Camera3_topL', 'Cam
     const parts = uniqueRunParts([{ id: 'a', name: 'Top views' }, { id: 'b', name: 'Top_views' }, { id: 'c', name: '顶部' },
         { id: 'd', name: '侧面' }, { id: 'e', name: 'top_VIEWS' }, { id: 'f', name: 'Side' }]);
     assert.deepEqual([...parts.values()], ['Top_views', 'Top_views_2', '_', '__2', 'top_VIEWS_3', 'Side']);
+}
+
+// §7 copies: Finder's names ("X copy", then the first free "X copy N"; a copy of a copy is named from "X"), a deep copy
+// with its own id and colour, and run parts that stay distinct.
+{
+    const named = (...ns) => ns.map((name) => ({ name }));
+    assert.equal(copyModelName('Top', named('Top')), 'Top copy');
+    assert.equal(copyModelName('Top', named('Top', 'Top copy')), 'Top copy 2');
+    assert.equal(copyModelName('Top', named('Top', 'Top copy', 'Top copy 2')), 'Top copy 3');
+    assert.equal(copyModelName('Top', named('Top', 'Top copy', 'Top copy 3')), 'Top copy 2', 'the first free name');
+    assert.equal(copyModelName('Top copy', named('Top', 'Top copy', 'Top copy 2')), 'Top copy 3', 'a copy of a copy strips " copy"');
+    assert.equal(copyModelName('Top copy 2', named('Top', 'Top copy', 'Top copy 2')), 'Top copy 3', '… and " copy N"');
+    assert.equal(copyModelName('Top copy', named('Top copy')), 'Top copy 2', 'the original gone: still not its own name');
+    assert.equal(copyModelName('Top', named('Top', 'TOP COPY')), 'Top copy 2', 'names compare ignoring case');
+    assert.equal(copyModelName('Top Copy', named('Top Copy')), 'Top Copy copy', 'only the copy suffix itself is stripped');
+    assert.equal(copyModelName('copy', named('copy')), 'copy copy');
+    assert.equal(copyModelName('Camera1 copycat', named('Camera1 copycat')), 'Camera1 copycat copy');
+    assert.equal(copyModelName('  Side  ', named('Side')), 'Side copy');
+
+    const src = createModel([], { name: 'Top', views: ['cam1', 'cam3'], auto: false, extra: {
+        modelType: 'top_down', modelTypeTouched: true, activeTab: 'centered_instance', anchorPart: 'thorax',
+        slots: { centroid: { name: 'Preset', doc: { trainer_config: { max_epochs: 17 } }, mode: 'finetune', checkpoint: '/runs/a/best.ckpt' } },
+        hp: { centroid: { maxEpochs: 17, validationFraction: 0.2 } } } });
+    const other = createModel([src], { name: 'Side' });
+    const list = [src, other];
+    const before = JSON.stringify(src);
+    const c = copyModel(src, list, 'm9');
+    assert.equal(c.id, 'm9');
+    assert.equal(c.name, 'Top copy');
+    assert.equal(c.color, MODEL_COLORS[2], 'the first free colour');
+    const strip = (m) => { const o = Object.assign({}, m); delete o.id; delete o.name; delete o.color; return o; };
+    assert.deepEqual(strip(c), strip(src), 'everything else is the original\'s');
+    c.views.push('cam2');
+    c.hp.centroid.maxEpochs = 5;
+    c.slots.centroid.doc.trainer_config.max_epochs = 5;
+    c.slots.centroid.mode = 'scratch';
+    c.modelType = 'bottom_up';
+    assert.equal(JSON.stringify(src), before, 'editing the copy never changes the original');
+    const auto = createModel([], { name: ALL_VIEWS_NAME, views: ['cam1'], auto: true });
+    assert.equal(copyModel(auto, [auto], 'm2').auto, true, 'an auto model\'s copy follows every view too');
+
+    // Copies of copies keep their runs apart.
+    const chain = [{ id: 'a', name: 'Top' }];
+    for (const from of ['Top', 'Top', 'Top copy', 'Top copy 2']) chain.push({ id: 'c' + chain.length, name: copyModelName(from, chain) });
+    assert.deepEqual(chain.map((m) => m.name), ['Top', 'Top copy', 'Top copy 2', 'Top copy 3', 'Top copy 4']);
+    const parts = [...uniqueRunParts(chain).values()];
+    assert.deepEqual(parts, ['Top', 'Top_copy', 'Top_copy_2', 'Top_copy_3', 'Top_copy_4']);
 }
 
 console.log('test-training-models: ok');

@@ -2825,13 +2825,17 @@ reason}`, `interpolationProblem(lists)`, `ID_MODEL_TYPES`, `BOX_MODEL_TYPES`,
 **Purpose.** The models a training run trains, DOM-free: each model has a name, a colour (the Inference panel's
 palette) and the camera views whose labelled frames train it; its settings are held with it by the panel. A view is a
 camera NAME (it stands for that camera in every session) and may train several models. There is no default model.
-An `auto` model ("One model, all views", sleap-app's training) follows every view until its views are edited. Quick splits: all / per view / by name
+An `auto` model ("One model, all views", sleap-app's training) follows every view until its views are edited. A copy
+(`copyModel`, the modal's right-click Make copy) is a `structuredClone` of everything the model holds with a fresh id, the
+first free colour and a Finder-style name (`copyModelName`: "X copy", then the first free "X copy N", names compared
+ignoring case; a copy of "X copy" / "X copy N" is named from "X"). Quick splits: all / per view / by name
 token (`viewToken`: `Camera1_topB` → `top`). After training each view gets ONE model (`inferenceModelOf`: the
 user's pick, else the fewest views, the first on a tie). Run names follow sleap-app (`YYMMDD_HHMMSS.<head>.n=<N>`)
 and add the model's name when the run trains several; `RUN_NAME_RE` is the charset Rust will accept.
 
 **Exports.** `MODEL_COLORS`, `ALL_VIEWS_NAME`, `orderedViews(list, allViews)`, `freeColor(models)`,
-`newModelName(models)`, `createModel(models, {name, views, auto, extra})`, `modelViews(model, available)`,
+`newModelName(models)`, `createModel(models, {name, views, auto, extra})`, `copyModelName(name, models)`,
+`copyModel(model, models, id)`, `modelViews(model, available)`,
 `setModelViews` / `toggleModelView` / `addModelViews` / `removeModelViews` (mutate the model; it stops being
 `auto`), `modelsOfView(models, view, available)`, `viewToken(view)`, `viewTokens(views)`,
 `splitViews('all'|'perview'|'name', views)`, `modelProblems(models, available)` → `{unused, empty}` (no model at
@@ -13259,14 +13263,23 @@ settings), + New model and the cards (`#trnMmModels`: swatch, name, type badge, 
 "+ Add view" select; "follows every view" for an `auto` model; a settings line). A click ANYWHERE on a card selects
 its model (but on its ✕, a tag's ✕ or "+ Add view"): a press and a release on the same model's card, matched by
 model id on `#trnMmModels` (a `click` on the pressed node was lost whenever the cards re-rendered in between: a
-side-panel field commits its pending edit on that press). The cards are rebuilt only when their models, names,
+side-panel field commits its pending edit on that press; Ctrl+click does not select). A RIGHT-click anywhere on a card
+(its controls too) opens its menu `#trnMmMenu` (on the scrim, `.cw-menu` look; the card gets `.ctx`; the browser's menu
+prevented; arrows move through it): Rename (`#trnMmMenuRename`: selects the model, opens the side panel, focuses
+`#trnMmName` with its text selected), Make copy (`#trnMmMenuCopy`: `copyModel` right after the original, a fresh id
+(`freshId`), selected) and Delete (`#trnMmMenuDelete`: as the card's ✕, no question). It closes on Esc (before the
+modal's own Esc, focus back), a press elsewhere (seen at `pointerdown`; one on the scrim closes only the menu), focus
+moving out (Tab), a scroll, a resize, the window's blur, or a choice. The cards are rebuilt only when their models, names,
 colours or views change; the type badge, settings line and selection update in place. Then the Views table in a
 fold (closed by default, capped at 240 px and scrolling: one row per camera with its labelled frames, a toggle chip
 per model, and which model's predictions it gets after training when several train it; tick several + Add to /
 Remove from the shown model), then the Run settings fold (built by the panel). Side panel: the shown model's name
 and settings (built by the panel), Delete; it folds to a strip. No default model: with none (a fresh panel, or the
 last one deleted; Delete then focuses + New model) the Models area shows `#trnMmNoModels` and the side panel the
-placeholder `#trnMmDrawerEmpty` (`.trn-mm-drawer.empty`), and the Views fold counts no view "in no model". 3D view: `ui/models-3d-pane.js`; the shown model's
+placeholder `#trnMmDrawerEmpty` (`.trn-mm-drawer.empty`), and the Views fold counts no view "in no model". The side
+panel's name `#trnMmName` is an always-visible text field (border and fill, stronger on hover and focus): typing renames
+the card live, Enter commits and leaves it, Esc goes back to the name it had when focused (the modal's Esc path, before
+closing), an emptied name keeps the model's last one. A card's name is a plain button (it selects; no "Edit" tooltip). 3D view: `ui/models-3d-pane.js`; the shown model's
 pyramids are lit, HOVER on a card, tag, row or the camera itself lights that model's / view's cameras, a click on a
 camera puts it in the shown model or takes it out; a re-render under a still pointer cannot leave a stale hover (a
 `mouseover` on nothing hoverable clears it). A model never takes an id another had while the modal is open
@@ -13275,7 +13288,8 @@ status line and Continue (`#trnMmApply`; no Cancel). Edits the working copy the 
 them (`onApply(work)`, not while busy: then every control is off): Continue, Esc, the header ✕, and a click outside
 (a press AND a release on the scrim, the press seen on the document in capture, so a drag from inside the card or a
 press on a dialog above never closes it). A field still being typed in is blurred first (its `change` commits).
-Closing never waits on a problem. Moves / resizes / ⤢ as the Inference modal; `data-shortcut-modal` scrim
+Closing never waits on a problem. Esc order: a dialog above, then a card's open menu, then the name field's revert,
+then the modal. Moves / resizes / ⤢ as the Inference modal; `data-shortcut-modal` scrim
 `.trn-mm-scrim` (a `layerAbove` layer, so Full Configuration over it gets Esc first; its outside click closes only it).
 
 **Key exports.** `openTrainingModelsModal({work, allViews, available, viewStats, newModel, typeLabel, metaText,

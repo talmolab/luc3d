@@ -9,7 +9,8 @@
  * A view is a camera NAME: it stands for that camera in every session (cam2 of session A and cam2 of
  * session B are one view), as Inference ▸ Assign models… maps models to views. There is no model until the
  * user adds one. A model made by "One model, all views" (sleap-app's training) is `auto`: it follows every
- * view of the project, also views of a session opened later, until its views are edited.
+ * view of the project, also views of a session opened later, until its views are edited. A copy of a model
+ * (`copyModel`, the modal's right-click Make copy) holds everything the original does, under "X copy" / "X copy N".
  *
  * After training, inference runs ONE model per view (`inferenceModelOf`): the one the user picked for that
  * view, else the model of that view with the fewest views (the most specific), the first in the list on a tie.
@@ -77,6 +78,37 @@ export function createModel(models, o) {
         views: unique(oo.views),
         auto: !!oo.auto,
     }, oo.extra || {});
+}
+
+/**
+ * The name of a copy of the model named `name`, the Finder's way: "X copy", else the first free "X copy N" (N = 2,
+ * 3, …). A copy of a copy ("X copy", "X copy 4") is named from "X" too. A name is taken when a model in `models`
+ * has it, ignoring case (run names come from model names: `uniqueRunParts`).
+ * @param {string} name
+ * @param {{name: string}[]} models every model, the original included
+ */
+export function copyModelName(name, models) {
+    const s = String(name == null ? '' : name).trim();
+    const stem = s.replace(/ copy(?: \d+)?$/, '') || s || 'Model';
+    const taken = new Set((models || []).map(function (m) { return String(m && m.name != null ? m.name : '').trim().toLowerCase(); }));
+    if (!taken.has((stem + ' copy').toLowerCase())) return stem + ' copy';
+    for (let n = 2; ; n++) if (!taken.has((stem + ' copy ' + n).toLowerCase())) return stem + ' copy ' + n;
+}
+
+/**
+ * A copy of `model` (not added to `models`): everything it holds (views, `auto`, its settings) deep-copied
+ * (`structuredClone`: editing one never changes the other), with the id `id`, the first free colour and a copy's
+ * name (`copyModelName`).
+ * @param {object} model a plain-data model
+ * @param {object[]} models the models it will join (the original included)
+ * @param {string} id a fresh id
+ */
+export function copyModel(model, models, id) {
+    const m = structuredClone(model);
+    m.id = id;
+    m.name = copyModelName(model.name, models);
+    m.color = freeColor(models);
+    return m;
 }
 
 /** The views a model trains on among `available` (an `auto` model: all of them). */

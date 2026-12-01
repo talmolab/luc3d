@@ -24,7 +24,7 @@
  *      its card's "+ Add view".
  *   8. Deleting every model (Delete in the side panel, real clicks) leaves zero: the empty state and the placeholder,
  *      no default re-created; Continue hands over zero models (Start off again, no problems listed); + New model then
- *      shows its settings again, and Esc keeps it.
+ *      shows its settings again (its name focused: a first Esc only leaves the field), and Esc keeps it.
  *   9. The Models fold: open by default, "Models" with the count, holding Start from, + New model and the cards;
  *      it folds and opens again (real clicks).
  *  10. Full Configuration over the modal: Esc closes only it, and so does a click outside it (on its scrim, where
@@ -34,6 +34,19 @@
  *      hovering other cards, tags and the 3D view in between, some right after typing in a side-panel field: each
  *      click selects that card and the side panel shows its model; a number still being typed goes to the model it
  *      was typed for.
+ *  12. A card's right-click menu (real right-clicks): at the pointer, over the modal, Rename / Make copy / Delete, the
+ *      browser's own menu prevented; arrows move through it; Esc closes only it (the modal stays); a right-click on
+ *      the card's ✕, a tag's ✕, + Add view, its name or ⚙ opens that card's menu and does nothing else; a click on
+ *      the title bar, a click on the scrim (the modal stays), Tab, a wheel scroll of the centre column and a resize
+ *      each close it.
+ *  13. The side panel's name is a text field that looks like one (border and fill, stronger on hover and focus, same
+ *      size and weight). Rename (side panel folded) selects the model, opens the side panel and focuses its name with
+ *      all of it selected; typing renames the card live (focus and caret kept); Esc goes back and keeps the modal;
+ *      Enter keeps a new name; an emptied name keeps the model's. A card's name has no "Edit" tooltip and still selects.
+ *  14. Make copy: "X copy" right after the original (new id, first free colour, selected), equal to it in everything
+ *      else (Top-Down, its tab, 17 epochs, anchor); again "X copy 2" right after X; a copy of the copy "X copy 3" right
+ *      after it. Editing a copy (epochs, a view added, its type) changes no other model; their run names stay apart.
+ *  15. Delete from the menu takes out that model (no question, as its ✕); deleting the shown one shows the first.
  * Usage: node tests/e2e/training-models-modal.mjs   (PORT= to move its server; SHOT=file.png screenshots the modal)
  */
 import { chromium } from 'playwright';
@@ -41,7 +54,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels, closeModels, addAllViewsModel } from './fixtures/training-models.js';
+import { openModels, applyModels, closeModels, addAllViewsModel, setModelNumber } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -298,8 +311,12 @@ try {
     const z8n = (await zero()).modal;
     check(z8n.cards === 1 && z8n.drawer === null && await page.isVisible('#trnModelType') && await page.inputValue('#trnMmName') === 'Model 1',
         '+ New model shows its settings again', z8n);
+    // + New model puts the caret in the new model's name: the first Esc only leaves that field, the next closes.
+    await page.keyboard.press('Escape');
+    check(await isOpen() && await page.evaluate(() => document.activeElement.id !== 'trnMmName') && await page.inputValue('#trnMmName') === 'Model 1',
+        'Esc in the new model\'s name (focused by + New model) leaves the field, the modal stays open');
     await closeModels(page, 'esc');
-    check((await zero()).models === 1, 'Esc keeps the new model');
+    check((await zero()).models === 1, 'a second Esc closes, keeping the new model');
 
     console.log('\n9. The Models fold');
     await openModels(page);
@@ -416,6 +433,213 @@ try {
     await closeModels(page8, 'outside');
     check((await page8.$$eval('#trnModelCards .trn-sum-card', (cs) => cs.length)) === 8, 'a click outside hands the eight models to the panel');
     await page8.close();
+
+    console.log('\n12. A card\'s right-click menu');
+    await page.bringToFront();
+    await openModels(page);
+    await page.evaluate(() => { window.__ctxPrevented = []; window.addEventListener('contextmenu', (e) => window.__ctxPrevented.push(e.defaultPrevented)); });
+    const menu = () => page.evaluate(() => {
+        const m = document.getElementById('trnMmMenu');
+        if (!m) return null;
+        const r = m.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return { model: m.dataset.model, items: Array.from(m.querySelectorAll('[role="menuitem"]')).map((b) => b.textContent + (b.disabled ? ' (off)' : '')),
+            x: r.x, y: r.y, onTop: !!hit && m.contains(hit), focus: document.activeElement && document.activeElement.id,
+            ctx: Array.from(document.querySelectorAll('#trnMmModels .trn-mm-card.ctx')).map((c) => c.dataset.model) };
+    });
+    const cardOf = (id) => `#trnMmModels .trn-mm-card[data-model="${id}"]`;
+    const rightClick = async (sel, dx) => {
+        const b = await page.locator(sel).first().boundingBox();
+        const x = b.x + (dx == null ? b.width / 2 : dx), y = b.y + b.height / 2;
+        await page.mouse.move(x, y, { steps: 3 });
+        await page.mouse.click(x, y, { button: 'right' });
+        return [x, y];
+    };
+    const ids12 = await page.$$eval('#trnMmModels .trn-mm-card', (cs) => cs.map((c) => c.dataset.model));
+    const names12 = (await mcards()).map((m) => m.name);
+    const cards12 = JSON.stringify(await mcards());
+    const [mx, my] = await rightClick(cardOf(ids12[0]) + ' .trn-mm-meta', 12);
+    const m12 = await menu();
+    check(ids12.length === 2 && !!m12 && m12.model === ids12[0] && m12.items.join() === 'Rename,Make copy,Delete' && m12.onTop
+        && Math.abs(m12.x - mx) < 1.5 && Math.abs(m12.y - my) < 1.5 && m12.ctx.join() === ids12[0] && m12.focus === 'trnMmMenuRename',
+        'a right-click on a card opens its menu at the pointer, over the modal: Rename, Make copy, Delete (the card marked, Rename focused)', { m12, mx, my });
+    const prevented = await page.evaluate(() => window.__ctxPrevented);
+    check(prevented.length === 1 && prevented[0] === true, 'the browser\'s own menu is prevented', prevented);
+    await page.keyboard.press('ArrowDown');
+    const a1 = (await menu()).focus;
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    const a2 = (await menu()).focus;
+    check(a1 === 'trnMmMenuCopy' && a2 === 'trnMmMenuDelete', 'the arrow keys move through its items (wrapping)', { a1, a2 });
+    await page.keyboard.press('Escape');
+    check(!(await menu()) && await isOpen() && (await page.$$('#trnMmModels .trn-mm-card.ctx')).length === 0, 'Esc closes the menu only: the modal stays open');
+    const onCtl = [];
+    for (const [what, sel] of [['its ✕', '.trn-mm-remove'], ['a tag\'s ✕', '.trn-mm-tagx'], ['+ Add view', '.trn-mm-addview'], ['its name', '.trn-mm-name'], ['its ⚙', '.trn-mm-edit']]) {
+        await rightClick(cardOf(ids12[1]) + ' ' + sel);   // each press also closes the menu before
+        const s = await menu();
+        onCtl.push(what + ': ' + (s ? s.model === ids12[1] : 'no menu'));
+    }
+    check(onCtl.every((s) => s.endsWith(': true')), 'a right-click on a card\'s controls opens that card\'s menu too', onCtl);
+    check(JSON.stringify(await mcards()) === cards12, '… and does nothing else (no model deleted, no view taken out or added)', await mcards());
+    const tb = await page.locator('#trnMmTitle').boundingBox();
+    await page.mouse.click(tb.x + 5, tb.y + tb.height / 2);
+    check(!(await menu()) && await isOpen(), 'a click elsewhere (the modal\'s title bar) closes the menu');
+    await rightClick(cardOf(ids12[0]) + ' .trn-mm-meta', 12);
+    const cb12 = await page.locator('#trnModelsModal .trn-mm').boundingBox();
+    await page.mouse.click(cb12.x / 2, cb12.y + cb12.height / 2);
+    check(!(await menu()) && await isOpen(), 'a click on the scrim closes the menu, not the modal');
+    await rightClick(cardOf(ids12[0]) + ' .trn-mm-meta', 12);
+    await page.keyboard.press('Tab');
+    check(!(await menu()) && await isOpen(), 'Tab (focus moving elsewhere) closes it');
+    // The centre column scrolls once the Views and Run settings folds are open.
+    await page.locator('#trnMmViewsFold > summary').click();
+    await page.locator('#trnMmRunFold > summary').click();
+    const main12 = page.locator('#trnModelsModal .trn-mm-main');
+    const scrollable = await main12.evaluate((n) => n.scrollHeight > n.clientHeight + 20);
+    await rightClick(cardOf(ids12[0]) + ' .trn-mm-meta', 12);
+    const opened = !!(await menu());
+    const vb = await page.locator('#trnMmViewsFold').boundingBox();
+    await page.mouse.move(vb.x + vb.width / 2, vb.y + Math.min(vb.height / 2, 60));
+    await page.mouse.wheel(0, 240);
+    await page.waitForFunction(() => !document.getElementById('trnMmMenu'), null, { timeout: 3000 }).catch(() => {});
+    const scrolled = await main12.evaluate((n) => n.scrollTop);
+    check(scrollable && opened && scrolled > 0 && !(await menu()) && await isOpen(), 'a scroll (the centre column, by the wheel) closes it', { scrollable, opened, scrolled });
+    await main12.evaluate((n) => { n.scrollTop = 0; });
+    await page.locator('#trnMmViewsFold > summary').click();
+    await page.locator('#trnMmRunFold > summary').click();
+    await rightClick(cardOf(ids12[0]) + ' .trn-mm-meta', 12);
+    await page.setViewportSize({ width: 1490, height: 950 });
+    await page.waitForFunction(() => !document.getElementById('trnMmMenu'), null, { timeout: 3000 }).catch(() => {});
+    check(!(await menu()) && await isOpen(), 'a resize closes it');
+    await page.setViewportSize({ width: 1500, height: 950 });
+
+    console.log('\n13. Rename and the name field');
+    const nameState = () => page.evaluate(() => {
+        const n = document.getElementById('trnMmName');
+        return { focused: document.activeElement === n, value: n.value, s: n.selectionStart, e: n.selectionEnd,
+            collapsed: document.getElementById('trnMmDrawer').classList.contains('collapsed'),
+            sel: Array.from(document.querySelectorAll('#trnMmModels .trn-mm-card.sel')).map((c) => c.dataset.model) };
+    });
+    const look = () => page.evaluate(() => {
+        const cs = getComputedStyle(document.getElementById('trnMmName'));
+        return { border: cs.borderTopColor, bg: cs.backgroundColor, size: cs.fontSize, weight: cs.fontWeight };
+    });
+    await page.mouse.move(cb12.x + 30, cb12.y + cb12.height - 20);
+    const l0 = await look();
+    await page.locator('#trnMmName').hover();
+    const l1 = await look();
+    await page.locator('#trnMmName').click();
+    const l2 = await look();
+    await page.keyboard.press('Escape');
+    const clear = 'rgba(0, 0, 0, 0)';
+    check(l0.border !== clear && l0.bg !== clear && l1.border !== l0.border && l2.border !== l1.border && l0.size === '13px' && l0.weight === '600',
+        'the side panel\'s name looks like a text field (a border and a fill, stronger on hover and focus; 13 px, bold as before)', { l0, l1, l2 });
+    check(await isOpen() && !(await nameState()).focused, 'Esc in the name field leaves it, and the modal stays open');
+    await page.locator('#trnMmDrawerFold').click();
+    check((await nameState()).collapsed, 'the side panel folded');
+    await rightClick(cardOf(ids12[1]) + ' .trn-mm-meta', 12);
+    await page.locator('#trnMmMenuRename').click();
+    const r13 = await nameState();
+    check(!(await menu()) && r13.focused && !r13.collapsed && r13.value === names12[1] && r13.s === 0 && r13.e === names12[1].length && r13.sel.join() === ids12[1],
+        'Rename selects the model, opens the side panel and focuses its name, all of it selected', r13);
+    await page.keyboard.type('Top cams');
+    const r13b = await nameState();
+    const n13b = (await mcards())[1].name;
+    check(r13b.focused && r13b.value === 'Top cams' && r13b.s === 8 && n13b === 'Top cams', 'typing renames the card live; the field keeps its focus and caret', { r13b, n13b });
+    await page.keyboard.press('Escape');
+    const r13c = await nameState();
+    check(await isOpen() && !r13c.focused && r13c.value === names12[1] && (await mcards())[1].name === names12[1],
+        'Esc goes back to the name it had, leaves the field, and keeps the modal open', { r13c, cards: await mcards() });
+    await page.locator('#trnMmName').click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type('Top');
+    await page.keyboard.press('Enter');
+    const r13d = await nameState();
+    check(await isOpen() && !r13d.focused && r13d.value === 'Top' && (await mcards())[1].name === 'Top', 'Enter keeps the new name and leaves the field', r13d);
+    await page.locator('#trnMmName').click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.press('Backspace');
+    const emptied = (await mcards())[1].name;
+    await page.keyboard.press('Enter');
+    const r13e = await nameState();
+    check(emptied === 'Top' && r13e.value === 'Top' && (await mcards())[1].name === 'Top', 'an emptied name keeps the model\'s name', { emptied, r13e });
+    const t13 = await page.$$eval('#trnMmModels .trn-mm-name', (ns) => ns.map((n) => n.title));
+    check(t13.every((t) => t === ''), 'a card\'s name is no "Edit" control any more', t13);
+    await page.locator(cardOf(ids12[0]) + ' .trn-mm-name').click();
+    const r13f = await nameState();
+    check(r13f.sel.join() === ids12[0] && r13f.value === names12[0], 'a click on a card\'s name still selects its model', r13f);
+
+    console.log('\n14. Make copy');
+    // The original (names12[0], shown) with settings of its own: Top-Down, the instance tab, 17 epochs on it, an anchor.
+    await page.selectOption('#trnModelType', 'top_down');
+    await page.locator('#trnMmDrawer .trn-seg-btn[data-slot="centered_instance"]').click();
+    await setModelNumber(page, '#trnMaxEpochs', 17);
+    const anchorOpt = await page.$$eval('#trnAnchor option', (os) => (os.find((o) => o.value) || {}).value || null);
+    if (anchorOpt) await page.selectOption('#trnAnchor', anchorOpt);
+    const W14 = () => page.evaluate(async () => JSON.parse(JSON.stringify((await import('./ui/training-panel.js'))._trainingState().work.models)));
+    const bare = (m) => { const o = Object.assign({}, m); delete o.id; delete o.name; delete o.color; return JSON.stringify(o); };
+    const COLORS = await page.evaluate(async () => (await import('./pose/training-models.js')).MODEL_COLORS);
+    const w14a = await W14();
+    const orig = w14a[0];
+    check(orig.name === names12[0] && orig.modelType === 'top_down' && orig.activeTab === 'centered_instance' && orig.hp.centered_instance.maxEpochs === 17
+        && orig.modelTypeTouched === true && (!anchorOpt || orig.anchorPart === anchorOpt), 'the original: Top-Down, its instance tab, 17 epochs, an anchor', orig);
+    const copyOf = async (id) => { await rightClick(cardOf(id) + ' .trn-mm-meta', 12); await page.locator('#trnMmMenuCopy').click(); };
+    await copyOf(orig.id);
+    const w14b = await W14();
+    const cp1 = w14b[1];
+    const free1 = COLORS.find((c) => !w14a.some((m) => m.color === c));
+    const r14 = await nameState();
+    check(w14b.length === 3 && cp1.name === names12[0] + ' copy' && w14a.every((m) => m.id !== cp1.id) && cp1.color === free1
+        && r14.sel.join() === cp1.id && r14.value === cp1.name && (await mcards())[1].name === cp1.name,
+        'Make copy: "' + names12[0] + ' copy" right after the original, a new id and the first free colour, selected and shown', { w14b: w14b.map((m) => [m.id, m.name, m.color]), r14 });
+    check(bare(cp1) === bare(orig), 'the copy holds everything the original does (views, type, configs, hyperparameters, tab, anchor, mode)', { cp1, orig });
+    await copyOf(orig.id);
+    await copyOf((await W14())[2].id);   // a copy of the copy
+    const w14c = await W14();
+    check(w14c.map((m) => m.name).join('|') === [names12[0], names12[0] + ' copy 2', names12[0] + ' copy', names12[0] + ' copy 3', 'Top'].join('|')
+        && new Set(w14c.map((m) => m.id)).size === 5 && new Set(w14c.map((m) => m.color)).size === 5,
+        'again: "copy 2" right after the original; a copy of the copy: "copy 3" right after it (ids and colours all distinct)', w14c.map((m) => [m.id, m.name, m.color]));
+    check(w14c.slice(0, 4).every((m) => bare(m) === bare(orig)), 'every copy equals the original but for its id, name and colour');
+    // Edit the last copy (shown): its epochs, a view, its type; nothing else moves.
+    const last = w14c[3];
+    check((await nameState()).sel.join() === last.id && orig.views.join() === 'cam1', 'the newest copy is shown (copied from a model on cam1)', orig.views);
+    await setModelNumber(page, '#trnMaxEpochs', 5);
+    await page.selectOption(cardOf(last.id) + ' .trn-mm-addview', 'cam2');
+    await page.selectOption('#trnModelType', 'bottom_up');
+    const w14d = await W14();
+    const editedLast = w14d.find((m) => m.id === last.id);
+    check(editedLast.modelType === 'bottom_up' && editedLast.views.join() === 'cam1,cam2' && !editedLast.auto,
+        'the copy is edited (Bottom-Up, cam2 added)', { type: editedLast.modelType, views: editedLast.views });
+    check(w14d.filter((m) => m.id !== last.id).every((m) => JSON.stringify(m) === JSON.stringify(w14c.find((x) => x.id === m.id))),
+        'the original and the other copies do not change', w14d.map((m) => [m.name, m.modelType, m.views]));
+    await applyModels(page);
+    const runParts = await page.evaluate(async () => {
+        const TM = await import('./pose/training-models.js');
+        return [...TM.uniqueRunParts((await import('./ui/training-panel.js'))._trainingState().models).values()];
+    });
+    check((await cards()).map((c) => c.name).join('|') === w14c.map((m) => m.name).join('|') && new Set(runParts.map((p) => p.toLowerCase())).size === 5,
+        'Continue: the panel has the five models, and their runs are named apart', runParts);
+
+    console.log('\n15. Delete from the menu');
+    await openModels(page);
+    const w15 = await W14();
+    const shown15 = (await nameState()).sel[0];
+    const victim = w15[1];   // "… copy 2", not the shown model
+    await rightClick(cardOf(victim.id) + ' .trn-mm-meta', 12);
+    await page.locator('#trnMmMenuDelete').click();
+    const w15b = await W14();
+    const r15 = await nameState();
+    check(w15b.length === 4 && !w15b.some((m) => m.id === victim.id) && r15.sel.join() === shown15 && !(await menu()),
+        'Delete takes that model out (as its ✕: no question asked); the shown model stays shown', { names: w15b.map((m) => m.name), r15 });
+    await rightClick(cardOf(shown15) + ' .trn-mm-meta', 12);
+    await page.locator('#trnMmMenuDelete').click();
+    const w15c = await W14();
+    const r15b = await nameState();
+    const fk15 = await page.evaluate(() => document.activeElement && document.activeElement.dataset.fk);
+    check(w15c.length === 3 && !w15c.some((m) => m.id === shown15) && r15b.sel.join() === w15c[0].id && fk15 === 'name|' + w15c[0].id,
+        'deleting the shown model shows the first one (focus on its card)', { names: w15c.map((m) => m.name), r15b, fk15 });
+    await applyModels(page);
+    check((await cards()).map((c) => c.name).join('|') === w15c.map((m) => m.name).join('|'), 'Continue hands the three models to the panel', await cards());
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));
     fails++;

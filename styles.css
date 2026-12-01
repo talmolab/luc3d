@@ -8994,10 +8994,12 @@ div.track-summary-steps { padding-left: 0; }
   display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
 .trn-mm-card.hl { border-color: rgba(102, 126, 234, 0.6); }
 .trn-mm-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.trn-mm-card.ctx { outline: 1px dashed var(--accent); outline-offset: 2px; }   /* its right-click menu is open */
+/* A card's right-click menu (Rename, Make copy, Delete): the app's menu look, on the modal's scrim. */
+.cw-menu.trn-mm-menu { min-width: 140px; }
 .trn-mm-cardtop { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .trn-mm-name { flex: 1; min-width: 0; background: none; border: none; padding: 0; text-align: left; cursor: pointer; color: var(--text-primary);
   font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trn-mm-name:hover { text-decoration: underline; }
 .trn-mm-badge { flex: none; font-size: 10px; color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
 .trn-mm-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .trn-mm-tag { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; padding: 1px 2px 1px 8px; border-radius: 10px;
@@ -9039,9 +9041,12 @@ div.track-summary-steps { padding-left: 0; }
 .trn-mm-run { padding: 2px 0 10px; display: flex; flex-direction: column; gap: 8px; }
 .trn-mm-drawer { width: 330px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border-color); background: var(--bg-primary); }
 .trn-mm-drawerhead { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-bottom: 1px solid var(--border-color); }
-.trn-mm-nameinput { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); background: transparent;
-  border: 1px solid transparent; border-radius: 4px; padding: 3px 5px; }
-.trn-mm-nameinput:hover, .trn-mm-nameinput:focus { border-color: var(--border-light); background: var(--bg-secondary); }
+/* The model's name: a text field that looks like one (a border and a fill), stronger on hover and focus. */
+.trn-mm-nameinput { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); background: var(--bg-secondary);
+  border: 1px solid var(--border-light); border-radius: 4px; padding: 3px 5px; cursor: text; }
+.trn-mm-nameinput:hover { border-color: var(--text-muted); background: var(--bg-tertiary); }
+.trn-mm-nameinput:focus { outline: none; border-color: var(--accent); background: var(--bg-tertiary); box-shadow: 0 0 0 1px var(--accent); }
+.trn-mm-nameinput:disabled { cursor: default; opacity: 0.7; }
 .trn-mm-drawerbody { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 .trn-mm-drawerfoot { padding: 8px 12px; border-top: 1px solid var(--border-color); }
 .trn-mm-strip { display: none; }
