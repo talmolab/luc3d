@@ -1,4 +1,0 @@
-node_modules/
-# A symlink is a file to git, so `node_modules/` alone misses one.
-node_modules
-package-lock.json
