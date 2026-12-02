@@ -48,7 +48,7 @@
  * Not a test (needs the real dataset + a display). Usage:
  *     node tests/e2e/_bench-playback.mjs
  *   env:
- *     DATASET=<dir>          session folder (default: the HardFight_1kModels set)
+ *     DATASET=<dir>          session folder (required)
  *     LABEL=baseline         run label used in the output folder name
  *     SCENARIOS=full,noReproj,noOverlay,noInfo,no3d,lean,rvfc
  *         overlayOnly = the same per-view overlay canvas drawing, minus
@@ -182,8 +182,8 @@ import { acquireBrowserLock } from '../../scripts/browser-lock.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
 
-const DATASET = process.env.DATASET ||
-    '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/20260605_133431-HardFight_1kModels';
+const DATASET = process.env.DATASET;
+if (!DATASET) { console.error('Set DATASET=<session folder> (e.g. a 3-mouse, 8-camera fight recording)'); process.exit(2); }
 const LABEL = process.env.LABEL || 'baseline';
 const SCENARIOS = process.env.SCENARIOS === 'none' ? [] :
     (process.env.SCENARIOS || 'full,noReproj,noOverlay,overlayOnly,noInfo,no3d,lean,rvfc').split(',').map(s => s.trim()).filter(Boolean);
@@ -221,7 +221,7 @@ const TRACE_CATEGORIES = ['-*', 'devtools.timeline', 'disabled-by-default-devtoo
 const RVFC_ALL = process.env.RVFC_ALL === '1';
 const PORT = Number(process.env.PORT || 8123);
 // Files the folder pick must NOT include (relative path regex): dotfiles and a
-// stray `troubleshooting/` copy (the Mimica set keeps a duplicate .slp there,
+// stray `troubleshooting/` copy (a 150 fps benchmark set keeps a duplicate .slp there,
 // which would raise the per-camera SLP-choice modal).
 const EXCLUDE = new RegExp(process.env.EXCLUDE || '(^|/)\\.|/troubleshooting/');
 const SPEED = Number(process.env.SPEED || 1);
@@ -467,7 +467,7 @@ try {
     // Triangulate All needs identity-linked groups — so Track All first, exactly
     // as a user would. Track All asks for the animal count in its first-use
     // dialog, answered by answerTrackSetup (NANIMALS, default 3: ~95% of frames in
-    // the HardFight set hold 3 instances per camera).
+    // the 3-mouse fight recording hold 3 instances per camera).
     // TIMELINE_PROBE: the timeline's segment rebuild as the end of a whole-
     // project run calls it (refreshTracks -> _rebuildSegments), timed per
     // phase, plus a fingerprint of the rows it builds (and, with TIMELINE_REF,

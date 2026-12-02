@@ -104,6 +104,41 @@ console.log('\n5. The input array is not mutated');
         'the caller\'s array comes back in the order it was handed over');
 }
 
+console.log('\n6. A campy cage beside the calibration is never the calibration');
+{
+    // campy-cage saves calibration.cage.json beside calibration.toml; it matches
+    // *calib*.json and sorts first, so it used to be loaded AS the calibration
+    const r = pickCalibrationFile([f('calibration.toml'), f('calibration.cage.json')]);
+    check(r.file.name === 'calibration.toml' && r.ambiguous.length === 0, 'the .toml is picked, and the cage is no second candidate');
+    check(r.cage && r.cage.name === 'calibration.cage.json', 'the cage comes back as the calibration\'s cage');
+    const rb = pickCalibrationFile([f('calibration.toml'), f('calibration.cage.json'), f('calibration-rebased.toml')]);
+    check(rb.file.name === 'calibration-rebased.toml' && rb.cage === null, 'a re-based calibration does not take the original\'s cage (another frame)');
+    const only = pickCalibrationFile([f('calibration.cage.json')]);
+    check(only.file === null && only.cage === null, 'a cage alone is no calibration');
+    const other = pickCalibrationFile([f('calib_0713.toml'), f('calibration.cage.json')]);
+    check(other.file.name === 'calib_0713.toml' && other.cage === null, 'a cage named for another calibration is not this one\'s');
+}
+
+console.log('\n7. A macOS AppleDouble sidecar (._calibration.toml) is never the calibration');
+{
+    // macOS writes `._<name>` beside every file with extended attributes when it
+    // copies onto exFAT/FAT drives or SMB shares; the sidecar matches
+    // *calib*.toml and '.' sorts before 'c', so it used to be picked (binary,
+    // parses to zero cameras) and the real calibration.toml was ignored.
+    for (const order of [[f('calibration.toml'), f('._calibration.toml')], [f('._calibration.toml'), f('calibration.toml')]]) {
+        const r = pickCalibrationFile(order);
+        check(r.file && r.file.name === 'calibration.toml', `calibration.toml is picked, not its sidecar (got '${r.file && r.file.name}')`);
+        check(r.ambiguous.length === 0, `and the sidecar is no second candidate (got ${JSON.stringify(r.ambiguous)})`);
+    }
+    const rb = pickCalibrationFile([f('calibration.toml'), f('._calibration-rebased.toml'), f('calibration-rebased.toml'), f('._calibration.toml')]);
+    check(rb.file.name === 'calibration-rebased.toml' && rb.ambiguous.join() === 'calibration.toml',
+        `the re-based file still wins, and only real files are named as ignored (got '${rb.file.name}', ${JSON.stringify(rb.ambiguous)})`);
+    const cage = pickCalibrationFile([f('calibration.toml'), f('._calibration.cage.json'), f('calibration.cage.json')]);
+    check(cage.cage && cage.cage.name === 'calibration.cage.json', `the cage is the real one, not its sidecar (got '${cage.cage && cage.cage.name}')`);
+    const only = pickCalibrationFile([f('._calibration.toml'), f('._calibration.cage.json')]);
+    check(only.file === null && only.cage === null && only.ambiguous.length === 0, 'sidecars alone are no calibration');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 console.log(failed === 0 ? 'PASS' : 'FAIL');
 process.exit(failed === 0 ? 0 : 1);

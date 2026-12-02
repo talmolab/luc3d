@@ -25,7 +25,7 @@ in every camera that sees them (tracks optional)::
 
     [[ruler]]
     id = "ruler-start"
-    rig = "chronicrecord"
+    rig = "cage4"
     session = "2026-11-03"
     length_mm = 300.0
     [ruler.views]
