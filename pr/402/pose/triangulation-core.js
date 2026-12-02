@@ -16,8 +16,9 @@
  * `options.reprojErrorThreshold` instead.
  */
 
-import { makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d, clearPoint3d, mat3x3Multiply } from './pose-data.js?v=0ed78cea414c';
-import { jacobiEigen } from './plane-fit.js?v=0ed78cea414c';
+import { makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d, clearPoint3d, mat3x3Multiply } from './pose-data.js?v=f0d6f9bd63c2';
+import { jacobiEigen } from './plane-fit.js?v=f0d6f9bd63c2';
+import { checkChains, SKELETON_CHECK_DEFAULTS } from './skeleton-check.js?v=f0d6f9bd63c2';
 export { jacobiEigen };
 
 // Settings readers for `triangulateAndReproject` (see the header). Unset means
@@ -26,6 +27,22 @@ const _settingsHooks = { isCameraTracked: null, getTrackingThreshold: null };
 export function setTriangulationSettingsHooks(hooks) {
     _settingsHooks.isCameraTracked = (hooks && hooks.isCameraTracked) || null;
     _settingsHooks.getTrackingThreshold = (hooks && hooks.getTrackingThreshold) || null;
+}
+
+/**
+ * Whether camera `name` may contribute observations to a solve (Camera Views),
+ * as `triangulateAndReproject` decides it without `options.includedCameras`.
+ * For a reader that needs the solve's views (Temporal Smoothing's adaptive
+ * method, `pose/temporal-smoothing.js`).
+ */
+export function cameraIncludedInSolves(name) {
+    return _settingsHooks.isCameraTracked ? !!_settingsHooks.isCameraTracked(name) : true;
+}
+
+/** The reprojection error threshold (px) a solve uses without the option; 0 = off. */
+export function solveReprojErrorThreshold() {
+    var v = _settingsHooks.getTrackingThreshold ? _settingsHooks.getTrackingThreshold('reprojErrorThreshold') : 0;
+    return v > 0 ? v : 0;
 }
 
 // ============================================
@@ -130,7 +147,7 @@ export function svd3x4(A) {
 //
 // `triangulatePointDLT` used to build A as an array of row arrays, then
 // `matTranspose` + `matMul` (fresh arrays) and the generic `jacobiEigen`, which
-// allocates four arrays per Givens rotation. Profiled on HardFight_1kModels that
+// allocates four arrays per Givens rotation. Profiled on an 8-camera recording that
 // was ~5 s of an 8.6 s DLT Triangulate All and ~5 s of Track All, mostly
 // allocation and GC. The kernel below builds the same A entries and the same
 // k-ordered sums for M = AᵀA (starting from 0, as matMul does), so M is
@@ -972,7 +989,7 @@ function projectAndJacobian(point, P) {
 // step. Through `projectAndJacobianCamera` each projection allocated a result
 // object, Ju/Jv arrays (twice), the 2x2 distortion Jacobian, an [u, v] pair for
 // `distortJacobian` and another from `Camera.distortPoint` — ~11.6 s of GC in an
-// 80 s Refined Triangulate All on HardFight_1kModels. These write into a
+// 80 s Refined Triangulate All on an 8-camera recording. These write into a
 // caller-owned scratch `out = {u, v, Ju: Float64Array(3), Jv: Float64Array(3)}`
 // instead, with the SAME expressions as `projectAndJacobian`,
 // `distortJacobian` and `Camera.distortPoint` (including their differing
@@ -1041,6 +1058,19 @@ function _projectAndJacobianCameraInto(point, camera, out) {
     out.Jv[1] = D10 * Ju1 + D11 * Jv1;
     out.Jv[2] = D10 * Ju2 + D11 * Jv2;
     return out;
+}
+
+/**
+ * Project `point` into `camera`'s native (distorted) pixels and write the
+ * Jacobian with respect to the point into caller-owned
+ * `out = {u, v, Ju: Float64Array(3), Jv: Float64Array(3)}`, allocation-free
+ * (the refinement's kernel). For the adaptive smoothing's point covariance
+ * (`pose/adaptive-temporal-averaging.js`).
+ * @returns {Object|null} `out`, or null when the point is on the camera's
+ *   principal plane
+ */
+export function projectAndJacobianCameraInto(point, camera, out) {
+    return _projectAndJacobianCameraInto(point, camera, out);
 }
 
 /**
@@ -1750,6 +1780,12 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
     }
     let points3d = triangulateFrom(allObservations);
 
+    // The skeleton check (opt-in: `options.skeleton`, measured chains from pose/skeleton-check.js) offers re-solves
+    // from groups of cameras that agree: it needs every detection, before the threshold rule below drops any.
+    const skeleton = options && options.skeleton && options.skeleton.chains && options.skeleton.chains.length
+        ? options.skeleton : null;
+    const skObs = skeleton ? allObservations.map(function (row) { return row.slice(); }) : null;
+
     // Robust triangulation (opt-in via the Tracking Wizard's "Reprojection error
     // threshold (px)"): iteratively drop any 2D node whose reprojection error in a
     // view exceeds the threshold, then re-triangulate that node from the remaining
@@ -1807,9 +1843,27 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
         }
     }
 
+    // Skeleton check: a chain (a tail point, the ears, ...) whose bones break their usual lengths gets the fewest
+    // point changes that make it plausible, each to a re-solve from a group of cameras that agree, or kept; a point is
+    // never dropped, since nothing independent says which end of a bad bone is wrong (a pile-up's frame 105,413 lost a
+    // right nose that was right), and a point every camera agrees on is never changed (pose/skeleton-check.js).
+    let skeletonInfo = null;
+    if (skeleton) {
+        const px = skeleton.subsetPx != null ? skeleton.subsetPx : SKELETON_CHECK_DEFAULTS.subsetPx;
+        const maxC = skeleton.maxCandidates != null ? skeleton.maxCandidates : SKELETON_CHECK_DEFAULTS.maxCandidates;
+        const sk = checkChains(points3d, skeleton.chains, function (k) {
+            return subsetCandidates(k, points3d, skObs, allObservationsRaw, included, projMatrices,
+                cameraNames.map(function (n) { return cameraMap[n]; }), px, maxC);
+        }, { allowDrop: false });   // a point is re-solved or kept, never dropped
+        skeletonInfo = { chainsRepaired: sk.chains, chainsPartial: sk.partial, nodesResolved: sk.changed.subset || 0,
+            nodesDropped: sk.dropped };
+    }
+
     // Fast path: skip reprojections/errors when only 3D points are needed (bulk ops)
     if (options && options.triangulateOnly) {
-        return { points3d: points3d, reprojections: {}, errors: {}, meanError: null, method: method };
+        const fast = { points3d: points3d, reprojections: {}, errors: {}, meanError: null, method: method };
+        if (skeletonInfo) fast.skeleton = skeletonInfo;
+        return fast;
     }
 
     // Steps 3-5: reproject into every camera and score (`_reprojectAndScore`,
@@ -1817,7 +1871,7 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
     // already-solved 3D).
     const scored = _reprojectAndScore(instanceGroup, cameraNames, cameraMap, projMatrices,
         points3d, allObservations, numKeypoints);
-    return {
+    const out = {
         points3d: points3d,
         reprojections: scored.reprojections,
         errors: scored.errors,
@@ -1826,6 +1880,54 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
         meanErrorUndistorted: scored.meanErrorUndistorted,
         method: method
     };
+    if (skeletonInfo) out.skeleton = skeletonInfo;   // only when asked: plain results stay as they were
+    return out;
+}
+
+/**
+ * The skeleton check's candidates for node k (pose/skeleton-check.js `checkChains`): re-solves from GROUPS OF
+ * CAMERAS THAT AGREE. Every pair of the cameras that see the node is triangulated (DLT); the cameras whose detection
+ * lies within `px` of that point's reprojection form its group; each group of 2+ cameras is re-solved from its own
+ * detections. The `maxC` largest groups are offered (`support` = their size). The node is LOCKED when the current
+ * point (`P`) is seen by 3+ cameras and every one of them agrees with it: nothing disputes it.
+ * `obs`: undistorted detections per node and camera (all of them, before the threshold rule); `obsRaw`: the same in
+ * native pixels; `cams`: camera objects index-parallel to `projMatrices`.
+ */
+function subsetCandidates(k, P, obs, obsRaw, included, projMatrices, cams, px, maxC) {
+    const views = [];
+    for (let c = 0; c < cams.length; c++) if (included[c] && obs[k][c] != null && obsRaw[k][c] != null) views.push(c);
+    if (views.length < 2) return { locked: false, cands: [] };
+    const agree = function (X, c) {
+        const r = reprojectPointCamera(X, cams[c]);
+        if (!r) return false;
+        const e = Math.hypot(r[0] - obsRaw[k][c][0], r[1] - obsRaw[k][c][1]);
+        return e <= px;
+    };
+    const cur = readPoint3d(P, k, [0, 0, 0]);
+    if (cur && views.length >= 3 && views.every(function (c) { return agree(cur, c); })) return { locked: true, cands: [] };
+    const solveFrom = function (cs) {
+        const row = obs[k].map(function (o, c) { return cs.indexOf(c) >= 0 ? o : null; });
+        const X = triangulatePointDLT(row, projMatrices);
+        return X && Number.isFinite(X[0]) && Number.isFinite(X[1]) && Number.isFinite(X[2]) ? X : null;
+    };
+    const groups = new Map();
+    for (let i = 0; i < views.length; i++) {
+        for (let j = i + 1; j < views.length; j++) {
+            const X = solveFrom([views[i], views[j]]);
+            if (!X) continue;
+            const S = views.filter(function (c) { return agree(X, c); });
+            if (S.length < 2) continue;
+            const key = S.join(',');
+            if (!groups.has(key)) groups.set(key, S);
+        }
+    }
+    const cands = [];
+    for (const S of groups.values()) {
+        const X = solveFrom(S);
+        if (X) cands.push({ X: X, kind: 'subset', support: S.length });
+    }
+    cands.sort(function (a, b) { return b.support - a.support; });
+    return { locked: false, cands: cands.slice(0, maxC) };
 }
 
 /**
@@ -2238,7 +2340,7 @@ export function cameraCenter(P) {
 // `backProjectToRay(s)` derive from P alone (its null vector, and M⁻¹ with the
 // centre −M⁻¹·p4). Track All asks for the rays once per detection per frame,
 // and recomputing their geometry — then a 4x4 Jacobi eigen-solve plus four
-// matMuls — was ~6.8 s of a 17 s run on HardFight_1kModels. Keyed by the P
+// matMuls — was ~6.8 s of a 17 s run on an 8-camera recording. Keyed by the P
 // array itself (`Camera.projectionMatrix` is cached per camera) and VALIDATED
 // on every hit against a snapshot of its 12 entries, so a P mutated in place
 // recomputes rather than returning stale geometry. A hit returns exactly what
