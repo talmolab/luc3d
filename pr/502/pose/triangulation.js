@@ -10,27 +10,30 @@
 import { mat3x3Multiply, Camera, FrameGroup, Instance, UnlinkedInstance, InstanceGroup,
          makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d,
          setPoint3d, clearPoint3d, someValidPoint3d, countPoints3d, pooledPoints3d,
-         isPoints3dSmoothed } from './pose-data.js?v=21ba164e6dc4';
+         isPoints3dSmoothed } from './pose-data.js?v=43244ba38848';
 // The Jacobi eigensolver and the least-squares plane fit live in
 // `pose/plane-fit.js`, so `pose/plane-data.js` can reach the fit without
 // importing this module — and the whole UI with it. `fitPlaneToPoints3d` is
 // re-exported unchanged, because every existing caller and test reads it here.
-import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=21ba164e6dc4';
+import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=43244ba38848';
 export { fitPlaneToPoints3d };
-import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=21ba164e6dc4';
+import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=43244ba38848';
 // Pass 3i-2: triangulation orchestration moved out of app.js
-import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=21ba164e6dc4';
-import { updateTriangulationBadge } from '../ui/info-panel.js?v=21ba164e6dc4';
-import { isCameraTracked, getTrackingThreshold, getDefaultTriangulationMethod } from '../ui/settings.js?v=21ba164e6dc4';
-import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=21ba164e6dc4';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=21ba164e6dc4';
-import { createGroupSolver } from './triangulation-pool.js?v=21ba164e6dc4';
-import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=21ba164e6dc4';
+import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=43244ba38848';
+import { updateTriangulationBadge } from '../ui/info-panel.js?v=43244ba38848';
+import { isCameraTracked, getTrackingThreshold, getDefaultTriangulationMethod } from '../ui/settings.js?v=43244ba38848';
+import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=43244ba38848';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=43244ba38848';
+import { createGroupSolver } from './triangulation-pool.js?v=43244ba38848';
+import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=43244ba38848';
+import { cameraSkeletonFit, chooseFolderSkeleton } from '../loading/folder-skeleton.js?v=43244ba38848';
 import { evictLazyFrameGroups, holdLazyResidency, releaseLazyResidency, releaseFrameMembers2d,
-         dropDerivedReprojections, lazyRowInstance, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=21ba164e6dc4';
+         dropDerivedReprojections, lazyRowInstance, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=43244ba38848';
 // Pass 3i-3: update3DViewport moved to pose/initialization.js.
-import { update3DViewport } from './initialization.js?v=21ba164e6dc4';
-import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=21ba164e6dc4';
+import { update3DViewport } from './initialization.js?v=43244ba38848';
+import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=43244ba38848';
+import { skeletonCheckForRun, invalidateSkeletonCheck, groupNeedsSkeletonCheck, framesNeedingSkeletonCheck }
+    from './skeleton-check-run.js?v=43244ba38848';
 // The pure math (DLT, refinement, reprojection, triangulateAndReproject) lives
 // in ./triangulation-core.js so a worker can load it; re-exported below so every
 // existing import of these names from this module keeps working.
@@ -50,7 +53,7 @@ import {
     hungarianAlgorithm, cameraCenter, backProjectToRay, backProjectToRays,
     pointToRayDistance, pointsToRayDistances,
     computeFundamentalMatrix, epipolarError, epipolarErrorMatrix,
-} from './triangulation-core.js?v=21ba164e6dc4';
+} from './triangulation-core.js?v=43244ba38848';
 export {
     triangulatePointDLT, triangulatePoints, clearPointsBehindEveryView, BA_ROBUST_SCALE_PX,
     triangulatePointBA, triangulatePointsBA,
@@ -1196,6 +1199,57 @@ export class LazyFrameLoader {
         this._pending = new Map();
         /** camName -> Int32Array own track index -> session index; absent when it is the identity. */
         this._trackRemapByCam = new Map();
+        /** camName -> reorderMap (`cameraSkeletonFit`); absent when its nodes are in the session's order. */
+        this._nodeOrderByCam = new Map();
+        /** `declareSkeleton`: what the session must show. */
+        this._declaredSkeleton = null;
+    }
+
+    /**
+     * The skeleton this session must show, for a folder that declares one. Call it
+     * before `open()`.
+     */
+    declareSkeleton(skeleton) {
+        this._declaredSkeleton = skeleton;
+    }
+
+    /**
+     * Once every camera has opened: choose the skeleton this session shows
+     * (`loading/folder-skeleton.js`), put a camera with the same nodes in another order
+     * in the session's, and let go of a camera on other nodes. Its poses stay in its
+     * worker, and there is no store for a save to keep them in, so they are not read at
+     * all rather than read by position.
+     *
+     * @returns {string[]} the cameras let go of
+     */
+    settleCameraSkeletons() {
+        var self = this;
+        var cams = Array.from(this.metadata.keys());
+        var shown = chooseFolderSkeleton(cams.map(function (c) {
+            var md = self.metadata.get(c);
+            return { camName: c, skeleton: md.skeleton, hasPoses: md.nFrames > 0 };
+        }), this._declaredSkeleton);
+        this.skeleton = shown;
+        var refused = [];
+        cams.forEach(function (c) {
+            var fit = cameraSkeletonFit(shown, self.metadata.get(c).skeleton);
+            if (fit.reorderMap) self._nodeOrderByCam.set(c, fit.reorderMap);
+            if (!fit.onOtherNodes) return;
+            var worker = self.workers.get(c);
+            try { worker.postMessage({ type: 'close' }); worker.terminate(); } catch (e) { }
+            self.workers.delete(c);
+            self.metadata.delete(c);
+            self.videos.delete(c);
+            self.trackOccupancy.delete(c);
+            self._trackRemapByCam.delete(c);
+            refused.push(c);
+        });
+        if (refused.length > 0) {
+            this.nFrames = 0;
+            this.metadata.forEach(function (md) { if (md.nFrames > self.nFrames) self.nFrames = md.nFrames; });
+            this._unifyTracks();
+        }
+        return refused.sort();
     }
 
     /**
@@ -1268,13 +1322,23 @@ export class LazyFrameLoader {
         return names;
     }
 
-    /** Re-index one worker frame's instances (own -> session track index), in place. */
+    /**
+     * Re-index one worker frame's instances (own -> session track index, and each node to
+     * its place in the session's order), in place.
+     */
     _remapFrameTracks(cameraName, instances) {
         var remap = this._trackRemapByCam.get(cameraName);
-        if (!remap || !instances) return;
+        var nodeOrder = this._nodeOrderByCam.get(cameraName);
+        if ((!remap && !nodeOrder) || !instances) return;
         for (var i = 0; i < instances.length; i++) {
             var inst = instances[i];
-            if (inst && inst.trackIdx != null && inst.trackIdx >= 0) inst.trackIdx = remapTrackIdx(remap, inst.trackIdx);
+            if (!inst) continue;
+            if (remap && inst.trackIdx != null && inst.trackIdx >= 0) inst.trackIdx = remapTrackIdx(remap, inst.trackIdx);
+            if (nodeOrder) {
+                var byName = new Array(nodeOrder.length).fill(null);
+                for (var k = 0; k < nodeOrder.length; k++) byName[nodeOrder[k]] = inst.points[k] || null;
+                inst.points = byName;
+            }
         }
     }
 
@@ -1394,7 +1458,7 @@ export class LazyFrameLoader {
         for (var entry of this.workers) {
             try { entry[1].postMessage({ type: 'close' }); entry[1].terminate(); } catch (e) { }
         }
-        this.workers.clear(); this.metadata.clear(); this.cache.clear(); this._trackRemapByCam.clear();
+        this.workers.clear(); this.metadata.clear(); this.cache.clear(); this._trackRemapByCam.clear(); this._nodeOrderByCam.clear();
         this.cacheOrder = []; this._pending.clear();
     }
 }
@@ -1537,7 +1601,9 @@ function finalizeLazyFrameGroup(session, fg, frameIdx) {
         var mm2 = memberByCamIdx.get(cn2);
         var grouped = [];
         for (var bi = 0; bi < built.length; bi++) {
-            var member = mm2 ? mm2.get(bi) : undefined;
+            // Not `bi`: a pose the session does not show has no entry here, and the
+            // poses after it keep their positions in the file's frame.
+            var member = mm2 ? mm2.get(built[bi]._rawInstIndex) : undefined;
             if (member) {
                 if (member._lazy2d) {
                     // Hydrate the member's 2D from the store instance at this row.
@@ -1578,6 +1644,8 @@ export function lazyCamerasMissingFrom(session, fg) {
     if (!camMap || typeof camMap.keys !== 'function') return [];
     var missing = [];
     for (var cn of camMap.keys()) {
+        // It shows nothing, so hydrating it again on every visit would find nothing.
+        if (loader.hiddenCameras && loader.hiddenCameras.has(cn)) continue;
         var linked = fg.instances.get(cn);
         if (linked && linked.length > 0) continue;
         var unlinked = fg.getUnlinkedInstances(cn);
@@ -1635,6 +1703,7 @@ async function hydrateLazyCameras(session, frameIdx, camNames) {
         var haveUl = fg.getUnlinkedInstances(camName);
         if (haveUl && haveUl.length > 0) continue;
         for (var ii = 0; ii < instances.length; ii++) {
+            if (!instances[ii]) continue;   // a pose this session does not show
             var d = instances[ii];
             var inst = lazyRowInstance(d, lazyInstanceTrackIdx(d.trackIdx));
             inst._rawInstIndex = ii;   // see the note in ensureLazyFrameData
@@ -1682,6 +1751,7 @@ export async function ensureLazyFrameData(frameIdx) {
     var fg = new FrameGroup(frameIdx);
     for (var [camName, instances] of cameraData) {
         for (var ii = 0; ii < instances.length; ii++) {
+            if (!instances[ii]) continue;   // a pose this session does not show
             var instData = instances[ii];
             var inst = lazyRowInstance(instData, lazyInstanceTrackIdx(instData.trackIdx));
             // `ii` is this instance's position in the frame's raw instance list,
@@ -1729,6 +1799,7 @@ export function buildLazyFrameGroupSync(frameIdx) {
     var fg = new FrameGroup(frameIdx);
     for (var [camName, instances] of cached) {
         for (var ii = 0; ii < instances.length; ii++) {
+            if (!instances[ii]) continue;   // a pose this session does not show
             var instData = instances[ii];
             var inst = lazyRowInstance(instData, lazyInstanceTrackIdx(instData.trackIdx));
             // See the identical tag in ensureLazyFrameData above — this is
@@ -1996,6 +2067,8 @@ export async function triangulateMultiFrameInstances(startFrame, endFrame, onPro
     var totalGroups = 0;
     var errSum = 0, errN = 0;
     var frames = [];
+    var skeletonCheck = skeletonCheckForRun(session);   // null when off or nothing is measured yet
+    var skeletonRepaired = 0;
 
     // MEMORY / CORRECTNESS (luc3d #195): sweep the range through
     // `sweepLazyFrameWindows` so each frame's 2D is HYDRATED before it is
@@ -2015,11 +2088,12 @@ export async function triangulateMultiFrameInstances(startFrame, endFrame, onPro
             // Camera-name fixup + >=2-usable-view gate + points3d/usedCameras
             // stores are shared with the other two paths (see
             // `_triangulateGroupStep`).
-            var step = _triangulateGroupStep(group, cameras, method);
+            var step = _triangulateGroupStep(group, cameras, method, skeletonCheck);
             if (!step) continue;
             group.markClean();
             totalGroups++;
             solvedAny = true;
+            if (group.skeletonRepaired) skeletonRepaired++;
             if (step.result.meanError != null) {
                 errSum += step.result.meanError;
                 errN++;
@@ -2042,7 +2116,9 @@ export async function triangulateMultiFrameInstances(startFrame, endFrame, onPro
     });
 
     noteTriangulateRun(state.session, frames);   // Triangulate turns blue (ui/run-buttons.js)
-    return { triangulated: frames.length, totalGroups: totalGroups, errSum: errSum, errN: errN, frames: frames };
+    if (skeletonCheck) invalidateSkeletonCheck(session);
+    return { triangulated: frames.length, totalGroups: totalGroups, errSum: errSum, errN: errN, frames: frames,
+             skeletonRepaired: skeletonRepaired };
 }
 
 // ============================================
@@ -2410,6 +2486,10 @@ export function triangulateCurrentFrame(method) {
     console.log('[triangulate] Frame', frameIdx, '| cameras:', cameras.map(c => c.name),
         '| views:', state.views.map(v => v.name));
 
+    // Skeleton check (Triangulate ▸ Skeleton check): bones measured from the session's 3D so far; null when off or
+    // nothing is measured yet (pose/skeleton-check-run.js).
+    const skeletonCheck = skeletonCheckForRun(session);
+    let skeletonRepaired = 0;
     const frameResults = [];
 
     for (const group of frameGroupsList) {
@@ -2461,9 +2541,12 @@ export function triangulateCurrentFrame(method) {
             const groupCamNames = group.cameraNames;
             const groupCameras = cameras.filter(c => groupCamNames.indexOf(c.name) >= 0);
 
-            const result = triangulateAndReproject(group, groupCameras, { method: method });
+            const result = triangulateAndReproject(group, groupCameras,
+                { method: method, skeleton: skeletonCheck || undefined });
             group.triangulationMethod = result.method;
             group.solveSettings = triangulationSettingsKey(cameras);
+            group.skeletonRepaired = !!(result.skeleton && result.skeleton.chainsRepaired > 0);
+            if (group.skeletonRepaired) skeletonRepaired++;
 
             // Watch for a NaN-poisoned solve. An all-NaN triple is now just the
             // "missing" sentinel, so it can no longer stand in for corruption —
@@ -2561,7 +2644,8 @@ export function triangulateCurrentFrame(method) {
             methodLabel + ' • Error: ' + frameResults[0].meanError.toFixed(2) + 'px');
         setStatus('Triangulated frame ' + (frameIdx + 1).toLocaleString('en-US') + ' via ' + methodLabel + ' (' +
             frameResults.length + ' group(s), error: ' +
-            frameResults[0].meanError.toFixed(2) + 'px)', 'success');
+            frameResults[0].meanError.toFixed(2) + 'px)' +
+            (skeletonRepaired ? '; skeleton check repaired ' + skeletonRepaired + ' group(s)' : ''), 'success');
     } else if (frameResults.length > 0) {
         updateTriangulationBadge('triangulated', 'Triangulated');
         setStatus('Triangulated frame ' + (frameIdx + 1).toLocaleString('en-US') + ' (' + frameResults.length + ' group(s))', 'success');
@@ -2634,10 +2718,11 @@ async function _encourageGC(totalMB) {
  *
  * @returns {{result: Object, groupCameras: Array}|null}
  */
-function _triangulateGroupStep(group, cameras, method) {
+function _triangulateGroupStep(group, cameras, method, skeletonCheck) {
     var prep = _prepareGroupStep(group, cameras);
     if (!prep) return null;
-    var result = triangulateAndReproject(group, prep.groupCameras, { method: method });
+    var result = triangulateAndReproject(group, prep.groupCameras,
+        { method: method, skeleton: skeletonCheck || undefined });
     _applyGroupStep(group, prep, result);
     return { result: result, groupCameras: prep.groupCameras };
 }
@@ -2695,6 +2780,9 @@ function _applyGroupStep(group, prep, result) {
     group.solveSettings = prep.settingsKey;
     group.points3d = pooledPoints3d(result.points3d);   // one slab, not one ArrayBuffer per group
     group.usedCameras = prep.usedCameras;
+    // In memory only: the display reprojects a repaired group's stored 3D instead of re-solving it without the
+    // check (ui/rendering.js's fill). A re-solve without the check clears it.
+    group.skeletonRepaired = !!(result && result.skeleton && result.skeleton.chainsRepaired > 0);
 }
 
 /**
@@ -2840,6 +2928,32 @@ async function _sweepLazyFrameWindowsHeld(session, onFrame, opts) {
             windowCount++;
             if (windowCount % gcEvery === 0) await _encourageGC(gcMB);
         };
+        if (opts.frames) {
+            // Only these frames (sorted): hydrate just the windows that hold them (the skeleton check's pass).
+            var fl = opts.frames.filter(function (f) { return f >= from && f <= to; });
+            var doneF = 0;
+            for (var i0 = 0; i0 < fl.length; ) {
+                var ws = fl[i0], j0 = i0;
+                while (j0 < fl.length && fl[j0] < ws + W) j0++;
+                var we = fl[j0 - 1] + 1;
+                await batchLoadLazyFrames(ws, we - ws);
+                for (var k0 = i0; k0 < j0; k0++) {
+                    var fi0 = fl[k0], fg0 = session.frameGroups.get(fi0);
+                    if (fg0 || _hasFrameData(session, fi0)) { await onFrame(fi0, fg0); processed++; }
+                    doneF++;
+                    if (pacer.due()) {
+                        if (opts.onProgress) await opts.onProgress(doneF, fl.length);
+                        await pacer.yield();
+                    }
+                }
+                pendingWindows.push([ws, we]);
+                while (pendingWindows.length > lag) { var w0 = pendingWindows.shift(); await releaseWindow(w0[0], w0[1]); }
+                i0 = j0;
+            }
+            while (pendingWindows.length) { var wl0 = pendingWindows.shift(); await releaseWindow(wl0[0], wl0[1]); }
+            if (opts.onProgress) await opts.onProgress(fl.length, fl.length);
+            return processed;
+        }
         for (var start = from; start <= to; start += W) {
             var end = Math.min(start + W, to + 1);
             // Hydrate the window in slices, yielding on the pacer between them.
@@ -2895,7 +3009,7 @@ async function _sweepLazyFrameWindowsHeld(session, onFrame, opts) {
     // and no `FrameGroup`, and must still be visited.
     var idxSet = new Set(session.frameGroups.keys());
     for (var [igIdx] of session.instanceGroups) idxSet.add(igIdx);
-    var idxs = Array.from(idxSet)
+    var idxs = (opts.frames ? opts.frames.filter(function (k) { return idxSet.has(k); }) : Array.from(idxSet))
         .filter(function (k) { return k >= lo && k <= hi; })
         .sort(function (a, b) { return a - b; });
     for (var j = 0; j < idxs.length; j++) {
@@ -2993,6 +3107,60 @@ export function dropAllDerivedTriangulationState(session) {
     }
 }
 
+/**
+ * Triangulate All's skeleton check (Triangulate ▸ Skeleton check, pose/skeleton-check-run.js): after the solve,
+ * measure every chain's bones on the run's own 3D, then re-solve WITH the check only the groups whose stored 3D has
+ * a chain outside its ranges (`groupNeedsSkeletonCheck`). Those are a few percent of the groups, so they run here on
+ * the main thread; a lazy project hydrates only the windows holding their frames (`sweepLazyFrameWindows`'
+ * `frames`). -> null (setting off, or nothing measurable) or { frames, groups, repaired }.
+ */
+async function skeletonCheckPass(session, cameras, method) {
+    invalidateSkeletonCheck(session);
+    var sk = skeletonCheckForRun(session);
+    if (!sk) return null;
+    var frames = framesNeedingSkeletonCheck(session, sk);
+    var stats = { frames: frames.length, groups: 0, repaired: 0 };
+    if (!frames.length) return stats;
+    showLoadingProgress('Skeleton check', 0, frames.length,
+        { detail: frames.length.toLocaleString('en-US') + ' frames to check' });
+    await yieldToPaint();
+    await sweepLazyFrameWindows(session, function (fi) {
+        var list = session.instanceGroups.get(fi);
+        if (!list) return;
+        var any = false;
+        for (var gi = 0; gi < list.length; gi++) {
+            var g = list[gi];
+            if (!groupNeedsSkeletonCheck(g, sk)) continue;
+            var step = _triangulateGroupStep(g, cameras, method, sk);
+            if (!step) continue;
+            g.markClean();
+            stats.groups++;
+            any = true;
+            if (g.skeletonRepaired) stats.repaired++;
+        }
+        // The frame's reprojections came from the 3D just replaced (as Range does).
+        if (any) dropDerivedReprojections(session, fi, state.triangulationResults);
+        // The re-solved 3D is this run's result too (run-state.js: marked as it lands).
+        if (any) markTriangulatedGroups(list);
+    }, {
+        frames: frames,
+        onProgress: function (done, tot) {
+            showLoadingProgress('Skeleton check', done, tot,
+                { detail: stats.repaired.toLocaleString('en-US') + ' groups repaired' });
+        },
+    });
+    invalidateSkeletonCheck(session);
+    return stats;
+}
+
+/** The status line's note on a check pass ('' when it did not run). */
+function skeletonCheckNote(st) {
+    if (!st) return '';
+    if (!st.groups) return '; skeleton check: every chain within its usual lengths';
+    return '; skeleton check repaired ' + st.repaired.toLocaleString('en-US') + ' of ' +
+        st.groups.toLocaleString('en-US') + ' groups it re-solved';
+}
+
 async function sweepTriangulateAllFrames(session, cameras, method) {
     // Windowing/hydration/release all live in `sweepLazyFrameWindows`.
 
@@ -3081,6 +3249,7 @@ export async function triangulateAllFrames(method) {
         showLoadingProgress('Triangulating', 0, triLoader.nFrames,
             { detail: triangulationMethodLabel(method), title: 'Triangulate All' });   // the card's title, kept to hideLoading
         var swept = await sweepTriangulateAllFrames(state.session, cameras, method);
+        var sweptCheck = await skeletonCheckPass(state.session, cameras, method);
         noteTriangulateRunMarked(state.session);   // Triangulate turns blue (ui/run-buttons.js); frames marked as they landed
         setReprojErrorVisible(true, { checkBoxes: false });
         var reprojOnly = showReprojectionsOnly();   // #243: proofreading comes next
@@ -3091,7 +3260,7 @@ export async function triangulateAllFrames(method) {
         var sweptAvg = swept.errN > 0 ? (swept.errSum / swept.errN).toFixed(2) : 'N/A';
         setStatus('Triangulated ' + swept.frames.toLocaleString() + ' frames via ' +
             triangulationMethodLabel(method) + ' (' + swept.groups.toLocaleString() +
-            ' groups, avg error: ' + sweptAvg + 'px)' + (reprojOnly ? REPROJ_ONLY_NOTE : ''), 'success');
+            ' groups, avg error: ' + sweptAvg + 'px)' + skeletonCheckNote(sweptCheck) + (reprojOnly ? REPROJ_ONLY_NOTE : ''), 'success');
         console.log('[triangulate-all] windowed sweep done:', swept.frames, 'frames,',
             swept.groups, 'groups,', swept.skipped, 'groups skipped (<2 usable views), avg error:', sweptAvg);
         // The track rows walk every group of the project (~0.2 s on 540k
@@ -3217,6 +3386,7 @@ export async function triangulateAllFrames(method) {
     }
     showLoadingProgress('Triangulating', frameIndices.length, frameIndices.length,
         stageOpts(methodLabel + ' · ' + totalGroups.toLocaleString() + ' groups'));
+    var allCheck = await skeletonCheckPass(state.session, cameras, method);
 
     // Show reproj/error UI elements, then only the reprojections (#243).
     setReprojErrorVisible(true, { checkBoxes: false });
@@ -3232,7 +3402,8 @@ export async function triangulateAllFrames(method) {
     var avgError = errN > 0 ? (errSum / errN).toFixed(2) : 'N/A';
     var totalTriangulated = triangulatedFrames.length;
     setStatus('Triangulated ' + totalTriangulated.toLocaleString('en-US') + ' frames via ' + triangulationMethodLabel(method) +
-        ' (' + totalGroups.toLocaleString('en-US') + ' groups, avg error: ' + avgError + 'px)' + (reprojOnly ? REPROJ_ONLY_NOTE : ''), 'success');
+        ' (' + totalGroups.toLocaleString('en-US') + ' groups, avg error: ' + avgError + 'px)' + skeletonCheckNote(allCheck) +
+        (reprojOnly ? REPROJ_ONLY_NOTE : ''), 'success');
     console.log('[triangulate-all] Done:', totalTriangulated, 'frames,', totalGroups, 'groups, avg error:', avgError);
 
     // Update timeline: mark frames with grouped UserInstances, refresh track

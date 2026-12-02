@@ -12,16 +12,20 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=21ba164e6dc4';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=21ba164e6dc4';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=21ba164e6dc4';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=21ba164e6dc4';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=43244ba38848';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=43244ba38848';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=43244ba38848';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=43244ba38848';
 // Only pulls in the two dependency-free `ui/` leaf modules — safe for this
 // module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=21ba164e6dc4';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=21ba164e6dc4';
-import { writePlaneMetadata } from './plane-metadata.js?v=21ba164e6dc4';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=21ba164e6dc4';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=43244ba38848';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=43244ba38848';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=43244ba38848';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=43244ba38848';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=43244ba38848';
+import { identityCatalogFinder, typedFileLabels, writeFileLabels } from './detection-labels.js?v=43244ba38848';
+import { writePlaneMetadata } from './plane-metadata.js?v=43244ba38848';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=43244ba38848';
 
 // ============================================
 // Generic file picker
@@ -137,12 +141,13 @@ export function parseCalibrationTOML(text) {
     const cameras = [];
 
     // Split into sections by [section_name] headers
-    // Match lines like [cam_0], [cam_1], [metadata], etc.
-    const sectionRegex = /^\[([^\]]+)\]\s*$/gm;
+    // Match lines like [cam_0], [cam_1], [metadata], etc. TOML also allows
+    // indentation, spaces inside the brackets and a comment after the header
+    const sectionRegex = /^[ \t]*\[([^\[\]\n]+)\][ \t]*(?:#[^\n]*)?\r?$/gm;
     const sections = [];
     let match;
     while ((match = sectionRegex.exec(text)) !== null) {
-        sections.push({ name: match[1], start: match.index + match[0].length });
+        sections.push({ name: match[1].trim(), start: match.index + match[0].length });
     }
 
     for (let i = 0; i < sections.length; i++) {
@@ -156,6 +161,9 @@ export function parseCalibrationTOML(text) {
         // Parse key-value pairs from the section body
         const props = parseTOMLSection(body);
 
+        // A field the file leaves out keeps its default; one it holds must be
+        // numbers of the right shape (a truncated file ends mid-array)
+        checkCalibrationFields(props, section.name);
         const name = props.name || section.name;
         const size = props.size || [640, 480];
         const matrix = props.matrix || [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -167,6 +175,26 @@ export function parseCalibrationTOML(text) {
     }
 
     return cameras;
+}
+
+const isNumberRow = (v, n) => Array.isArray(v) && (n === undefined || v.length === n)
+    && v.every(x => typeof x === 'number' && Number.isFinite(x));
+const isMatrix3 = v => Array.isArray(v) && v.length === 3 && v.every(r => isNumberRow(r, 3));
+
+/** Throw, naming the section and field, on a camera field present but not numbers of its shape. */
+function checkCalibrationFields(props, sectionName) {
+    const rules = {
+        size: [v => isNumberRow(v, 2), '2 numbers'],
+        matrix: [isMatrix3, 'a 3x3 matrix of numbers'],
+        distortions: [v => isNumberRow(v), 'an array of numbers'],
+        rotation: [v => isNumberRow(v, 3) || isMatrix3(v), '3 numbers or a 3x3 matrix'],
+        translation: [v => isNumberRow(v, 3), '3 numbers'],
+    };
+    for (const [key, [ok, want]] of Object.entries(rules)) {
+        if (!(key in props) || ok(props[key])) continue;
+        const shown = String(JSON.stringify(props[key])).replace(/(\\u0000)+/g, '…').slice(0, 60);
+        throw new Error(`Calibration [${sectionName}] ${key} is not ${want} (reads ${shown}); is the file complete?`);
+    }
 }
 
 /**
@@ -181,8 +209,8 @@ function parseTOMLSection(body) {
     const lines = body.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#') || line.startsWith('[')) continue;
+        const line = stripTOMLComment(lines[i]).trim();
+        if (!line || line.startsWith('[')) continue;
 
         const eqIdx = line.indexOf('=');
         if (eqIdx === -1) continue;
@@ -190,8 +218,19 @@ function parseTOMLSection(body) {
         const key = line.substring(0, eqIdx).trim();
         let value = line.substring(eqIdx + 1).trim();
 
-        // Remove quotes for string values
-        if (value.startsWith('"') && value.endsWith('"')) {
+        // A multi-line array (as tomli_w writes long rows) continues on the
+        // following lines until its brackets balance
+        while (value.startsWith('[') && bracketDepth(value) > 0 && i + 1 < lines.length) {
+            value += ' ' + stripTOMLComment(lines[++i]).trim();
+        }
+
+        // A "basic" string takes TOML's escapes (Python's `toml` writes `\\` and `\"`);
+        // a 'literal' string takes none
+        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+            result[key] = unescapeTOMLBasicString(value.slice(1, -1));
+            continue;
+        }
+        if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
             result[key] = value.slice(1, -1);
             continue;
         }
@@ -210,6 +249,65 @@ function parseTOMLSection(body) {
     }
 
     return result;
+}
+
+/** A TOML line without its `# comment`; a '#' inside a "basic" or 'literal' string stays. */
+function stripTOMLComment(line) {
+    let quote = null;
+    for (let k = 0; k < line.length; k++) {
+        const ch = line[k];
+        if (quote) {
+            if (ch === '\\' && quote === '"') k++;
+            else if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#') return line.substring(0, k);
+    }
+    return line;
+}
+
+const TOML_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', e: '\x1b', '"': '"', '\\': '\\' };
+
+/** The text of a TOML basic string's body: `\\`, `\"`, `\n`, `\uXXXX`, `\UXXXXXXXX`, ... decoded; an escape TOML doesn't define stays as written. */
+function unescapeTOMLBasicString(body) {
+    return body.replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|x([0-9a-fA-F]{2})|(.))/g, (whole, u4, u8, x2, ch) => {
+        const hex = u4 || u8 || x2;
+        if (hex) {
+            const cp = parseInt(hex, 16);
+            return cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : whole;
+        }
+        return Object.prototype.hasOwnProperty.call(TOML_ESCAPES, ch) ? TOML_ESCAPES[ch] : whole;
+    });
+}
+
+/** `text` as a TOML basic string, quotes included: `\\`, `\"` and control characters escaped, all else as is. */
+function quoteTOMLString(text) {
+    return '"' + String(text).replace(/[\\"\u0000-\u001f\u007f]/g, ch => {
+        switch (ch) {
+            case '\\': return '\\\\';
+            case '"': return '\\"';
+            case '\b': return '\\b';
+            case '\t': return '\\t';
+            case '\n': return '\\n';
+            case '\f': return '\\f';
+            case '\r': return '\\r';
+            default: return '\\u' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+        }
+    }) + '"';
+}
+
+/** Open '[' minus closing ']' in a TOML value, ignoring brackets inside strings. */
+function bracketDepth(text) {
+    let depth = 0, inString = false;
+    for (let k = 0; k < text.length; k++) {
+        const ch = text[k];
+        if (inString) {
+            if (ch === '\\') k++;
+            else if (ch === '"') inString = false;
+        } else if (ch === '"') inString = true;
+        else if (ch === '[') depth++;
+        else if (ch === ']') depth--;
+    }
+    return depth;
 }
 
 // ============================================
@@ -240,9 +338,26 @@ export function parseCalibrationJSON(text) {
     const data = JSON.parse(text);
     const cameras = [];
 
-    const camArray = data.cameras || data;
+    const camArray = (data && data.cameras) || data;
     if (!Array.isArray(camArray)) {
         throw new Error('JSON calibration must contain a "cameras" array or be an array');
+    }
+
+    // Each element must be a camera: an object with at least one calibration
+    // key. Anything else (a camera name, a number, another tool's K/R/t keys)
+    // would otherwise default to an identity camera at the world origin.
+    const CALIB_KEYS = ['matrix', 'dist', 'distortions', 'rvec', 'rotation', 'tvec', 'translation'];
+    for (let i = 0; i < camArray.length; i++) {
+        const c = camArray[i];
+        if (c === null || typeof c !== 'object' || Array.isArray(c)) {
+            throw new Error('JSON calibration: camera ' + i + ' is not a camera object (got '
+                + JSON.stringify(c) + ')');
+        }
+        if (!CALIB_KEYS.some(function (k) { return c[k] != null; })) {
+            throw new Error('JSON calibration: camera ' + i
+                + (c.name ? ' ("' + c.name + '")' : '')
+                + ' has none of ' + CALIB_KEYS.join(', '));
+        }
     }
 
     for (let i = 0; i < camArray.length; i++) {
@@ -415,7 +530,7 @@ export function exportCalibrationTOML(cameras) {
     for (let i = 0; i < cameras.length; i++) {
         const c = cameras[i];
         toml += '[cam_' + i + ']\n';
-        toml += 'name = "' + c.name + '"\n';
+        toml += 'name = ' + quoteTOMLString(c.name) + '\n';
         toml += 'size = ' + JSON.stringify(c.size) + '\n';
         toml += 'matrix = ' + JSON.stringify(c.matrix) + '\n';
         toml += 'distortions = ' + JSON.stringify(c.dist) + '\n';
@@ -885,7 +1000,8 @@ export function downloadTOML(tomlContent, filename) {
 let _h5wasmReady = null;
 
 /**
- * Initialize h5wasm (loads WASM binary once).
+ * Initialize h5wasm (loads WASM binary once). The one way to `window.h5wasm`, because
+ * it is what guards it (`loading/h5-status-guard.js`).
  * @returns {Promise<Object>} The h5wasm module
  */
 async function initH5wasm() {
@@ -899,7 +1015,7 @@ async function initH5wasm() {
             new Promise(function(_, reject) {
                 setTimeout(function() { reject(new Error('h5wasm init timed out (15s)')); }, 15000);
             })
-        ]);
+        ]).then(function() { guardH5Status(h5wasm); });
     }
     await _h5wasmReady;
     return h5wasm;
@@ -2628,7 +2744,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=21ba164e6dc4', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=43244ba38848', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });
@@ -3242,9 +3358,11 @@ export function makePooledSioInstances(SIO, skeleton, numNodes) {
  * @param {Session} session
  * @param {Array} views - Array of view objects with .name, .videoWidth, .videoHeight, .frameCount
  * @param {Array} videoFiles - Array of videoFile objects
+ * @param {?Map<Object, ?number[]>} [placeOf] - instances whose place in the file a caller
+ *   needs (`instancePlacesForSave`); set to `[labeled frame, place in it]` when written
  * @returns {Object} sleap-io.js Labels instance
  */
-export function buildSlpLabelsAllViews(session, views, videoFiles) {
+export function buildSlpLabelsAllViews(session, views, videoFiles, placeOf) {
     var SIO = window.SleapIO;
     if (!SIO) throw new Error('sleap-io.js not loaded');
 
@@ -3271,11 +3389,12 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
     if (session.identities && session.identities.length > 0) {
         for (var iid = 0; iid < session.identities.length; iid++) {
             var lucidId = session.identities[iid];
-            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color });
+            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color, metadata: lucidId.metadata });
             sioIdentities.push(sioId);
             lucidIdToSioId.set(lucidId.id, sioId);
         }
     }
+    var findDetectionIdentity = identityCatalogFinder(SIO, sioIdentities);
 
     // 4. Build sleap-io Cameras and Videos — one per camera
     var sioCameras = [];
@@ -3293,7 +3412,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
         sioCameras.push(sioCam);
         lucidCamToSioCam.set(cam.name, sioCam);
 
-        var videoPath = cam.name + '.mp4';
+        var videoPath = null;
         var vw = 0, vh = 0, fc = 0;
         for (var vi = 0; vi < (views || []).length; vi++) {
             var v = views[vi];
@@ -3309,20 +3428,36 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
                 var vf = videoFiles[vfi];
                 if ((vf.name === cam.name || vf.assignedCamera === cam.name) && vf.videoPath) {
                     videoPath = vf.videoPath;
+                    // A view does not always carry it. Without it another app opens this
+                    // video as 0 frames until the video itself is found.
+                    if (!fc) fc = vf.frameCount || 0;
                     break;
                 }
             }
         }
+        // No video loaded (the project was opened without them): the file's own record
+        // of it, so its shape and filename survive the save, as on the streaming writer.
+        var fileVideo = session.fileVideos ? session.fileVideos.get(cam.name) : null;
+        var channels = 1;
+        if (fileVideo) {
+            var fileShape = fileVideo.shape || [];
+            if (!vw && !vh && fileShape[3]) channels = Number(fileShape[3]) || 1;
+            fc = fc || Number(fileShape[0]) || Number(fileVideo.fileFrames) || 0;
+            vh = vh || Number(fileShape[1]) || 0;
+            vw = vw || Number(fileShape[2]) || 0;
+            if (!videoPath && typeof fileVideo.filename === 'string') videoPath = fileVideo.filename;
+        }
+        if (!videoPath) videoPath = cam.name + '.mp4';
         var video = new SIO.Video({
             filename: videoPath,
             backendMetadata: {
                 type: 'MediaVideo',
-                shape: [fc, vh, vw, 1],
+                shape: [fc, vh, vw, channels],
                 filename: videoPath,
             },
             openBackend: false,
         });
-        video.shape = [fc, vh, vw, 1];
+        video.shape = [fc, vh, vw, channels];
         sioVideos.push(video);
     });
 
@@ -3364,6 +3499,8 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
     // when it holds a non-default value, so an untouched project's bytes are
     // unchanged (tests/e2e/save-golden-digest.mjs).
     writeVisibilityMetadata(sioSession.metadata.lucid, session);
+    // Flags on bad animal outlines (Outlines tab), only when there are some.
+    writeOutlineFlagsMetadata(sioSession.metadata.lucid, session);
     // Define Planes state: the project-scoped pool/planes/origin (identical in
     // every session's dict) plus THIS session's per-view 2D. Same omit-the-
     // defaults rule, so a project that never opened the feature is unchanged.
@@ -3401,8 +3538,14 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
             // = undefined leaking into SIO.Instance for trackless instances.
             var track = (inst.trackIdx != null && inst.trackIdx >= 0 && inst.trackIdx < tracks.length) ? tracks[inst.trackIdx] : null;
             var sioInst = newSioInstance(inst, track);
+            writeFileLabels(sioInst, inst, findDetectionIdentity);
             lucidToSio.set(inst, sioInst);
             return sioInst;
+        }
+
+        function _addToFrame(frameInstances, inst) {
+            if (placeOf && placeOf.has(inst)) placeOf.set(inst, [labeledFrames.length, frameInstances.length]);
+            frameInstances.push(_getOrCreateSioInst(inst));
         }
 
         // Create per-camera LabeledFrames from grouped + ungrouped instances
@@ -3415,13 +3558,13 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
 
             var frameInstances = [];
             for (var ii = 0; ii < camInstances.length; ii++) {
-                frameInstances.push(_getOrCreateSioInst(camInstances[ii]));
+                _addToFrame(frameInstances, camInstances[ii]);
             }
 
             // Also add ungrouped instances for this camera
             var ulList = fg.getUnlinkedInstances(camName3);
             for (var ui = 0; ui < ulList.length; ui++) {
-                frameInstances.push(_getOrCreateSioInst(ulList[ui].instance));
+                _addToFrame(frameInstances, ulList[ui].instance);
             }
 
             if (frameInstances.length > 0) {
@@ -3439,7 +3582,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles) {
             if (!ulVideo || !ulSioCam) continue;
             var ulFrameInsts = [];
             for (var ui2 = 0; ui2 < ulInstList.length; ui2++) {
-                ulFrameInsts.push(_getOrCreateSioInst(ulInstList[ui2].instance));
+                _addToFrame(ulFrameInsts, ulInstList[ui2].instance);
             }
             if (ulFrameInsts.length > 0) {
                 var ulLf = new SIO.LabeledFrame({ video: ulVideo, frameIdx: frameIdx, instances: ulFrameInsts });
@@ -3900,11 +4043,13 @@ function _readColumnar(obj, fieldNames) {
  *
  * @param {File} file - The .slp file
  * @param {Function} [onProgress] - Optional progress callback
- * @param {{columnar?: boolean}} [opts] - `columnar: true` asks the worker for
+ * @param {{columnar?: boolean, formatOnly?: boolean}} [opts] - `columnar: true` asks the worker for
  *   the pose data as flat TRANSFERRED typed arrays (`data.columnar`, see
  *   `buildColumnarFrames` in loading/slp-import-worker.js) instead of the nested
  *   `data.frames` objects, which are expensive to structured-clone. Only callers
  *   that read `data.columnar` should ask for it; `data.frames` is then empty.
+ *   `formatOnly: true` stops after the format check and resolves empty: see
+ *   {@link checkSlpFileFormat}.
  * @returns {Promise<Object>} Raw parsed data from worker
  */
 export function parseSlpH5(file, onProgress, opts) {
@@ -3927,7 +4072,9 @@ export function parseSlpH5(file, onProgress, opts) {
                 resolve(msg.data);
             } else if (msg.type === 'error') {
                 worker.terminate();
-                reject(new Error(msg.message));
+                var workerErr = new Error(msg.message);
+                if (msg.name) workerErr.name = msg.name;
+                reject(workerErr);
             }
         };
 
@@ -3936,8 +4083,34 @@ export function parseSlpH5(file, onProgress, opts) {
             reject(new Error('SLP worker error: ' + (err.message || 'unknown')));
         };
 
-        worker.postMessage({ type: 'parse', file: file, columnar: !!(opts && opts.columnar) });
+        worker.postMessage({
+            type: 'parse', file: file,
+            columnar: !!(opts && opts.columnar),
+            formatOnly: !!(opts && opts.formatOnly),
+            poseDetail: !!(opts && opts.poseDetail),
+        });
     });
+}
+
+/**
+ * Refuse a `.slp` file too new to read WITHOUT reading the rest of it, for a
+ * loader that clears the open project before its read: the readers refuse such a
+ * file themselves, but by then that project would be gone for nothing. Costs one
+ * worker start and a metadata read, so the loaders that change nothing before
+ * they read don't use it.
+ *
+ * Any other failure resolves: it belongs to the real read, in that read's words.
+ *
+ * @param {File} file - The .slp file
+ * @returns {Promise<void>}
+ * @throws {Error} Named `UnsupportedSlpFormatError` (see loading/slp-format-check.js).
+ */
+export async function checkSlpFileFormat(file) {
+    try {
+        await parseSlpH5(file, null, { formatOnly: true });
+    } catch (err) {
+        if (isNewerSlpFormatError(err)) throw err;
+    }
 }
 
 /**
@@ -3977,9 +4150,14 @@ export function parseSlpH5(file, onProgress, opts) {
  *
  * @param {File} file - The .slp file
  * @param {Function} [onProgress] - Optional progress callback `(msg) => void`
+ * @param {{poseDetail?: boolean, lazy?: boolean}} [opts] - `poseDetail`: every pose keeps its
+ *   reader's instance as `_typed`, for a caller keeping them all aside (outside-frames.js).
+ *   A file with more than one skeleton always does. `lazy`: read the poses as columns and
+ *   build no frames (`frames` is empty, `store` is the file's `LazyDataStore`), for a file
+ *   whose poses go straight into a lazy project's store
  * @returns {Promise<Object>} `slpData` matching parseSlpH5's result shape
  */
-export async function parseSlpViaSleapIO(file, onProgress) {
+export async function parseSlpViaSleapIO(file, onProgress, opts) {
     var SIO = window.SleapIO;
     if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
         throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
@@ -3989,24 +4167,37 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     var report = function (msg) { if (onProgress) onProgress(msg); };
     report('Reading SLP (streaming)...');
 
+    var lazy = !!(opts && opts.lazy);
     var labels = await SIO.readSlpStreaming(file, {
+        lazy: lazy,
         openVideos: false,
         rawSessions: true, // capture verbatim sessions_json (legacy-identity fallback)
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=21ba164e6dc4', document.baseURI).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=43244ba38848', document.baseURI).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
     });
 
-    // --- skeleton ---
-    var skel = (labels.skeletons && labels.skeletons[0]) || null;
-    var skeleton = skel
-        ? { name: skel.name || 'skeleton', nodes: skel.nodeNames, edges: skel.edgeIndices }
-        : { name: 'skeleton', nodes: [], edges: [] };
-    var numNodes = skeleton.nodes.length;
+    // --- skeletons ---
+    // A pose goes with the skeleton it is on: read by another skeleton's node order,
+    // its values would land under the wrong node names and its extra nodes would go.
+    // A duplicate (same nodes in the same order, same edges and symmetries, what
+    // sleap-io's `dedupSkeletons` collapses) shares its twin's entry: its points line up.
+    var skelEntries = [];
+    var entryOfSkeleton = new Map();
+    (labels.skeletons || []).forEach(function (s) {
+        var entry = skelEntries.find(function (e) { return s.matches(e.typed, { requireSameOrder: true }); });
+        if (!entry) {
+            entry = { name: s.name || 'skeleton', nodes: s.nodeNames, edges: s.edgeIndices, typed: s, frames: [] };
+            skelEntries.push(entry);
+        }
+        entryOfSkeleton.set(s, entry);
+    });
+    if (skelEntries.length === 0) skelEntries.push({ name: 'skeleton', nodes: [], edges: [], typed: null, frames: [] });
+    var manySkeletons = skelEntries.length > 1;
 
     // --- tracks ---
     var typedTracks = labels.tracks || [];
@@ -4015,34 +4206,55 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // --- frames[] (pose transform) ---
     // Only frames that carry at least one pose instance, matching the worker
     // (SI-worker only emits frames with >=1 instance).
-    var frames = [];
-    var lfs = labels.labeledFrames || [];
+    var lfs = lazy ? [] : (labels.labeledFrames || []);
     for (var li = 0; li < lfs.length; li++) {
         var lf = lfs[li];
         var lfInsts = lf.instances || [];
         if (lfInsts.length === 0) continue;
         var videoIdx = labels.videos.indexOf(lf.video);
-        var instances = [];
-        for (var ii = 0; ii < lfInsts.length; ii++) {
-            instances.push(_typedInstanceToSlpData(lfInsts[ii], typedTracks, numNodes, PredictedInstance));
+        for (var ei = 0; ei < skelEntries.length; ei++) {
+            var skelEntry = skelEntries[ei];
+            var instances = [];
+            for (var ii = 0; ii < lfInsts.length; ii++) {
+                if (manySkeletons && (entryOfSkeleton.get(lfInsts[ii].skeleton) || skelEntries[0]) !== skelEntry) continue;
+                var instData = _typedInstanceToSlpData(lfInsts[ii], typedTracks, skelEntry.nodes.length, PredictedInstance);
+                // The record itself: a save writes it back untouched if the session
+                // does not show this skeleton (outside-frames.js).
+                if (manySkeletons || (opts && opts.poseDetail)) instData._typed = lfInsts[ii];
+                instances.push(instData);
+            }
+            // `fileRow`: what a session's group members name this frame by.
+            if (instances.length > 0) skelEntry.frames.push({ frameIdx: lf.frameIdx, videoIdx: videoIdx, fileRow: li, instances: instances });
         }
-        frames.push({ frameIdx: lf.frameIdx, videoIdx: videoIdx, instances: instances });
     }
+    // An unused skeleton left at the head of the list must not hide every pose.
+    var firstUsedSkeleton = skelEntries.findIndex(function (e) { return e.frames.length > 0; });
+    if (firstUsedSkeleton > 0) skelEntries.unshift(skelEntries.splice(firstUsedSkeleton, 1)[0]);
+    var skeleton = { name: skelEntries[0].name, nodes: skelEntries[0].nodes, edges: skelEntries[0].edges };
+    var frames = skelEntries[0].frames;
 
     // --- videos[] ---
     var videos = (labels.videos || []).map(function (v, i) {
+        // A name is one string below, but an image sequence's is a list of its images.
+        var oneName = function (name) { return Array.isArray(name) ? name[0] : name; };
         var srcName = null;
-        if (v.sourceVideo && v.sourceVideo.filename) srcName = v.sourceVideo.filename;
+        if (v.sourceVideo && v.sourceVideo.filename) srcName = oneName(v.sourceVideo.filename);
         else if (v.backendMetadata && v.backendMetadata.source_filename) srcName = v.backendMetadata.source_filename;
         var embedded = !!v.hasEmbeddedImages;
         return {
             index: i,
-            filename: v.filename != null ? v.filename : null,
+            filename: v.filename != null ? oneName(v.filename) : null,
             sourceFilename: srcName,
             backendType: embedded ? 'HDF5Video' : 'MediaVideo',
             shape: v.shape != null ? v.shape : null,
+            // A file can know a video's frame count but not its size, `[600, 0, 0, 1]`,
+            // which leaves `shape` empty (patch `(video frame count)`).
+            fileFrames: (v.backendMetadata && v.backendMetadata.lucidFileFrames) || 0,
             embedded: embedded,
             dataset: (v.backendMetadata && v.backendMetadata.dataset) != null ? v.backendMetadata.dataset : null,
+            // The whole record, for a video a save writes back as it found it
+            // (outside-frames.js).
+            _typedVideo: v,
         };
     });
 
@@ -4079,20 +4291,80 @@ export async function parseSlpViaSleapIO(file, onProgress) {
     // --- identities[] (file-level fallback; per-session lives in
     // sessions[].metadata.lucid.identities, which the importer prefers) ---
     var identities = (labels.identities || []).map(function (id) {
-        return { name: id.name, color: id.color != null ? id.color : undefined };
+        return { name: id.name, color: id.color != null ? id.color : undefined, metadata: id.metadata };
+    });
+
+    // --- suggestions[] (import-export/kept-suggestions.js). `group` as the file holds
+    // it: the reader's `.group` is a string. ---
+    var suggestions = (labels.suggestions || []).map(function (s) {
+        return {
+            videoIdx: labels.videos.indexOf(s.video), frameIdx: s.frameIdx,
+            group: s.metadata ? s.metadata.group : undefined,
+        };
     });
 
     return {
         skeleton: skeleton,
         tracks: tracks,
         frames: frames,
+        // Every skeleton's poses; `skeletons[0]` is `skeleton` + `frames`
+        // (outside-frames.js says who reads the rest).
+        skeletons: skelEntries,
+        skeletonEntryOf: entryOfSkeleton,
         videos: videos,
         sessions: sessions,
         identities: identities,
+        suggestions: suggestions,
         // The file's whole provenance dict (slp-provenance.js picks each
         // session's part).
         provenance: labels.provenance || null,
+        store: lazy ? labels._lazyDataStore : undefined,
     };
+}
+
+/**
+ * Whether the raw worker can stand in for the typed reader on `file`: not when it holds
+ * what only the typed reader can read (grouping and 3D in `/session_data`, an identity
+ * catalog or labels on detections), and not when that can't be told.
+ */
+async function rawWorkerCanStandIn(file) {
+    var h5;
+    try {
+        h5 = await window.SleapIO.openH5Worker(file, {
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=43244ba38848', document.baseURI).href,
+        });
+    } catch (e) {
+        return false;
+    }
+    var keys = h5.keys();
+    h5.close().catch(function () { /* the answer is already in */ });
+    return !['session_data', 'identity', 'categories', 'embeddings'].some(function (k) { return keys.indexOf(k) >= 0; });
+}
+
+/**
+ * Read a `.slp` for a load: `parseSlpViaSleapIO`, and the raw worker (`parseSlpH5`)
+ * only if that throws on a file the raw worker can read in full, e.g. a non-standard
+ * split-field export. Standing in for the typed reader on a saved project, the raw
+ * worker opens the 2D with every group and all the 3D gone (and the labels on
+ * detections, on a file that has them), with nothing said, and the next save writes
+ * that over the project. And when the file could not be read
+ * (`err.failedRead`, LUCID local patch (failed read)), the error is the answer: nothing
+ * is opened, and opening the file again reads it from the start.
+ *
+ * @param {File} file
+ * @param {(msg:string)=>void} [onProgress]
+ * @param {{poseDetail?: boolean}} [opts] - see `parseSlpViaSleapIO`
+ * @returns {Promise<Object>} slpData
+ */
+export async function parseSlpWithRawFallback(file, onProgress, opts) {
+    try {
+        return await parseSlpViaSleapIO(file, onProgress, opts);
+    } catch (err) {
+        // Too new for this reader is too new for the raw worker as well.
+        if (isNewerSlpFormatError(err) || (err && err.failedRead) || !(await rawWorkerCanStandIn(file))) throw err;
+        console.warn('[slp-read] sleap-io.js streaming read failed — falling back to the raw h5wasm worker:', err);
+        return await parseSlpH5(file, onProgress, opts);
+    }
 }
 
 /**
@@ -4140,6 +4412,8 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         points: points,
         occluded: occluded,
         pointScores: isPred && inst._score ? inst._score : null,
+        trackingScore: inst.trackingScore || 0,
+        fileLabels: typedFileLabels(inst),
     };
 }
 

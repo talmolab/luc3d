@@ -12,8 +12,7 @@
  * `InstanceGroup`s can collide onto the identical `[lfIndex, 0]` ref, so on
  * reload the WRONG animal's 2D pose/track gets attached to a group.
  *
- * Verified against Elly's real ~108k-frame×3-camera cage5 dataset (see
- * scratch/2026-07-13-elly-perf/): with the old heuristic, 8 real ref
+ * Verified against a real ~108k-frame, 3-camera, 5-animal cage recording: with the old heuristic, 8 real ref
  * collisions occurred in the first 3000 frames alone. The existing
  * multi-session/reopen-calibration/lazy-calibration e2e tests all use exactly
  * ONE instance per camera per frame, where `instIndex = 0` is trivially
