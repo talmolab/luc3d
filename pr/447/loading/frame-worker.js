@@ -5,16 +5,38 @@
  * This worker handles all HDF5 operations, keeping the main thread free for rendering.
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=bcf95f53457b';   // local vendored 0.10.3 ESM
-import { SLPPackageReader } from './slp-package-reader.js?v=bcf95f53457b';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=8ad7d2c0c9ec';   // local vendored 0.10.3 ESM
+import { SLPPackageReader } from './slp-package-reader.js?v=8ad7d2c0c9ec';
+import { guardH5Status } from './h5-status-guard.js?v=8ad7d2c0c9ec';
 
 let h5wasmReady = false;
 let reader = null;
+let failedRead = null;   // the first read of the file that threw (see the init below)
 
 // Initialize h5wasm
 (async () => {
     try {
         await h5wasm.ready;
+        // A damaged chunk of the frames is an error here, not what was in memory (and on a
+        // table of frames, h5wasm freeing pointers from a buffer that was never filled).
+        guardH5Status(h5wasm);
+        // Every read of the file passes through here. When one throws (the file was
+        // moved, a share dropped) HDF5 stops mid-call and does not recover: measured,
+        // every later read "succeeds" with all zeros and no error, also once the file
+        // is back. Raw pixels then show as a black picture, and an encoded image fails
+        // to decode with nothing to say why. So after one, nothing more is read on this
+        // worker and every answer is that error. Its images are blank until the project
+        // is opened again. The h5wasm `cold-read` patch sits below this: a hole it
+        // repairs never gets here, a re-read of its that throws does.
+        const fsRead = h5wasm.FS.read;
+        h5wasm.FS.read = function () {
+            try {
+                return fsRead.apply(this, arguments);
+            } catch (e) {
+                failedRead = failedRead || e;
+                throw e;
+            }
+        };
         h5wasmReady = true;
         reader = new SLPPackageReader({ FS: h5wasm.FS, h5wasm: h5wasm });
         postMessage({ type: 'ready' });
@@ -29,6 +51,17 @@ onmessage = async function(e) {
 
     if (!h5wasmReady) {
         postMessage({ type: 'error', error: 'h5wasm not ready' });
+        return;
+    }
+
+    if (failedRead) {
+        if (type === 'getFrame') {
+            postMessage({ type: 'frame', videoKey: data.videoKey, embeddedIdx: data.embeddedIdx, error: failedRead.message, failedRead: true });
+        } else if (type === 'close') {
+            postMessage({ type: 'closed' });
+        } else {
+            postMessage({ type: 'error', error: failedRead.message });
+        }
         return;
     }
 
@@ -129,7 +162,14 @@ function handleGetVideos() {
 function handleGetFrame(videoKey, embeddedIdx) {
     const startTime = performance.now();
 
-    const result = reader.getFrame(videoKey, embeddedIdx);
+    let result;
+    try {
+        result = reader.getFrame(videoKey, embeddedIdx);
+    } catch (err) {
+        // Answer the request: whoever asked for this frame is waiting for it.
+        postMessage({ type: 'frame', videoKey, embeddedIdx, error: err.message, failedRead: !!failedRead });
+        return;
+    }
 
     const extractTime = performance.now() - startTime;
 

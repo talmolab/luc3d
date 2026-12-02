@@ -6,7 +6,7 @@
  * The line is named "JS object limit", not "heap limit": `jsHeapSizeLimit`
  * caps JavaScript objects only, while `usedJSHeapSize` also counts typed-array
  * memory, which sits outside that cap. A big project reads well above the line
- * and is fine (05mice after Track All: 5.6 GB used, objects under 1.9 GB).
+ * and is fine (a 5-mouse, 8-camera project after Track All: 5.6 GB used, objects under 1.9 GB).
  *
  * It reads the heap once a second from the moment the app starts, panel open
  * or not, so opening it shows the last five minutes, a run done with it
@@ -40,15 +40,15 @@
  * The samples live in a ring in memory (`MemoryRing`): nothing goes to the
  * `.slp` or `localStorage`. Test hook: `window.__lucidMemoryPanel`.
  */
-import { onPanelRailChange, isPanelOnScreen } from './panel-rail.js?v=bcf95f53457b';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=bcf95f53457b';
-import { state } from './app-state.js?v=bcf95f53457b';
-import { loadingCardText } from './loading-overlay.js?v=bcf95f53457b';
+import { onPanelRailChange, isPanelOnScreen } from './panel-rail.js?v=8ad7d2c0c9ec';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=8ad7d2c0c9ec';
+import { state } from './app-state.js?v=8ad7d2c0c9ec';
+import { loadingCardText } from './loading-overlay.js?v=8ad7d2c0c9ec';
 import {
     MEMORY_SAMPLE_MS, MEMORY_WINDOWS, UA_MEMORY_EVERY_MS,
     MemoryRing, readHeap, summarizeUaMemory, projectCounts, formatMB, plotGeometry,
     runName, runSpans, placeRunLabels, formatDuration, sampleAt, formatAgo, readingsCsv,
-} from './memory-plot.js?v=bcf95f53457b';
+} from './memory-plot.js?v=8ad7d2c0c9ec';
 
 const TAB = 'tabMemory';
 const PLOT_W = 260;

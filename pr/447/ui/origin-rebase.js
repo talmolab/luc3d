@@ -73,29 +73,32 @@
 //
 // The handle is remembered for the page session, so the picker appears once.
 
-import { noteProgress } from './progress-delta.js?v=bcf95f53457b';
-import { state, viewport3d } from './app-state.js?v=bcf95f53457b';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=bcf95f53457b';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=bcf95f53457b';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=bcf95f53457b';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=bcf95f53457b';
+import { noteProgress } from './progress-delta.js?v=8ad7d2c0c9ec';
+import { state, viewport3d } from './app-state.js?v=8ad7d2c0c9ec';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=8ad7d2c0c9ec';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=8ad7d2c0c9ec';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=8ad7d2c0c9ec';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=8ad7d2c0c9ec';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=bcf95f53457b';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=bcf95f53457b';
-import { drawAllOverlays } from './rendering.js?v=bcf95f53457b';
-import { update3DViewport } from '../pose/initialization.js?v=bcf95f53457b';
+import { originState, renderOriginResult } from './origin-definition.js?v=8ad7d2c0c9ec';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=8ad7d2c0c9ec';
+import { drawAllOverlays } from './rendering.js?v=8ad7d2c0c9ec';
+import { update3DViewport } from '../pose/initialization.js?v=8ad7d2c0c9ec';
 
 /**
- * @type {FileSystemFileHandle|null} Where `calibration.toml` lives, once the
- * user has pointed at it. Page-session only — a handle is not serializable and
- * re-granting it is one click.
+ * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
+ * calibration goes, once the user has pointed at it. Keyed by the active
+ * Session, so another project (or another session) opened in the same tab is
+ * asked again rather than written into the first one's file; weak, so a closed
+ * session is not kept alive by it. Page-session only — a handle is not
+ * serializable and re-granting it is one click.
  */
-var calibHandle = null;
+var calibHandles = new WeakMap();
 
-/** Test seam: forget the remembered file. */
+/** Test seam: forget the remembered files. */
 export function resetCalibrationHandle() {
-    calibHandle = null;
+    calibHandles = new WeakMap();
 }
 
 // ============================================
@@ -553,7 +556,7 @@ export function showSetCalibrationModal() {
 // ============================================
 
 /**
- * Where to write it, asked for once.
+ * Where to write it, asked for once per active session (`owner`).
  *
  * Load Calibration goes through a plain `<input type=file>`, which hands back
  * bytes and no write handle, and a session-folder load gives no handles at all
@@ -565,19 +568,43 @@ export function showSetCalibrationModal() {
  *   when the browser has no File System Access API (the caller falls back to a
  *   plain download), or null when the user declined.
  */
-async function acquireCalibrationTarget() {
-    if (calibHandle) return calibHandle;
+async function acquireCalibrationTarget(owner) {
+    var known = owner ? calibHandles.get(owner) : null;
+    if (known) return known;
     if (!window.showSaveFilePicker) return 'download';
     try {
-        calibHandle = await window.showSaveFilePicker({
+        var handle = await window.showSaveFilePicker({
             suggestedName: REBASED_CALIBRATION_NAME,
             types: [{ description: 'Calibration', accept: { 'application/toml': ['.toml'] } }],
         });
-        return calibHandle;
+        if (owner) calibHandles.set(owner, handle);
+        return handle;
     } catch (e) {
         if (e && e.name === 'AbortError') return null;
         throw e;
     }
+}
+
+/**
+ * What an exit that wrote nothing must add to its status.
+ *
+ * The save picker does not wait for the write: once the user accepts a name,
+ * Chrome creates the file, or empties it when they chose Replace. So when the
+ * run then stops before writing (Cancel, a failed plan, a failed write), the
+ * chosen file is left empty, and the old contents of a replaced
+ * calibration-rebased.toml are gone with no way to get them back from here.
+ * Saying "the calibration was not written" alone would let the user believe
+ * that file is as it was. Says nothing when the file is not empty, when it is
+ * a download, or when its size cannot be read.
+ */
+async function emptiedTargetNote(target) {
+    if (!target || target === 'download' || typeof target.getFile !== 'function') return '';
+    var size;
+    try { size = (await target.getFile()).size; } catch (e) { return ''; }
+    if (size !== 0) return '';
+    return '. ' + target.name + ' is now empty: the save picker creates or empties the file ' +
+        'you choose, so whatever it held before is gone. Write it again with Set as New ' +
+        'Calibration or Export New Calibration, or restore it from a backup';
 }
 
 // ============================================
@@ -674,8 +701,9 @@ export async function runSetCalibration(sessions) {
     if (!sessions.length) return null;
 
     var target;
+    var owner = state.session || sessions[0];
     try {
-        target = await acquireCalibrationTarget();
+        target = await acquireCalibrationTarget(owner);
     } catch (e) {
         setStatus('Could not create the new calibration file: ' + (e && e.message ? e.message : e), 'error');
         return null;
@@ -700,18 +728,21 @@ export async function runSetCalibration(sessions) {
         });
     } catch (e) {
         ui.close();
-        setStatus('Re-base failed: ' + (e && e.message ? e.message : e), 'error');
+        setStatus('Re-base failed: ' + (e && e.message ? e.message : e) +
+            await emptiedTargetNote(target), 'error');
         return null;
     }
 
     if (!plan) {
         ui.close();
-        setStatus('Cancelled — no points were changed and the calibration was not written', 'warning');
+        setStatus('Cancelled — no points were changed and the calibration was not written' +
+            await emptiedTargetNote(target), 'warning');
         return null;
     }
     if (plan.failed) {
         ui.close();
-        setStatus('Camera "' + plan.camera + '" has extrinsics that cannot be re-based — nothing was changed', 'error');
+        setStatus('Camera "' + plan.camera + '" has extrinsics that cannot be re-based — no points were changed' +
+            await emptiedTargetNote(target), 'error');
         return null;
     }
 
@@ -746,8 +777,16 @@ export async function runSetCalibration(sessions) {
         ui.close();
         // The plan is dropped here, so a failed write leaves the 3D alone
         // rather than stranding it in a frame the calibration does not share.
+        // The handle is forgotten too: a file moved or deleted since it was
+        // picked fails every write the same way (NotFoundError), so keeping it
+        // would make every retry fail until a reload. The next run asks again.
+        var forgot = '';
+        if (target !== 'download' && owner && calibHandles.get(owner) === target) {
+            calibHandles.delete(owner);
+            forgot = '. The next Set as New Calibration asks where to write it';
+        }
         setStatus('Could not write the calibration: ' + (e && e.message ? e.message : e) +
-            ' — no points were changed', 'error');
+            ' — no points were changed' + await emptiedTargetNote(target) + forgot, 'error');
         return null;
     }
 
@@ -846,6 +885,15 @@ function finishRebase() {
     renderOriginResult();
     refreshPlanePanel();
     syncPlanes3D();
+    // The cameras moved with the points (`applyOriginRebase` re-set their
+    // extrinsics in place), but their pyramids are meshes built once from the
+    // old numbers: redraw them as a session switch does, or the drawn cameras
+    // sit off the re-based points until the next switch or reload. Before
+    // `fitToScene`, which measures these meshes.
+    if (viewport3d && state.session && state.session.cameras) {
+        viewport3d.cameras = state.session.cameras;
+        viewport3d.addCameraPyramids();
+    }
     // The pose skeletons in the 3D scene are built from `points3d`, which every
     // one of them just had replaced, so the viewport has to be rebuilt rather
     // than merely re-framed. 2D is untouched but `drawAllOverlays` re-derives

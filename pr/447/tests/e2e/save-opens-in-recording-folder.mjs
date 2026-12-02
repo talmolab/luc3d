@@ -149,8 +149,8 @@ try {
     console.log('\n1. Recording A, per-camera folder, then File ▸ Save');
     let page = await newPage();
     {
-        const r = await openPerCamera(page, '20260605_123859-HardFight');
-        check(r.views === 2 && r.session === '20260605_123859-HardFight', 'A loads: 2 views, session named after the folder (' + JSON.stringify(r) + ')');
+        const r = await openPerCamera(page, '20260605_123859-fight');
+        check(r.views === 2 && r.session === '20260605_123859-fight', 'A loads: 2 views, session named after the folder (' + JSON.stringify(r) + ')');
         const d = await page.evaluate(() => window.__t.dirCalls[0]);
         check(d && d.id === 'lucid-recording-folder' && d.mode === 'read', 'folder picker has its own id, read-only (' + JSON.stringify(d) + ')');
         const s = await page.evaluate(async () => {
@@ -160,8 +160,8 @@ try {
             const text = t.written[0] ? new TextDecoder('latin1').decode(new Uint8Array(t.written[0].flatMap(c => Array.from(c)))) : '';
             return Object.assign(t.lastSave(), { status: t.status(), bytes, mentionsHandle: /_recordingFolder|recordingFolder/.test(text) });
         });
-        check(s.startIn === '20260605_123859-HardFight:directory', 'Save opens in A\'s folder (' + s.startIn + ')');
-        check(s.suggestedName === '20260605_123859-HardFight.slp', 'suggested name is A\'s (' + s.suggestedName + ')');
+        check(s.startIn === '20260605_123859-fight:directory', 'Save opens in A\'s folder (' + s.startIn + ')');
+        check(s.suggestedName === '20260605_123859-fight.slp', 'suggested name is A\'s (' + s.suggestedName + ')');
         check(/^Saved/.test(s.status) && s.bytes > 0, 'the save completes (' + s.status + ', ' + s.bytes + ' bytes)');
         check(!s.mentionsHandle, 'the file does not mention the folder handle');
     }
@@ -171,10 +171,10 @@ try {
     await page.close();
     page = await newPage();
     {
-        await openPerCamera(page, '20260605_131220-HardFight');
+        await openPerCamera(page, '20260605_131220-fight');
         const s = await page.evaluate(async () => { await window.__t.save.quickSave(); return window.__t.lastSave(); });
-        check(s.startIn === '20260605_131220-HardFight:directory', 'Save opens in B\'s folder, not A\'s (' + s.startIn + ')');
-        check(s.suggestedName === '20260605_131220-HardFight.slp', 'suggested name is B\'s (' + s.suggestedName + ')');
+        check(s.startIn === '20260605_131220-fight:directory', 'Save opens in B\'s folder, not A\'s (' + s.startIn + ')');
+        check(s.suggestedName === '20260605_131220-fight.slp', 'suggested name is B\'s (' + s.suggestedName + ')');
     }
 
     // =================================================================
