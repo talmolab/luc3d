@@ -586,9 +586,6 @@ export function showCameraDetail(cam) {
         value.className = 'value';
         value.style.fontSize = '11px';
         value.textContent = row[1];
-        // A path has no spaces to wrap at; break it anywhere so it stays
-        // inside the panel (`.video-path-value`).
-        if (row[0] === 'Path') { r.classList.add('video-path-row'); value.classList.add('video-path-value'); }
         r.appendChild(label);
         r.appendChild(value);
         div.appendChild(r);
