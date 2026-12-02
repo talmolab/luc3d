@@ -11,6 +11,11 @@
  *  2. `_getFrameHTML5` seeks to the frame's MIDDLE, `(i + 0.5) / fps`. A seek to
  *     the frame start sits on the boundary with i-1 and browsers round it either
  *     way — Firefox showed i-1 for every third frame, Chrome for most frames.
+ *  3. It draws once the seek's frame is presented (`seekVideoFrame`: `seeked`
+ *     AND the seek's requestVideoFrameCallback), not at `seeked`, when Chrome
+ *     can still paint the frame the seek left. Before that this file failed on
+ *     Linux CI in 157 of 240 runs (two at a time), always with the previous
+ *     frame (53 → 52, 15 → 16); after it, 0 of 240.
  *
  * Firefox is not drivable here, so this makes Chromium answer "cannot decode"
  * (`VideoDecoder.isConfigSupported` stubbed to `supported: false`, which is all
