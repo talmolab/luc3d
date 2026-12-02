@@ -10,7 +10,7 @@
  * LUCID changes:
  *  - under the title, the run's models: a row of chips, one per model (a dot per head for its status), that
  *    scrolls sideways when they do not fit, and a Centroid | Centered Instance toggle for the shown model's heads
- *    (`monitorGroups`); one not started yet shows "Empty" in the plot (sleap-app opens one model per dialog and
+ *    (`monitorGroups`); one not started yet shows "Loss Curves will display after first epoch" in the plot (sleap-app opens one model per dialog and
  *    none before it starts), one removed from the run before it started "Removed from the run";
  *  - the plot is LUCID's canvas port of `LossPlot.tsx` (`ui/connect/loss-plot.js`, the Connect job
  *    viewer's), drawn in LUCID's colours rather than on sleap-app's white plot;
@@ -218,9 +218,9 @@ export function openTrainingMonitor(o) {
         title.textContent = 'Training Monitor — ' + r.label;
         runtime.textContent = '';
         if (r.epochSamples.length || r.status === 'running') rowRuntimeLines(r, Date.now()).forEach(function (l) { runtime.appendChild(titleLine(l)); });
-        // A model that has not started yet (the run's later ones): "Empty", not "Waiting for first epoch".
+        // A model that has not started yet (the run's later ones): "Loss Curves will display after first epoch", not "Waiting for first epoch".
         plot.update({ model: r, status: r.status === 'running' ? 'running' : st,
-            emptyText: r.status === 'pending' ? 'Empty' : r.removed ? 'Removed from the run' : null });
+            emptyText: r.status === 'pending' ? 'Loss Curves will display after first epoch' : r.removed ? 'Removed from the run' : null });
         paintViz(r);
         const errs = st === 'error' ? o.errorLines() : [];
         errBox.hidden = errs.length === 0;

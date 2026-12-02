@@ -13955,7 +13955,7 @@ only, Wrap, Stop Early / Cancel while running and `canStop`, failure detail) ove
 "Log scale" / "Ignore outliers" / Batches 200-1000-5000-All, hover tooltip, drag-zoom + Reset zoom (double-click
 resets), PNG and CSV export through `downloadBytes`; colours from CSS variables), with LossPlot.tsx's empty-state
 texts and title numbering (`Epoch ${model.epoch}`, best epoch 1-based). **Exports.**
-`createLossPlot(container, {height, titleLines})` → `{update({model, status, emptyText}), resetZoom, destroy}` (`emptyText` replaces the empty plot's texts: the Training Monitor's "Empty") (`titleLines: false` hides the one-line title: the
+`createLossPlot(container, {height, titleLines})` → `{update({model, status, emptyText}), resetZoom, destroy}` (`emptyText` replaces the empty plot's texts: the Training Monitor's "Loss Curves will display after first epoch") (`titleLines: false` hides the one-line title: the
 Training Monitor shows sleap-app's runtime lines instead), `lossTitle`. **Imports.** `import-export/file-io.js` (`downloadBytes`). **Imported by.** `job-viewer.js`, `ui/training-monitor.js`. **Coverage.** `tests/e2e/connect-jobs.mjs` §D, `tests/e2e/training-monitor.mjs`.
 
 #### ui/connect/merge-predictions-dialog.js
