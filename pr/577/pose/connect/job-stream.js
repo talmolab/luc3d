@@ -26,7 +26,7 @@
  *    subscribe is still awaiting invalidates it; that subscribe unsubscribes what it got and
  *    installs nothing, so no second subscription or interval leaks.
  *
- * @typedef {import("./client.js?v=f3188a5275bf").WorkerEvent} WorkerEvent
+ * @typedef {import("./client.js?v=751a8dfee3fb").WorkerEvent} WorkerEvent
  * @typedef {"unknown" | "queued" | "running" | "completed" | "failed" | "canceled"} JobStreamStatus
  * @typedef {{ epoch: number, trainLoss: number | null, valLoss: number | null }} EpochSample
  * @typedef {{ globalBatch: number, loss: number }} BatchSample
@@ -57,8 +57,8 @@
  * @property {Record<string, any> | null} result
  * @property {number} lastSeq Highest event `seq` applied so far.
  */
-import { parseJobTelemetry } from "./job-telemetry.js?v=f3188a5275bf";
-import { MAX_LOG_LINES } from "./process-log.js?v=f3188a5275bf";
+import { parseJobTelemetry } from "./job-telemetry.js?v=751a8dfee3fb";
+import { MAX_LOG_LINES } from "./process-log.js?v=751a8dfee3fb";
 
 // ── trainingStore.ts pieces (verbatim) ──────────────────────────────
 

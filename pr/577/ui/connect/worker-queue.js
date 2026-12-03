@@ -10,9 +10,9 @@
  *  - the context menu is a small menu at the pointer (Esc closes just it, arrows move, menu key opens it);
  *  - Tailwind chip classes become `cw-chip-*` (styled exactly as the Jobs tab's `cj-chip-*`).
  */
-import { isActiveGroup, unfinishedJobs, cancelRunConfirm, queueRows, queueRunEntries } from '../../pose/connect/job-groups.js?v=f3188a5275bf';
-import { layerAbove } from './layers.js?v=f3188a5275bf';
-import { el, button } from './dom.js?v=f3188a5275bf';
+import { isActiveGroup, unfinishedJobs, cancelRunConfirm, queueRows, queueRunEntries } from '../../pose/connect/job-groups.js?v=751a8dfee3fb';
+import { layerAbove } from './layers.js?v=751a8dfee3fb';
+import { el, button } from './dom.js?v=751a8dfee3fb';
 
 export { isActiveGroup, unfinishedJobs, cancelRunConfirm, queueRows, queueRunEntries };
 
@@ -88,7 +88,7 @@ function openContextMenu(x, y, items, returnFocus) {
 /**
  * @param {HTMLElement} container
  * @param {{
- *   entries: Array<import('../../pose/connect/job-groups.js?v=f3188a5275bf').QueueRunEntry>,
+ *   entries: Array<import('../../pose/connect/job-groups.js?v=751a8dfee3fb').QueueRunEntry>,
  *   canManage: (group: any) => boolean,
  *   onOpen: (entry: any) => void,
  *   onStopEarly: (job: any) => void,

@@ -15,28 +15,29 @@
  *  - Expand hands the host `fullLog` itself, so the log window follows the run while open;
  *  - a job still queued on the worker can be removed from the run (✕, asked first: `jobs.cancel
  *    {mode:"cancel"}` on THAT job only, `ui/pending-queue.js`); it cannot be moved (the worker owns its
- *    queue's order), so its handle is shown disabled. A removed view is never fetched (it never completes).
+ *    queue's order), so its handle is shown disabled. A removed view leaves the job list (the log says so)
+ *    and is never fetched (it never completes).
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=f3188a5275bf';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=f3188a5275bf';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=f3188a5275bf';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=f3188a5275bf';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=f3188a5275bf';
-import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=f3188a5275bf';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=751a8dfee3fb';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=751a8dfee3fb';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=751a8dfee3fb';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=751a8dfee3fb';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=751a8dfee3fb';
+import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=751a8dfee3fb';
 import {
     VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, planRemoteRun, pendingFetches,
     lastProgress, lastErrorLine, sessionRootOf, unresolvedViews, progressFromLine,
-} from '../../pose/connect/remote-inference-plan.js?v=f3188a5275bf';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=f3188a5275bf';
-import { state } from '../app-state.js?v=f3188a5275bf';
-import { mergeViewPredictions } from '../inference-merge.js?v=f3188a5275bf';
-import { railIconSvg } from '../panel-rail-icons.js?v=f3188a5275bf';
-import { noteProgress, resetProgress } from '../progress-delta.js?v=f3188a5275bf';
-import { formatEta } from '../inference-args.js?v=f3188a5275bf';
-import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=f3188a5275bf';
-import { el, button, icon as baseIcon } from './dom.js?v=f3188a5275bf';
-import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=f3188a5275bf';
-import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag } from '../pending-queue.js?v=f3188a5275bf';
+} from '../../pose/connect/remote-inference-plan.js?v=751a8dfee3fb';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=751a8dfee3fb';
+import { state } from '../app-state.js?v=751a8dfee3fb';
+import { mergeViewPredictions } from '../inference-merge.js?v=751a8dfee3fb';
+import { railIconSvg } from '../panel-rail-icons.js?v=751a8dfee3fb';
+import { noteProgress, resetProgress } from '../progress-delta.js?v=751a8dfee3fb';
+import { formatEta } from '../inference-args.js?v=751a8dfee3fb';
+import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=751a8dfee3fb';
+import { el, button, icon as baseIcon } from './dom.js?v=751a8dfee3fb';
+import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=751a8dfee3fb';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag } from '../pending-queue.js?v=751a8dfee3fb';
 
 function icon(name, cls) { return baseIcon(name, cls, 'inf-icon'); }
 function basename(p) { return String(p).split(/[\\/]/).pop(); }
@@ -376,12 +377,15 @@ export function createRemoteInference(host) {
         changed();
     }
 
+    /** Removed from the run while it was queued (cancelled on the worker) and never ran: no longer listed. */
+    function wasRemoved(j) { return removedIds.has(j.jobId) && j.state !== 'completed' && j.state !== 'failed'; }
+
     function jobInfo(j) {
         const st = streams.get(j.jobId);
         const ss = st ? st.getState() : null;
         const p = ss ? lastProgress(ss.log) : null;
         let text;
-        if (removedIds.has(j.jobId) && j.state !== 'completed' && j.state !== 'failed') text = 'Removed';
+        if (wasRemoved(j)) text = 'Removed';
         else if (j.state === 'completed') text = (j.fetchedAt != null) ? 'Loaded' : 'Done';
         else if (j.state === 'failed') text = 'Failed' + (j.error ? ': ' + j.error : '') + (failHints.get(j.jobId) ? ' \u2014 ' + failHints.get(j.jobId) : '');
         else if (j.state === 'canceled') text = 'Cancelled';
@@ -734,7 +738,8 @@ export function createRemoteInference(host) {
             sText.textContent = run.fetching ? 'Fetching…' : stt[1];
             rows.textContent = '';
             jobs.forEach(function (j, i) {
-                const r = el('div', 'inf-view inf-job' + (removedIds.has(j.jobId) ? ' inf-view-removed' : ''));
+                if (wasRemoved(j)) return;   // removed from the run: the log says so
+                const r = el('div', 'inf-view inf-job');
                 r.dataset.view = j.camera; r.dataset.state = j.state;
                 if (queued[i]) r.appendChild(queueGrip({ name: j.camera, disabled: true, tip: 'Queued on the worker: it can be removed, not moved.' }));
                 r.append(el('span', 'inf-view-name', j.camera), el('span', 'inf-view-file inf-view-why', infos[i].text));

@@ -12,8 +12,8 @@
  *  - `update({…, emptyText})` replaces the empty plot's texts, `resetZoom()` (the Training Monitor's model strip).
  */
 
-import { downloadBytes } from '../../import-export/file-io.js?v=f3188a5275bf';
-import { el, button } from './dom.js?v=f3188a5275bf';
+import { downloadBytes } from '../../import-export/file-io.js?v=751a8dfee3fb';
+import { el, button } from './dom.js?v=751a8dfee3fb';
 
 /** Cap on drawn batch dots (a 20k-point scatter is not legible and costs a frame). */
 const MAX_BATCH_DOTS = 2000;

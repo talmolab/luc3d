@@ -19,7 +19,7 @@
  *    request; a throwing job listener doesn't starve the rest; unsubscribe prunes emptied sets.
  */
 
-import { buildHello, buildReq, parseEnvelope, PROTOCOL_VERSION } from "./envelope.js?v=f3188a5275bf";
+import { buildHello, buildReq, parseEnvelope, PROTOCOL_VERSION } from "./envelope.js?v=751a8dfee3fb";
 import {
   BLOB_HASH_MISMATCH,
   BLOB_INCOMPLETE,
@@ -33,7 +33,7 @@ import {
   FS_NOT_FOUND,
   INTERNAL,
   WorkerProtocolError,
-} from "./errors.js?v=f3188a5275bf";
+} from "./errors.js?v=751a8dfee3fb";
 
 /**
  * The `WebSocket` subset this client needs (tests inject a fake).
@@ -159,8 +159,8 @@ import {
 /**
  * @typedef {object} WorkerClientOptions
  * @property {string} url
- * @property {import("./identity.js?v=f3188a5275bf").ClientIdentity} identity
- * @property {import("./envelope.js?v=f3188a5275bf").AgentInfo} [agent]
+ * @property {import("./identity.js?v=751a8dfee3fb").ClientIdentity} identity
+ * @property {import("./envelope.js?v=751a8dfee3fb").AgentInfo} [agent]
  * @property {number} [protoMin]
  * @property {number} [protoMax]
  * @property {number} [requestTimeoutMs]
@@ -737,7 +737,7 @@ export class WorkerClient {
     }
   }
 
-  /** @param {import("./envelope.js?v=f3188a5275bf").HelloFrame} hello */
+  /** @param {import("./envelope.js?v=751a8dfee3fb").HelloFrame} hello */
   _handleHello(hello) {
     if (this._state !== "connecting") {
       console.warn("[protocolV1] Unexpected 'hello' frame after handshake, ignoring");
@@ -790,7 +790,7 @@ export class WorkerClient {
   /**
    * `hello.proof` = the worker's signature over OUR nonce, checked against the key in its `node_id`.
    * A missing or malformed proof is false (an unproven peer is unverified).
-   * @param {import("./envelope.js?v=f3188a5275bf").HelloFrame} hello
+   * @param {import("./envelope.js?v=751a8dfee3fb").HelloFrame} hello
    * @returns {Promise<boolean>}
    */
   async _verifyWorkerProof(hello) {
@@ -814,7 +814,7 @@ export class WorkerClient {
     }
   }
 
-  /** @param {import("./envelope.js?v=f3188a5275bf").ResFrame} res */
+  /** @param {import("./envelope.js?v=751a8dfee3fb").ResFrame} res */
   _handleRes(res) {
     const pending = this._pending.get(res.id);
     if (!pending) return;
@@ -827,7 +827,7 @@ export class WorkerClient {
     }
   }
 
-  /** @param {import("./envelope.js?v=f3188a5275bf").EventFrame} event */
+  /** @param {import("./envelope.js?v=751a8dfee3fb").EventFrame} event */
   _handleEvent(event) {
     if (!event.job_id) return; // connection-level events: none defined yet
     const listeners = this._jobListeners.get(event.job_id);

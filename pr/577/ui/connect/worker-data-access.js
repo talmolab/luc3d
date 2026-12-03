@@ -8,11 +8,11 @@
  *  - a vanilla factory `(container, {workerId, refreshToken}) -> {update, destroy}`: a new worker or token
  *    refetches the mounts; the rules follow the store.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=f3188a5275bf';
-import { isWorkerPath } from '../../pose/connect/path-mappings.js?v=f3188a5275bf';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=f3188a5275bf';
-import { railIconSvg } from '../panel-rail-icons.js?v=f3188a5275bf';
-import { el, button } from './dom.js?v=f3188a5275bf';
+import { useConnectStore } from '../../pose/connect/store.js?v=751a8dfee3fb';
+import { isWorkerPath } from '../../pose/connect/path-mappings.js?v=751a8dfee3fb';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=751a8dfee3fb';
+import { railIconSvg } from '../panel-rail-icons.js?v=751a8dfee3fb';
+import { el, button } from './dom.js?v=751a8dfee3fb';
 
 const NO_PATH_RULES = [];
 
