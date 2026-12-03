@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=116f7bce32d1';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=116f7bce32d1';
-import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=116f7bce32d1';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=761763e3054f';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=761763e3054f';
+import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=761763e3054f';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -77,6 +77,118 @@ export const STEP_BACK_CHUNK = 24;
  * background so even the FIRST step back is a cache hit (OnDemandVideoDecoder._mbGetFrame).
  */
 export const STEP_BACK_WARM_MS = 250;
+
+/*
+ * Playback gets its hardware video decoders first.
+ *
+ * Chrome lends a browser only so many hardware video decoders at once (~24
+ * measured with VA-API on Intel Arc and AMD); past that it refuses with "too
+ * many decoders" (status 206) and decodes in software. The playback `<video>`s
+ * and the WebCodecs decoders that paused stepping opens (the step stream, the
+ * back-step chunk and its prefetch, previews; up to 3 per camera) draw on the
+ * same count. A `<video>` takes its decoder when it loads, and again when it
+ * resumes after Chrome suspended it while paused (which frees its decoder), on
+ * the seek or play that starts playback. If stepping decoders hold the slots
+ * then, that `<video>` plays in software for as long as it plays: on an
+ * 8-camera project with 6 users on one GPU, 7–8 of a user's 8 `<video>`s went
+ * to software, ~2 cores each user, and every user drew 17–23 frames/s instead
+ * of 37–38.
+ *
+ * So a `<video>` claims its decoder before stepping can (`claimPlaybackDecoders`):
+ * from a load until `canplay`, and from the start of playback until every shown
+ * `<video>` plays. A claim closes every stepping decoder open on the page
+ * (`closeStepDecoders`), and none opens while a claim is open
+ * (`waitForPlaybackClaims`, in front of every stepping decoder:
+ * `_gateStepDecoders`, `_decodeRangeInternal`). Paused stepping never waits on
+ * this: no claim is open while paused with the videos loaded. (Measured in
+ * Chrome on a Mac, 8 cameras: each playback `<video>` picks a decoder at least
+ * 8 times in 16 play/pause cycles, not only when it loads.)
+ */
+var stepDecoders = new Set();   // open stepping decoders (mediabunny's decoder wrappers, or VideoDecoders), page-wide
+var playbackClaims = 0;
+var claimsDone = null;          // promise resolved when the last open claim is released
+var claimsDoneResolve = null;
+var forcedCloses = 0;           // how many times a claim closed a stepping decoder (peekFrame: was that the failure?)
+
+/** Longest a claim holds stepping off: a `<video>` that never answers must not stop stepping for good. */
+export const PLAYBACK_CLAIM_MAX_MS = 10000;
+
+/**
+ * Hold off stepping decoders while a `<video>` gets its decoder, closing every
+ * one open now. Returns the release function (safe to call more than once);
+ * the claim also ends by itself after PLAYBACK_CLAIM_MAX_MS
+ * (`window.LUCID_PLAYBACK_CLAIM_MAX_MS` overrides it, for tests).
+ * @returns {function(): void}
+ */
+export function claimPlaybackDecoders() {
+    if (playbackClaims++ === 0) {
+        claimsDone = new Promise(function (resolve) { claimsDoneResolve = resolve; });
+    }
+    closeStepDecoders();
+    var released = false;
+    var maxMs = (typeof window !== 'undefined' && window.LUCID_PLAYBACK_CLAIM_MAX_MS > 0) ? window.LUCID_PLAYBACK_CLAIM_MAX_MS : PLAYBACK_CLAIM_MAX_MS;
+    var timer = setTimeout(function () { releasePlaybackClaim(); }, maxMs);
+    return releasePlaybackClaim;
+    function releasePlaybackClaim() {
+        if (released) return;
+        released = true;
+        clearTimeout(timer);
+        if (--playbackClaims === 0) {
+            var resolve = claimsDoneResolve;
+            claimsDone = null;
+            claimsDoneResolve = null;
+            resolve();
+        }
+    }
+}
+
+/** Resolves once no playback claim is open (at once, without a tick, when none is). */
+function waitForPlaybackClaims() {
+    if (!claimsDone) return null;
+    return (async function () { while (claimsDone) await claimsDone; })();
+}
+
+/**
+ * Close every stepping decoder open on the page. Their owners' step streams,
+ * prefetches and warm-ups are released first (`releaseStepCursor`), so the next
+ * step opens a new stream rather than reading a closed one; anything else
+ * reading one (a back-step chunk in flight, a preview) ends in an error its
+ * caller handles.
+ */
+function closeStepDecoders() {
+    if (stepDecoders.size === 0) return;
+    forcedCloses++;
+    var all = Array.from(stepDecoders);
+    stepDecoders.clear();
+    var owners = new Set();
+    all.forEach(function (d) { if (d._lucidOwner) owners.add(d._lucidOwner); });
+    owners.forEach(function (o) { try { o.releaseStepCursor(); } catch (_) { /* ignore */ } });
+    all.forEach(function (d) { try { d.close(); } catch (_) { /* already closed by an error */ } });
+}
+
+/** Count `dec` (anything with close()) as an open stepping decoder of `owner` until it is closed; close() becomes idempotent. */
+function trackStepDecoder(dec, owner) {
+    dec._lucidOwner = owner || null;
+    var close = dec.close, closed = false;
+    dec.close = function () {
+        if (closed) return;
+        closed = true;
+        stepDecoders.delete(dec);
+        return close.apply(dec, arguments);
+    };
+    stepDecoders.add(dec);
+    return dec;
+}
+
+/** Stepping decoders open on the page right now (tests, benches). */
+export function openStepDecoderCount() {
+    return stepDecoders.size;
+}
+
+/** Whether a playback claim is open right now (tests, benches). */
+export function playbackClaimOpen() {
+    return playbackClaims > 0;
+}
 
 /**
  * Decoded-frame cache budget, in MB, shared by the views on screen
@@ -409,38 +521,45 @@ export class OnDemandVideoDecoder {
             }, { once: true });
         });
 
-        // Now set the src (triggers loading)
-        this._watchFile(source);
-        if (source instanceof Blob || source instanceof File) {
-            this.file = source;
-            this.sourceType = "file";
-            this.fileSize = source.size;
-            this.supportsRangeRequests = true;
-            this._videoEl.src = URL.createObjectURL(source);
-        } else if (typeof source === "string") {
-            this.url = source;
-            this.sourceType = "url";
-            this._videoEl.src = source;
-            // Probe for file size and range support (non-blocking, don't delay metadata)
-            try {
-                var headResp = await fetch(source, { method: "HEAD" });
-                if (headResp.ok) {
-                    var acceptRanges = headResp.headers.get("Accept-Ranges");
-                    this.supportsRangeRequests = acceptRanges === "bytes";
-                    var contentLength = headResp.headers.get("Content-Length");
-                    this.fileSize = contentLength ? parseInt(contentLength, 10) : 0;
+        // Now set the src (triggers loading). The <video> gets its decoder
+        // before any stepping decoder on the page can (claimPlaybackDecoders):
+        // the claim lasts until canplay, by when its first frame is decoded.
+        var releaseClaim = claimPlaybackDecoders();
+        try {
+            this._watchFile(source);
+            if (source instanceof Blob || source instanceof File) {
+                this.file = source;
+                this.sourceType = "file";
+                this.fileSize = source.size;
+                this.supportsRangeRequests = true;
+                this._videoEl.src = URL.createObjectURL(source);
+            } else if (typeof source === "string") {
+                this.url = source;
+                this.sourceType = "url";
+                this._videoEl.src = source;
+                // Probe for file size and range support (non-blocking, don't delay metadata)
+                try {
+                    var headResp = await fetch(source, { method: "HEAD" });
+                    if (headResp.ok) {
+                        var acceptRanges = headResp.headers.get("Accept-Ranges");
+                        this.supportsRangeRequests = acceptRanges === "bytes";
+                        var contentLength = headResp.headers.get("Content-Length");
+                        this.fileSize = contentLength ? parseInt(contentLength, 10) : 0;
+                    }
+                } catch (e) {
+                    videoLog("HEAD request failed: " + e.message, "warn");
                 }
-            } catch (e) {
-                videoLog("HEAD request failed: " + e.message, "warn");
+            } else {
+                throw new Error("Unsupported source type");
             }
-        } else {
-            throw new Error("Unsupported source type");
-        }
 
-        // Wait for video metadata (browser parses moov natively - very fast)
-        this._emitProgress({ phase: 'canplay', ratio: 0 });
-        await this._awaitPlayable(metadataPromise, source);
-        this._emitProgress({ phase: 'canplay', ratio: 1 });
+            // Wait for video metadata (browser parses moov natively - very fast)
+            this._emitProgress({ phase: 'canplay', ratio: 0 });
+            await this._awaitPlayable(metadataPromise, source);
+            this._emitProgress({ phase: 'canplay', ratio: 1 });
+        } finally {
+            releaseClaim();
+        }
         var self = this;
         el.addEventListener("error", function () { self._onVideoElError(el); });
 
@@ -734,8 +853,58 @@ export class OnDemandVideoDecoder {
                 + " with WebCodecs: stepping uses <video> seeks instead", "warn");
             return;
         }
+        this._gateStepDecoders(this._mbBackend);
         videoLog("Mediabunny ready: " + n + " frames, fps=" + (this._fps ? this._fps.toFixed(2) : '?')
             + " (frame-accurate decode)");
+    }
+
+    /**
+     * Every decoder the backend's sample sink opens — the step stream, the
+     * back-step chunk and prefetch, `getFrame`'s and `peekFrame`'s single
+     * decodes: all are mediabunny `VideoSampleSink` streams, and each opens its
+     * own WebCodecs decoder through `_createDecoder` — waits while a playback
+     * claim is open and counts as a stepping decoder until closed (see
+     * `claimPlaybackDecoders`). A claim opening while one was being made closes
+     * it again and makes another once the claim is over.
+     */
+    _gateStepDecoders(be) {
+        var sink = be && be.sink;
+        if (!sink || typeof sink._createDecoder !== 'function' || sink._lucidGated) return;
+        // The claim check and `new VideoDecoder` must happen in one synchronous
+        // step: mediabunny's _createDecoder awaits canDecode() (a
+        // VideoDecoder.isConfigSupported round trip) and the track's decoder config
+        // first, and a claim opening in between (Play from a promise continuation:
+        // the seekbar's resume, say) saw a decoder made anyway. So the first decoder
+        // comes from _createDecoder, and later ones are built here, right after the
+        // check, with the class it returned (mediabunny 1.30's VideoDecoderWrapper,
+        // `(onSample, onError, codec, decoderConfig, rotation, timeResolution)`,
+        // the arguments _createDecoder passes it). A class of another arity (a
+        // mediabunny bump) keeps going through _createDecoder.
+        var track = sink._track;
+        if (track && typeof track.canDecode === 'function') {
+            var canDecode = track.canDecode, asked = null;   // cannot change: ask once
+            track.canDecode = function () { return asked || (asked = canDecode.apply(track, arguments)); };
+        }
+        var create = sink._createDecoder, owner = this, Wrapper = null;
+        sink._createDecoder = async function (onSample, onError) {
+            for (;;) {
+                var wait = waitForPlaybackClaims();
+                if (wait) await wait;
+                var dec;
+                if (Wrapper) {
+                    var config = await track.getDecoderConfig();
+                    if (claimsDone) continue;
+                    dec = new Wrapper(onSample, onError, track.codec, config, track.rotation, track.timeResolution);
+                } else {
+                    dec = await create.apply(this, arguments);
+                    var C = dec && dec.constructor;
+                    if (typeof C === 'function' && C.length === 6 && track) Wrapper = C;
+                }
+                if (!claimsDone) return trackStepDecoder(dec, owner);
+                try { dec.close(); } catch (_) { /* ignore */ }
+            }
+        };
+        sink._lucidGated = true;
     }
 
     /**
@@ -1441,6 +1610,7 @@ export class OnDemandVideoDecoder {
         if (!(frameIndex >= 0 && frameIndex < this.samples.length)) return null;
         var be = this._mbBackend;
         if (be && be.sink && be._frameTimes && be._frameTimes[frameIndex] != null) {
+            var closesBefore = forcedCloses;
             try {
                 var hit = be.cache && be.cache.get(frameIndex);
                 if (hit) return await scaledBitmap(hit, width);
@@ -1450,6 +1620,9 @@ export class OnDemandVideoDecoder {
                 try { return await scaledBitmap(vf, width); }
                 finally { vf.close(); sample.close(); }
             } catch (e) {
+                // Closed for playback starting (claimPlaybackDecoders): no preview, and
+                // certainly not a second <video> loading while playback gets its decoders.
+                if (forcedCloses !== closesBefore || claimsDone) return null;
                 if (!this.fileUnreadable) videoLog("Preview decode failed for frame " + frameIndex + ": " + e.message + ", trying HTML5", "warn");
             }
         }
@@ -1664,6 +1837,9 @@ export class OnDemandVideoDecoder {
 
         // Read sample data for the range
         var sampleDataMap = await this.readSampleDataRange(startFrame, endFrame);
+        // Never while a <video> is getting its decoder (claimPlaybackDecoders).
+        var claims = waitForPlaybackClaims();
+        if (claims) await claims;
 
         // Create a fresh decoder for this range
         var self = this;
@@ -1713,6 +1889,7 @@ export class OnDemandVideoDecoder {
                 },
             });
 
+            trackStepDecoder(decoder, self);
             decoder.configure(self.config);
 
             for (var i = startFrame; i <= endFrame; i++) {
@@ -1886,9 +2063,11 @@ export class OnDemandVideoDecoder {
     playNative() {
         if (this._videoEl) {
             this._html5Moved = true;
-            this._videoEl.play().catch(function () {});
+            var playing = this._videoEl.play().catch(function () {});
             this._checkWhilePlaying(true);
+            return playing;
         }
+        return Promise.resolve();
     }
 
     /**
@@ -2014,10 +2193,15 @@ export class OnDemandVideoDecoder {
         });
 
         this._html5Moved = false;   // a new source starts at 0, on frame 0
-        this._videoEl.src = URL.createObjectURL(source);
-        this._emitProgress({ phase: 'canplay', ratio: 0 });
-        await this._awaitPlayable(metadataPromise, source);
-        this._emitProgress({ phase: 'canplay', ratio: 1 });
+        var releaseClaim = claimPlaybackDecoders();   // as in init(): this <video>'s decoder first
+        try {
+            this._videoEl.src = URL.createObjectURL(source);
+            this._emitProgress({ phase: 'canplay', ratio: 0 });
+            await this._awaitPlayable(metadataPromise, source);
+            this._emitProgress({ phase: 'canplay', ratio: 1 });
+        } finally {
+            releaseClaim();
+        }
 
         var width = this._videoEl.videoWidth;
         var height = this._videoEl.videoHeight;
@@ -3511,6 +3695,12 @@ export class VideoController {
         // stuck after scrubbing (issue #115 followup — mediabunny stepping no
         // longer moves `_videoEl.currentTime`, so this pre-play seek is real).
         var startFrame = this.state.currentFrame;
+        // A paused <video> Chrome has suspended (it frees its decoder after a while
+        // paused) takes a decoder again on this seek or on play(): no stepping
+        // decoder may hold one meanwhile (claimPlaybackDecoders; the views' own
+        // were released above, this also closes those still shutting down and
+        // other views'). Held until every shown <video> plays.
+        var releaseClaim = this._playClaim = claimPlaybackDecoders();
         Promise.all(views.map(function (v) {
             var d = v.decoder;
             if (d._videoEl) d._videoEl.playbackRate = rate;
@@ -3518,10 +3708,12 @@ export class VideoController {
             if (d.seekNative) d.seekNative(startFrame);
             return Promise.resolve();
         })).then(function () {
-            if (!self.state.isPlaying) return;   // user paused during the seek wait
+            if (!self.state.isPlaying) { releaseClaim(); return; }   // user paused during the seek wait
+            var playing = [];
             for (var i = 0; i < views.length; i++) {
-                if (views[i].decoder.playNative) views[i].decoder.playNative();
+                if (views[i].decoder.playNative) playing.push(views[i].decoder.playNative());
             }
+            Promise.all(playing).then(releaseClaim, releaseClaim);
             startLoop();
         });
 
@@ -3904,6 +4096,8 @@ export class VideoController {
     stopPlayback() {
         var wasPlaying = this.state.isPlaying;
         this._resume = null;   // a stop also cancels a pending resumeAfterScrub
+        // Paused: stepping may open decoders again (claimPlaybackDecoders).
+        if (this._playClaim) { this._playClaim(); this._playClaim = null; }
         // Cancel animation frame
         if (this._playRAF) {
             cancelAnimationFrame(this._playRAF);

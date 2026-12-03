@@ -190,8 +190,8 @@ import {
     hungarianAlgorithm,
     computeFundamentalMatrix,
     epipolarErrorMatrix,
-} from './triangulation-core.js?v=116f7bce32d1';
-import { points3dNodeCount, readPoint3d } from './pose-data.js?v=116f7bce32d1';
+} from './triangulation-core.js?v=761763e3054f';
+import { points3dNodeCount, readPoint3d } from './pose-data.js?v=761763e3054f';
 
 // ---------------------------------------------------------------------------
 // Normalized-coordinate helpers
