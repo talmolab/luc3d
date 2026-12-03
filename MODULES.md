@@ -2932,9 +2932,10 @@ one ends). Pending = `status 'pending'` and not `removed`; started = neither (ru
 Cancel). A block (a training model with its heads, or one view job) is what moves: only while it has a pending item and
 none started (`canMoveBlock`), and only below every started block (`dropTargets`: `{before, noop}`; `moveBlock` returns
 a new array of the same items, or null for a refused / no-op move; `stepTarget` the keyboard's one step). Any pending
-item can be removed (`canRemove`); a removed item keeps its place and never runs. **Exports.** `isPending`,
-`isRemoved`, `isStarted`, `nextPending`, `pendingCount`, `blocksOf`, `canMoveBlock`, `dropTargets`, `moveBlock`,
-`stepTarget`, `canRemove`, `pendingOfBlock`. **Imports.** None. **Imported by.** `ui/training-panel.js`,
+item can be removed (`canRemove`); a removed item keeps its place and never runs. A block all of whose items are
+removed is gone (`blockRemoved`): no drop target, no place in a move or a step (the Training panel no longer lists
+such a model). **Exports.** `isPending`, `isRemoved`, `isStarted`, `nextPending`, `pendingCount`, `blocksOf`,
+`blockRemoved`, `canMoveBlock`, `dropTargets`, `moveBlock`, `stepTarget`, `canRemove`, `pendingOfBlock`. **Imports.** None. **Imported by.** `ui/training-panel.js`,
 `ui/inference-panel.js`. **Tests.** `tests/test-pending-queue.mjs`.
 
 ### pose/training-recommend.js
@@ -13547,7 +13548,8 @@ config's plateau settings for its runtime lines. PENDING QUEUE: each row has an 
 `block` (its model) and `headIndex`; both run loops read a mutable queue (`pose/pending-queue.js` `nextPending`:
 the first pending row runs next, decided when the previous one ends; rows found by id, `rowIndex`). While a run
 goes, a pending row has a ✕ (`askRemoveRow`: asked in-app, then `removed: true`, status 'cancelled', "… — removed",
-never run) and a model none of whose heads started has, on its group header, a drag handle (`moveModel`: drag or
+never run; a model all of whose heads are removed leaves the progress list, its rows staying in `run.rows`, and the
+log names the model) and a model none of whose heads started has, on its group header, a drag handle (`moveModel`: drag or
 ↑ / ↓, only below every started model) and a ✕ for all its heads (`askRemoveModel`); controls from
 `ui/pending-queue.js`. Locally a model is staged (`prepare`) when its first pending head is next, with only its
 pending heads; if its staged next head is removed, the staging is released (`releaseStaged`) since Rust runs a
@@ -13627,7 +13629,8 @@ output of a failed run, Stop Early / Cancel pinned at the bottom while the shown
 status dot per head, done / training / failed / cancelled / not started) in ONE row that scrolls sideways (hidden
 scrollbar, a vertical wheel scrolls it, the edges fade where chips hide; the shown chip is scrolled into view when it
 changes), then the shown model's heads (`#trnMonHeads`: Centroid | Centered Instance from the rows' `headLabel`,
-shown with 2+ heads). A chip keeps the shown head. A model not started yet shows "Empty" in the plot
+shown with 2+ heads). A chip keeps the shown head. A model not started yet shows "Loss Curves will display after
+first epoch" in the plot
 (`emptyText`; one removed from the run before it started, `removed`: "Removed from the run", its tooltip
 "removed from the run"), no runtime lines, no images; the card keeps its tallest height so the strip does not move. One at a
 time; redraws on the panel's refresh at most every 250 ms; Esc / ✕ / scrim close, Tab trapped
@@ -13639,7 +13642,7 @@ when none of that kind is up, else "Waiting…"), looked for again every second 
 tries), 3 tries after it; never the broken-image icon; an image read for another model or tab is dropped.
 **Exports.** `openTrainingMonitor({rows | row, index, runStatus, isActive(row), errorLines, onStopEarly, onCancel,
 onShow, readFile})` → `{update, close, isOpen, show(i), index()}`, `trainingMonitor()`, `isCompletePng(bytes)`,
-`monitorGroups(rows)` → `[{key, name, rows: [index]}]`. **Imports.** `./connect/loss-plot.js`, `./connect/layers.js`, `./panel-form.js`,
+`monitorGroups(rows)` → `[{key, name, rows: [index]}]` (a model all of whose rows are `removed` is left out). **Imports.** `./connect/loss-plot.js`, `./connect/layers.js`, `./panel-form.js`,
 `../pose/training-metrics.js`. **Imported by.** `ui/training-panel.js`. **Tests.**
 `tests/e2e/training-monitor.mjs`, `tests/e2e/training-monitor-viz.mjs` (through the real desktop shim).
 

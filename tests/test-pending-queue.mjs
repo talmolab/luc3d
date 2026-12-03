@@ -7,12 +7,13 @@
  *   4. moveBlock keeps the item objects, moves a whole block (a model's heads together), refuses bad moves;
  *   5. the keyboard step (up / down one block);
  *   6. removal: only pending items; a removed item never runs and keeps its place;
- *   7. one-item blocks (the Inference panel's view jobs).
+ *   7. one-item blocks (the Inference panel's view jobs);
+ *   8. a block all of whose items are removed is gone: no drop target, no place in a move or a step.
  */
 import assert from 'node:assert/strict';
 import {
     isPending, isRemoved, isStarted, nextPending, pendingCount, blocksOf, canMoveBlock, dropTargets, moveBlock,
-    stepTarget, canRemove, pendingOfBlock,
+    stepTarget, canRemove, pendingOfBlock, blockRemoved,
 } from '../pose/pending-queue.js';
 
 const row = (id, block, status, removed) => ({ id, block, status, removed });
@@ -56,10 +57,12 @@ assert.equal(canMoveBlock(two, 'B'), false);
 // A finished model with a removed head is still started (its other head ran).
 const doneFirst = [row('A0', 'A', 'completed'), row('A1', 'A', 'cancelled', true), row('B0', 'B', 'pending'), row('C0', 'C', 'pending')];
 assert.deepEqual(dropTargets(doneFirst, 'C').map((t) => t.before), ['B', 'C', null]);
-// A block whose every item was removed is not started: a pending block may go above it.
+// A block whose every item was removed is gone (§8): no handle, and it takes no place, so C, the one model
+// left to train, has nowhere to go.
 const deadMid = [row('A0', 'A', 'running'), row('B0', 'B', 'cancelled', true), row('C0', 'C', 'pending')];
 assert.equal(canMoveBlock(deadMid, 'B'), false, 'nothing pending: no handle');
-assert.equal(ids(moveBlock(deadMid, 'C', 'B')), 'A0,C0,B0');
+assert.equal(canMoveBlock(deadMid, 'C'), false, 'the removed B is no place to go');
+assert.equal(moveBlock(deadMid, 'C', 'B'), null);
 // A block with a removed head and a pending one moves (both together).
 const halfRemoved = run();
 halfRemoved[3] = row('B1', 'B', 'cancelled', true);
@@ -109,5 +112,34 @@ assert.equal(moveBlock(jobs, 'cam5', 'cam2'), null, 'not above the running job')
 assert.equal(moveBlock(jobs, 'cam5', 'cam1'), null, 'not above a finished job');
 assert.equal(stepTarget(jobs, 'cam3', -1), undefined);
 assert.equal(stepTarget(jobs, 'cam4', -1), 'cam3');
+
+// §8 a model all of whose heads were removed is gone from the run (the Training panel no longer lists it).
+const gone = [
+    row('A0', 'A', 'running'), row('A1', 'A', 'pending'),
+    row('B0', 'B', 'pending'), row('B1', 'B', 'pending'),
+    row('X0', 'X', 'cancelled', true), row('X1', 'X', 'cancelled', true),
+    row('C0', 'C', 'pending'), row('C1', 'C', 'pending'),
+];
+assert.equal(blockRemoved(gone, 'X'), true, 'every head removed');
+assert.equal(blockRemoved(gone, 'B'), false);
+assert.equal(blockRemoved(rm, 'A'), false, 'one head removed, one started: still in the run');
+const half = run(); half[2] = row('B0', 'B', 'cancelled', true);
+assert.equal(blockRemoved(half, 'B'), false, 'one head removed, one pending: still in the run');
+assert.equal(blockRemoved(gone, 'Z'), false, 'an unknown block');
+assert.deepEqual(dropTargets(gone, 'B').map((t) => t.before), ['B', 'C', null], 'X is no drop target');
+assert.equal(dropTargets(gone, 'B').find((t) => t.before === 'C').noop, true, 'before C (past the removed X) leaves B where it shows');
+assert.deepEqual(dropTargets(gone, 'X'), [], 'a removed model does not move');
+assert.equal(canMoveBlock(gone, 'X'), false);
+assert.equal(stepTarget(gone, 'B', 1), null, 'down from B: past C, not just past the removed X');
+assert.equal(ids(moveBlock(gone, 'B', null)), 'A0,A1,X0,X1,C0,C1,B0,B1');
+assert.equal(stepTarget(gone, 'C', -1), 'B', 'up from C: before B, not before the removed X');
+assert.equal(ids(moveBlock(gone, 'C', 'B')), 'A0,A1,C0,C1,B0,B1,X0,X1');
+// A removed model at the end: the last listed model has nowhere further down to go.
+const tail = [row('A0', 'A', 'running'), row('B0', 'B', 'pending'), row('C0', 'C', 'pending'), row('X0', 'X', 'cancelled', true)];
+assert.equal(stepTarget(tail, 'C', 1), undefined, 'C is the last model listed');
+assert.equal(dropTargets(tail, 'C').find((t) => t.before === null).noop, true, 'the end is where C already is');
+assert.equal(canMoveBlock(tail, 'C'), true, 'it can still go up');
+const lone = [row('A0', 'A', 'running'), row('B0', 'B', 'pending'), row('X0', 'X', 'cancelled', true)];
+assert.equal(canMoveBlock(lone, 'B'), false, 'the one pending model left has nowhere to go (no handle)');
 
 console.log('test-pending-queue: ok');

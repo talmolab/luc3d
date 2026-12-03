@@ -11,7 +11,8 @@
  *  - under the title, the run's models: a row of chips, one per model (a dot per head for its status), that
  *    scrolls sideways when they do not fit, and a Centroid | Centered Instance toggle for the shown model's heads
  *    (`monitorGroups`); one not started yet shows "Loss Curves will display after first epoch" in the plot (sleap-app opens one model per dialog and
- *    none before it starts), one removed from the run before it started "Removed from the run";
+ *    none before it starts), one removed from the run before it started "Removed from the run" (a model all of
+ *    whose heads were removed has no chip);
  *  - the plot is LUCID's canvas port of `LossPlot.tsx` (`ui/connect/loss-plot.js`, the Connect job
  *    viewer's), drawn in LUCID's colours rather than on sleap-app's white plot;
  *  - vanilla DOM card (Esc / ✕ / scrim close, Tab trapped, `data-shortcut-modal`); it redraws on
@@ -62,7 +63,8 @@ function titleLine(text) {
 
 /**
  * The run's models for the monitor's chips: its rows grouped by model (`groupId`, in run order), each with its
- * name and its rows' indices (one per head). A row without a `groupId` is a model of its own.
+ * name and its rows' indices (one per head). A row without a `groupId` is a model of its own. A model all of whose
+ * rows were removed from the run (`removed`) is left out.
  * @param {Object[]} rows
  * @returns {{key: string, name: string, rows: number[]}[]}
  */
@@ -78,7 +80,8 @@ export function monitorGroups(rows) {
         }
         g.rows.push(i);
     });
-    return out;
+    // A model all of whose heads were removed from the run before they started has no chip.
+    return out.filter(function (g) { return g.rows.some(function (i) { return !(rows[i] && rows[i].removed === true); }); });
 }
 
 /** A row's head as its head button names it ("Centroid"). */

@@ -37,7 +37,7 @@
  *     (the running one none), a model none of whose heads started has a handle (+ a ✕ for all its heads); the ✕
  *     asks (in-app): Esc, Keep and a click outside keep the head, Remove marks it "removed"; a REAL mouse drag of
  *     C's handle above B (drop line, C dimmed) and ↑ / ↓ on the focused handle reorder the models, never above the
- *     running one; D's header ✕ removes both its heads; the run then stages and trains them in the NEW order (A,
+ *     running one; D's header ✕ removes both its heads and D leaves the list; the run then stages and trains them in the NEW order (A,
  *     C, then B with its centroid only: removed heads are never staged nor run; Rust's in-order rule holds);
  *     "5 of 8 models trained; 3 removed"; post-training inference skips B (a Top-Down model with a removed head)
  *     and D, and says so.
@@ -628,11 +628,13 @@ try {
     await page.waitForSelector('.ask-modal');
     const qD = await page.textContent('.ask-modal-message');
     await page.click('.ask-modal-ok');
-    await page.waitForFunction((d) => Array.from(document.querySelectorAll('#trnRows .trn-row[data-row^="' + d + '#"] .trn-row-text')).map((t) => t.textContent).join() ===
-        'Centroid — removed,Centered Instance — removed', mD);
-    check(qD === 'Remove model D (Centroid, Centered Instance) from this run? It has not started.' &&
-        await page.evaluate((d) => !document.querySelector('#trnRows .trn-group-head[data-model="' + d + '"] .pq-grip, #trnRows .trn-group-head[data-model="' + d + '"] .pq-remove'), mD),
-        'a model\'s header ✕ asks "Remove model D (Centroid, Centered Instance) …" and removes both heads', qD);
+    await page.waitForFunction((d) => !document.querySelector('#trnRows .trn-group-head[data-model="' + d + '"], #trnRows .trn-row[data-row^="' + d + '#"]'), mD);
+    const gD = await page.evaluate(async (d) => ({ heads: Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model),
+        rows: (await import('./ui/training-panel.js'))._trainingState().run.rows.filter((r) => r.block === d).map((r) => r.status + (r.removed ? '/removed' : '')),
+        log: document.getElementById('trnLog').textContent }), mD);
+    check(qD === 'Remove model D (Centroid, Centered Instance) from this run? It has not started.' && gD.heads.join() === [mA, mC, mB].join() &&
+        gD.rows.join() === 'cancelled/removed,cancelled/removed' && /Removed from the run: model D/.test(gD.log),
+        'a model\'s header ✕ asks "Remove model D (Centroid, Centered Instance) …"; both heads removed, D leaves the list', { qD, gD });
     // Let the run go on: A finishes, then C, then B (its centroid only).
     await page.click('#trnStopEarly');
     await page.waitForFunction(() => /Complete|Failed/.test((document.querySelector('#trnProgress .inf-status-text') || {}).textContent || ''), null, { timeout: 60000 });

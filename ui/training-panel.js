@@ -38,7 +38,8 @@
  *     validation split is LUCID's by moment (a separate validation file);
  *   - progress rows stay in the panel while the run goes (no RemoteRunCard / Watch Live); a row
  *     opens the Training Monitor (`ui/training-monitor.js`, with the validation images locally);
- *   - while a run goes, a pending head can be removed (✕, asked in-app) and a model none of whose
+ *   - while a run goes, a pending head can be removed (✕, asked in-app; a model all of whose heads are
+ *     removed leaves the progress list) and a model none of whose
  *     heads started can be dragged to train earlier or later (`ui/pending-queue.js`, rules
  *     `pose/pending-queue.js`): both loops take the first pending row when the previous one ends;
  *     a model is staged locally when its turn comes, and a worker gets one head at a time;
@@ -90,7 +91,7 @@ import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, c
 import { setAnchorCropPreview } from './anchor-crop-preview.js';
 import { drawAllOverlays } from './rendering.js';
 import { openLogDialog as openLiveLogDialog } from './log-dialog.js';
-import { isPending, isRemoved, nextPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove, pendingOfBlock } from '../pose/pending-queue.js';
+import { isPending, isRemoved, nextPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove, pendingOfBlock, blockRemoved } from '../pose/pending-queue.js';
 import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js';
 
 export const TRAINING_TAB_ID = 'tabTraining';
@@ -1365,7 +1366,10 @@ function stampRows(plans) {
 /** The run's model of block `block` (`run.groups` entry). */
 function runGroup(block) { return run.groups.find(function (g) { return g.id === block; }) || null; }
 
-/** Pending rows leave the run before they start: each stays in the list, 'cancelled' and `removed`, and never runs. */
+/**
+ * Pending rows leave the run before they start: each stays in `run.rows`, 'cancelled' and `removed`, and never runs.
+ * The progress list shows a removed head struck through; a model all of whose heads are removed leaves the list.
+ */
 function removeRows(ids, what) {
     let n = 0;
     ids.forEach(function (id) {
@@ -1385,7 +1389,10 @@ async function askRemoveRow(id) {
     const label = run.rows[k].label;
     if (!(await confirmQueueRemoval(label))) return;
     if (!isRunning() || !canRemove(run.rows, id)) return;
-    removeRows([id], label);
+    // Its model's last head left: the model leaves the list, so the log names the model.
+    const block = run.rows[rowIndex(id)].block, g = runGroup(block);
+    const last = g && modelUnstarted(block) && pendingOfBlock(run.rows, block).length === 1;
+    removeRows([id], last ? 'model ' + g.name : label);
 }
 
 /** Whether none of model `block`'s heads has started (removed ones have not). */
@@ -2440,6 +2447,8 @@ function buildProgress(root) {
             rowEls = [];
             let lastGroup = null;
             run.rows.forEach(function (r, i) {
+                // A model all of whose heads were removed is no longer listed (its rows stay in the run, removed).
+                if (blockRemoved(run.rows, r.block)) return;
                 if (grouped && r.groupId !== lastGroup) {
                     lastGroup = r.groupId;
                     const g = run.groups.find(function (x) { return x.id === r.groupId; });
