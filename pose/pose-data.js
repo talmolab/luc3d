@@ -1888,6 +1888,14 @@ export class Session {
          * @type {?Object}
          */
         this.imageModel = null;
+        /**
+         * @type {Object<string, string|null>|null} For each camera whose data
+         * file the user chose in the per-camera folder loader's chooser (#413):
+         * `"<camera dir>/<file name>"`, or null for "None". Null when the
+         * loader settled every camera on its own. Persisted as
+         * `metadata.lucid.dataFileChoices` (import-export/visibility-metadata.js).
+         */
+        this.dataFileChoices = null;
         /** @type {LazyFrameLoader|null} Set when using lazy H5 loading */
         this.lazyLoader = null;
         /**

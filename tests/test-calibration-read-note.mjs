@@ -64,11 +64,15 @@ console.log('\n4. Both folder loaders put the note in their final status');
     const single = src.slice(src.indexOf('export async function handleLoadSessionFolderSingleSlp'),
         src.indexOf('export async function attachVideosForLazyReopen'));
     const perCam = src.slice(src.indexOf('export async function handleLoadSessionFolderPerCamera'));
-    for (const [name, body] of [['single-.slp', single], ['per-camera', perCam]]) {
-        check(/catch \((\w+)\) \{[^}]*var calibError = \1;/.test(body)
-            && /calibrationReadNote\(calibFile \? calibFile\.name : null, cameras\.length, calibError,/.test(body),
-            `the ${name} loader hands a thrown parse error to the note`);
-    }
+    check(/catch \((\w+)\) \{[^}]*var calibError = \1;/.test(single)
+        && /calibrationReadNote\(calibFile \? calibFile\.name : null, cameras\.length, calibError,/.test(single),
+        'the single-.slp loader hands a thrown parse error to the note');
+    // The per-camera loader parses its calibration in `scanPerCameraFolder` (#413).
+    const scan = src.slice(src.indexOf('export async function scanPerCameraFolder'),
+        src.indexOf('export function sessionDataFilePlan'));
+    check(/catch \((\w+)\) \{[^}]*calibError = \1;/.test(scan) && /calibError: calibError, calibText: calibText/.test(scan)
+        && /calibrationReadNote\(calibFile \? calibFile\.name : null, cameras\.length, scan\.calibError, scan\.calibText\)/.test(perCam),
+        'the per-camera loader hands a thrown parse error to the note');
     check(/calibNote = calibrationReadNote\(/.test(single) && /finalMsg \+= ' — ' \+ calibNote/.test(single),
         'the single-.slp folder loader');
     check(/calibNote = calibrationReadNote\(/.test(perCam) && /statusMsg \+= ' — ' \+ calibNote/.test(perCam),
