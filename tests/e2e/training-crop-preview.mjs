@@ -2,14 +2,15 @@
  * training-crop-preview.mjs — a model's crop size and crop preview in the Models modal (Training ▸ Edit models…;
  * sleap-app AnchorPartField, `cropWarnings.ts`; sizes from pose/training-crop-size.js), on the shared two-view
  * session (cam1, cam2, 320x240, user instances A=(11+f, 22) B=(33+f, 44) on frames 0-5):
- *   1. Top-Down: "Crop Size 112 px (Auto)" (100 px floor + 56 px padding for ±180° / scale 1.1, stride 16), each
- *      Anchor Part node with its visibility (100%);
+ *   1. Top-Down: "Crop Size 112 px (Auto)" (100 px floor + 56 px padding for ±180° / scale 1.1, stride 16) in the
+ *      heads' box on the Centered Instance tab only (Anchor Part, both heads', above the box), each Anchor Part node
+ *      with its visibility (100%);
  *   2. the eye draws a dashed orange square around each animal in every view (pixels on the overlay canvas),
  *      centred on the centre of mass (Auto) or the anchor node, 112 video px wide; off again clears it;
  *   3. Full Configuration ▸ Centered Instance: "Auto: 112 px from your labels."; Crop Size 64 -> "64 px" and
  *      sleap-app's "only 64px after input scaling" warning in the modal and the dialog; 16 -> also "clipped";
  *   4. two models (One per view): each its own crop, and the preview draws on the shown model's views only;
- *      closing the modal drops the preview at once; Bottom-Up hides the row and drops the preview.
+ *      closing the modal (✕, which keeps the split) drops the preview at once; Bottom-Up hides the row and drops the preview.
  * Usage: node tests/e2e/training-crop-preview.mjs   (PORT= to move its server; SHOT=file.png screenshots the preview)
  */
 import { chromium } from 'playwright';
@@ -17,7 +18,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels } from './fixtures/training-models.js';
+import { openModels, closeModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -45,9 +46,17 @@ try {
     await page.waitForSelector('.panel-rail-btn[data-tab="tabTraining"]', { state: 'attached' });
     await page.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
     await loadTrainingSession(page);
+    await addAllViewsModel(page);
     await openModels(page);
     await page.selectOption('#trnModelType', 'top_down');
+    // Crop Size is the centered-instance head's: in that tab of the heads' box only.
+    const cropHidden = () => page.evaluate(() => document.getElementById('trnCrop').hidden);
+    await page.click('#trnMmDrawer .trn-headtab[data-slot="centroid"]');
+    check(await cropHidden(), 'Centroid tab: no Crop Size (it is the centered-instance head\'s)');
+    await page.click('#trnMmDrawer .trn-headtab[data-slot="centered_instance"]');
     await page.waitForFunction(() => document.getElementById('trnCrop') && !document.getElementById('trnCrop').hidden);
+    check(await page.evaluate(() => document.getElementById('trnCrop').closest('#trnHeadBody') !== null
+        && document.getElementById('trnAnchor').closest('#trnHeadBox') === null), 'Crop Size is inside the heads\' box, Anchor Part (both heads) above it');
 
     /** The panel's crop line, the eye, the preview and each view's orange pixels (redrawn first unless `noRedraw`). */
     const S = (noRedraw) => page.evaluate(async (noRedraw) => {
@@ -137,6 +146,7 @@ try {
     await page.click('#trnMmModels .trn-mm-card:nth-child(2) .trn-mm-name');
     await page.waitForFunction(() => document.getElementById('trnMmName').value === 'cam2');
     await page.selectOption('#trnModelType', 'top_down');
+    await page.click('#trnMmDrawer .trn-headtab[data-slot="centered_instance"]');
     await page.waitForFunction(() => document.getElementById('trnCrop') && !document.getElementById('trnCrop').hidden);
     await page.click('#trnCropPreview');
     const s4 = await S();
@@ -146,8 +156,7 @@ try {
     const s4a = await S();
     check(s4a.preview && Object.keys(s4a.preview).join() === 'cam1' && s4a.views.cam1.orange > 100 && s4a.views.cam2.orange === 0,
         'showing cam1\'s model moves the preview to cam1', { preview: s4a.preview, cam1: s4a.views.cam1.orange, cam2: s4a.views.cam2.orange });
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await closeModels(page, 'x');
     const s4b = await page.evaluate(async () => {
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         const P = await import('./ui/anchor-crop-preview.js');
@@ -157,7 +166,7 @@ try {
     });
     check(s4b.preview === null && s4b.squares === 0, 'modal closed: the preview is gone at once', s4b);
     const cards = await page.$$eval('#trnModelCards .trn-sum-card', (cs) => cs.length);
-    check(cards === 1, 'Cancel kept the one model', cards);
+    check(cards === 2, 'closing kept the split: two models on the panel', cards);
     await openModels(page);
     await page.selectOption('#trnModelType', 'bottom_up');
     const s4d = await S();

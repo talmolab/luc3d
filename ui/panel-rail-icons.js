@@ -102,6 +102,8 @@ export const RAIL_ICONS = {
     // Toast icons (ui/connect/notify.js)
     check: '<path d="M20 6 9 17l-5-5"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    // A pending run item's drag handle (ui/pending-queue.js)
+    'grip-vertical': '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
 };
 
 /** The full `<svg>` for a Lucide icon name, sized by CSS (`.panel-rail-icon svg`). */

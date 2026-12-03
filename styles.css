@@ -4556,10 +4556,12 @@ input[type="range"]::-moz-range-track {
 .progress-hint ol { margin: 6px 0; padding-left: 18px; }
 .progress-hint li + li { margin-top: 2px; }
 
-/* Dismiss (a startup error, pose/initialization.js) — right-aligned, as the
-   image check's Cancel. */
+/* Dismiss (a startup error, pose/initialization.js) and Cancel (an operation
+   that can stop part-way: ui/loading-overlay.js setLoadingCancel) —
+   right-aligned, as the image check's Cancel. */
 .loading-actions { display: flex; justify-content: flex-end; }
-.loading-actions #loadingDismiss { margin-top: 16px; }
+.loading-actions #loadingDismiss, .loading-actions #loadingCancel { margin-top: 16px; }
+.loading-actions #loadingCancel[hidden] { display: none; }
 
 /* --------------------------------------------------------------------------
    Keyboard Key
@@ -8978,22 +8980,41 @@ div.track-summary-steps { padding-left: 0; }
 .trn-seg-btn:last-child { border-right: none; }
 .trn-seg-btn[aria-pressed="true"] { background: var(--accent-dim); color: var(--text-primary); }
 .trn-seg-btn:disabled { cursor: default; opacity: 0.6; }
-.trn-tabs { margin-bottom: 2px; }
+/* The shown model's heads (Top-Down: Centroid | Centered Instance): a tabbed card. The tabs sit on its top edge, the
+   selected one joined to it (same fill, over the card's border), and the card holds only that head's own fields; the
+   model's own fields (Anchor Part) stay above it. One head: no tabs, no frame. */
+.trn-headbox { display: flex; flex-direction: column; }
+.trn-headtabs { display: flex; align-items: flex-end; gap: 3px; padding: 0 8px; margin-bottom: -1px; position: relative; z-index: 1; }
+.trn-headtab { flex: none; padding: 4px 12px; font-size: 10.5px; color: var(--text-muted); background: var(--bg-primary); cursor: pointer;
+  border: 1px solid var(--border-color); border-bottom: none; border-radius: 5px 5px 0 0; box-shadow: inset 0 -1px 0 var(--border-light); }
+.trn-headtab:hover { color: var(--text-primary); }
+.trn-headtab[aria-selected="true"] { background: var(--bg-secondary); color: var(--text-primary); border-color: var(--border-light);
+  box-shadow: inset 0 2px 0 var(--accent); }
+.trn-headtab:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.trn-headbody { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border-light); border-radius: 6px;
+  background: var(--bg-secondary); }
+.trn-headbox-one .trn-headbody { padding: 0; border: none; border-radius: 0; background: none; }
 .trn-chips { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
 /* Training ▸ Models to train… (ui/training-models-modal.js): models in the centre, the views folded, a settings side panel, the 3D view. */
 .trn-mm { min-width: 760px; min-height: 420px; }
 .trn-mm-main { gap: 10px; }
 .trn-mm-split { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .trn-mm-split .inf-mm-label { margin-right: 4px; }
+.trn-mm-split .trn-mm-addmodel { margin-left: auto; }
+.trn-mm-fold > .trn-mm-split { margin-bottom: 8px; }
 .trn-mm-models { display: flex; flex-direction: column; gap: 8px; }
+.trn-mm-fold > .trn-mm-models { margin-bottom: 10px; }
+/* A click anywhere on a card selects its model (ui/training-models-modal.js). */
 .trn-mm-card { border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-tertiary); padding: 8px 10px;
-  display: flex; flex-direction: column; gap: 7px; }
+  display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
 .trn-mm-card.hl { border-color: rgba(102, 126, 234, 0.6); }
 .trn-mm-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.trn-mm-card.ctx { outline: 1px dashed var(--accent); outline-offset: 2px; }   /* its right-click menu is open */
+/* A card's right-click menu (Rename, Make copy, Delete): the app's menu look, on the modal's scrim. */
+.cw-menu.trn-mm-menu { min-width: 140px; }
 .trn-mm-cardtop { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .trn-mm-name { flex: 1; min-width: 0; background: none; border: none; padding: 0; text-align: left; cursor: pointer; color: var(--text-primary);
   font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.trn-mm-name:hover { text-decoration: underline; }
 .trn-mm-badge { flex: none; font-size: 10px; color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
 .trn-mm-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .trn-mm-tag { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; padding: 1px 2px 1px 8px; border-radius: 10px;
@@ -9035,9 +9056,12 @@ div.track-summary-steps { padding-left: 0; }
 .trn-mm-run { padding: 2px 0 10px; display: flex; flex-direction: column; gap: 8px; }
 .trn-mm-drawer { width: 330px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border-color); background: var(--bg-primary); }
 .trn-mm-drawerhead { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-bottom: 1px solid var(--border-color); }
-.trn-mm-nameinput { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); background: transparent;
-  border: 1px solid transparent; border-radius: 4px; padding: 3px 5px; }
-.trn-mm-nameinput:hover, .trn-mm-nameinput:focus { border-color: var(--border-light); background: var(--bg-secondary); }
+/* The model's name: a text field that looks like one (a border and a fill), stronger on hover and focus. */
+.trn-mm-nameinput { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); background: var(--bg-secondary);
+  border: 1px solid var(--border-light); border-radius: 4px; padding: 3px 5px; cursor: text; }
+.trn-mm-nameinput:hover { border-color: var(--text-muted); background: var(--bg-tertiary); }
+.trn-mm-nameinput:focus { outline: none; border-color: var(--accent); background: var(--bg-tertiary); box-shadow: 0 0 0 1px var(--accent); }
+.trn-mm-nameinput:disabled { cursor: default; opacity: 0.7; }
 .trn-mm-drawerbody { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 .trn-mm-drawerfoot { padding: 8px 12px; border-top: 1px solid var(--border-color); }
 .trn-mm-strip { display: none; }
@@ -9046,6 +9070,10 @@ div.track-summary-steps { padding-left: 0; }
 .trn-mm-drawer.collapsed > .trn-mm-strip { display: block; margin: 8px auto; writing-mode: vertical-rl; transform: rotate(180deg); background: none;
   border: 1px solid var(--border-light); border-radius: 5px; color: var(--text-secondary); font-size: 11px; padding: 10px 3px; cursor: pointer; white-space: nowrap; }
 .trn-mm-drawer.collapsed > .trn-mm-strip:hover { color: var(--text-primary); background: var(--bg-tertiary); }
+/* No model to show (none yet, or the last one deleted): a placeholder instead of the settings. */
+.trn-mm-drawerempty { display: none; }
+.trn-mm-drawer.empty > :not(.trn-mm-drawerempty) { display: none; }
+.trn-mm-drawer.empty > .trn-mm-drawerempty { display: block; margin: 12px; }
 /* Training panel: the models summary (the settings live in the Models modal). */
 .trn-sum-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .trn-sum-cards { display: flex; flex-direction: column; gap: 6px; }
@@ -9107,6 +9135,24 @@ div.track-summary-steps { padding-left: 0; }
 .trn-row-open { cursor: pointer; }
 .trn-row-open:hover .trn-row-text, .trn-row-open:focus-visible .trn-row-text { text-decoration: underline; }
 .trn-row-chart { margin-left: auto; opacity: 0.6; flex-shrink: 0; }
+/* A running run's pending items (ui/pending-queue.js): a drag handle and a remove ✕ (Training rows, Inference jobs). */
+.pq-list { position: relative; }
+.pq-grip, .pq-remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: 3px; background: transparent; color: var(--text-muted); flex-shrink: 0; cursor: pointer; }
+.pq-grip { cursor: grab; touch-action: none; }
+.pq-grip[aria-disabled="true"] { cursor: default; opacity: 0.35; }
+.pq-icon { display: inline-flex; }
+.pq-icon svg { width: 12px; height: 12px; }
+.pq-grip:not([aria-disabled="true"]):hover { color: var(--text-primary); background: var(--bg-tertiary); }
+.pq-remove:hover { color: var(--error-color); background: var(--bg-tertiary); }
+.pq-grip:focus-visible, .pq-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pq-dragging { opacity: 0.4; }
+.pq-drop-line { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 1; }
+body.pq-drag-active, body.pq-drag-active * { cursor: grabbing !important; user-select: none; }
+.trn-row-lab .pq-remove, .trn-group-head .pq-remove, .inf-view .pq-remove { margin-left: auto; }
+.trn-row-chart + .pq-remove { margin-left: 2px; }
+.trn-removed .trn-row-text { text-decoration: line-through; }
+.inference-panel .inf-job { cursor: default; }
 .trn-mon-scrim { position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.55); display: flex;
   align-items: center; justify-content: center; padding: 16px; }
 .trn-mon { width: min(760px, 100%); max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;
@@ -9119,6 +9165,31 @@ div.track-summary-steps { padding-left: 0; }
 .trn-mon-x:hover { color: var(--text-primary); background: var(--bg-tertiary); }
 .trn-mon-x .inf-icon { width: 14px; height: 14px; }
 .trn-mon-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 10px; }
+/* The run's models (Centroid | Centered Instance …): pinned under the title, wraps when there are many. */
+/* The run's models: a chip per model (scrolls sideways, edges fade where chips hide), then the shown model's heads. */
+.trn-mon-models { margin: 2px 16px 8px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.trn-mon-chipsbox { position: relative; min-width: 0; }
+.trn-mon-chipsbox::before, .trn-mon-chipsbox::after { content: ""; position: absolute; top: 0; bottom: 0; width: 28px; z-index: 1;
+  pointer-events: none; opacity: 0; transition: opacity var(--transition-fast); }
+.trn-mon-chipsbox::before { left: 0; background: linear-gradient(90deg, var(--bg-secondary), transparent); }
+.trn-mon-chipsbox::after { right: 0; background: linear-gradient(270deg, var(--bg-secondary), transparent); }
+.trn-mon-chipsbox.fade-l::before, .trn-mon-chipsbox.fade-r::after { opacity: 1; }
+.trn-mon-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 1px; }
+.trn-mon-chips::-webkit-scrollbar { display: none; }
+.trn-mon-chip { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; background: transparent;
+  border: 1px solid var(--border-color); border-radius: 14px; color: var(--text-secondary); cursor: pointer; font-size: 12px; white-space: nowrap; }
+.trn-mon-chip:hover { border-color: var(--border-light); color: var(--text-primary); }
+.trn-mon-chip[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); color: var(--text-primary); }
+.trn-mon-chip:focus-visible, .trn-mon-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.trn-mon-dots { display: inline-flex; gap: 3px; }
+.trn-mon-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; box-sizing: border-box; }
+.trn-mon-dot.done { background: var(--success-color); }
+.trn-mon-dot.running { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.trn-mon-dot.failed { background: var(--error-color); }
+.trn-mon-dot.cancelled { background: var(--text-muted); }
+.trn-mon-dot.pending { border: 1.5px solid var(--text-muted); }
+.trn-mon-heads { align-self: flex-start; max-width: 100%; }
+.trn-mon-heads .trn-seg-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; padding: 5px 14px; }
 .trn-mon-runtime { font-size: 12px; line-height: 1.45; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .trn-mon-runtime strong { color: var(--text-primary); font-weight: 700; }
 .trn-mon-foot { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border-color); flex-shrink: 0; }

@@ -2824,17 +2824,23 @@ reason}`, `interpolationProblem(lists)`, `ID_MODEL_TYPES`, `BOX_MODEL_TYPES`,
 
 **Purpose.** The models a training run trains, DOM-free: each model has a name, a colour (the Inference panel's
 palette) and the camera views whose labelled frames train it; its settings are held with it by the panel. A view is a
-camera NAME (it stands for that camera in every session) and may train several models. An `auto` model ("One model,
-all views", the default) follows every view until its views are edited. Quick splits: all / per view / by name
+camera NAME (it stands for that camera in every session) and may train several models. There is no default model.
+An `auto` model ("One model, all views", sleap-app's training) follows every view until its views are edited. A copy
+(`copyModel`, the modal's right-click Make copy) is a `structuredClone` of everything the model holds with a fresh id, the
+first free colour and a Finder-style name (`copyModelName`: "X copy", then the first free "X copy N", names compared
+ignoring case; a copy of "X copy" / "X copy N" is named from "X"; a name that would pass `MODEL_NAME_MAX` (60, the
+name field's limit) loses the end of "X", never its suffix). Quick splits: all / per view / by name
 token (`viewToken`: `Camera1_topB` → `top`). After training each view gets ONE model (`inferenceModelOf`: the
 user's pick, else the fewest views, the first on a tie). Run names follow sleap-app (`YYMMDD_HHMMSS.<head>.n=<N>`)
 and add the model's name when the run trains several; `RUN_NAME_RE` is the charset Rust will accept.
 
-**Exports.** `MODEL_COLORS`, `ALL_VIEWS_NAME`, `orderedViews(list, allViews)`, `freeColor(models)`,
-`newModelName(models)`, `createModel(models, {name, views, auto, extra})`, `modelViews(model, available)`,
+**Exports.** `MODEL_COLORS`, `ALL_VIEWS_NAME`, `MODEL_NAME_MAX`, `orderedViews(list, allViews)`, `freeColor(models)`,
+`newModelName(models)`, `createModel(models, {name, views, auto, extra})`, `copyModelName(name, models)`,
+`copyModel(model, models, id)`, `modelViews(model, available)`,
 `setModelViews` / `toggleModelView` / `addModelViews` / `removeModelViews` (mutate the model; it stops being
 `auto`), `modelsOfView(models, view, available)`, `viewToken(view)`, `viewTokens(views)`,
-`splitViews('all'|'perview'|'name', views)`, `modelProblems(models, available)` → `{unused, empty}`,
+`splitViews('all'|'perview'|'name', views)`, `modelProblems(models, available)` → `{unused, empty}` (no model at
+all: nothing `unused`),
 `inferenceModelOf(models, view, prefs, available)`, `modelRunLabel(headLabel, model, multi)`, `safeRunPart(s)`,
 `uniqueRunParts(models)` (each model's run-name part, `_2`, `_3`… when names sanitize alike),
 `trainingRunName({timestamp, head, model, multi, nFrames})`, `RUN_NAME_RE`.
@@ -2908,13 +2914,29 @@ post-training step): the targets (`nothing` first, then the Inference panel's: c
 frames with predictions, entire session, random sample; no custom range / suggestions / clip), the defaults
 (Random sample of 20, Skip user labeled off, Existing predictions Replace), the Inference panel pipeline of a
 trained model type, which trained folders run on which views (`trainedModels`: per fully trained model, its views
-and its folders in head order; `handoffPlan(trained, snapshot, prefs)`: ONE model per view (the user's pick, else the
+and its folders in head order; `incomplete` / `removed` name the models left out, `removed` those with a head the user
+took out of the run before it started (`pose/pending-queue.js`); `handoffPlan(trained, snapshot, prefs)`: ONE model per view (the user's pick, else the
 fewest views) and one pipeline (the type covering the most views; the other models named in `skipped`)), and the
 skeleton check (`skeletonChangeProblem`: the merge needs the same node names). **Exports.** `POST_TRAINING_TARGETS`,
 `POST_TRAINING_DEFAULTS`, `POST_TRAINING_TARGET_HINT`, `inferencePipelineFor(modelType)`, `trainedModels(rows, groups)`,
 `handoffPlan(trained, snapshot, prefs)`, `skeletonChangeProblem(trained, current)`.
 **Imports.** None. **Imported by.** `ui/training-panel.js`. **Tests.** `tests/test-training-handoff.mjs`,
-`tests/e2e/desktop-training.mjs` §7–8, `tests/e2e/connect-training.mjs` §5.
+`tests/e2e/desktop-training.mjs` §7–8, §10, `tests/e2e/connect-training.mjs` §5.
+
+### pose/pending-queue.js
+
+**Purpose.** The rules for changing a RUNNING run's pending items, DOM-free: the Training panel's progress rows (one
+per head per model) and the Inference panel's local view jobs. An item is `{id, block, status, removed?}`; the array
+order is the run order and the next item to run is always the FIRST pending one (`nextPending`, read when the previous
+one ends). Pending = `status 'pending'` and not `removed`; started = neither (running, finished, failed, cancelled by
+Cancel). A block (a training model with its heads, or one view job) is what moves: only while it has a pending item and
+none started (`canMoveBlock`), and only below every started block (`dropTargets`: `{before, noop}`; `moveBlock` returns
+a new array of the same items, or null for a refused / no-op move; `stepTarget` the keyboard's one step). Any pending
+item can be removed (`canRemove`); a removed item keeps its place and never runs. A block all of whose items are
+removed is gone (`blockRemoved`): no drop target, no place in a move or a step (the Training panel no longer lists
+such a model, nor the Inference panel such a job). **Exports.** `isPending`, `isRemoved`, `isStarted`, `nextPending`, `pendingCount`, `blocksOf`,
+`blockRemoved`, `canMoveBlock`, `dropTargets`, `moveBlock`, `stepTarget`, `canRemove`, `pendingOfBlock`. **Imports.** None. **Imported by.** `ui/training-panel.js`,
+`ui/inference-panel.js`. **Tests.** `tests/test-pending-queue.mjs`.
 
 ### pose/training-recommend.js
 
@@ -4393,7 +4415,8 @@ action: pairing (`pairWithTicket` incl. `sleap1…` codes, `pairWithCode` = `rea
 -> pair), connect / select / disconnect / forget (`clients.leave`), `clientFor` + managed connections with
 WS->iroh fallback, `refreshWorkerInfo`, `listJobs`/`jobDetail`/`cancelJobOn`/`deleteJobsOn`,
 `browseRemoteDir(On)`/`mountsFor`/`devicesFor`/`statWorkerPath`, `setDeviceName`, path rules / output dirs,
-`submitJob` (awaited, multi-model split) / `submitJobsOn` (fire and track) / `cancelJob` / `stopJob`,
+`submitJob` (awaited, multi-model split; LUCID `options.runPart {index, count}` with `options.run {id}`: one model of a
+split train spec sent on its own, with the `run` the split would give it — the Training panel's queue) / `submitJobsOn` (fire and track) / `cancelJob` / `stopJob`,
 `fetchResultBlob` / `fetchResultBlobOn(workerId, …)`, `markJobFetched(jobId)`, `resumeTrackedJobs`; `submitJobsOn` takes
 `opts.run` / `opts.label`; `planPairingForText` (non-throwing pairing-form plan); job subscriptions that resume from the persisted `lastSeq`
 (`resubscribeWorker`, which after each re-attach asks `jobs.status` and ends a job the worker marked
@@ -4523,8 +4546,10 @@ inference config (one spec, or one per video for `random` / a restricted
 spec per training group (`buildTrainSpec`: the group's configs in training order, `model_types`, the
 group's training `.slp` inline as `labels_content`, project tag, `output_dir`; the store's `submitJob`
 splits it per model and hoists each config's run name), the payload limits (`payloadCheck`: warn above
-10 MB, refuse above 150 MB, sleap-app's), chunked `bytesToBase64`, and the progress rows (`initialRows`,
-`rowWithTelemetry` over `job-stream.js`'s reducer, `finishRow`, `rowText` with sleap-app's row texts). No
+10 MB, refuse above 150 MB, sleap-app's), chunked `bytesToBase64`, and the progress rows (`initialRows`: each row
+carries `groupId`, `groupName`, `head` and `headLabel`, which the Training Monitor groups by;
+`rowWithTelemetry` over `job-stream.js`'s reducer, `finishRow`, `rowText` with sleap-app's row texts, plus "… — removed"
+for a pending row taken out of the run, `pose/pending-queue.js`). No
 `val_labels_path`: the protocol takes a validation file only as a worker path, so sleap-nn splits at
 random on the worker. **Imports.** `./job-stream.js`. **Imported by.** `ui/training-panel.js`.
 **Tests.** `tests/test-remote-training-plan.mjs`, `tests/e2e/connect-training.mjs`.
@@ -4650,7 +4675,7 @@ Calibration and `envSkeleton` remain per-session.
 **Imported by.** `pose/initialization.js`, `pose/triangulation.js`,
 `pose/tracker.js`, `import-export/save-load.js`,
 `import-export/slp-import.js`, `import-export/plane-metadata.js`,
-`loading/session-loader.js`, and most of `ui/` (info-panel, rendering,
+`loading/session-loader.js`, `loading/folder-load-cancel.js`, and most of `ui/` (info-panel, rendering,
 identity-assignment, export-modals, sessions-panes, layout-controls, ui-wiring,
 view-align-modal, the plane panels, origin-definition / origin-rebase,
 id-switch-modal / id-switch-highlight, image-embedder, identity-gallery,
@@ -4815,6 +4840,14 @@ unaffected (every current confirm sits AFTER its picker anyway).
   field, the default pre-selected; Enter submits, Esc / Cancel → null.
 - `askAlert(message, opts?)` → `Promise<void>`. Browser: `window.alert`.
   Desktop: the in-app modal with one OK button. (No app call site yet.)
+- `askConfirmInApp(message, {title, okLabel, cancelLabel, danger}?)` → `Promise<boolean>`:
+  the in-app modal on EVERY build (web too), for a question asked while a run
+  goes on (removing a pending Training / Inference item, `ui/pending-queue.js`):
+  the browser's `confirm()` would block the page and its progress handling.
+  Esc, Cancel and a press-and-release on the scrim answer false; `danger` makes
+  OK a red `.danger` button and starts the focus on Cancel. Enter answers yes only
+  on OK (anywhere else it cancels); Tab cycles the two buttons; focus goes back
+  to the element that asked.
 - `isDesktopShell()` — `window.lucidDesktop` present.
 
 **The in-app modal** (`showAskModal`, internal) is the shared
@@ -4828,12 +4861,31 @@ underneath also acts, and is removed on close.
 **Imported by.** `import-export/save-load.js` (New Project, very large save,
 JSON project over 50 MB), `ui/sessions-panes.js` (`removeSession`),
 `ui/ui-wiring.js` (Track ▸ Swap Tracks), `ui/export-modals.js` (JSON labels and
-3D video in-memory confirms), `ui/overlay-export-modal.js` (in-memory confirm).
+3D video in-memory confirms), `ui/overlay-export-modal.js` (in-memory confirm),
+`ui/pending-queue.js` (`askConfirmInApp`: remove a pending run item).
 
 **Tests.** `tests/test-no-sync-dialogs.mjs` (the guard);
 `tests/e2e/desktop-dialogs.mjs` (desktop: New Project / Delete session through
 `lucidDesktop.confirm`, Swap Tracks through the in-app modal, fallbacks;
 browser: the same native texts, accept / dismiss).
+
+### ui/pending-queue.js
+
+**Purpose.** The controls of a running run's PENDING items, shared by the Training panel's progress rows, the Inference
+panel's local view jobs and the remote run's queued jobs (`ui/connect/remote-inference.js`): `queueGrip({name,
+disabled, tip})` (a `<button class="pq-grip">`, Lucide GripVertical; `disabled` → `aria-disabled`, still focusable so
+its title reads), `queueRemoveButton({name, onRemove, tip})` (`.pq-remove` ✕), `confirmQueueRemoval(name, note)`
+(`askConfirmInApp`: "Remove <name> from this run? It has not started." with Remove (danger) / Keep; Esc, Keep and a
+click outside keep it; in-app on every build since a blocking `confirm()` would stop the run's progress handling),
+and `enableQueueDrag(list, {targets, step, onDrop})`: wired ONCE per list, delegated (the panels rebuild their rows);
+each element of a block carries `data-pq-block`. Pointer events (WKWebView-safe), a 4 px threshold, the block dimmed
+(`.pq-dragging`), a `.pq-drop-line` at the nearest allowed place (`targets` from `pose/pending-queue.js`
+`dropTargets`; none at a no-op place), Esc cancels; ↑ / ↓ (or Alt+↑ / Alt+↓) on a focused handle moves one place and
+keeps the focus on it. `isQueueDragging()`: a panel holds off rebuilding its rows mid-drag. Styles: `.pq-*` in
+styles.css. **Exports.** `queueGrip`, `queueRemoveButton`, `confirmQueueRemoval`, `enableQueueDrag`,
+`isQueueDragging`. **Imports.** `./ask.js`, `./panel-rail-icons.js`. **Imported by.** `ui/training-panel.js`,
+`ui/inference-panel.js`, `ui/connect/remote-inference.js`. **Tests.** e2e `desktop-training` §10, `connect-training`
+§9, `desktop-inference` §9, `connect-inference-merge` §12.
 
 ### ui/folder-confirm-tip.js
 
@@ -5141,7 +5193,7 @@ import-free, so the text half runs in Node.
 
 **Imported by.** `ui/ui-wiring.js`, `ui/sessions-panes.js`,
 `pose/initialization.js`, `loading/session-loader.js`,
-`import-export/slp-import.js`, `import-export/save-load.js`.
+`import-export/slp-import.js`, `import-export/save-load.js`, `loading/folder-load-cancel.js`.
 
 **Coverage.** `tests/test-frame-readout.mjs` (the text, incl. agreement with
 `seekbarTooltipText`) and `tests/e2e/frame-readout.mjs` (real app: seekbar
@@ -5777,7 +5829,7 @@ In-memory only; see `ui/app-state.js`.
 
 **Imported by.** `pose/initialization.js`, `pose/tracker.js`,
 `pose/triangulation.js`, `import-export/save-load.js`,
-`import-export/slp-import.js`, `loading/session-loader.js`,
+`import-export/slp-import.js`, `loading/session-loader.js`, `loading/folder-load-cancel.js`,
 `ui/rendering.js`, `ui/identity-assignment.js`, `ui/export-modals.js`,
 `ui/sessions-panes.js`, `ui/ui-wiring.js`.
 
@@ -6064,7 +6116,7 @@ handler calls `e.stopPropagation()` (the toolbar's action menus,
 bridges into both test runners and unit-tests against plain object stubs.
 
 **Imported by.** `ui/ui-wiring.js`, `ui/settings.js`, `ui/interaction.js`,
-`loading/video.js`.
+`loading/video.js`, `ui/loading-overlay.js`.
 
 **Modal owns the keyboard.** `shouldIgnoreShortcut` is true while any element with
 `data-shortcut-modal` is in the document (`shortcutModalOpen`; the worker file browser and the
@@ -6220,7 +6272,20 @@ no bar. Pinned by `tests/e2e/fixtures/progress-card.js`.
   restarts it). `estimateRemainingMs(samples, done, total)`,
   `formatRemaining(ms)` and the clock hook `__setLoadingOverlayClock(fn)` are
   exported for tests; the raw estimate is `#loadingEta[data-ms]`.
-- `hideLoading()` — hides the overlay and resets the bar (and stops `setLoadingCpu`).
+- `hideLoading()` — hides the overlay and resets the bar (and stops `setLoadingCpu`,
+  and takes away Cancel).
+- **Cancel** (opt-in): `setLoadingCancel(onCancel)`, or `opts.onCancel` on
+  `showLoading` / `showLoadingProgress`, shows the card's `#loadingCancel`
+  button and takes Esc until `hideLoading()` or `setLoadingCancel(null)`; later
+  calls of the same run need not repeat it (arming again with the same function
+  keeps a cancel already asked for). A click or Esc calls `onCancel` ONCE,
+  disables the button, and the main line reads `CANCELLING_TEXT`
+  ("Cancelling…") whatever the run writes next, until the card hides; the
+  operation stops at its own next checkpoint. Esc is a `window` capture-phase
+  listener that stops the event (no other Esc handler acts on it), except while
+  a dialog (`MODAL_LAYER_SELECTOR`, above the card) is open, which keeps its Esc;
+  a hidden card takes no Esc. A card without it looks and behaves as before.
+  Used by the session-folder loads (`loading/folder-load-cancel.js`).
 - `setLoadingCpu(source)` — a CPU line and last-minute graph under the detail
   line (`#loadingHardware` = `#loadingCpu` + `#loadingGraph`), sampled every
   `CPU_SAMPLE_MS` as busy thread-ms / cores via `createLoadMeter`; the tooltip
@@ -6255,7 +6320,8 @@ no bar. Pinned by `tests/e2e/fixtures/progress-card.js`.
 - `PROGRESS_INTERVAL_MS` (250), `CPU_SAMPLE_MS` (1000).
 
 **Imports from project modules.** `./progress-delta.js` (`noteProgress` — the
-bar's lit stretch, called from `_setFill`; import-free), `./load-graph.js` (`createLoadMeter`,
+bar's lit stretch, called from `_setFill`; import-free), `./keyboard-target.js`
+(`MODAL_LAYER_SELECTOR`, for Cancel's Esc; import-free), `./load-graph.js` (`createLoadMeter`,
 `createBusyClock`, `createLoadGraph`, `formatCpuLoad`, `setLoadLine`, `cpuCores` —
 itself import-free and DOM-free at load), `./browser-hints.js`
 (`renderBraveFingerprintingHint`; also import-free and DOM-free at load). Safe under the Node test stubs: every DOM access is
@@ -6265,7 +6331,7 @@ null-guarded (no `#loadingHardware` → `setLoadingCpu` does nothing), and with 
 **Imported by.** `import-export/save-load.js` (re-exports `showLoading`/
 `hideLoading`), `pose/tracker.js`, `pose/triangulation.js`, `ui/export-modals.js`,
 `ui/id-switch-modal.js`, `loading/session-loader.js` (Load Single Session
-Folder's three-step progress).
+Folder's three-step progress), `loading/folder-load-cancel.js` (`setLoadingCancel`).
 
 **Notes / caveats.**
 - **The fill animates `transform: scaleX()`** under a 250 ms linear transition
@@ -9367,7 +9433,7 @@ multi-video docking layout.
 **Imported by.** `pose/initialization.js`, `ui/info-panel.js`,
 `ui/ui-wiring.js`, `ui/view-align-modal.js`
 (`syncRotationUI`), `loading/session-loader.js`, `import-export/save-load.js`,
-`import-export/slp-import.js`.
+`import-export/slp-import.js`, `loading/folder-load-cancel.js`.
 
 **Decoder pool cold reserve.** `switchSession` keeps `state._decoderPoolCold[]`
 beside `state.decoderPool[]`: when the incoming session has fewer cameras,
@@ -13150,7 +13216,9 @@ predictions back. A replica of sleap-app's Inference panel (`InferencePanel.tsx`
 (Track only, Pipeline, Models, Data, Inference, Tracking › Advanced,
 Post-processing, Remote), same defaults, labels and hints, same progress block
 (status + elapsed, bar with `n / total frames` and %, fps, ETA, error box,
-Cancel, Load Results, log tail + Expand window, Copy Log, Dismiss).
+Cancel, Load Results, log tail + Expand window, Copy Log, Dismiss). The Expand
+window is `ui/log-dialog.js`: it follows the log while open (local `run.log`, or
+the remote run's `fullLog` re-read).
 LUCID differences: one sleap-nn job PER VIEW, each view with ITS model:
 Models ▸ **Assign models…** opens `ui/inference-models-modal.js` (one model per
 view, one model for several views; every view starts with no model, and a view
@@ -13170,6 +13238,12 @@ available; no Full Configuration window (its settings are all in the panel);
 Backend offers Local only (`INFERENCE_BACKENDS`, the seam for a SLEAP Connect
 worker). The log tail is not a scroller (one scroller per panel); Expand opens
 a window (Esc closes). Output: `<video folder>/predictions/<view>.<stamp>.predictions.slp`.
+A local run lists its view jobs (`#infJobs`, `run.jobs`: `status` pending / running / completed / failed /
+cancelled, `removed`); while it runs a pending job has a drag handle (`moveJob`: drag or ↑ / ↓, only below the
+running one; the array is reordered IN PLACE, since `runJobQueue` picks from it) and a ✕ (`askRemoveJob`: asked
+in-app, then `removed`: never run, never merged, gone from the list (the log says so), the run counts one view
+fewer); controls from
+`ui/pending-queue.js`, rules `pose/pending-queue.js`.
 - **Loaded only on desktop with sleap-nn in the build:** `pose/initialization.js`
   `import()`s it when `window.lucidDesktop.sleapNn` exists, and it adds the
   panel only if `sleapNn.status().available`. Talks to native code only through
@@ -13188,11 +13262,12 @@ once the jobs are submitted; `skipped: true` when nothing could start, with the 
 **Imports from project modules.** `./app-state.js`, `./panel-rail.js`,
 `./panel-rail-icons.js`, `./info-tip.js`, `./progress-delta.js`,
 `./inference-args.js`, `./inference-jobs.js`, `./inference-video-paths.js`,
-`./inference-merge.js`, `./inference-model-assignment.js`, `./inference-models-modal.js`.
+`./inference-merge.js`, `./inference-model-assignment.js`, `./inference-models-modal.js`, `./log-dialog.js`,
+`../pose/pending-queue.js`, `./pending-queue.js`.
 
 **Imported by.** `pose/initialization.js` (dynamic `import()`, desktop only), `ui/training-panel.js` (`runTrainedModels`, `showInferencePanel`).
 
-**User-facing features.** Inference panel. Test: `tests/e2e/desktop-inference.mjs`.
+**User-facing features.** Inference panel. Test: `tests/e2e/desktop-inference.mjs` (§9: pending jobs reordered and removed).
 
 ### ui/inference-model-assignment.js
 
@@ -13252,22 +13327,46 @@ a calibration or WebGL.
 ### ui/training-models-modal.js
 
 **Purpose.** Training ▸ Edit models… ("Models to train"), the reverse of Inference ▸ Assign models…. Centre column:
-Start from (One model, all views / One per view / By name: the view-name tokens; the new models start from the
-shown model's settings), MODELS as cards (swatch, name → shows its settings, type badge, ⚙, ✕; view TAGS with ✕
-and a "+ Add view" select; "follows every view" for an `auto` model; a settings line), then the Views table in a
+the Models fold (`#trnMmModelsFold`, open by default, not remembered: "Models" + the count) holding Start from (One
+model, all views / One per view / By name: the view-name tokens; over the views that will train, labelled and
+checked (`splitViewList`; every view while none is labelled), so a view with no label gets no model; the new models
+start from the shown model's settings), + New model and the cards (`#trnMmModels`: swatch, name, type badge, ⚙, ✕; view TAGS with ✕ and a
+"+ Add view" select; "follows every view" for an `auto` model; a settings line). A click ANYWHERE on a card selects
+its model (but on its ✕, a tag's ✕ or "+ Add view"): a press and a release on the same model's card, matched by
+model id on `#trnMmModels` (a `click` on the pressed node was lost whenever the cards re-rendered in between: a
+side-panel field commits its pending edit on that press; Ctrl+click does not select). A RIGHT-click anywhere on a card
+(its controls too) opens its menu `#trnMmMenu` (on the scrim, `.cw-menu` look; the card gets `.ctx`; the browser's menu
+prevented; arrows move through it): Rename (`#trnMmMenuRename`: selects the model, opens the side panel, focuses
+`#trnMmName` with its text selected), Make copy (`#trnMmMenuCopy`: `copyModel` right after the original, a fresh id
+(`freshId`), selected) and Delete (`#trnMmMenuDelete`: as the card's ✕, no question). It closes on Esc (before the
+modal's own Esc, focus back), a press elsewhere (seen at `pointerdown`; one on the scrim closes only the menu), focus
+moving out (Tab), a scroll, a resize, the window's blur, or a choice. The cards are rebuilt only when their models, names,
+colours or views change; the type badge, settings line and selection update in place. Then the Views table in a
 fold (closed by default, capped at 240 px and scrolling: one row per camera with its labelled frames, a toggle chip
 per model, and which model's predictions it gets after training when several train it; tick several + Add to /
 Remove from the shown model), then the Run settings fold (built by the panel). Side panel: the shown model's name
-and settings (built by the panel), Delete; it folds to a strip. 3D view: `ui/models-3d-pane.js`; the shown model's
+and settings (built by the panel), Delete; it folds to a strip. No default model: with none (a fresh panel, or the
+last one deleted; Delete then focuses + New model) the Models area shows `#trnMmNoModels` and the side panel the
+placeholder `#trnMmDrawerEmpty` (`.trn-mm-drawer.empty`), and the Views fold counts no view "in no model". The side
+panel's name `#trnMmName` is an always-visible text field (border and fill, stronger on hover and focus): typing renames
+the card live, Enter commits and leaves it, Esc goes back to the name it had when focused (the modal's Esc path, before
+closing), an emptied name keeps the model's last one. A card's name is a plain button (it selects; no "Edit" tooltip). 3D view: `ui/models-3d-pane.js`; the shown model's
 pyramids are lit, HOVER on a card, tag, row or the camera itself lights that model's / view's cameras, a click on a
-camera puts it in the shown model or takes it out. A model never takes an id another had while the modal is open
-(`freshModel`); a re-render gives focus back to the control that had it (`keepFocus`, `data-fk`). Footer: the panel's status line, Cancel / Apply. Edits the
-working copy the panel passes; Apply → `onApply(work)`. Moves / resizes / ⤢ as the Inference modal;
-`data-shortcut-modal` scrim `.trn-mm-scrim` (a `layerAbove` layer, so Full Configuration over it gets Esc first).
+camera puts it in the shown model or takes it out; a re-render under a still pointer cannot leave a stale hover (a
+`mouseover` on nothing hoverable clears it). A model never takes an id another had while the modal is open
+(`freshModel`); a re-render gives focus back to the control that had it (`keepFocus`, `data-fk`). Footer: the panel's
+status line and Continue (`#trnMmApply`; no Cancel). Edits the working copy the panel passes, and EVERY close keeps
+them (`onApply(work)`, not while busy: then every control is off): Continue, Esc, the header ✕, and a click outside
+(a press AND a release on the scrim, the press seen on the document in capture, so a drag from inside the card or a
+press on a dialog above never closes it). A field still being typed in is blurred first (its `change` commits).
+Closing never waits on a problem. Esc order: a dialog above, then a card's open menu, then the name field's revert,
+then the modal. Moves / resizes / ⤢ as the Inference modal; `data-shortcut-modal` scrim
+`.trn-mm-scrim` (a `layerAbove` layer, so Full Configuration over it gets Esc first; its outside click closes only it).
 
 **Key exports.** `openTrainingModelsModal({work, allViews, available, viewStats, newModel, typeLabel, metaText,
 status, buildDrawer, buildRunSettings, refreshForms, isBusy, onApply, onClose, initialModelId, openRun})` →
-`{refresh, close, selected, runCfg, modelCount, select}`, `trainingModelsModal()` (the open one or null).
+`{refresh, close, selected, runCfg, modelCount, select}` (`close()` keeps the edits too), `trainingModelsModal()`
+(the open one or null).
 
 **Imports from project modules.** `./connect/layers.js` (`trapModal`), `./models-3d-pane.js`,
 `../pose/training-models.js`.
@@ -13312,12 +13411,13 @@ Import-free.
 **Purpose.** One run → per-view JOBS (`{id, kind:'inference', view, videoPath,
 modelPaths, frames, outputPath, args}`; ids pass the native job-id rule), and a
 job queue (`runJobQueue`: in order, `concurrency` workers, stop on failure,
-cancellable). Today concurrency 1; the native side already runs up to 4
+cancellable; each pick takes the FIRST job of the array not started and not
+`removed`, so the panel may reorder or remove pending jobs while it runs). Today concurrency 1; the native side already runs up to 4
 processes keyed by job id, so parallel or per-GPU jobs need no rework, and a
 Training job would be another `kind`.
 
 **Key exports.** `planInferenceJobs(config, views, {outputDir, subcommand, stamp})`
-→ `{jobs, skipped}`, `runJobQueue(jobs, runJob, opts)` → `{done, failed, notRun}`,
+→ `{jobs, skipped}`, `runJobQueue(jobs, runJob, opts)` → `{done, failed, notRun, removed}`,
 `joinPath`, `safeFilePart`, `predictionsTimestamp`,
 `viewInferenceBlocker(session, view)` — why a view cannot run, or null.
 TEMPORARY: a lazy-loaded camera (`session.lazyLoader.labelsByCam`) is blocked;
@@ -13385,18 +13485,22 @@ renderer's visibility settings). **Imports.** `./overlays.js`
 order), training on this machine (desktop with sleap-nn: Local, the default there) or a paired worker: a
 replica of sleap-app's `TrainingPanel.tsx` (Model Type & Configs with the ★ recommendation and
 auto-select, config slots with the presets / Browse / drop a YAML, Data, Hyperparameters with Anchor Part
-and per-model tabs, Remote = Backend picker, Start Remote Training, Stop Early / Cancel, one progress row
+and the heads' box, Remote = Backend picker, Start Remote Training, Stop Early / Cancel, one progress row
 per model, Log with Expand / Copy, Error output (sleap-nn), Complete / Failed blocks with Train Again,
 Retry, New Training). MODELS (P9): the run trains one or more models (`let models`, each
 `{id, name, color, views, auto, modelType, modelTypeTouched, slots, hp, activeTab, anchorPart}`;
 `pose/training-models.js`), the run's own settings in `runCfg` (`unchecked`, `post`, `inferWith`). Every model-level
 helper takes the model (`setSlotConfig(m, …)`, `ensureSlots(m)`, `effectiveHp(m, slot)`, `cropInfo(m, rc)`,
 `pipelineProblem(m, rc)`, `openFullConfig(m, tab, rc)`, …). The settings are built into the Models modal
-(`ui/training-models-modal.js`, `openModelsEditor` on a `structuredClone` copy): `buildModelSettings` (the shown
+(`ui/training-models-modal.js`, `openModelsEditor` on a `structuredClone` copy, handed back on every close; a copy
+equal to the panel's (JSON) changes nothing, so a dry run's result stays current): `buildModelSettings` (the shown
 model: Model Type & Configs, Hyperparameters, Full Configuration…) in its side panel and `buildRunSettings`
 (Training data with Locate on worker, Validation split for every model, Output / Runs folder, Post-Training
 Inference) in its Run settings fold; a split or + New model copies the shown model's settings (`newTrainingModel`
-with a template). The panel itself (`buildSummarySection`, `buildRunSummary`): Models · N + Edit models…, a card per
+with a template). There is no default model: `models` starts empty (and New Training empties it); with none the
+summary says so in one line (`#trnNoModels`), Start is off ("Add a model to train", `whyNotStart`), the problems
+list is empty, and `openFullConfig` / `_trainingState().cfg` take a null model. The panel itself
+(`buildSummarySection`, `buildRunSummary`): Models · N + Edit models…, a card per
 model (views, type, settings line, ✎), problems (views in no model, pipeline problems), the Run line + Edit, the
 Backend, Start; progress rows go under a header per model when a run has several (labels "Centroid · <model>",
 run names with the model's name). Each model trains on its views' frames (`modelFrames`, `runModels`), with its own
@@ -13427,20 +13531,37 @@ never goes to a worker, a typed worker path never runs locally); Choose… picks
 warning on a head mismatch from its `training_config.yaml`. The runs folder's trained runs (`scanTrainedRuns`, after
 picking it and after each local run) are "[Trained] <run> (training_config.yaml)" slot entries of their head
 (`selectTrainedRun` loads the config and offers the run's checkpoint; listed for local runs only; one scan at a
-time, rescanning when asked meanwhile). Anchor Part (Top-Down) lists each node with its visibility % in the model's
+time, rescanning when asked meanwhile). Hyperparameters: the model's own fields first, then the HEADS' BOX
+(`#trnHeadBox`, a tabbed card: the head tabs `.trn-headtab` (role tab, Top-Down's Centroid | Centered Instance) on its
+top edge, the selected one joined to it, and `#trnHeadBody` (the tabpanel) holding only that head's `m.hp[activeTab]`
+fields: Max Epochs, Batch Size, Rotation / Scale Augmentation; a one-head model gets no tabs and no frame,
+`trn-headbox-one`). Anchor Part (Top-Down; one per model, every head takes it via `effectiveHp`, so above the box)
+lists each node with its visibility % in the model's
 frames and has sleap-app's crop preview eye (`ui/anchor-crop-preview.js`, the shown model's views, drawn while the
-Models modal is open); under it Crop Size is the centered-instance crop the model trains on (`cropInfo`: the config's
+Models modal is open); the Centered Instance tab's Crop Size is the centered-instance crop the model trains on (`cropInfo`: the config's
 Crop Size, or Auto as sleap-nn computes it from that model's labels, `pose/training-crop-size.js`) with sleap-app's crop
 warnings; Full Configuration shows the same under its Crop Size (`host.cropInfo`) and the model's name in its title
 when the run has several (`host.title`). View Metrics (after a completed run) opens
 `ui/training-metrics-dialog.js` on this run's models (+ the trained runs locally), read locally or on the worker
 (`remote.workerFiles`). A row with a chart
-opens the Training Monitor (`ui/training-monitor.js`); rows keep their start / epoch / end times and the
-config's plateau settings for its runtime lines. The label counts walk every lazy store row, so they are recomputed when the project changes or
+opens the Training Monitor (`ui/training-monitor.js`) on that row, with the run's other rows in its strip; rows keep their start / epoch / end times and the
+config's plateau settings for its runtime lines. PENDING QUEUE: each row has an `id` (kept through reorders), its
+`block` (its model) and `headIndex`; both run loops read a mutable queue (`pose/pending-queue.js` `nextPending`:
+the first pending row runs next, decided when the previous one ends; rows found by id, `rowIndex`). While a run
+goes, a pending row has a ✕ (`askRemoveRow`: asked in-app, then `removed: true`, status 'cancelled', "… — removed",
+never run; a model all of whose heads are removed leaves the progress list, its rows staying in `run.rows`, and the
+log names the model) and a model none of whose heads started has, on its group header, a drag handle (`moveModel`: drag or
+↑ / ↓, only below every started model) and a ✕ for all its heads (`askRemoveModel`); controls from
+`ui/pending-queue.js`. Locally a model is staged (`prepare`) when its first pending head is next, with only its
+pending heads; if its staged next head is removed, the staging is released (`releaseStaged`) since Rust runs a
+staging's models in order. Remotely each head is one job sent when the previous ends (`remote.submitHead`, the
+run id per model from `remote.newRunId`), so a pending head is never on the worker. A removed head leaves its
+model out of post-training inference ("Removed from the run (not run): …"); the Complete banner counts removed
+rows; a removed row opens no monitor. The label counts walk every lazy store row, so they are recomputed when the project changes or
 every 15 s while the panel shows, not on each 2 s refresh. Loaded on every build by one literal dynamic
 import in `pose/initialization.js`, after the Inference panel. **Exports.** `TRAINING_TAB_ID`,
 `setupTrainingPanel()`, `showTrainingPanel()`, `_trainingState()`, `_trainingAnalyze()` (tests).
-**Imports.** `./app-state.js`, `./panel-rail.js`, `./panel-rail-icons.js`, `./progress-delta.js`,
+**Imports.** `./app-state.js`, `./panel-rail.js`, `./panel-rail-icons.js`, `./progress-delta.js`, `./log-dialog.js` (Expand: the full log, following the run),
 `./ask.js`, `./panel-form.js`, `./training-args.js`, `../lib/sleap-app-profiles/profiles.js`,
 `../pose/training-models.js`, `./training-models-modal.js`, `../pose/training-data.js`, `../pose/training-recommend.js`,
 `../import-export/training-slp.js`, `../import-export/file-io.js` (`findSkeletonMismatch`),
@@ -13448,8 +13569,9 @@ import in `pose/initialization.js`, after the Inference panel. **Exports.** `TRA
 `../pose/connect/store.js` (`configureConnect`: the YAML parser for `withYamlRunName`),
 `../pose/connect/timestamp.js`, `../pose/training-metrics.js`, `./training-monitor.js`, `../pose/training-local-progress.js`,
 `../pose/training-handoff.js`, `./inference-panel.js`, `./training-config-dialog.js`, `./training-metrics-dialog.js`,
-`../pose/training-crop-size.js`, `./anchor-crop-preview.js`, `./rendering.js` (`drawAllOverlays`, the preview's redraw); the importmap's `yaml` (dynamic). **Imported by.**
-`pose/initialization.js` (dynamic). **Exports** also `openTrainingModels({modelId, run})` (Edit models…), `_openTrainingConfig(tab, modelId)`, `_setTrainingModels(parts)`, `_scanTrainedRuns()` (tests); `_trainingState()` includes `models`, `runCfg`, `work` (the modal's copy), `cfg` (the model on screen), `crop` and `cropPreview`. **Tests.** `tests/e2e/connect-training.mjs`, `tests/e2e/desktop-training.mjs`, `tests/e2e/training-monitor.mjs`, `tests/e2e/training-config-dialog.mjs`, `tests/e2e/training-crop-preview.mjs`, `tests/e2e/training-models-modal.mjs`, `tests/e2e/panel-rail.mjs`.
+`../pose/training-crop-size.js`, `./anchor-crop-preview.js`, `./rendering.js` (`drawAllOverlays`, the preview's redraw),
+`../pose/pending-queue.js`, `./pending-queue.js`; the importmap's `yaml` (dynamic). **Imported by.**
+`pose/initialization.js` (dynamic). **Exports** also `openTrainingModels({modelId, run})` (Edit models…), `_openTrainingConfig(tab, modelId)`, `_setTrainingModels(parts)`, `_scanTrainedRuns()` (tests); `_trainingState()` includes `models`, `runCfg`, `work` (the modal's copy), `cfg` (the model on screen), `crop` and `cropPreview`. **Tests.** `tests/e2e/connect-training.mjs` (§9: the queue on a worker), `tests/e2e/desktop-training.mjs` (§10: the queue locally), `tests/e2e/training-monitor.mjs`, `tests/e2e/training-config-dialog.mjs`, `tests/e2e/training-crop-preview.mjs`, `tests/e2e/training-models-modal.mjs`, `tests/e2e/panel-rail.mjs`.
 
 ### ui/training-config-dialog.js
 
@@ -13502,14 +13624,28 @@ by.** `ui/training-config-dialog.js`. **Tests.** `tests/test-training-config-fie
 **Purpose.** The Training Monitor (port of sleap-app `LossViewerDialog.tsx`): opened from a progress row of
 the Training panel, "Training Monitor — <model>", sleap-app's runtime lines (`pose/training-metrics.js`,
 numbers bold like `renderTitleLine`), the loss plot (`ui/connect/loss-plot.js`, LUCID colours), the error
-output of a failed run, Stop Early / Cancel pinned at the bottom while the shown model trains. One at a
+output of a failed run, Stop Early / Cancel pinned at the bottom while the shown model trains. Under the title
+(`#trnMonModels`) the run's models (`rows` + `index`, `onShow(i)` tells the panel), grouped by model
+(`monitorGroups`: the rows' `groupId` / `groupName`): a chip per model (`#trnMonChips`, shown with 2+ models: a
+status dot per head, done / training / failed / cancelled / not started) in ONE row that scrolls sideways (hidden
+scrollbar, a vertical wheel scrolls it, the edges fade where chips hide; the shown chip is scrolled into view when it
+changes), then the shown model's heads (`#trnMonHeads`: Centroid | Centered Instance from the rows' `headLabel`,
+shown with 2+ heads). A chip keeps the shown head. A model not started yet shows "Loss Curves will display after
+first epoch" in the plot
+(`emptyText`; one removed from the run before it started, `removed`: "Removed from the run", its tooltip
+"removed from the run"), no runtime lines, no images; the card keeps its tallest height so the strip does not move. One at a
 time; redraws on the panel's refresh at most every 250 ms; Esc / ✕ / scrim close, Tab trapped
 (`trapModal`), `data-shortcut-modal` (playback keys off). Local runs (`readFile` given): the validation /
 train prediction images of the latest epoch, read from `<run>/viz/` (a model grant) while sleap-nn writes
-them. **Exports.** `openTrainingMonitor({row, runStatus, isActive, errorLines, onStopEarly,
-onCancel, readFile})` → `{update, close, isOpen}`, `trainingMonitor()`. **Imports.** `./connect/loss-plot.js`,
-`./connect/layers.js`, `./panel-form.js`, `../pose/training-metrics.js`. **Imported by.**
-`ui/training-panel.js`. **Tests.** `tests/e2e/training-monitor.mjs`.
+them. sleap-nn sends `epoch_end` BEFORE it saves that epoch's images, so an image is shown only once it is a
+whole PNG (`isCompletePng`: signature + IEND); until then the previous one stays up (or the previous epoch's
+when none of that kind is up, else "Waiting…"), looked for again every second while the model trains (120
+tries), 3 tries after it; never the broken-image icon; an image read for another model or tab is dropped.
+**Exports.** `openTrainingMonitor({rows | row, index, runStatus, isActive(row), errorLines, onStopEarly, onCancel,
+onShow, readFile})` → `{update, close, isOpen, show(i), index()}`, `trainingMonitor()`, `isCompletePng(bytes)`,
+`monitorGroups(rows)` → `[{key, name, rows: [index]}]` (a model all of whose rows are `removed` is left out). **Imports.** `./connect/loss-plot.js`, `./connect/layers.js`, `./panel-form.js`,
+`../pose/training-metrics.js`. **Imported by.** `ui/training-panel.js`. **Tests.**
+`tests/e2e/training-monitor.mjs`, `tests/e2e/training-monitor-viz.mjs` (through the real desktop shim).
 
 ### ui/training-args.js
 
@@ -13538,6 +13674,18 @@ sets null) and `placeholder`; `clear` drops the refreshers of a view that rebuil
 Training panel and its Full Configuration dialog; the Inference panel keeps its own copy for now. **Imports.**
 `./info-tip.js`, `./panel-rail-icons.js`. **Imported by.** `ui/training-panel.js`, `ui/training-config-dialog.js`.
 
+### ui/log-dialog.js
+
+**Purpose.** The full-log window of the Training and Inference panels (sleap-app's LogTerminalDialog: Expand,
+or a click on the log tail). It FOLLOWS the log while open: `lines` (an array, or a function for a log that is
+replaced or rebuilt) is re-read every 300 ms and the text replaced when it changed; a reader at the bottom stays
+at the bottom, one who scrolled up keeps their place, and nothing is replaced while text inside is selected (so a
+line can be copied mid-run). Esc, Close or a click on the scrim closes it and stops the timer. **Exports.**
+`openLogDialog({id, title, lines})` → `{update, close}` (null when that id is already open). **Imports.** None.
+**Imported by.** `ui/training-panel.js` (`#trnLogDialog`), `ui/inference-panel.js` (`#infLogDialog`; the remote
+run's log through `ui/connect/remote-inference.js`). **Tests.** `tests/e2e/log-dialog-follow.mjs`,
+`tests/e2e/connect-training.mjs` §4, `tests/e2e/connect-inference-merge.mjs` §3.
+
 ### ui/panel-rail-icons.js
 
 **Purpose.** The rail's icons, inlined from Lucide 0.575.0 (`lucide-static`, the
@@ -13549,14 +13697,14 @@ Cameras = Camera, Session = FolderTree, plus PanelRightClose / PanelRightOpen
 and the section headers' ChevronDown / ChevronRight / X (sleap-app's). The
 desktop Inference panel adds Zap (its rail icon, sleap-app's) and the glyphs its
 buttons and status use (Folder, FolderOpen, Play, LoaderCircle, CircleCheck,
-CircleX, CircleAlert, Download, Copy, Maximize2). The Connect panel adds Globe (its rail icon), Plug, Unplug, Trash2, ExternalLink and TriangleAlert. The Training panel adds GraduationCap (its rail icon, sleap-app's), Square, Ban, ChartLine, Lightbulb, Upload, FlaskConical, Settings2 (Full Configuration...) and EyeOff (Anchor Part's crop preview, with Eye). Inline strings: no fetch, so offline mode and the version stamp are unaffected.
+CircleX, CircleAlert, Download, Copy, Maximize2). The Connect panel adds Globe (its rail icon), Plug, Unplug, Trash2, ExternalLink and TriangleAlert. The Training panel adds GraduationCap (its rail icon, sleap-app's), Square, Ban, ChartLine, Lightbulb, Upload, FlaskConical, Settings2 (Full Configuration...) and EyeOff (Anchor Part's crop preview, with Eye). GripVertical is a pending run item's drag handle (`ui/pending-queue.js`). Inline strings: no fetch, so offline mode and the version stamp are unaffected.
 
 **Key exports.** `RAIL_ICONS` (Lucide name → SVG child markup),
 `railIconSvg(name)` (wraps it in Lucide's 24x24 stroke-2 currentColor `<svg>`;
 throws on an unknown name).
 
 **Imports from project modules.** None (leaf). **Imported by.**
-`ui/panel-rail.js`, `ui/inference-panel.js`, `ui/training-panel.js`, `ui/panel-form.js`, `ui/connect/pair-worker-form.js`, `ui/connect/connect-panel.js`.
+`ui/panel-rail.js`, `ui/inference-panel.js`, `ui/training-panel.js`, `ui/panel-form.js`, `ui/pending-queue.js`, `ui/connect/pair-worker-form.js`, `ui/connect/connect-panel.js`.
 
 ### ui/connect/ (SLEAP Connect panel)
 
@@ -13636,7 +13784,10 @@ remote-browser-store,remote-browser}.js`, `ui/panel-rail-icons.js`. **Imported b
 `trainingStore.startTraining` / `stopTraining` / `cancelTraining` and `RemoteOutputFolder.tsx`): where
 every included (session, view) video is on the worker (one `resolveViewVideos` per session; one Locate on
 worker… per session root adds a rule), the output folder (`defaultOutputDir`; models go in
-`<folder>/models/`), `submitGroup` (the store's `submitJob` with telemetry and per-model completion),
+`<folder>/models/`), `submitHead(spec, headIndex, runId, cb)` (ONE head of a model's spec as one job, the store's
+`submitJob` with `runPart`: the job the store's split of the whole spec would send, `run {id, index, count}`; the
+panel sends a model's heads one at a time, so a pending head is never on the worker and can be removed or another
+model moved ahead), `newRunId()` (one per model),
 `stopCurrent` (`jobs.cancel {mode: "stop"}` on the running train job only), `cancelAll` (`mode:
 "cancel"` on every active train job of the run) and `workerFiles` `{exists, readText}` (View Metrics: small
 text files of a run over `fs.stat` / paged `fs.read`, 8 MiB cap, never a checkpoint / `.npz`). **Exports.** `createRemoteTraining(host)`. **Imports.**
@@ -13658,14 +13809,20 @@ until every checked view is on the worker and a finished run is Dismissed (sleap
 and `!isDone`); each job records the Existing-predictions `mergeMode` at submit, which Fetch & Load uses
 (a job without one uses the panel's current mode). Progress shows frames / percent / fps / ETA
 ("Initializing..." first); the log holds the echoed spec (`$ Remote (N videos): …`), submit / fetch lines
-and each job's worker output (`[cam1] …`), with Expand and Copy Log. **Exports.**
+and each job's worker output (`[cam1] …`), with Expand (hands the host `fullLog` itself, so the window
+follows the run) and Copy Log. A job still queued on the worker (`isQueued`: active, no `running` and no progress
+on its stream) has a DISABLED drag handle ("Queued on the worker: it can be removed, not moved.": the worker owns
+its queue's order) and a ✕ (`removeQueued`: asked in-app, then the worker is asked (`jobDetail` = `jobs.status`)
+and only a job it still has `queued` gets `jobs.cancel {mode:"cancel"}`, on THAT job only — a job that started while
+the dialog was open is left running;
+the row leaves the list (`wasRemoved`; the log says so); a removed view never completes, so it is never fetched). **Exports.**
 `createRemoteInference(host)` (`pickModel`, `getAssignment`, `setAssignment`, `connected`, `workerVideo`, `isDone`, `dismiss`, `hasUnloaded` (the current session's unloaded results), …), and for the Connect window's Jobs tab: `fetchAndLoadJobs(jobs, {mode, mergeFile?, onLog?})`
 (the Fetch & Load loop: overlay per job, Esc cancels, `{loaded, failures, cancelled}`; the panel's own button runs
 through it), `fetchJobPredictions(workerId, jobId, {name, onProgress})` (blob or `fs.read` of the job's `output_path` →
 `{file, outPath, detail}`), `openProjectInfo()` (the open file name + session folder names, for `lucidProjectTag`).
-**Imports.** `pose/connect/*`, `remote-file-browser.js`, `ui/{app-state,inference-merge,inference-model-assignment,loading-overlay,progress-delta,panel-rail-icons}.js`.
+**Imports.** `pose/connect/*`, `remote-file-browser.js`, `ui/{app-state,inference-merge,inference-model-assignment,loading-overlay,progress-delta,panel-rail-icons,pending-queue}.js`.
 **Imported by.** `ui/inference-panel.js`, `ui/connect/{worker-jobs,merge-predictions-dialog}.js`.
-**Coverage.** `tests/e2e/connect-inference-merge.mjs`, `connect-jobs.mjs`.
+**Coverage.** `tests/e2e/connect-inference-merge.mjs` (§12: a queued job removed), `connect-jobs.mjs`.
 
 #### ui/connect/dom.js
 **Purpose.** The small DOM helpers every Connect component shares: `el(tag, cls, text)`, `button(cls, text, title)` (sets `type="button"`), `icon(name, cls, base = "connect-icon")` (Lucide icons from `ui/panel-rail-icons.js`), `errMsg(e)`, `releaseVersion()` (the `lucid-release` meta tag). LUCID addition. **Exports.** `el`, `button`, `icon`, `errMsg`, `releaseVersion`. **Imports.** `ui/panel-rail-icons.js`. **Imported by.** every `ui/connect/*.js` component.
@@ -13802,7 +13959,7 @@ only, Wrap, Stop Early / Cancel while running and `canStop`, failure detail) ove
 "Log scale" / "Ignore outliers" / Batches 200-1000-5000-All, hover tooltip, drag-zoom + Reset zoom (double-click
 resets), PNG and CSV export through `downloadBytes`; colours from CSS variables), with LossPlot.tsx's empty-state
 texts and title numbering (`Epoch ${model.epoch}`, best epoch 1-based). **Exports.**
-`createLossPlot(container, {height, titleLines})` → `{update({model, status}), destroy}` (`titleLines: false` hides the one-line title: the
+`createLossPlot(container, {height, titleLines})` → `{update({model, status, emptyText}), resetZoom, destroy}` (`emptyText` replaces the empty plot's texts: the Training Monitor's "Loss Curves will display after first epoch") (`titleLines: false` hides the one-line title: the
 Training Monitor shows sleap-app's runtime lines instead), `lossTitle`. **Imports.** `import-export/file-io.js` (`downloadBytes`). **Imported by.** `job-viewer.js`, `ui/training-monitor.js`. **Coverage.** `tests/e2e/connect-jobs.mjs` §D, `tests/e2e/training-monitor.mjs`.
 
 #### ui/connect/merge-predictions-dialog.js
@@ -13957,15 +14114,21 @@ has no recording folder: Save writes that file, Save As opens beside it.
 **Key exports.**
 - `RECORDING_FOLDER_PICKER_ID` (`'lucid-recording-folder'`): the folder
   picker's own memory, so the next recording's pick opens beside the last one.
-- `pickRecordingFolder(fallbackPick)` → `{files, dirHandle}`: files as
+- `pickRecordingFolder(fallbackPick, opts?)` → `{files, dirHandle}`: files as
   `pickFolder` gives them (`webkitRelativePath` = `<folder>/…`); a cancel gives
   no files; without a readable `showDirectoryPicker`, `fallbackPick()`'s files and no handle.
+  `opts` is for the walk after a `showDirectoryPicker` pick: `onPicked()` once
+  the folder is chosen, before it is read (the loaders show their cancellable
+  card there), `signal` / `onFile(count)` passed to `enumerateDirectoryHandle`.
   An automated browser (`navigator.webdriver`) keeps the input while its
   `showDirectoryPicker` is native code (Playwright cannot answer the native
   dialog; the e2e suites fill the input); a stubbed picker takes the picker path.
-- `enumerateDirectoryHandle(dirHandle, rootName, prefix)`: every file under a
+- `enumerateDirectoryHandle(dirHandle, rootName, prefix, opts?)`: every file under a
   directory handle, wrapped with `webkitRelativePath` (moved here from
-  `session-loader.js`, which re-exports it).
+  `session-loader.js`, which re-exports it). `opts.signal` (AbortSignal) stops
+  the walk before its next entry, rejecting with the signal's reason (an
+  `AbortError`): a deep folder picked by mistake, read over a share, can be
+  cancelled. `opts.onFile(count)` after each file.
 - `saveStartFolder(state, previousFile)`: the save picker's `startIn` — the
   active session's `_recordingFolder`, else `previousFile` if it is a file
   handle, else null.
@@ -13973,7 +14136,56 @@ has no recording folder: Save writes that file, Save As opens beside it.
 **Imported by.** `loading/session-loader.js`, `import-export/save-load.js`.
 Imports `canReadDirectoryHandles` from `ui/browser-hints.js`.
 
-**Tests.** `tests/e2e/save-opens-in-recording-folder.mjs`, `tests/e2e/desktop-read-fallback.mjs`.
+**Tests.** `tests/e2e/save-opens-in-recording-folder.mjs`, `tests/e2e/desktop-read-fallback.mjs`,
+`tests/e2e/session-folder-cancel.mjs` (the walk stopped by a cancel).
+
+### loading/folder-load-cancel.js
+
+**Purpose.** Cancelling a session-folder load, so a folder picked by accident
+(a folder of sleap-nn training runs, loading as a session of a dozen bogus
+cameras) can be stopped and leaves the app exactly as it was.
+
+**Key exports.**
+- `createFolderLoadCancel()` → `{signal, cancelled, arm(), cancel(), check(),
+  race(promise), commit()}`: `arm()` offers Cancel on the card now showing
+  (`setLoadingCancel`; again after anything hid it); `check()` throws
+  `folderLoadCancelledError()` once cancelled (the load's checkpoints);
+  `race(p)` ends a wait on work that cannot be aborted (worker parse, lazy
+  open, decoder init, the folder walk) the moment the user cancels, its result
+  then ignored; `cancel()` cancels from elsewhere (the missing-files popup);
+  `commit()` (checks first) takes Cancel away past the point where the load
+  finishes regardless.
+- `folderLoadCancelledError()`, `isFolderLoadCancelled(err)`,
+  `FOLDER_LOAD_CANCELLED` (the status line: "Folder load cancelled.").
+- `snapshotForFolderLoad()`: sessions (array copy), active index and session
+  (with the four fields the load's detach writes on it), views, video
+  controller, triangulation results, frame, frame count, fps, `cameraDirMap`,
+  the lengths of `state.videoFiles` / `state.decoderPool`, and the dock layout
+  (`paneManager.api.toJSON()`).
+- `rollbackFolderLoad(snap, owned)`: a load only APPENDS, so what lies past the
+  snapshot is what it added: sessions not in the snapshot lose their lazy
+  loader, the new `videoFiles` entries are dropped and the new pool decoders
+  closed. `owned = {lazyLoader, lazyOpening, decoders: [{decoder, settled}]}`
+  is what the load opened that may not be in the state yet: each is closed
+  once its open/init settles (they cannot be aborted), each object once. Then
+  the snapshot's state comes back and the dock is rebuilt from its layout
+  (`fromJSON` + `syncDockedViews`, as View ▸ Grid restores one; a grid if that
+  fails), the view strip, session strip and Sessions panel repopulated, and
+  `refreshPaneInteractions` re-attaches and repaints at the same frame. The 3D
+  view, the timeline and the project skeleton are NOT restored: the loaders
+  `commit()` before they touch them. The dirty flag is never touched (a folder
+  load does not mark it).
+
+**Imports from project modules.** `../ui/app-state.js`, `../ui/loading-overlay.js`
+(`setLoadingCancel`), `../ui/sessions-panes.js` (`populateViewStrip`,
+`populateSessionStrip`, `populateSessionsPanel`, `refreshPaneInteractions`),
+`../ui/info-panel.js` (`updateInfoPanel`), `../ui/frame-readout.js`
+(`refreshReadoutTotals`). Circular through `session-loader.js`; only called in
+function bodies.
+
+**Imported by.** `loading/session-loader.js`.
+
+**Tests.** `tests/e2e/session-folder-cancel.mjs`.
 
 ### loading/campy-session.js
 
@@ -14286,16 +14498,45 @@ project open in `save-load.js`, relink) log it to the console only.
   removing a video BEFORE the solo'd one slides the next camera into its slot;
   removing the solo'd view itself falls back to the clamp AND re-renders the
   dock (`updateVideoGridDisplay`). Covered by `tests/e2e/videos-panel-buttons.mjs`.
-- Session-mode UI: `showSessionModeModal`, `showMissingFilesPopup`.
+- Session-mode UI: `showSessionModeModal`, `showMissingFilesPopup(sections,
+  opts?)` — the missing camera folders / videos popup: Continue (or Enter) goes
+  on with what was imported; with `opts.cancellable` it also has Cancel (or
+  Esc), resolving `null`. Its overlay carries `data-shortcut-modal` (no app
+  shortcut acts under it) and its keys are a `window` capture listener.
+- **Cancelling a folder load** (`./folder-load-cancel.js`; test
+  `tests/e2e/session-folder-cancel.mjs`). `handleLoadSessionFolderPerCamera`
+  is cancellable from the pick to the end of its video step — the loading
+  card's Cancel / Esc, the missing-files popup's Cancel / Esc — unless called
+  with `opts.cancellable === false` (`handleLoadMultiSession`, one session of
+  several). The scan (a `showDirectoryPicker` folder is read behind the card,
+  "Scanning folder: N files…", the walk stopped by the signal), campy,
+  calibration and skeleton-file reads and the camera matching change nothing,
+  so a cancel there just stops; the previous session is detached only after
+  them, right after `snapshotForFolderLoad()`, and a cancel from there on runs
+  `rollbackFolderLoad`. Checkpoints after every wait; worker parses, lazy
+  opens and decoder inits are `race`d (a cancel is immediate, their results
+  dropped, and their late progress never re-shows the card); `commit()` before
+  step 4 (project skeleton, 3D, timeline), so the steps a rollback does not
+  restore never run before a cancel. The skeleton file is therefore read early
+  and applied at 5b. A cancel is no error: status "Folder load cancelled.", no
+  dirty flag. The "No camera directories…" exit now keeps the open session
+  (nothing detached yet), a lazy-open failure and an error before the new
+  session exists roll back the same way (both used to leave no session and
+  blank panes). `handleLoadSessionFolderSingleSlp` is cancellable only while
+  nothing has changed (scan, the `.slp` read, calibration): `commit()` before
+  its skeleton / plane / session steps; its lazy hand-off has no Cancel.
+  `handleLoadMultiSession` is not cancellable.
 - Filesystem: `enumerateDirectoryHandle` (re-exported from `./recording-folder.js`).
 - **Recording folder for Save.** The per-camera and single-SLP folder loaders
-  pick through `pickRecordingFolder` (`./recording-folder.js`):
+  pick through `pickRecordingFolder` (`./recording-folder.js`; with `opts` for the
+  cancellable scan):
   `showDirectoryPicker` when it can READ folders (`canReadDirectoryHandles()`),
   else `<input webkitdirectory>` (`pickFolder`). With a handle, the new session keeps it as
   `session._recordingFolder` (in memory only, never in the `.slp`), and
   File ▸ Save / Save As open there. `handleLoadSessionFolderPerCamera(files,
-  deferVideos, folderHandle)` takes the handle as its third argument, which
-  `handleLoadMultiSession` passes for each session subfolder. Test:
+  deferVideos, folderHandle, opts)` takes the handle as its third argument, which
+  `handleLoadMultiSession` passes for each session subfolder (with
+  `{cancellable: false}`). Test:
   `tests/e2e/save-opens-in-recording-folder.mjs`.
 - **Folder READS never use a handle that cannot be read.** Every read site asks
   `canReadDirectoryHandles()` (`ui/browser-hints.js`), not `typeof
@@ -14544,7 +14785,9 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `../import-export/skeleton-json.js` (`parseSkeletonJSON`),
   `../import-export/slp-import.js`, `../ui/loading-progress-modal.js`,
   `../ui/loading-overlay.js` (`showLoadingProgress`, `createProgressPacer`,
-  `yieldToPaint`), `../import-export/import-track-resolve.js`,
+  `yieldToPaint`), `./folder-load-cancel.js` (`createFolderLoadCancel`,
+  `isFolderLoadCancelled`, `snapshotForFolderLoad`, `rollbackFolderLoad`,
+  `FOLDER_LOAD_CANCELLED`), `../import-export/import-track-resolve.js`,
   `../pose/initialization.js`, `../ui/sessions-panes.js`, `../ui/ui-wiring.js`,
   `../import-export/visibility-metadata.js` (`readVisibilityMetadata`),
   `../import-export/smoothing-metadata.js` (`readSmoothingMetadata`),

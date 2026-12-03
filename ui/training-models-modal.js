@@ -5,20 +5,31 @@
  * each model's settings in a side panel.
  *
  * Layout:
- *   - the centre column: "Start from" (one model for all views / one per view / by name; the new models start
- *     from the shown model's settings, as + New model does), then the MODELS:
+ *   - the centre column: the Models fold (open by default): "Start from" (one model for all views / one per view /
+ *     by name, over the views that will train: labelled and checked, every view while none is; the new models
+ *     start from the shown model's settings, as + New model does) and + New model, then
  *     one card per model with its view tags (✕ takes a view out, "+ Add view" puts one in), its type and a
- *     line of its settings; then the Views table, folded by default and scrolling within a capped height
+ *     line of its settings. A click anywhere on a card selects its model (but on the card's ✕, a tag's ✕ or
+ *     "+ Add view"); a right-click anywhere on it (its controls too) opens its menu: Rename (the side panel's name
+ *     field, focused with its text selected), Make copy ("X copy", "X copy 2", …, right after it, selected) and
+ *     Delete (as its ✕); then the Views table, folded by default and scrolling within a capped height
  *     (one row per camera: its labelled frames, a toggle per model, and which model's predictions it gets
  *     after training when several models train it); then the run's settings, folded (built by the panel);
- *   - the side panel: the selected model's name and settings (built by the panel: Model Type & Configs,
- *     Hyperparameters, Full Configuration…), and Delete; it folds to a strip;
+ *   - the side panel: the selected model's name, a text field (typing renames the card live, Enter commits, Esc
+ *     goes back to the name it had when focused; an emptied name keeps the model's last one), its settings (built by
+ *     the panel: Model Type & Configs, Hyperparameters, Full Configuration…), and Delete; it folds to a strip.
+ *     There is no default model: with
+ *     none (a fresh panel, or the last one deleted) the Models area and the side panel say how to add one;
  *   - the 3D view (`ui/models-3d-pane.js`, the Inference modal's): each camera wears its model's colour, the
  *     selected model's pyramids are lit, and HOVER lights a camera (a tag, a row or the camera itself in 3D)
  *     or a model's cameras (its card). A click on a camera in 3D puts it in the selected model or takes it out.
  *
- * Edits go to the working copy the panel passes (`o.work`: `{models, runCfg}`); Apply hands it back, Cancel /
- * Esc / ✕ drop it. The card moves by dragging its header and resizes from its corner; ⤢ fills the window.
+ * Edits go to the working copy the panel passes (`o.work`: `{models, runCfg}`), and EVERY way out hands it back
+ * (`onApply`): Continue, Esc, ✕, and a click on the scrim (a press AND a release on it: a drag from inside the
+ * card that ends outside never closes). Nothing discards, and closing never waits on a problem (the panel lists
+ * them). A dialog above (Full Configuration) takes Esc and its own outside click first; so do, in this order, a
+ * card's open menu (Esc, a press elsewhere, even on the scrim) and the name field being typed in (Esc reverts it).
+ * The card moves by dragging its header and resizes from its corner; ⤢ fills the window.
  * A `data-shortcut-modal` scrim, so no app shortcut acts on the view behind it.
  *
  * Data: `pose/training-models.js` (plain, Node-tested).
@@ -26,7 +37,8 @@
 import { trapModal } from './connect/layers.js';
 import { createModels3DPane } from './models-3d-pane.js';
 import {
-    modelViews, modelsOfView, toggleModelView, addModelViews, removeModelViews, splitViews, viewTokens, inferenceModelOf,
+    modelViews, modelsOfView, toggleModelView, addModelViews, removeModelViews, splitViews, viewTokens, inferenceModelOf, copyModel,
+    MODEL_NAME_MAX,
 } from '../pose/training-models.js';
 
 const UNASSIGNED_COLOR = '#6b6b6b';
@@ -82,7 +94,7 @@ function viewSwatchBg(ms) {
  *   buildRunSettings: (container: HTMLElement) => void,
  *   refreshForms: (selected: object|null) => void,
  *   isBusy: () => boolean,
- *   onApply: (work: object) => void,
+ *   onApply: (work: object) => void,         // on every close (not while busy: then every control is off)
  *   onClose: () => void,
  *   initialModelId?: string|null,
  *   openRun?: boolean,
@@ -91,9 +103,12 @@ function viewSwatchBg(ms) {
 export function openTrainingModelsModal(o) {
     if (current) return current;
     const work = o.work;
-    let selectedId = o.initialModelId || (work.models[0] ? work.models[0].id : null);
+    // The asked-for model when it exists, else the first; none only when there is no model at all.
+    let selectedId = o.initialModelId && work.models.some(function (m) { return m.id === o.initialModelId; })
+        ? o.initialModelId : (work.models[0] ? work.models[0].id : null);
     let drawerOpen = !!selectedId;
     let hover = null;                 // {kind: 'view'|'model', id}
+    let menu = null;                  // a card's open right-click menu: {el, id, prev}
     const checked = new Set();
     // Every id a model has had while the modal is open: a split rebuilds the list, and a new model must never take
     // an old model's id (open forms and the user's after-training picks refer to models by id).
@@ -106,6 +121,12 @@ export function openTrainingModelsModal(o) {
         else { const k = /^m(\d+)$/.exec(m.id); if (k) idSeq = Math.max(idSeq, Number(k[1])); }
         usedIds.add(m.id);
         return m;
+    }
+    function freshId() {
+        let id;
+        do id = 'm' + (++idSeq); while (usedIds.has(id));
+        usedIds.add(id);
+        return id;
     }
 
     /** Rebuild `box` and give focus back to the control that had it (or its model's first control): keyboard users
@@ -127,6 +148,15 @@ export function openTrainingModelsModal(o) {
 
     function selected() { return work.models.find(function (m) { return m.id === selectedId; }) || null; }
     function allViews() { return o.allViews(); }
+    /** The views Start from splits: those that will train (labelled and checked), in the Views table's order, or
+     * every view while none can train yet (nothing labelled). A view with no labelled frame, such as a camera of a
+     * session opened by mistake, gets no model of its own. */
+    function splitViewList() {
+        const all = allViews();
+        const avail = o.available();
+        const can = all.filter(function (v) { return avail.indexOf(v) !== -1; });
+        return can.length ? can : all;
+    }
 
     // ---- shell ----
     const scrim = el('div', 'inf-mm-scrim trn-mm-scrim');
@@ -175,16 +205,23 @@ export function openTrainingModelsModal(o) {
     const foot = el('div', 'inf-mm-foot');
     const status = el('div', 'inf-mm-status');
     status.id = 'trnMmStatus';
-    const cancelBtn = btn('btn btn-sm', 'Cancel');
-    cancelBtn.id = 'trnMmCancel';
-    const applyBtn = btn('btn btn-sm btn-primary', 'Apply');
+    // Continue is the only button: every way out keeps the edits (nothing to cancel).
+    const applyBtn = btn('btn btn-sm btn-primary', 'Continue');
     applyBtn.id = 'trnMmApply';
     foot.appendChild(status);
-    foot.appendChild(cancelBtn);
     foot.appendChild(applyBtn);
     card.appendChild(foot);
 
-    // ---- centre: start from, models, views, run settings ----
+    // ---- centre: the Models fold (start from, + New model, the cards), views, run settings ----
+    const modelsFold = el('details', 'trn-mm-fold');
+    modelsFold.id = 'trnMmModelsFold';
+    modelsFold.open = true;
+    const modelsSum = el('summary', 'trn-mm-foldhead');
+    modelsSum.appendChild(el('span', 'inf-chevron'));
+    modelsSum.appendChild(el('span', 'inf-mm-label', 'Models'));
+    const modelsCount = el('span', 'trn-mm-foldnote');
+    modelsSum.appendChild(modelsCount);
+    modelsFold.appendChild(modelsSum);
     const splitRow = el('div', 'trn-mm-split');
     splitRow.appendChild(el('span', 'inf-mm-label', 'Start from'));
     const splitAll = btn('btn btn-sm inf-btn-outline', 'One model, all views');
@@ -193,20 +230,17 @@ export function openTrainingModelsModal(o) {
     splitEach.id = 'trnMmSplitEach';
     const splitName = btn('btn btn-sm inf-btn-outline', 'By name');
     splitName.id = 'trnMmSplitName';
+    const addBtn = btn('btn btn-sm trn-mm-addmodel', '+ New model');
+    addBtn.id = 'trnMmAddModel';
     splitRow.appendChild(splitAll);
     splitRow.appendChild(splitEach);
     splitRow.appendChild(splitName);
-    main.appendChild(splitRow);
-
-    const modelsHead = el('div', 'inf-mm-sechead');
-    modelsHead.appendChild(el('span', 'inf-mm-label', 'Models'));
-    const addBtn = btn('btn btn-sm', '+ New model');
-    addBtn.id = 'trnMmAddModel';
-    modelsHead.appendChild(addBtn);
-    main.appendChild(modelsHead);
+    splitRow.appendChild(addBtn);
+    modelsFold.appendChild(splitRow);
     const modelsBox = el('div', 'trn-mm-models');
     modelsBox.id = 'trnMmModels';
-    main.appendChild(modelsBox);
+    modelsFold.appendChild(modelsBox);
+    main.appendChild(modelsFold);
 
     const viewsFold = el('details', 'trn-mm-fold');
     viewsFold.id = 'trnMmViewsFold';
@@ -243,7 +277,7 @@ export function openTrainingModelsModal(o) {
     nameInput.type = 'text';
     nameInput.id = 'trnMmName';
     nameInput.setAttribute('aria-label', 'Model name');
-    nameInput.maxLength = 60;
+    nameInput.maxLength = MODEL_NAME_MAX;
     const foldBtn = btn('inf-mm-icon', '⟩', 'Hide the model settings');
     foldBtn.id = 'trnMmDrawerFold';
     drawerHead.appendChild(drawerSw);
@@ -256,23 +290,42 @@ export function openTrainingModelsModal(o) {
     drawerFoot.appendChild(delBtn);
     const strip = btn('trn-mm-strip', '');
     strip.id = 'trnMmDrawerOpen';
+    const drawerEmpty = el('p', 'inf-mm-empty trn-mm-drawerempty', 'Add a model to see its settings here.');
+    drawerEmpty.id = 'trnMmDrawerEmpty';
     drawer.appendChild(drawerHead);
     drawer.appendChild(drawerBody);
     drawer.appendChild(drawerFoot);
     drawer.appendChild(strip);
+    drawer.appendChild(drawerEmpty);
     o.buildDrawer(drawerBody, selected);
 
     // ---- render ----
+    // The cards are REBUILT only when what they are made of changes (models, names, views, …). A new type or
+    // settings line is written into the cards in place, and the selection is a class: a side-panel field commits
+    // its pending edit when the pointer is pressed elsewhere (blur → change), and a rebuild then would replace
+    // the card (or its ✕) under that press.
     let modelsKey = '';
     function renderModels() {
         const all = allViews();
         const avail = o.available();
+        modelsCount.textContent = plural(work.models.length, 'model');
         const key = JSON.stringify([work.models.map(function (m) {
-            return [m.id, m.name, m.color, m.auto, modelViews(m, all), o.typeLabel(m), o.metaText(m)];
-        }), selectedId, drawerOpen, avail, o.isBusy()]);
-        if (key === modelsKey) return;
-        modelsKey = key;
-        keepFocus(modelsBox, function () { buildModels(all, avail); });
+            return [m.id, m.name, m.color, m.auto, modelViews(m, all)];
+        }), avail, o.isBusy()]);
+        if (key !== modelsKey) {
+            modelsKey = key;
+            keepFocus(modelsBox, function () { buildModels(all, avail); });
+        }
+        work.models.forEach(function (m) {
+            const c = modelsBox.querySelector('.trn-mm-card[data-model="' + CSS.escape(m.id) + '"]');
+            if (!c) return;
+            const badge = c.querySelector('.trn-mm-badge'), meta = c.querySelector('.trn-mm-meta');
+            const t = o.typeLabel(m), mt = o.metaText(m);
+            if (badge.textContent !== t) badge.textContent = t;
+            if (meta.textContent !== mt) meta.textContent = mt;
+            c.classList.toggle('sel', m.id === selectedId && drawerOpen);
+            c.classList.toggle('ctx', !!menu && menu.id === m.id);   // the card whose menu is open
+        });
     }
 
     function buildModels(all, avail) {
@@ -286,16 +339,18 @@ export function openTrainingModelsModal(o) {
         const busy = o.isBusy();
         work.models.forEach(function (m) {
             const views = modelViews(m, all);
-            const c = el('div', 'trn-mm-card' + (m.id === selectedId && drawerOpen ? ' sel' : ''));
+            const c = el('div', 'trn-mm-card');
             c.dataset.model = m.id;
             const top = el('div', 'trn-mm-cardtop');
             top.appendChild(swatch(m.color));
+            // The name and ⚙ select on their own click too (the keyboard's way in); a pointer anywhere on the card
+            // selects through the cards' box (below), so a mouse click on them selects twice, harmlessly. The name
+            // is edited in the side panel's field (or right-click ▸ Rename), not here.
             const name = btn('trn-mm-name', m.name);
             name.dataset.fk = 'name|' + m.id;
-            name.title = 'Edit ' + m.name;
             name.addEventListener('click', function () { select(m.id); });
             top.appendChild(name);
-            top.appendChild(el('span', 'trn-mm-badge', o.typeLabel(m)));
+            top.appendChild(el('span', 'trn-mm-badge'));
             const edit = btn('inf-mm-icon trn-mm-edit', '⚙', 'Settings of ' + m.name);
             edit.dataset.fk = 'edit|' + m.id;
             edit.addEventListener('click', function () { select(m.id); });
@@ -346,10 +401,132 @@ export function openTrainingModelsModal(o) {
             }
             if (m.auto && views.length) tags.appendChild(el('span', 'trn-mm-auto', 'follows every view'));
             c.appendChild(tags);
-            c.appendChild(el('div', 'trn-mm-meta', o.metaText(m)));
+            c.appendChild(el('div', 'trn-mm-meta'));   // the type and this line: renderModels, in place
             hoverable(c, 'model', m.id);
             modelsBox.appendChild(c);
         });
+    }
+
+    // A press and a release on the same model's card select it, anywhere on the card but its own controls. Matched
+    // by MODEL ID on the cards' box (never rebuilt), not by a `click` on the pressed node: a re-render between the
+    // press and the release (a structural one still rebuilds) would leave that click with no target.
+    const CARD_CONTROLS = '.trn-mm-remove, .trn-mm-tagx, .trn-mm-addview';
+    let pressedModel = null;
+    function cardModelAt(target) {
+        const c = target && target.closest ? target.closest('.trn-mm-card[data-model]') : null;
+        return c && modelsBox.contains(c) && !target.closest(CARD_CONTROLS) ? c.dataset.model : null;
+    }
+    modelsBox.addEventListener('pointerdown', function (e) {
+        // Ctrl+click is macOS's right-click: it opens the card's menu, it does not select.
+        pressedModel = e.button === 0 && e.isPrimary && !e.ctrlKey ? cardModelAt(e.target) : null;
+    });
+    modelsBox.addEventListener('pointerup', function (e) {
+        const id = e.button === 0 ? cardModelAt(e.target) : null;
+        const was = pressedModel;
+        pressedModel = null;
+        if (id && id === was && work.models.some(function (m) { return m.id === id; })) select(id);
+    });
+    modelsBox.addEventListener('pointercancel', function () { pressedModel = null; });
+
+    // ---- a card's right-click menu: Rename, Make copy, Delete ----
+    // On the scrim (the modal's layer, above the card), in the app's menu look (`.cw-menu`). It closes on Esc (before
+    // the modal's own Esc), a press anywhere else (one on the scrim closes only the menu), focus moving elsewhere
+    // (Tab), a scroll, a resize, the window losing focus, or a choice.
+    modelsBox.addEventListener('contextmenu', function (e) {
+        const c = e.target && e.target.closest ? e.target.closest('.trn-mm-card[data-model]') : null;
+        if (!c || !modelsBox.contains(c)) return;
+        e.preventDefault();
+        if (!work.models.some(function (m) { return m.id === c.dataset.model; })) return;
+        // The keyboard's menu key reports (0, 0): open it at the card.
+        const r = c.getBoundingClientRect();
+        const atCard = e.clientX === 0 && e.clientY === 0;
+        openCardMenu(c.dataset.model, atCard ? r.left + 24 : e.clientX, atCard ? r.top + 24 : e.clientY);
+    });
+
+    function openCardMenu(id, x, y) {
+        const prev = menu ? menu.prev : document.activeElement;
+        closeMenu(false);
+        const busy = o.isBusy();
+        const m = work.models.find(function (mm) { return mm.id === id; });
+        const box = el('div', 'cw-menu trn-mm-menu');
+        box.id = 'trnMmMenu';
+        box.dataset.model = id;
+        box.setAttribute('role', 'menu');
+        box.setAttribute('aria-label', m.name);
+        [['Rename', 'trnMmMenuRename', renameModel], ['Make copy', 'trnMmMenuCopy', duplicateModel],
+            ['Delete', 'trnMmMenuDelete', deleteFromMenu]].forEach(function (it) {
+            const b = btn('cw-menu-item' + (it[1] === 'trnMmMenuDelete' ? ' destructive' : ''), it[0]);
+            b.id = it[1];
+            b.setAttribute('role', 'menuitem');
+            b.disabled = busy;
+            b.addEventListener('click', function () { closeMenu(false); if (!o.isBusy()) it[2](id); });
+            box.appendChild(b);
+        });
+        box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+        scrim.appendChild(box);
+        const r = box.getBoundingClientRect();
+        box.style.left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4)) + 'px';
+        box.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) + 'px';
+        menu = { el: box, id: id, prev: prev };
+        renderModels();
+        const first = box.querySelector('button:not(:disabled)');
+        if (first) first.focus({ preventScroll: true });
+    }
+    /** Close the open menu; `restore` (Esc): focus goes back to where it was, else to the card's name. */
+    function closeMenu(restore) {
+        if (!menu) return;
+        const mm = menu;
+        menu = null;
+        mm.el.remove();
+        renderModels();
+        if (!restore) return;
+        const back = mm.prev && mm.prev !== document.body && mm.prev.isConnected && card.contains(mm.prev) && !mm.prev.disabled
+            ? mm.prev : modelsBox.querySelector('[data-fk="name|' + CSS.escape(mm.id) + '"]');
+        if (back) back.focus({ preventScroll: true });
+    }
+    function onMenuKey(e) {
+        if (!menu) return;
+        const items = Array.from(menu.el.querySelectorAll('button:not(:disabled)'));
+        const k = e.key;
+        if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Home' && k !== 'End') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!items.length) return;
+        const i = items.indexOf(document.activeElement);
+        const n = items.length;
+        const next = k === 'Home' ? 0 : k === 'End' ? n - 1 : i === -1 ? (k === 'ArrowDown' ? 0 : n - 1) : (i + (k === 'ArrowDown' ? 1 : -1) + n) % n;
+        items[next].focus();
+    }
+    function onMenuFocus(e) { if (menu && !menu.el.contains(e.target)) closeMenu(false); }
+    function onMenuAway() { if (menu) closeMenu(false); }
+    document.addEventListener('focusin', onMenuFocus, true);
+    document.addEventListener('scroll', onMenuAway, true);
+    window.addEventListener('resize', onMenuAway);
+    window.addEventListener('blur', onMenuAway);
+
+    /** Rename: show the model and put the caret in its name field, the text selected (typing replaces it). */
+    function renameModel(id) {
+        if (!work.models.some(function (m) { return m.id === id; })) return;
+        select(id);
+        nameInput.focus();
+        nameInput.select();
+    }
+    /** Make copy: a deep copy right after the original (a fresh id, the first free colour, "X copy N"), shown. */
+    function duplicateModel(id) {
+        const i = work.models.findIndex(function (m) { return m.id === id; });
+        if (i === -1) return;
+        const m = copyModel(work.models[i], work.models, freshId());
+        work.models.splice(i + 1, 0, m);
+        select(m.id);
+        const nb = modelsBox.querySelector('[data-fk="name|' + CSS.escape(m.id) + '"]');
+        if (nb) nb.focus({ preventScroll: true });
+    }
+    /** Delete: as the card's ✕. */
+    function deleteFromMenu(id) {
+        removeModel(id);
+        const sel = selected();
+        const next = sel ? modelsBox.querySelector('[data-fk="name|' + CSS.escape(sel.id) + '"]') : null;
+        (next || addBtn).focus({ preventScroll: true });
     }
 
     function renderBulk() {
@@ -392,7 +569,8 @@ export function openTrainingModelsModal(o) {
     function renderViews() {
         const all = allViews();
         const avail = o.available();
-        const unused = avail.filter(function (v) { return !modelsOfView(work.models, v, all).length; });
+        // With no model at all, no view is "in no model" (the Models area asks for a model instead).
+        const unused = work.models.length ? avail.filter(function (v) { return !modelsOfView(work.models, v, all).length; }) : [];
         viewsCount.textContent = all.length ? plural(all.length, 'view') + (unused.length ? ' · ' + unused.length + ' in no model' : '') : '';
         viewsCount.classList.toggle('warn', unused.length > 0);
         const key = JSON.stringify([all, avail, work.models.map(function (m) { return [m.id, m.name, m.color, modelViews(m, all)]; }),
@@ -469,9 +647,9 @@ export function openTrainingModelsModal(o) {
 
     function renderDrawer() {
         const m = selected();
-        const open = !!m && drawerOpen;
-        drawer.classList.toggle('collapsed', !open);
-        drawer.hidden = !m;
+        // No model to show (none at all): the placeholder instead of the settings, never folded.
+        drawer.classList.toggle('empty', !m);
+        drawer.classList.toggle('collapsed', !!m && !drawerOpen);
         if (!m) return;
         drawerSw.style.background = m.color;
         if (document.activeElement !== nameInput) nameInput.value = m.name;
@@ -485,7 +663,7 @@ export function openTrainingModelsModal(o) {
         const st = o.status();
         status.textContent = st.text;
         status.classList.toggle('inf-mm-warn', !!st.warn);
-        const tokens = viewTokens(allViews());
+        const tokens = viewTokens(splitViewList());
         splitName.disabled = tokens.length < 2 || o.isBusy();
         splitName.textContent = tokens.length >= 2 ? 'By name: ' + tokens.join(' · ') : 'By name';
         splitName.title = tokens.length >= 2 ? 'One model per word the view names share' : 'The view names share no word to group by.';
@@ -493,7 +671,6 @@ export function openTrainingModelsModal(o) {
         splitAll.disabled = o.isBusy() || noViews;
         splitEach.disabled = o.isBusy() || noViews;
         addBtn.disabled = o.isBusy();
-        applyBtn.disabled = o.isBusy();
     }
 
     function renderAll() {
@@ -522,6 +699,15 @@ export function openTrainingModelsModal(o) {
             }
         });
     }
+    // A re-render under a still pointer (a tag's ✕, + Add view) removes the hovered node, which then gets no
+    // mouseleave: once the pointer is over nothing hoverable (the 3D view keeps its own), nothing is hovered.
+    scrim.addEventListener('mouseover', function (e) {
+        if (!hover || pane3d.el.contains(e.target)) return;
+        if (!e.target.closest('.trn-mm-card[data-model], .trn-mm-tag[data-view], .trn-mm-vrow[data-view]')) {
+            hover = null;
+            paintFocus();
+        }
+    });
 
     function focusViews() {
         const all = allViews();
@@ -590,7 +776,7 @@ export function openTrainingModelsModal(o) {
         renderAll();
     }
     function split(kind) {
-        const parts = splitViews(kind, allViews());
+        const parts = splitViews(kind, splitViewList());
         if (!parts.length) return;
         // The new models start from the shown model's settings (a split keeps the recipe).
         const template = selected() || work.models[0] || null;
@@ -626,9 +812,31 @@ export function openTrainingModelsModal(o) {
         if (m && !nameInput.value.trim()) nameInput.value = m.name;   // a name cannot be empty: the model keeps its last one
         renderAll();
     });
+    // Esc (the modal's Esc path, `onEscape` below) goes back to the name the field had when it was focused.
+    let nameAtFocus = null;           // {id, name}
+    nameInput.addEventListener('focus', function () {
+        const m = selected();
+        nameAtFocus = m ? { id: m.id, name: m.name } : null;
+    });
+    nameInput.addEventListener('blur', function () { nameAtFocus = null; });
+    nameInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); nameInput.blur(); }   // commits (`change`)
+    });
+    function revertName() {
+        const was = nameAtFocus;
+        const m = was ? work.models.find(function (x) { return x.id === was.id; }) : null;
+        if (m) { m.name = was.name; nameInput.value = was.name; }
+        nameInput.blur();
+        renderAll();
+    }
     foldBtn.addEventListener('click', function () { drawerOpen = false; renderAll(); });
     strip.addEventListener('click', function () { drawerOpen = true; renderAll(); });
-    delBtn.addEventListener('click', function () { const m = selected(); if (m) removeModel(m.id); });
+    delBtn.addEventListener('click', function () {
+        const m = selected();
+        if (!m) return;
+        removeModel(m.id);
+        if (!work.models.length) addBtn.focus();   // the last one: Delete is gone, + New model is the next step
+    });
     viewsFold.addEventListener('toggle', function () { viewsKey = ''; renderViews(); paintFocus(); });
 
     // ---- move / resize / fill (as the Inference modal) ----
@@ -684,24 +892,60 @@ export function openTrainingModelsModal(o) {
     head.addEventListener('dblclick', function (e) { if (!e.target.closest('button')) toggleFill(); });
     maxBtn.addEventListener('click', toggleFill);
 
+    // ---- closing: every way out keeps the edits ----
     let trap = null;
-    function close(apply) {
+    // A click outside the card closes: a press AND a release on the scrim itself. The press is seen on the document
+    // (capture), so a press on a dialog above (Full Configuration's scrim, which closes that dialog) or one that starts
+    // inside the card (selecting text in a field, resizing the card) and is released on the scrim never counts.
+    let pressOnScrim = false;
+    // A press outside a card's open menu closes the menu, and only it: one on the scrim does not close the modal too.
+    // Seen at `pointerdown` (the header's drag and the 3D view cancel the `mousedown` that follows), and every
+    // pointerdown sets `menuPress` afresh, so a press whose `mousedown` never comes cannot swallow a later one.
+    let menuPress = false;
+    function onDocPointerDown(e) {
+        menuPress = !!menu && !menu.el.contains(e.target);
+        if (menuPress) closeMenu(false);
+    }
+    function onDocPress(e) {
+        pressOnScrim = e.button === 0 && e.target === scrim && !menuPress;
+        menuPress = false;
+    }
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    document.addEventListener('mousedown', onDocPress, true);
+    scrim.addEventListener('mouseup', function (e) {
+        const hit = pressOnScrim && e.button === 0 && e.target === scrim;
+        pressOnScrim = false;
+        if (hit) close();
+    });
+
+    /** Hand the working copy back and close. While busy (a run) every control is off, so there is nothing to keep. */
+    function close() {
         if (!scrim.isConnected) return;
-        if (apply) o.onApply(work);
+        closeMenu(false);
+        // A field still being typed in commits on blur (its `change`); Esc moves no focus, so blur it here first.
+        const a = document.activeElement;
+        if (a && a !== card && card.contains(a) && typeof a.blur === 'function') a.blur();
+        if (!scrim.isConnected) return;
+        if (!o.isBusy()) o.onApply(work);
         current = null;
         if (trap) { trap.release(); trap.restoreFocus(); }
+        document.removeEventListener('mousedown', onDocPress, true);
+        document.removeEventListener('pointerdown', onDocPointerDown, true);
+        document.removeEventListener('focusin', onMenuFocus, true);
+        document.removeEventListener('scroll', onMenuAway, true);
+        window.removeEventListener('resize', onMenuAway);
+        window.removeEventListener('blur', onMenuAway);
         window.removeEventListener('resize', clampIntoWindow);
         pane3d.dispose();
         scrim.remove();
         o.onClose();
     }
-    closeBtn.addEventListener('click', function () { close(false); });
-    cancelBtn.addEventListener('click', function () { close(false); });
-    applyBtn.addEventListener('click', function () { if (!o.isBusy()) close(true); });
+    closeBtn.addEventListener('click', close);
+    applyBtn.addEventListener('click', close);
 
     current = {
         refresh: renderAll,
-        close: function (apply) { close(!!apply); },
+        close: close,
         selected: function () { return drawerOpen ? selected() : null; },
         runCfg: function () { return work.runCfg; },
         modelCount: function () { return work.models.length; },
@@ -710,7 +954,15 @@ export function openTrainingModelsModal(o) {
     document.body.appendChild(scrim);
     placeCentered();
     window.addEventListener('resize', clampIntoWindow);
-    trap = trapModal(scrim, card, { onEscape: function () { close(false); } });
+    // Esc: a card's open menu closes first, then a name being typed goes back to what it was; only then the modal.
+    trap = trapModal(scrim, card, {
+        onEscape: function () {
+            if (menu) closeMenu(true);
+            else if (document.activeElement === nameInput) revertName();
+            else close();
+        },
+        onKey: onMenuKey,
+    });
     renderAll();
     pane3d.mount(allViews().length > 0);
     paintFocus();

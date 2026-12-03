@@ -8,7 +8,8 @@
  *  - a plain `<canvas>` (no uPlot), coloured from the theme's CSS variables;
  *  - controls: Log scale, Ignore outliers, Batches (200 / 1000 / 5000 / All), Reset zoom (drag zooms the
  *    batch axis, double-click resets), PNG / CSV export (`downloadBytes`), a hover tooltip;
- *  - a one-line title (epoch / loss / best val): wall-clock metrics do not exist for a replayed job.
+ *  - a one-line title (epoch / loss / best val): wall-clock metrics do not exist for a replayed job;
+ *  - `update({…, emptyText})` replaces the empty plot's texts, `resetZoom()` (the Training Monitor's model strip).
  */
 
 import { downloadBytes } from '../../import-export/file-io.js';
@@ -84,7 +85,9 @@ export function lossTitle(m) {
  * @param {HTMLElement} container
  * @param {{height?: number, titleLines?: false}} [props] - `titleLines: false` hides the one-line title (the
  *   Training Monitor shows sleap-app's runtime lines above the plot instead)
- * @returns {{ update: (p: {model: any, status: string}) => void, destroy: () => void }}
+ * @returns {{ update: (p: {model: any, status: string, emptyText?: string|null}) => void, resetZoom: () => void, destroy: () => void }}
+ *   `emptyText`: what an empty plot says instead of the status's text (the Training Monitor: "Empty" for a
+ *   model that has not started).
  */
 export function createLossPlot(container, props) {
     const height = (props && props.height) || 200;
@@ -172,8 +175,8 @@ export function createLossPlot(container, props) {
         tip.hidden = true;
         if (!hasData) {
             scene = null;
-            title.textContent = running ? 'Waiting for first epoch\u2026' : 'No loss data';
-            empty.textContent = running ? 'Loss curves will appear after the first epoch completes.' : 'No loss data was recorded for this model.';
+            title.textContent = cur.emptyText || (running ? 'Waiting for first epoch\u2026' : 'No loss data');
+            empty.textContent = cur.emptyText || (running ? 'Loss curves will appear after the first epoch completes.' : 'No loss data was recorded for this model.');
             return;
         }
         title.textContent = lossTitle(m);
@@ -301,6 +304,7 @@ export function createLossPlot(container, props) {
 
     return {
         update: function (p) { cur = p; draw(); },
+        resetZoom: function () { zoom = null; },
         destroy: function () { window.removeEventListener('resize', onResize); window.removeEventListener('mouseup', endDrag); root.remove(); },
     };
 }
