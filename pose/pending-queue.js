@@ -18,8 +18,7 @@
  *    item (`dropTargets`, `moveBlock`);
  *  - any pending item can be removed (`canRemove`); a removed item never runs and keeps its place;
  *  - a block ALL of whose items are removed is gone (`blockRemoved`): it is no drop target and takes no
- *    place in a move (the Training panel no longer lists such a model; an Inference job stays listed as
- *    removed, and a move simply passes it).
+ *    place in a move (the Training panel no longer lists such a model, nor the Inference panel such a job).
  *
  * Node tests: tests/test-pending-queue.mjs.
  */

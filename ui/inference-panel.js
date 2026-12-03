@@ -33,7 +33,8 @@
  *     settings its track job cannot carry (Max instances, Bottom-Up grouping,
  *     Post-processing, advanced tracking, Optical Flow / Kalman) are hidden;
  *   - the Views list skips calibration cameras that have no video;
- *   - a running local run lists its view jobs; a pending one can be removed (✕, asked first) or
+ *   - a running local run lists its view jobs; a pending one can be removed (✕, asked first; it then
+ *     leaves the list, the log says so) or
  *     dragged to run earlier or later (`ui/pending-queue.js`, rules `pose/pending-queue.js`); a
  *     worker run's queued job can be removed, not moved (`ui/connect/remote-inference.js`).
  *
@@ -1311,21 +1312,23 @@ function buildPanel(root) {
             jobsSig = sig;
             jobList.textContent = '';
             run.jobs.forEach(function (j) {
-                const r = el('div', 'inf-view inf-job' + (j.removed ? ' inf-view-removed' : ''));
+                // A job removed from the run is no longer listed (the log says so).
+                if (j.removed) return;
+                const r = el('div', 'inf-view inf-job');
                 r.dataset.view = j.view;
-                r.dataset.state = j.removed ? 'removed' : j.status;
+                r.dataset.state = j.status;
                 r.setAttribute('data-pq-block', j.id);
                 const pend = live && isPending(j);
                 if (pend && canMoveBlock(run.jobs, j.id)) r.appendChild(queueGrip({ name: j.view }));
                 r.appendChild(el('span', 'inf-view-name', j.view));
-                r.appendChild(el('span', 'inf-view-file inf-view-why', j.removed ? 'Removed' : j.status === 'running' ? 'Running\u2026'
+                r.appendChild(el('span', 'inf-view-file inf-view-why', j.status === 'running' ? 'Running\u2026'
                     : j.status === 'completed' ? 'Done' : j.status === 'failed' ? 'Failed' : j.status === 'cancelled' ? 'Cancelled'
                         : live ? 'Pending' : 'Not run'));
                 if (pend) r.appendChild(queueRemoveButton({ name: j.view, onRemove: function () { askRemoveJob(j.id); } }));
                 jobList.appendChild(r);
             });
         }
-        jobList.hidden = run.jobs.length === 0;
+        jobList.hidden = !run.jobs.some(function (j) { return !j.removed; });
         const p = run.progress;
         const pct = p && p.nTotal > 0 ? (p.nProcessed / p.nTotal) * 100 : 0;
         const frac = Math.max(0, Math.min(1, pct / 100));

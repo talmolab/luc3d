@@ -44,8 +44,8 @@
  *  9. Pending view jobs (a 3-view session, the first job held): only pending jobs have a handle and a ✕;
  *     a REAL mouse drag of cam3 above cam2 (drop line), then ↓ / ↑ on the focused handle, reorder them (never
  *     above the running one) and the queue then runs cam1, cam3, cam2; in a second run the ✕ asks (Esc, Keep and a
- *     click outside keep it), Remove takes cam2 out: it is never run nor merged, the list says "Removed" and the
- *     run counts 2 views.
+ *     click outside keep it), Remove takes cam2 out: it is never run nor merged, it leaves the list (the log says
+ *     so) and the run counts 2 views.
  *
  * Usage: node tests/e2e/desktop-inference.mjs   (PORT= to move its server)
  */
@@ -716,19 +716,19 @@ try {
         'Tab stays on the dialog\'s buttons; Enter on Keep keeps it; focus returns to the ✕', { k9, k9b, k9c, s4, back9 });
     await ask9();
     await page.click('.ask-modal-ok');
-    await page.waitForFunction(() => document.querySelector('#infJobs .inf-view[data-view="cam2"]').dataset.state === 'removed');
+    await page.waitForFunction(() => !document.querySelector('#infJobs .inf-view[data-view="cam2"]'));
     await page.evaluate(() => { window.__mock.release = true; });
     await page.waitForFunction(() => /Complete|Failed/.test(document.querySelector('#infProgress .inf-status-text').textContent), null, { timeout: 60000 });
     const e9 = await page.evaluate(async () => ({
         status: document.querySelector('#infProgress .inf-status-text').textContent,
-        row: document.querySelector('#infJobs .inf-view[data-view="cam2"]').textContent,
+        listed: Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view),
         jobLine: document.querySelector('#infProgress .inf-muted').textContent,
         log: (await import('/ui/inference-panel.js'))._inferenceState().run.log.join('\n'),
     }));
     const d9b = await dataPaths(n9b);
     check(e9.status === 'Complete' && d9b.join() === '/rec3/cam1/cam1.mp4,/rec3/cam3/cam3.mp4', 'Remove: cam2 never runs; the run completes with the others', { d9b, status: e9.status });
-    check(/Removed/.test(e9.row) && /View 2 of 2: cam3/.test(e9.jobLine) && /cam2 removed from the run/.test(e9.log) && !/✓ cam2/.test(e9.log) && /✓ cam3/.test(e9.log),
-        'the list says Removed, the run counts 2 views, nothing is merged for cam2', e9);
+    check(e9.listed.join() === 'cam1,cam3' && /View 2 of 2: cam3/.test(e9.jobLine) && /cam2 removed from the run/.test(e9.log) && !/✓ cam2/.test(e9.log) && /✓ cam3/.test(e9.log),
+        'cam2 leaves the list (the log says so), the run counts 2 views, nothing is merged for cam2', e9);
 } catch (e) {
     console.error(e);
     fails++;

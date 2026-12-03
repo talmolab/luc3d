@@ -44,8 +44,8 @@
  *     button keeps focus and stays the same element, and a click held across a refresh still lands.
  * 12. A job still queued on the worker can be removed from the run, not moved: queued rows have a DISABLED handle
  *     (a mouse drag on it does nothing) and a ✕, the running one neither; the ✕ asks (Esc and Keep keep it), Remove
- *     sends `jobs.cancel {mode:"cancel"}` for THAT job only (the running one is untouched), the row says
- *     "Removed"; the run completes with the other view and Fetch & Load merges only it. A job that started on the
+ *     sends `jobs.cancel {mode:"cancel"}` for THAT job only (the running one is untouched), the row leaves the
+ *     list (the log says so); the run completes with the other view and Fetch & Load merges only it. A job that started on the
  *     worker while the dialog was open (its stream not told yet): Remove asks the worker and cancels nothing.
  *
  * Usage: node tests/e2e/connect-inference-merge.mjs   (PORT= to move its server)
@@ -558,8 +558,10 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     check(worker.jobs.get(q2.job_id).state === 'canceled' && worker.jobs.get(q1.job_id).state === 'running' && !worker.jobs.get(q1.job_id).cancelRequested &&
         worker.calls.filter((c) => c.method === 'jobs.cancel').slice(-1)[0].params.job_id === q2.job_id,
         'Remove: jobs.cancel for that job only; the running one is untouched', { q2: worker.jobs.get(q2.job_id).state, q1: worker.jobs.get(q1.job_id).state });
-    await page.waitForFunction(() => /^Removed$/.test(document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"] .inf-view-why').textContent), null, { timeout: 10000 });
-    check(true, 'the row says Removed');
+    await page.waitForFunction(() => !document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"]'), null, { timeout: 10000 });
+    const l12 = await page.evaluate(() => ({ listed: Array.from(document.querySelectorAll('#infRemoteJobs .inf-view')).map((r) => r.dataset.view),
+        log: document.getElementById('infRemoteLog').textContent }));
+    check(l12.listed.join() === 'cam1' && /cam2 removed from the run/.test(l12.log), 'the row leaves the list; the log says cam2 was removed', l12);
     worker.addFile(q1.spec.output_path, PRED);
     await worker.completeJob(q1.job_id, { predictions: PRED });
     await page.waitForFunction(() => !document.getElementById('infFetchLoad').hidden, null, { timeout: 15000 });

@@ -9151,8 +9151,7 @@ div.track-summary-steps { padding-left: 0; }
 body.pq-drag-active, body.pq-drag-active * { cursor: grabbing !important; user-select: none; }
 .trn-row-lab .pq-remove, .trn-group-head .pq-remove, .inf-view .pq-remove { margin-left: auto; }
 .trn-row-chart + .pq-remove { margin-left: 2px; }
-.trn-removed .trn-row-text, .inf-view-removed .inf-view-name { text-decoration: line-through; }
-.inf-view-removed { opacity: 0.6; }
+.trn-removed .trn-row-text { text-decoration: line-through; }
 .inference-panel .inf-job { cursor: default; }
 .trn-mon-scrim { position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.55); display: flex;
   align-items: center; justify-content: center; padding: 16px; }

@@ -2934,7 +2934,7 @@ none started (`canMoveBlock`), and only below every started block (`dropTargets`
 a new array of the same items, or null for a refused / no-op move; `stepTarget` the keyboard's one step). Any pending
 item can be removed (`canRemove`); a removed item keeps its place and never runs. A block all of whose items are
 removed is gone (`blockRemoved`): no drop target, no place in a move or a step (the Training panel no longer lists
-such a model). **Exports.** `isPending`, `isRemoved`, `isStarted`, `nextPending`, `pendingCount`, `blocksOf`,
+such a model, nor the Inference panel such a job). **Exports.** `isPending`, `isRemoved`, `isStarted`, `nextPending`, `pendingCount`, `blocksOf`,
 `blockRemoved`, `canMoveBlock`, `dropTargets`, `moveBlock`, `stepTarget`, `canRemove`, `pendingOfBlock`. **Imports.** None. **Imported by.** `ui/training-panel.js`,
 `ui/inference-panel.js`. **Tests.** `tests/test-pending-queue.mjs`.
 
@@ -13241,7 +13241,8 @@ a window (Esc closes). Output: `<video folder>/predictions/<view>.<stamp>.predic
 A local run lists its view jobs (`#infJobs`, `run.jobs`: `status` pending / running / completed / failed /
 cancelled, `removed`); while it runs a pending job has a drag handle (`moveJob`: drag or ↑ / ↓, only below the
 running one; the array is reordered IN PLACE, since `runJobQueue` picks from it) and a ✕ (`askRemoveJob`: asked
-in-app, then `removed`: never run, never merged, "Removed", the run counts one view fewer); controls from
+in-app, then `removed`: never run, never merged, gone from the list (the log says so), the run counts one view
+fewer); controls from
 `ui/pending-queue.js`, rules `pose/pending-queue.js`.
 - **Loaded only on desktop with sleap-nn in the build:** `pose/initialization.js`
   `import()`s it when `window.lucidDesktop.sleapNn` exists, and it adds the
@@ -13814,7 +13815,7 @@ on its stream) has a DISABLED drag handle ("Queued on the worker: it can be remo
 its queue's order) and a ✕ (`removeQueued`: asked in-app, then the worker is asked (`jobDetail` = `jobs.status`)
 and only a job it still has `queued` gets `jobs.cancel {mode:"cancel"}`, on THAT job only — a job that started while
 the dialog was open is left running;
-the row says "Removed"; a removed view never completes, so it is never fetched). **Exports.**
+the row leaves the list (`wasRemoved`; the log says so); a removed view never completes, so it is never fetched). **Exports.**
 `createRemoteInference(host)` (`pickModel`, `getAssignment`, `setAssignment`, `connected`, `workerVideo`, `isDone`, `dismiss`, `hasUnloaded` (the current session's unloaded results), …), and for the Connect window's Jobs tab: `fetchAndLoadJobs(jobs, {mode, mergeFile?, onLog?})`
 (the Fetch & Load loop: overlay per job, Esc cancels, `{loaded, failures, cancelled}`; the panel's own button runs
 through it), `fetchJobPredictions(workerId, jobId, {name, onProgress})` (blob or `fs.read` of the job's `output_path` →

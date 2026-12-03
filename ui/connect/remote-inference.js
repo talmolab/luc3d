@@ -15,7 +15,8 @@
  *  - Expand hands the host `fullLog` itself, so the log window follows the run while open;
  *  - a job still queued on the worker can be removed from the run (✕, asked first: `jobs.cancel
  *    {mode:"cancel"}` on THAT job only, `ui/pending-queue.js`); it cannot be moved (the worker owns its
- *    queue's order), so its handle is shown disabled. A removed view is never fetched (it never completes).
+ *    queue's order), so its handle is shown disabled. A removed view leaves the job list (the log says so)
+ *    and is never fetched (it never completes).
  */
 import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js';
 import { shallowEqual } from '../../pose/connect/mini-store.js';
@@ -376,12 +377,15 @@ export function createRemoteInference(host) {
         changed();
     }
 
+    /** Removed from the run while it was queued (cancelled on the worker) and never ran: no longer listed. */
+    function wasRemoved(j) { return removedIds.has(j.jobId) && j.state !== 'completed' && j.state !== 'failed'; }
+
     function jobInfo(j) {
         const st = streams.get(j.jobId);
         const ss = st ? st.getState() : null;
         const p = ss ? lastProgress(ss.log) : null;
         let text;
-        if (removedIds.has(j.jobId) && j.state !== 'completed' && j.state !== 'failed') text = 'Removed';
+        if (wasRemoved(j)) text = 'Removed';
         else if (j.state === 'completed') text = (j.fetchedAt != null) ? 'Loaded' : 'Done';
         else if (j.state === 'failed') text = 'Failed' + (j.error ? ': ' + j.error : '') + (failHints.get(j.jobId) ? ' \u2014 ' + failHints.get(j.jobId) : '');
         else if (j.state === 'canceled') text = 'Cancelled';
@@ -734,7 +738,8 @@ export function createRemoteInference(host) {
             sText.textContent = run.fetching ? 'Fetching…' : stt[1];
             rows.textContent = '';
             jobs.forEach(function (j, i) {
-                const r = el('div', 'inf-view inf-job' + (removedIds.has(j.jobId) ? ' inf-view-removed' : ''));
+                if (wasRemoved(j)) return;   // removed from the run: the log says so
+                const r = el('div', 'inf-view inf-job');
                 r.dataset.view = j.camera; r.dataset.state = j.state;
                 if (queued[i]) r.appendChild(queueGrip({ name: j.camera, disabled: true, tip: 'Queued on the worker: it can be removed, not moved.' }));
                 r.append(el('span', 'inf-view-name', j.camera), el('span', 'inf-view-file inf-view-why', infos[i].text));
