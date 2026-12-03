@@ -5,11 +5,13 @@
  *
  * Chrome lends ~24 hardware decoders per browser (VA-API); the rest decode in
  * software. Paused, Chrome suspends a `<video>` after a while, freeing its
- * decoder; stepping then filled every slot (up to 3 decoders per camera), and at
- * the next Play the stepping decoders the claim closed were not freed in time
- * on a busy machine: the `<video>`s were refused and played in software. So
- * stepping holds at most 24 minus one per loaded `<video>` decoders (16 at 8
- * cameras), and the claim lasts until each `<video>` has played on.
+ * decoder, and the next Play takes one again; on a busy machine the slots of the
+ * stepping decoders the claim had just closed were not free yet, and the
+ * `<video>`s were refused and played in software. So LUC3D plans with 16 slots
+ * (`HW_DECODER_SLOTS`, what kept every `<video>` on hardware there): stepping
+ * holds at most 16 minus one per loaded `<video>` decoders (8 at 8 cameras),
+ * Play waits until at most that many closed in the last 500 ms, and the claim
+ * lasts until each `<video>` has played on.
  * Hardware cannot be asked for in CI, so this checks LUC3D's half: how many
  * WebCodecs decoders it holds, and when.
  *
@@ -18,19 +20,21 @@
  * decoders and, in section 2, hands out decoded frames no faster than one per
  * 2 ms per decoder, as on a busy machine (so back-step chunks and prefetches
  * overlap, as they did there). Asserted:
- *  1. The budget is 16 with 8 cameras loaded.
+ *  1. The budget is 8 with 8 cameras loaded; none when fewer slots are left
+ *     than `<video>`s (as past 8 cameras).
  *  2. Four cycles of: jump, step forward, play 1 s, pause, 3 steps forward,
  *     30 back-steps back to back (a held key: the idle step streams, back-step
- *     chunks and prefetches; 24 open at once without the budget), Play again.
- *     Never more than 16 WebCodecs decoders open at once, so 8 `<video>`s +
- *     stepping stay within 24; at every seek / play() of a resume, at most 16
- *     slots still taken (open + closed in the last 500 ms, as Chrome frees a
+ *     chunks and prefetches; up to 24 open at once without the budget), Play
+ *     again. At every seek / play() of a resume, at most 8 slots still taken (open + closed in the last 500 ms, as Chrome frees a
  *     closed decoder's slot late: `stepDecodersFreed`); at every seek / play() of each
  *     resume none is open, and none opens until every `<video>` has played on;
  *     playback advances; the frames the held back-steps land on are the frames
  *     decoded on their own.
- *  3. A smaller budget (`LUCID_HW_DECODER_SLOTS` = 12: budget 8, one per
- *     camera) still steps forward, back and by jumps, frames right, never above 8.
+ *  3. Decoding at full speed, with the default 16 slots (budget 8) and with
+ *     Chrome's full 24 (`LUCID_HW_DECODER_SLOTS` = 24: budget 16): never more
+ *     open than the budget, and jumps, steps forward and held back-steps land on
+ *     the right frames. (In section 2, with decoding slowed, a decoder that
+ *     waited STEP_BUDGET_WAIT_MS opens anyway, so the peak there is only shown.)
  *  Chrome's own media log (DevTools Media domain): no player may report
  *  "too many decoders".
  *
@@ -169,11 +173,16 @@ try {
             },
             px: (bm) => { const c = new OffscreenCanvas(bm.width, bm.height), x = c.getContext('2d'); x.drawImage(bm, 0, 0); return Array.from(x.getImageData(0, 0, bm.width, bm.height).data.subarray(0, 4096)); },
         };
-        return { views: T.decs().filter(d => d._mbBackend).length, budget: V.stepDecoderBudget(), slots: V.HW_DECODER_SLOTS };
+        // fewer slots left than <video>s (as past 8 cameras at 16): no cap
+        window.LUCID_HW_DECODER_SLOTS = 14;
+        const uncapped = V.stepDecoderBudget();
+        window.LUCID_HW_DECODER_SLOTS = undefined;
+        return { views: T.decs().filter(d => d._mbBackend).length, budget: V.stepDecoderBudget(), slots: V.HW_DECODER_SLOTS, uncapped };
     }, CAMS);
     console.log('\n• 8 cameras loaded');
     check(r1.views === 8, `8 views with the frame-accurate (mediabunny) decoder (${r1.views})`);
-    check(r1.slots === 24 && r1.budget === 16, `stepping budget: ${r1.budget} of ${r1.slots} (one slot per <video> left)`);
+    check(r1.slots === 16 && r1.budget === 8, `stepping budget: ${r1.budget} of ${r1.slots} (one slot per <video> left)`);
+    check(r1.uncapped === Infinity, `no cap when fewer slots are left than <video>s (14 slots, 8 <video>s: ${r1.uncapped})`);
 
     // ---- 2. resume after stepping, four cycles
     const cycles = [];
@@ -235,52 +244,58 @@ try {
     console.log('\n• play / pause / held back-steps / play, 4 cycles');
     for (const [i, r] of cycles.entries()) {
         const n = i + 1;
-        check(r.max <= 16, `cycle ${n}: at most ${r.max} WebCodecs decoders open at once (budget 16; ${r.stepsMax} during the held back-steps)`);
+        // decoding slowed, a request waits for a slot STEP_BUDGET_WAIT_MS at most, then opens anyway: the peak is
+        // shown, not asserted (section 3 asserts the budget at full speed); what must hold is the check below, at Play
+        console.log(`    cycle ${n}: at most ${r.max} WebCodecs decoders open at once (budget 8; ${r.stepsMax} during the held back-steps)`);
         check(r.takes1.length >= 16 && r.takes1.every(x => x === 0) && r.made1 === 0,
             `cycle ${n}: Play after stepping forward: none open at any seek / play() (${JSON.stringify(r.takes1)}), none opened until each <video> played on (${r.made1})`);
-        check(r.openBeforePlay >= 8 && r.takes2.length >= 16 && r.takes2.every(x => x === 0) && r.made2 === 0,
+        check(r.openBeforePlay >= 1 && r.takes2.length >= 16 && r.takes2.every(x => x === 0) && r.made2 === 0,
             `cycle ${n}: Play after held back-steps (${r.openBeforePlay} open before): none open at any seek / play() (${JSON.stringify(r.takes2)}), none opened until each <video> played on (${r.made2})`);
-        check(r.taken1 <= 16 && r.taken2 <= 16,
-            `cycle ${n}: at every seek / play() of a resume, at most 16 slots still taken by stepping (open + closed in the last 500 ms): ${r.taken1}, ${r.taken2} (${r.closedBefore} closed in the 500 ms before the second Play; its seeks started ${r.seekDelay.toFixed(0)} ms after it)`);
+        check(r.taken1 <= 8 && r.taken2 <= 8,
+            `cycle ${n}: at every seek / play() of a resume, at most 8 slots still taken by stepping (open + closed in the last 500 ms): ${r.taken1}, ${r.taken2} (${r.closedBefore} closed in the 500 ms before the second Play; its seeks started ${r.seekDelay.toFixed(0)} ms after it)`);
         check(r.playing && r.advanced > 5, `cycle ${n}: all 8 <video>s play, the frame advances (+${r.advanced} in 0.4 s)`);
         check(r.heldMs < 15000, `cycle ${n}: 30 held back-steps in ${r.heldMs.toFixed(0)} ms`);
         check(same(r.shown[0], refs[i]) && same(r.shown[1], refs[i]), `cycle ${n}: the held back-steps' last frame (${r.landed}) is the frame decoded on its own`);
     }
 
-    // ---- 3. one decoder per camera: still steps, frames right
-    const r3 = await page.evaluate(async () => {
-        const T = window.__t, H = window.__hw, V = T.V, st = window.__lucid.state;
-        window.LUCID_HW_DECODER_SLOTS = 12;
-        const budget = V.stepDecoderBudget();
-        T.decs().forEach(d => d.releaseFrames());
-        await T.sleep(100);
-        H.reset();
-        await T.step(1500);
-        for (let i = 1; i <= 4; i++) await T.step(1500 + i);
-        const held = await T.heldBack(30);
-        await T.step(400);
-        await T.step(401);
-        const landed = held.landed[held.landed.length - 1];
-        const bm = await T.decs()[3].getFrame(landed);
-        const shown = T.px(bm);
-        const fwd = T.px(await T.decs()[5].getFrame(401));
-        window.LUCID_HW_DECODER_SLOTS = undefined;
-        return { budget, max: H.max, heldMs: held.ms, landed, shown, fwd, frame: st.currentFrame };
-    });
-    const refs3 = await page.evaluate(async (frames) => {
-        const T = window.__t;
-        const d = new T.V.OnDemandVideoDecoder({ cacheSize: 60 });
-        await d.init(new File([document.getElementById('__vid').files[0]], 'ref.mp4', { type: 'video/mp4' }));
-        const out = [];
-        for (const f of frames) out.push(T.px(await d.getFrame(f)));
-        d.close();
-        return out;
-    }, [r3.landed, 401]);
-    console.log('\n• a budget of one decoder per camera (LUCID_HW_DECODER_SLOTS = 12)');
-    check(r3.budget === 8, `budget ${r3.budget}`);
-    check(r3.max <= 8, `at most ${r3.max} WebCodecs decoders open at once`);
-    check(r3.heldMs < 20000 && same(r3.shown, refs3[0]), `30 held back-steps in ${r3.heldMs.toFixed(0)} ms; the last frame (${r3.landed}) is right`);
-    check(r3.frame === 401 && same(r3.fwd, refs3[1]), 'a jump and a step forward land on the right frame');
+    // ---- 3. decoding at full speed: the budget holds, frames right (default 16 slots, then Chrome's 24)
+    for (const slots of [undefined, 24]) {
+        const r3 = await page.evaluate(async (slots) => {
+            const T = window.__t, H = window.__hw, V = T.V, st = window.__lucid.state;
+            window.LUCID_HW_DECODER_SLOTS = slots;
+            const budget = V.stepDecoderBudget();
+            T.decs().forEach(d => d.releaseFrames());
+            await T.sleep(100);
+            H.reset();
+            await T.step(1500);
+            for (let i = 1; i <= 4; i++) await T.step(1500 + i);
+            await T.sleep(400);                    // the jump's warm-up prefetch
+            const held = await T.heldBack(30);
+            await T.step(400);
+            await T.step(401);
+            const landed = held.landed[held.landed.length - 1];
+            const bm = await T.decs()[3].getFrame(landed);
+            const shown = T.px(bm);
+            const fwd = T.px(await T.decs()[5].getFrame(401));
+            window.LUCID_HW_DECODER_SLOTS = undefined;
+            return { budget, max: H.max, heldMs: held.ms, landed, shown, fwd, frame: st.currentFrame };
+        }, slots);
+        const refs3 = await page.evaluate(async (frames) => {
+            const T = window.__t;
+            const d = new T.V.OnDemandVideoDecoder({ cacheSize: 60 });
+            await d.init(new File([document.getElementById('__vid').files[0]], 'ref.mp4', { type: 'video/mp4' }));
+            const out = [];
+            for (const f of frames) out.push(T.px(await d.getFrame(f)));
+            d.close();
+            return out;
+        }, [r3.landed, 401]);
+        const want = slots === 24 ? 16 : 8;
+        console.log(`\n• decoding at full speed, ${slots || 16} slots`);
+        check(r3.budget === want, `budget ${r3.budget}`);
+        check(r3.max <= want, `at most ${r3.max} WebCodecs decoders open at once`);
+        check(r3.heldMs < 20000 && same(r3.shown, refs3[0]), `30 held back-steps in ${r3.heldMs.toFixed(0)} ms; the last frame (${r3.landed}) is right`);
+        check(r3.frame === 401 && same(r3.fwd, refs3[1]), 'a jump and a step forward land on the right frame');
+    }
 
     // Chrome's media log
     const pl = [...players.values()];

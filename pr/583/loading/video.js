@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=bfe102191690';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=bfe102191690';
-import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=bfe102191690';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=3169c763087c';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=3169c763087c';
+import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=3169c763087c';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -192,18 +192,23 @@ function trackStepDecoder(dec, owner) {
  * the next Play's pre-play seek takes one again, under the claim. On an Arc B50
  * VM (Chrome 158, VA-API), 6 users of 8 H.264 cameras each, 5 of the 12 such
  * re-takes were refused (status 206) and those users' `<video>`s played on in
- * software: 37 of the 48 by the end. With the back-step prefetch off, 0 of 11
- * were. At those Plays LUC3D held 16 stepping decoders (8 with the prefetch
- * off), and 16 + 8 `<video>`s is still within Chrome's ~24: so the slots of the
+ * software (37 refusals; 25 of the 48 in software at the end). With the
+ * back-step prefetch off, 0 of 11 were. At those Plays LUC3D held 16 stepping
+ * decoders (8 with the prefetch off), and 16 + 8 `<video>`s is still within
+ * Chrome's ~24: so the slots of the
  * decoders the claim had just closed were not free yet. Chrome frees them
  * later, in its GPU process, the later the busier it is; with one user, no
  * re-take was refused. LUC3D seeks and plays a playback `<video>` only at Play,
  * under the claim (tests/e2e/_diag-playback-resume-decoders.mjs logs each one).
  *
- * So, with HW_DECODER_SLOTS the slots and one per loaded `<video>` kept free:
+ * So LUC3D plans with HW_DECODER_SLOTS (16) slots, not Chrome's ~24, and keeps
+ * one per loaded `<video>` free. On that VM, at 6 users: 16 kept all 48
+ * `<video>`s on VA-API to the end (0 refused) at 34–38 drawn/s, against 9 of 48
+ * with 24 (as with no fix), with no clear slowdown of held back-steps. So:
  *  - stepping holds at most `stepDecoderBudget()` decoders at once (slots -
- *    videos: 16 at 8 cameras, 2 per camera; never fewer than the videos, so a
- *    jump still decodes every camera at once). A stepping decoder asked for at
+ *    videos: 8 at 8 cameras, 1 per camera; no cap once that is fewer than the
+ *    videos, past 8 cameras, where a jump needs one per camera and the videos
+ *    cannot all stay on hardware anyway). A stepping decoder asked for at
  *    the budget first makes room (`freeStepDecoderSlot`: the step stream idle
  *    longest, else a back-step prefetch), then waits for one to close; after
  *    STEP_BUDGET_WAIT_MS it opens anyway, as before;
@@ -213,8 +218,13 @@ function trackStepDecoder(dec, owner) {
  *    wait (the claim closes at most the budget); right after a burst of back-
  *    steps, up to DECODER_FREE_MS.
  */
-/** Hardware video decoders Chrome lends one browser: ~24 measured with VA-API (Intel Arc B50, AMD). `window.LUCID_HW_DECODER_SLOTS` overrides it. */
-export const HW_DECODER_SLOTS = 24;
+/**
+ * Hardware decoder slots LUC3D plans with: Chrome lends ~24 per browser with VA-API
+ * (Intel Arc B50, AMD), but frees a closed decoder's slot late, and 16 is what kept
+ * every playback `<video>` on hardware (see above). `window.LUCID_HW_DECODER_SLOTS`
+ * overrides it.
+ */
+export const HW_DECODER_SLOTS = 16;
 /** Longest a stepping decoder waits for a slot under the budget before opening anyway. */
 export const STEP_BUDGET_WAIT_MS = 2000;
 /** How long a closed stepping decoder's hardware slot is counted as still taken (`stepDecodersFreed`). `window.LUCID_DECODER_FREE_MS` overrides it. */
@@ -226,12 +236,18 @@ var playbackVideos = new Set();   // OnDemandVideoDecoders with a loaded <video>
 var reservedStepDecoders = 0;     // being made right now (counted against the budget)
 var slotWaiters = [];             // resolved when a stepping decoder closes
 
-/** Most stepping decoders open at once on this page: the hardware slots the loaded `<video>`s leave (see above). */
+/**
+ * Most stepping decoders open at once on this page: the hardware slots the loaded
+ * `<video>`s leave (see above). No cap (Infinity) when that is fewer than the
+ * `<video>`s (past 8 cameras): a jump decodes every camera at once, and with one
+ * stepping decoder per camera the `<video>`s cannot all stay on hardware anyway,
+ * so a cap would only slow stepping, on every platform.
+ */
 export function stepDecoderBudget() {
     var w = typeof window !== 'undefined' ? window : {};
     var slots = w.LUCID_HW_DECODER_SLOTS > 0 ? Math.floor(w.LUCID_HW_DECODER_SLOTS) : HW_DECODER_SLOTS;
     var videos = playbackVideos.size;
-    return Math.max(1, videos, slots - videos);
+    return slots - videos >= Math.max(1, videos) ? slots - videos : Infinity;
 }
 
 function stepBudgetFull() {
