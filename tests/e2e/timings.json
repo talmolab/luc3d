@@ -115,6 +115,7 @@
   "plane-triangulate-reprojection.mjs": 2.2,
   "plane-views-column.mjs": 3.5,
   "plane-visibility-toggles.mjs": 4.8,
+  "playback-keeps-hw-decoders.mjs": 15,
   "points3d-h5-long-recording.mjs": 5.8,
   "poses-camera-other-skeleton.mjs": 132.4,
   "poses-other-skeleton-lazy.mjs": 210,
