@@ -1,0 +1,298 @@
+/**
+ * playback-resume-keeps-hw-decoders.mjs — playback keeps its video decoders
+ * when it resumes after paused stepping, not only on the first play
+ * (loading/video.js `stepDecoderBudget`, `claimPlaybackDecoders`).
+ *
+ * Chrome lends ~24 hardware decoders per browser (VA-API); the rest decode in
+ * software. Paused, Chrome suspends a `<video>` after a while, freeing its
+ * decoder; stepping then filled every slot (up to 3 decoders per camera), and at
+ * the next Play the stepping decoders the claim closed were not freed in time
+ * on a busy machine: the `<video>`s were refused and played in software. So
+ * stepping holds at most 24 minus one per loaded `<video>` decoders (16 at 8
+ * cameras), and the claim lasts until each `<video>` has played on.
+ * Hardware cannot be asked for in CI, so this checks LUC3D's half: how many
+ * WebCodecs decoders it holds, and when.
+ *
+ * Eight cameras of a generated 60 fps H.264 video (P-frames, a keyframe every
+ * 300 frames). A page wrapper of `VideoDecoder` counts the open WebCodecs
+ * decoders and, in section 2, hands out decoded frames no faster than one per
+ * 2 ms per decoder, as on a busy machine (so back-step chunks and prefetches
+ * overlap, as they did there). Asserted:
+ *  1. The budget is 16 with 8 cameras loaded.
+ *  2. Four cycles of: jump, step forward, play 1 s, pause, 3 steps forward,
+ *     30 back-steps back to back (a held key: the idle step streams, back-step
+ *     chunks and prefetches; 24 open at once without the budget), Play again.
+ *     Never more than 16 WebCodecs decoders open at once, so 8 `<video>`s +
+ *     stepping stay within 24; at every seek / play() of a resume, at most 16
+ *     slots still taken (open + closed in the last 500 ms, as Chrome frees a
+ *     closed decoder's slot late: `stepDecodersFreed`); at every seek / play() of each
+ *     resume none is open, and none opens until every `<video>` has played on;
+ *     playback advances; the frames the held back-steps land on are the frames
+ *     decoded on their own.
+ *  3. A smaller budget (`LUCID_HW_DECODER_SLOTS` = 12: budget 8, one per
+ *     camera) still steps forward, back and by jumps, frames right, never above 8.
+ *  Chrome's own media log (DevTools Media domain): no player may report
+ *  "too many decoders".
+ *
+ * Needs ffmpeg (libx264); skipped with a note if absent.
+ * Run: node tests/e2e/playback-resume-keeps-hw-decoders.mjs
+ */
+import { startServer, launchBrowser } from './lib/harness.mjs';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..', '..');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-hwres-'));
+const vid = path.join(tmp, 'cam.mp4');
+const ff = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x256:rate=60',
+    '-frames:v', '1800', '-c:v', 'libx264', '-bf', '0', '-g', '300', '-keyint_min', '300', '-sc_threshold', '0',
+    '-pix_fmt', 'yuv420p', vid]);
+if (ff.status !== 0 || !fs.existsSync(vid)) {
+    console.log('SKIP — ffmpeg with libx264 is not installed');
+    fs.rmSync(tmp, { recursive: true, force: true });
+    process.exit(0);
+}
+
+const server = await startServer(repoRoot);
+let fails = 0;
+const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
+const CAMS = ['cam0', 'cam1', 'cam2', 'cam3', 'cam4', 'cam5', 'cam6', 'cam7'];
+
+let browser;
+try {
+    browser = await launchBrowser();
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    page.on('pageerror', e => { if (!/reading 'error'/.test(String(e))) { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; } });
+
+    const cdp = await page.context().newCDPSession(page);
+    const players = new Map();
+    const P = (id) => { if (!players.has(id)) players.set(id, { props: {}, errors: [] }); return players.get(id); };
+    cdp.on('Media.playerPropertiesChanged', e => { const p = P(e.playerId); for (const q of e.properties) p.props[q.name] = q.value; });
+    cdp.on('Media.playerErrorsRaised', e => { const p = P(e.playerId); for (const v of e.errors) p.errors.push(JSON.stringify(v)); });
+    await cdp.send('Media.enable').catch(() => {});
+
+    // Open WebCodecs decoders (and the most at once), and every moment a <video> takes a decoder.
+    await page.addInitScript(() => {
+        const W = window.VideoDecoder;
+        const open = new Set(), taking = new Map();
+        const H = window.__hw = { open, taking, max: 0, made: 0, madeWhileTaking: 0, openAtTake: [], closes: [] };
+        // `H.slowMs`: hand out at most one decoded frame per slowMs per decoder, as a busy
+        // machine does (6 users on one GPU). Then a back-step chunk and the prefetch
+        // behind it decode at the same time, as they did there; this tiny clip
+        // otherwise decodes too fast for them ever to overlap.
+        class Counted extends W {
+            constructor(init) {
+                const box = {};
+                let q = Promise.resolve();
+                const output = (f) => {
+                    if (!H.slowMs) return init.output(f);
+                    q = q.then(() => new Promise(r => setTimeout(r, H.slowMs)))
+                        .then(() => { if (box.closed) f.close(); else init.output(f); });
+                };
+                super({ output, error: (e) => { open.delete(box.d); init.error(e); } });
+                box.d = this; box.q = () => q; open.add(this); H.made++;
+                this._box = box;
+                if (open.size > H.max) H.max = open.size;
+                if (taking.size) H.madeWhileTaking++;
+            }
+            flush() { return super.flush().then(() => this._box.q()); }
+            close() { if (!this._box.closed && open.has(this)) H.closes.push(performance.now()); this._box.closed = true; open.delete(this); return super.close(); }
+        }
+        Counted.isConfigSupported = W.isConfigSupported.bind(W);
+        window.VideoDecoder = Counted;
+        const take = (el, what, done) => {
+            // slots still taken: open decoders, and those closed in the last 500 ms (DECODER_FREE_MS)
+            const now = performance.now();
+            H.openAtTake.push({ what, t: now, open: open.size, taken: open.size + H.closes.filter(t => t > now - 500).length });
+            taking.set(el, what);
+            done(() => { if (taking.get(el) === what) taking.delete(el); });
+        };
+        const once = (el, evs) => (end) => { for (const ev of evs) el.addEventListener(ev, end, { once: true, capture: true }); };
+        // a play() takes a decoder until its media time has moved on (as the claim: `playedOn`)
+        const playedOn = (el) => (end) => {
+            const t = el.currentTime;
+            const tu = () => { if (el.currentTime !== t) { el.removeEventListener('timeupdate', tu, true); end(); } };
+            el.addEventListener('timeupdate', tu, true);
+            once(el, ['pause', 'error'])(end);
+        };
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () { take(this, 'play', playedOn(this)); return play.apply(this, arguments); };
+        const ct = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+        Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: ct.get,
+            set(v) { take(this, 'seek', once(this, ['seeked', 'error'])); ct.set.call(this, v); } });
+        const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        Object.defineProperty(HTMLMediaElement.prototype, 'src', { configurable: true, get: src.get,
+            set(v) { if (v) take(this, 'load', once(this, ['canplay', 'error'])); src.set.call(this, v); } });
+        H.reset = () => { H.max = open.size; H.made = 0; H.madeWhileTaking = 0; H.openAtTake.length = 0; };
+    });
+
+    await page.goto(`http://localhost:${server.port}/index.html`);
+    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO && window.SleapIO.MediaBunnyVideoBackend, null, { timeout: 30000 });
+    await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = '__vid'; document.body.appendChild(i); });
+    await page.setInputFiles('#__vid', vid);
+
+    // ---- 1. load 8 cameras; the budget
+    const r1 = await page.evaluate(async (CAMS) => {
+        const loader = await import('./loading/session-loader.js');
+        const V = await import('./loading/video.js');
+        const blob = document.getElementById('__vid').files[0];
+        const files = CAMS.map(cn => { const f = new File([blob], 'video.mp4', { type: 'video/mp4' }); Object.defineProperty(f, 'webkitRelativePath', { value: `S/${cn}/video.mp4` }); return f; });
+        await loader.handleLoadSessionFolderPerCamera(files, false);
+        await new Promise(r => setTimeout(r, 500));
+        const st = window.__lucid.state;
+        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        const raf = () => new Promise(r => requestAnimationFrame(r));
+        const vc = () => window.__lucid.videoController;
+        const T = window.__t = {
+            sleep, vc, V,
+            decs: () => st.views.filter(v => v.decoder).map(v => v.decoder),
+            step: async (f) => { await vc().seekToFrame(f); },
+            // a held key: the next step is asked for as soon as the last one is drawn
+            // every <video> playing and past its claim (played on), 8 s at most; then 0.5 s more
+            playing: async () => {
+                for (let i = 0; i < 400 && (T.decs().some(d => d._videoEl.paused) || V.playbackClaimOpen()); i++) await sleep(20);
+                await sleep(500);
+            },
+            heldBack: async (n) => {
+                const t0 = performance.now(), landed = [];
+                for (let i = 0; i < n; i++) {
+                    const target = st.currentFrame - 1; vc().scrubToFrame(target);
+                    while (!(st.currentFrame === target && !vc()._isSeeking)) await raf();
+                    landed.push(target);
+                }
+                return { ms: performance.now() - t0, landed };
+            },
+            px: (bm) => { const c = new OffscreenCanvas(bm.width, bm.height), x = c.getContext('2d'); x.drawImage(bm, 0, 0); return Array.from(x.getImageData(0, 0, bm.width, bm.height).data.subarray(0, 4096)); },
+        };
+        return { views: T.decs().filter(d => d._mbBackend).length, budget: V.stepDecoderBudget(), slots: V.HW_DECODER_SLOTS };
+    }, CAMS);
+    console.log('\n• 8 cameras loaded');
+    check(r1.views === 8, `8 views with the frame-accurate (mediabunny) decoder (${r1.views})`);
+    check(r1.slots === 24 && r1.budget === 16, `stepping budget: ${r1.budget} of ${r1.slots} (one slot per <video> left)`);
+
+    // ---- 2. resume after stepping, four cycles
+    const cycles = [];
+    for (let c = 0; c < 4; c++) {
+        cycles.push(await page.evaluate(async (c) => {
+            const T = window.__t, H = window.__hw, vc = T.vc(), st = window.__lucid.state;
+            H.reset();
+            H.slowMs = 2;
+            const start = 700 + 250 * c;
+            await T.step(start);                       // a jump
+            for (let i = 1; i <= 5; i++) await T.step(start + i);
+            await T.sleep(400);                        // the jump's warm-up prefetch
+            // resume #1: play 1 s, pause, a held back-step run right away
+            H.openAtTake.length = 0; H.madeWhileTaking = 0;
+            vc.startPlayback();
+            await T.playing();
+            const takes1 = H.openAtTake.filter(x => x.what !== 'load').map(x => x.open), made1 = H.madeWhileTaking;
+            const taken1 = Math.max(...H.openAtTake.filter(x => x.what !== 'load').map(x => x.taken));
+            const f0 = st.currentFrame;
+            vc.stopPlayback();
+            await T.sleep(300);
+            // three steps forward (a step stream per camera, left idle), then a held back-step run:
+            // stream + back-step chunk + prefetch, 3 per camera without the budget
+            const p0 = st.currentFrame;
+            for (let i = 1; i <= 3; i++) await T.step(p0 + i);
+            const held = await T.heldBack(30);
+            const stepsMax = H.max;
+            const openBeforePlay = H.open.size;
+            // resume #2: Play right after the held back-steps, with streams and prefetches open
+            // and decoders just closed by the run (the claim closes the rest)
+            H.openAtTake.length = 0; H.madeWhileTaking = 0;
+            const tPlay = performance.now();
+            vc.startPlayback();
+            await T.playing();
+            const takes2 = H.openAtTake.filter(x => x.what !== 'load').map(x => x.open), made2 = H.madeWhileTaking;
+            const taken2 = Math.max(...H.openAtTake.filter(x => x.what !== 'load').map(x => x.taken));
+            const closedBefore = H.closes.filter(t => t > tPlay - 500 && t <= tPlay).length;
+            const seekDelay = Math.min(...H.openAtTake.filter(x => x.what === 'seek').map(x => x.t)) - tPlay;
+            const playing = T.decs().every(d => !d._videoEl.paused);
+            const a0 = st.currentFrame; await T.sleep(400); const advanced = st.currentFrame - a0;
+            vc.stopPlayback();
+            H.slowMs = 0;
+            await T.vc().seekToFrame(st.currentFrame);
+            const landed = held.landed[held.landed.length - 1];
+            const bms = await Promise.all([T.decs()[0].getFrame(landed), T.decs()[7].getFrame(landed)]);
+            return { c, f0, heldMs: held.ms, stepsMax, max: H.max, openBeforePlay, takes1, made1, taken1, takes2, made2, taken2, closedBefore, seekDelay, playing, advanced, landed, shown: bms.map(T.px) };
+        }, c));
+    }
+    const refs = await page.evaluate(async (frames) => {
+        const T = window.__t;
+        const d = new T.V.OnDemandVideoDecoder({ cacheSize: 60 });
+        await d.init(new File([document.getElementById('__vid').files[0]], 'ref.mp4', { type: 'video/mp4' }));
+        const out = [];
+        for (const f of frames) out.push(T.px(await d.getFrame(f)));
+        d.close();
+        return out;
+    }, cycles.map(r => r.landed));
+    const same = (a, b) => a.length === b.length && a.every((v, j) => v === b[j]);
+    console.log('\n• play / pause / held back-steps / play, 4 cycles');
+    for (const [i, r] of cycles.entries()) {
+        const n = i + 1;
+        check(r.max <= 16, `cycle ${n}: at most ${r.max} WebCodecs decoders open at once (budget 16; ${r.stepsMax} during the held back-steps)`);
+        check(r.takes1.length >= 16 && r.takes1.every(x => x === 0) && r.made1 === 0,
+            `cycle ${n}: Play after stepping forward: none open at any seek / play() (${JSON.stringify(r.takes1)}), none opened until each <video> played on (${r.made1})`);
+        check(r.openBeforePlay >= 8 && r.takes2.length >= 16 && r.takes2.every(x => x === 0) && r.made2 === 0,
+            `cycle ${n}: Play after held back-steps (${r.openBeforePlay} open before): none open at any seek / play() (${JSON.stringify(r.takes2)}), none opened until each <video> played on (${r.made2})`);
+        check(r.taken1 <= 16 && r.taken2 <= 16,
+            `cycle ${n}: at every seek / play() of a resume, at most 16 slots still taken by stepping (open + closed in the last 500 ms): ${r.taken1}, ${r.taken2} (${r.closedBefore} closed in the 500 ms before the second Play; its seeks started ${r.seekDelay.toFixed(0)} ms after it)`);
+        check(r.playing && r.advanced > 5, `cycle ${n}: all 8 <video>s play, the frame advances (+${r.advanced} in 0.4 s)`);
+        check(r.heldMs < 15000, `cycle ${n}: 30 held back-steps in ${r.heldMs.toFixed(0)} ms`);
+        check(same(r.shown[0], refs[i]) && same(r.shown[1], refs[i]), `cycle ${n}: the held back-steps' last frame (${r.landed}) is the frame decoded on its own`);
+    }
+
+    // ---- 3. one decoder per camera: still steps, frames right
+    const r3 = await page.evaluate(async () => {
+        const T = window.__t, H = window.__hw, V = T.V, st = window.__lucid.state;
+        window.LUCID_HW_DECODER_SLOTS = 12;
+        const budget = V.stepDecoderBudget();
+        T.decs().forEach(d => d.releaseFrames());
+        await T.sleep(100);
+        H.reset();
+        await T.step(1500);
+        for (let i = 1; i <= 4; i++) await T.step(1500 + i);
+        const held = await T.heldBack(30);
+        await T.step(400);
+        await T.step(401);
+        const landed = held.landed[held.landed.length - 1];
+        const bm = await T.decs()[3].getFrame(landed);
+        const shown = T.px(bm);
+        const fwd = T.px(await T.decs()[5].getFrame(401));
+        window.LUCID_HW_DECODER_SLOTS = undefined;
+        return { budget, max: H.max, heldMs: held.ms, landed, shown, fwd, frame: st.currentFrame };
+    });
+    const refs3 = await page.evaluate(async (frames) => {
+        const T = window.__t;
+        const d = new T.V.OnDemandVideoDecoder({ cacheSize: 60 });
+        await d.init(new File([document.getElementById('__vid').files[0]], 'ref.mp4', { type: 'video/mp4' }));
+        const out = [];
+        for (const f of frames) out.push(T.px(await d.getFrame(f)));
+        d.close();
+        return out;
+    }, [r3.landed, 401]);
+    console.log('\n• a budget of one decoder per camera (LUCID_HW_DECODER_SLOTS = 12)');
+    check(r3.budget === 8, `budget ${r3.budget}`);
+    check(r3.max <= 8, `at most ${r3.max} WebCodecs decoders open at once`);
+    check(r3.heldMs < 20000 && same(r3.shown, refs3[0]), `30 held back-steps in ${r3.heldMs.toFixed(0)} ms; the last frame (${r3.landed}) is right`);
+    check(r3.frame === 401 && same(r3.fwd, refs3[1]), 'a jump and a step forward land on the right frame');
+
+    // Chrome's media log
+    const pl = [...players.values()];
+    const byDec = {};
+    for (const p of pl) { const k = (p.props.kVideoDecoderName || '?') + (String(p.props.kIsPlatformVideoDecoder) === 'true' ? ' (platform)' : ''); byDec[k] = (byDec[k] || 0) + 1; }
+    console.log(`\n• Chrome media log: ${pl.length} players — ${JSON.stringify(byDec)}`);
+    const tooMany = pl.filter(p => p.errors.some(e => /too many|"code":206|TooMany/i.test(e)));
+    check(tooMany.length === 0, `no player refused for too many decoders (${tooMany.length})`);
+} finally {
+    if (browser) await browser.close().catch(() => {});
+    server.kill();
+    fs.rmSync(tmp, { recursive: true, force: true });
+}
+console.log(fails ? `\nFAIL (${fails})` : '\nPASS');
+process.exit(fails ? 1 : 0);
