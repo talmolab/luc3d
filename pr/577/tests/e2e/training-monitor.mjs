@@ -8,7 +8,7 @@
  *     the loss plot (legend, canvas drawn, Log scale / Ignore outliers / Batches / Reset zoom / PNG /
  *     CSV) and Stop Early / Cancel pinned at the bottom.
  *  1b. A strip under the title switches between the run's models (Centroid | Centered Instance): the
- *     one not started yet shows "Empty" in the plot, no runtime lines and no Stop / Cancel; back again
+ *     one not started yet shows "Loss Curves will display after first epoch" in the plot, no runtime lines and no Stop / Cancel; back again
  *     shows the running one; the panel follows the shown model.
  *  2. New telemetry redraws it live (epoch 3 → "Training Epoch 4", "Epochs in Plateau: 1 / 10" when
  *     the validation loss stops improving).
@@ -101,7 +101,7 @@ await runConnectE2E(9397, async ({ browser, BASE }) => {
     await page.click('#trnMonModels .trn-mon-model[data-index="1"]');
     const s1 = await shown();
     check(s1.title === 'Training Monitor — Centered Instance' && s1.strip.join() === 'Centroid,Centered Instance*', 'Centered Instance: its title, selected in the strip', s1);
-    check(s1.empty === 'Empty' && !s1.drawn && s1.lines === 0 && !s1.stop, 'not started yet: "Empty", no plot, no runtime lines, no Stop / Cancel', s1);
+    check(s1.empty === 'Loss Curves will display after first epoch' && !s1.drawn && s1.lines === 0 && !s1.stop, 'not started yet: "Loss Curves will display after first epoch", no plot, no runtime lines, no Stop / Cancel', s1);
     check(s1.panel === 1, 'the panel follows the shown model', s1.panel);
     check(s1.stripTop === s0.stripTop, 'the strip stays where it was (the card does not shrink)', { before: s0.stripTop, after: s1.stripTop });
     await page.click('#trnMonModels .trn-mon-model[data-index="0"]');

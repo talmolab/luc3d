@@ -10,8 +10,9 @@
  * LUCID changes:
  *  - under the title, the run's models: a row of chips, one per model (a dot per head for its status), that
  *    scrolls sideways when they do not fit, and a Centroid | Centered Instance toggle for the shown model's heads
- *    (`monitorGroups`); one not started yet shows "Empty" in the plot (sleap-app opens one model per dialog and
- *    none before it starts), one removed from the run before it started "Removed from the run";
+ *    (`monitorGroups`); one not started yet shows "Loss Curves will display after first epoch" in the plot (sleap-app opens one model per dialog and
+ *    none before it starts), one removed from the run before it started "Removed from the run" (a model all of
+ *    whose heads were removed has no chip);
  *  - the plot is LUCID's canvas port of `LossPlot.tsx` (`ui/connect/loss-plot.js`, the Connect job
  *    viewer's), drawn in LUCID's colours rather than on sleap-app's white plot;
  *  - vanilla DOM card (Esc / ✕ / scrim close, Tab trapped, `data-shortcut-modal`); it redraws on
@@ -22,10 +23,10 @@
  *    before it saves that epoch's images, so an image is shown only once it is a whole PNG, and the
  *    monitor looks again every second (sleap-app reads once per epoch).
  */
-import { createLossPlot } from './connect/loss-plot.js?v=61521bdc0fe3';
-import { trapModal } from './connect/layers.js?v=61521bdc0fe3';
-import { el, button } from './panel-form.js?v=61521bdc0fe3';
-import { rowRuntimeLines } from '../pose/training-metrics.js?v=61521bdc0fe3';
+import { createLossPlot } from './connect/loss-plot.js?v=f3188a5275bf';
+import { trapModal } from './connect/layers.js?v=f3188a5275bf';
+import { el, button } from './panel-form.js?v=f3188a5275bf';
+import { rowRuntimeLines } from '../pose/training-metrics.js?v=f3188a5275bf';
 
 let open = null;
 
@@ -62,7 +63,8 @@ function titleLine(text) {
 
 /**
  * The run's models for the monitor's chips: its rows grouped by model (`groupId`, in run order), each with its
- * name and its rows' indices (one per head). A row without a `groupId` is a model of its own.
+ * name and its rows' indices (one per head). A row without a `groupId` is a model of its own. A model all of whose
+ * rows were removed from the run (`removed`) is left out.
  * @param {Object[]} rows
  * @returns {{key: string, name: string, rows: number[]}[]}
  */
@@ -78,7 +80,8 @@ export function monitorGroups(rows) {
         }
         g.rows.push(i);
     });
-    return out;
+    // A model all of whose heads were removed from the run before they started has no chip.
+    return out.filter(function (g) { return g.rows.some(function (i) { return !(rows[i] && rows[i].removed === true); }); });
 }
 
 /** A row's head as its head button names it ("Centroid"). */
@@ -218,9 +221,9 @@ export function openTrainingMonitor(o) {
         title.textContent = 'Training Monitor — ' + r.label;
         runtime.textContent = '';
         if (r.epochSamples.length || r.status === 'running') rowRuntimeLines(r, Date.now()).forEach(function (l) { runtime.appendChild(titleLine(l)); });
-        // A model that has not started yet (the run's later ones): "Empty", not "Waiting for first epoch".
+        // A model that has not started yet (the run's later ones): "Loss Curves will display after first epoch", not "Waiting for first epoch".
         plot.update({ model: r, status: r.status === 'running' ? 'running' : st,
-            emptyText: r.status === 'pending' ? 'Empty' : r.removed ? 'Removed from the run' : null });
+            emptyText: r.status === 'pending' ? 'Loss Curves will display after first epoch' : r.removed ? 'Removed from the run' : null });
         paintViz(r);
         const errs = st === 'error' ? o.errorLines() : [];
         errBox.hidden = errs.length === 0;

@@ -27,18 +27,18 @@
  *  - The selection subscription is installed at creation, so a later `rehydrate()` writes the selection to sessionStorage.
  *  - Added `pairWithCode`, `agentInfo`, `configureConnect`, `installConnectStorageSync`, `__resetConnectState`.
  */
-import { createStore, persist } from "./mini-store.js?v=61521bdc0fe3";
-import { mergeShared, sameShared } from "./connect-sync.js?v=61521bdc0fe3";
-import { WorkerClient as DefaultWorkerClient } from "./client.js?v=61521bdc0fe3";
-import { getClientIdentity as defaultGetClientIdentity } from "./identity.js?v=61521bdc0fe3";
-import { defaultDeviceName, normalizeDeviceName } from "./device-name.js?v=61521bdc0fe3";
-import { parseJobTelemetry } from "./job-telemetry.js?v=61521bdc0fe3";
-import { ManagedConnection, isUnpairedError } from "./managed-connection.js?v=61521bdc0fe3";
-import { WorkerProtocolError, FS_NOT_FOUND, FS_FORBIDDEN, AUTH_UNTRUSTED, CLIENT_CLOSED } from "./errors.js?v=61521bdc0fe3";
-import { decodePairCode, isPairCode, PairCodeError } from "./pair-code.js?v=61521bdc0fe3";
-import { readCodeInfo } from "./worker-ui-helpers.js?v=61521bdc0fe3";
-import { NOT_A_CODE, planPairing } from "./pairing-plan.js?v=61521bdc0fe3";
-import { loadSavedMappings } from "./path-mappings.js?v=61521bdc0fe3";
+import { createStore, persist } from "./mini-store.js?v=f3188a5275bf";
+import { mergeShared, sameShared } from "./connect-sync.js?v=f3188a5275bf";
+import { WorkerClient as DefaultWorkerClient } from "./client.js?v=f3188a5275bf";
+import { getClientIdentity as defaultGetClientIdentity } from "./identity.js?v=f3188a5275bf";
+import { defaultDeviceName, normalizeDeviceName } from "./device-name.js?v=f3188a5275bf";
+import { parseJobTelemetry } from "./job-telemetry.js?v=f3188a5275bf";
+import { ManagedConnection, isUnpairedError } from "./managed-connection.js?v=f3188a5275bf";
+import { WorkerProtocolError, FS_NOT_FOUND, FS_FORBIDDEN, AUTH_UNTRUSTED, CLIENT_CLOSED } from "./errors.js?v=f3188a5275bf";
+import { decodePairCode, isPairCode, PairCodeError } from "./pair-code.js?v=f3188a5275bf";
+import { readCodeInfo } from "./worker-ui-helpers.js?v=f3188a5275bf";
+import { NOT_A_CODE, planPairing } from "./pairing-plan.js?v=f3188a5275bf";
+import { loadSavedMappings } from "./path-mappings.js?v=f3188a5275bf";
 import {
   getIrohSocketFactory,
   irohTransportAvailable,
@@ -47,7 +47,7 @@ import {
   toIrohDialTarget,
   encodeIrohDialUrl,
   transportLabel,
-} from "./transport.js?v=61521bdc0fe3";
+} from "./transport.js?v=f3188a5275bf";
 import {
   TERMINAL_JOB_STATES,
   CONNECT_STORAGE_KEY,
@@ -72,7 +72,7 @@ import {
   toShared,
   readStoredShared,
   capShared,
-} from "./store-helpers.js?v=61521bdc0fe3";
+} from "./store-helpers.js?v=f3188a5275bf";
 
 export {
   TERMINAL_JOB_STATES,
@@ -86,13 +86,13 @@ export {
   withYamlRunName,
 };
 
-/** @typedef {import("./client.js?v=61521bdc0fe3").WorkerClient} WorkerClient */
-/** @typedef {import("./client.js?v=61521bdc0fe3").WorkerEvent} WorkerEvent */
-/** @typedef {import("./transport.js?v=61521bdc0fe3").TransportKind} TransportKind */
-/** @typedef {import("./transport.js?v=61521bdc0fe3").IrohEndpointInfo} IrohEndpointInfo */
-/** @typedef {import("./path-mappings.js?v=61521bdc0fe3").PathMapping} PathMapping */
-/** @typedef {import("./connect-sync.js?v=61521bdc0fe3").SharedConnectState} SharedConnectState */
-/** @typedef {import("./store-helpers.js?v=61521bdc0fe3").ConnectionStatus} ConnectionStatus */
+/** @typedef {import("./client.js?v=f3188a5275bf").WorkerClient} WorkerClient */
+/** @typedef {import("./client.js?v=f3188a5275bf").WorkerEvent} WorkerEvent */
+/** @typedef {import("./transport.js?v=f3188a5275bf").TransportKind} TransportKind */
+/** @typedef {import("./transport.js?v=f3188a5275bf").IrohEndpointInfo} IrohEndpointInfo */
+/** @typedef {import("./path-mappings.js?v=f3188a5275bf").PathMapping} PathMapping */
+/** @typedef {import("./connect-sync.js?v=f3188a5275bf").SharedConnectState} SharedConnectState */
+/** @typedef {import("./store-helpers.js?v=f3188a5275bf").ConnectionStatus} ConnectionStatus */
 
 /**
  * A worker this device has paired with — persisted, Syncthing/Plex-style.
@@ -493,7 +493,7 @@ function dropWorkerLocally(nodeId) {
 /**
  * `persist` storage: each save three-way merges into the stored copy, so a stale window can't undo
  * another's changes (#453); merged-in changes are applied here too.
- * @type {import("./mini-store.js?v=61521bdc0fe3").PersistStorage<SharedConnectState>}
+ * @type {import("./mini-store.js?v=f3188a5275bf").PersistStorage<SharedConnectState>}
  */
 const sharedConnectStorage = {
   getItem: (name) => {
@@ -973,7 +973,7 @@ export { readCodeInfo };
 
 /**
  * The pairing form's live status line: `readCodeInfo` + `planPairing`; never throws (NOT_A_CODE).
- * @returns {Promise<import("./pairing-plan.js?v=61521bdc0fe3").PairingPlan>}
+ * @returns {Promise<import("./pairing-plan.js?v=f3188a5275bf").PairingPlan>}
  */
 export async function planPairingForText(text, addrOverride) {
   try {

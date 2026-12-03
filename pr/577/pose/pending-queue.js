@@ -16,7 +16,10 @@
  *  - it moves only below every block that has started (started blocks are a prefix of the run, since
  *    the first pending item is the next to run), so a drop can never land above a running or finished
  *    item (`dropTargets`, `moveBlock`);
- *  - any pending item can be removed (`canRemove`); a removed item never runs and keeps its place.
+ *  - any pending item can be removed (`canRemove`); a removed item never runs and keeps its place;
+ *  - a block ALL of whose items are removed is gone (`blockRemoved`): it is no drop target and takes no
+ *    place in a move (the Training panel no longer lists such a model; an Inference job stays listed as
+ *    removed, and a move simply passes it).
  *
  * Node tests: tests/test-pending-queue.mjs.
  */
@@ -66,7 +69,23 @@ export function blocksOf(items) {
     return out;
 }
 
-/** Index (in `blocksOf`) of the first block a moved block may go before: just after the last started block. */
+/** Whether every item of `block` was removed (and it has at least one): the block is gone from the run. */
+export function blockRemoved(items, block) {
+    let n = 0;
+    for (const it of items || []) {
+        if (it.block !== block) continue;
+        if (!isRemoved(it)) return false;
+        n++;
+    }
+    return n > 0;
+}
+
+/** The blocks that are still in the run (`blocksOf` without the ones all of whose items were removed). */
+function liveBlocks(items) {
+    return blocksOf(items).filter(function (b) { return b.pending > 0 || b.started > 0; });
+}
+
+/** Index (in `liveBlocks`) of the first block a moved block may go before: just after the last started block. */
 function firstFreeBlock(bs) {
     let free = 0;
     bs.forEach(function (b, i) { if (b.started > 0) free = i + 1; });
@@ -84,7 +103,7 @@ export function canMoveBlock(items, block) {
  * block cannot move.
  */
 export function dropTargets(items, block) {
-    const bs = blocksOf(items);
+    const bs = liveBlocks(items);
     const at = bs.findIndex(function (b) { return b.block === block; });
     if (at === -1) return [];
     const me = bs[at];
@@ -120,7 +139,7 @@ export function moveBlock(items, block, before) {
 export function stepTarget(items, block, dir) {
     const ts = dropTargets(items, block);
     if (!ts.length) return undefined;
-    const bs = blocksOf(items);
+    const bs = liveBlocks(items);
     const at = bs.findIndex(function (b) { return b.block === block; });
     let want;
     if (dir < 0) want = at - 1 >= 0 ? bs[at - 1].block : undefined;

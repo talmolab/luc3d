@@ -14,7 +14,7 @@
  *
  * Import-free except `./inference-args.js` (Node tests: tests/test-inference-jobs.mjs).
  */
-import { buildInferenceArgs, modelsForView } from './inference-args.js?v=61521bdc0fe3';
+import { buildInferenceArgs, modelsForView } from './inference-args.js?v=f3188a5275bf';
 
 /** Filesystem-safe piece of a view name for an output file name. */
 export function safeFilePart(name) {

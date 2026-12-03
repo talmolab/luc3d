@@ -21,7 +21,8 @@
  *  8. Many models (8 views × Centroid / Centered Instance, the user's 16-model run): one chip per view (a dot per
  *     head, coloured by status) in ONE row that scrolls sideways (a wheel scrolls it; the edges fade), and a
  *     Centroid | Centered Instance toggle for the shown view; a chip keeps the shown head; the strip is about two
- *     rows tall, not six; a view with one head hides the toggle.
+ *     rows tall, not six; a view with one head hides the toggle; a view whose heads were all removed from the run
+ *     has no chip.
  *
  * Usage: node tests/e2e/training-monitor-viz.mjs   (PORT= to move its server)
  */
@@ -271,6 +272,15 @@ try {
     await page.mouse.wheel(0, -300);
     await wait(150);
     check((await strip8()).scrollLeft < left0, 'a vertical wheel scrolls the chips sideways', { before: left0, after: (await strip8()).scrollLeft });
+    // Removed from the run: a view with both heads removed has no chip; one with one head removed keeps its chip.
+    await page.evaluate(() => {
+        [10, 11, 12].forEach((i) => { window.__rows[i] = Object.assign({}, window.__rows[i], { status: 'cancelled', removed: true }); });
+        window.__mon.update();
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#trnMonChips .trn-mon-chip').length === 7, null, { timeout: 3000 }).catch(() => {});   // update() paints at most every 250 ms
+    const d8 = await strip8();
+    check(d8.chips.length === 7 && d8.chips.indexOf('Camera5_sideR') === -1 && d8.chips[5] === 'Camera6_sideC' && d8.dots[5] === 'cancelled+pending' &&
+        d8.sel === 'Camera7_sideL', 'a view whose heads were all removed has no chip; one with a removed head keeps it', d8);
     await page.evaluate(() => window.__mon.close());
 } catch (e) {
     console.error(e);

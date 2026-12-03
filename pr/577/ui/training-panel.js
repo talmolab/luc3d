@@ -38,7 +38,8 @@
  *     validation split is LUCID's by moment (a separate validation file);
  *   - progress rows stay in the panel while the run goes (no RemoteRunCard / Watch Live); a row
  *     opens the Training Monitor (`ui/training-monitor.js`, with the validation images locally);
- *   - while a run goes, a pending head can be removed (✕, asked in-app) and a model none of whose
+ *   - while a run goes, a pending head can be removed (✕, asked in-app; a model all of whose heads are
+ *     removed leaves the progress list) and a model none of whose
  *     heads started can be dragged to train earlier or later (`ui/pending-queue.js`, rules
  *     `pose/pending-queue.js`): both loops take the first pending row when the previous one ends;
  *     a model is staged locally when its turn comes, and a worker gets one head at a time;
@@ -52,46 +53,46 @@
  * Loaded on every build: `pose/initialization.js` imports it after the Inference panel. It talks
  * to native code only through `window.lucidDesktop`, inside `setupTrainingPanel`.
  */
-import { state } from './app-state.js?v=61521bdc0fe3';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=61521bdc0fe3';
-import { railIconSvg } from './panel-rail-icons.js?v=61521bdc0fe3';
-import { noteProgress, resetProgress } from './progress-delta.js?v=61521bdc0fe3';
-import { askConfirm } from './ask.js?v=61521bdc0fe3';
-import { createPanelForm, el, icon, button } from './panel-form.js?v=61521bdc0fe3';
+import { state } from './app-state.js?v=f3188a5275bf';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=f3188a5275bf';
+import { railIconSvg } from './panel-rail-icons.js?v=f3188a5275bf';
+import { noteProgress, resetProgress } from './progress-delta.js?v=f3188a5275bf';
+import { askConfirm } from './ask.js?v=f3188a5275bf';
+import { createPanelForm, el, icon, button } from './panel-form.js?v=f3188a5275bf';
 import {
     MODEL_TYPE_OPTIONS, MODEL_TYPE_HINT, DEFAULT_MODEL_TYPE, getConfigSlots, getSlotLabel, slotToHeadType, headLabel,
     profilesForHead, defaultProfile, detectHeadType, hyperparamsFromConfig, applyPanelSettings, finalizeConfig,
     anchorChoices, ROTATION_OPTIONS, MAX_EPOCHS_HINT, BATCH_SIZE_HINT, ROTATION_HINT, SCALE_HINT, ANCHOR_HINT, CROP_HINT,
     detectTrainingMode, applyTrainingMode, checkpointProblem, pickCheckpointFile,
-} from './training-args.js?v=61521bdc0fe3';
-import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=61521bdc0fe3';
+} from './training-args.js?v=f3188a5275bf';
+import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=f3188a5275bf';
 import {
     createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
-} from '../pose/training-models.js?v=61521bdc0fe3';
-import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js?v=61521bdc0fe3';
-import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js?v=61521bdc0fe3';
-import { recommendPipeline, skeletonCompatibility, arborescenceProblems, arborescenceMessage } from '../pose/training-recommend.js?v=61521bdc0fe3';
-import { countUserLabels, collectGroupLabels, buildTrainingLabels, trainingSlpBytes } from '../import-export/training-slp.js?v=61521bdc0fe3';
-import { findSkeletonMismatch } from '../import-export/file-io.js?v=61521bdc0fe3';
-import { createBackendPicker } from './connect/backend-picker.js?v=61521bdc0fe3';
-import { createRemoteTraining } from './connect/remote-training.js?v=61521bdc0fe3';
-import { bytesToBase64, payloadCheck, buildTrainSpec, initialRows, rowWithTelemetry, finishRow, rowText } from '../pose/connect/remote-training-plan.js?v=61521bdc0fe3';
-import { configureConnect } from '../pose/connect/store.js?v=61521bdc0fe3';
-import { formatRunTimestamp, formatDuration } from '../pose/connect/timestamp.js?v=61521bdc0fe3';
-import { plateauSettings } from '../pose/training-metrics.js?v=61521bdc0fe3';
-import { openTrainingMonitor, trainingMonitor } from './training-monitor.js?v=61521bdc0fe3';
-import { rowWithLocalProgress } from '../pose/training-local-progress.js?v=61521bdc0fe3';
+} from '../pose/training-models.js?v=f3188a5275bf';
+import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js?v=f3188a5275bf';
+import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js?v=f3188a5275bf';
+import { recommendPipeline, skeletonCompatibility, arborescenceProblems, arborescenceMessage } from '../pose/training-recommend.js?v=f3188a5275bf';
+import { countUserLabels, collectGroupLabels, buildTrainingLabels, trainingSlpBytes } from '../import-export/training-slp.js?v=f3188a5275bf';
+import { findSkeletonMismatch } from '../import-export/file-io.js?v=f3188a5275bf';
+import { createBackendPicker } from './connect/backend-picker.js?v=f3188a5275bf';
+import { createRemoteTraining } from './connect/remote-training.js?v=f3188a5275bf';
+import { bytesToBase64, payloadCheck, buildTrainSpec, initialRows, rowWithTelemetry, finishRow, rowText } from '../pose/connect/remote-training-plan.js?v=f3188a5275bf';
+import { configureConnect } from '../pose/connect/store.js?v=f3188a5275bf';
+import { formatRunTimestamp, formatDuration } from '../pose/connect/timestamp.js?v=f3188a5275bf';
+import { plateauSettings } from '../pose/training-metrics.js?v=f3188a5275bf';
+import { openTrainingMonitor, trainingMonitor } from './training-monitor.js?v=f3188a5275bf';
+import { rowWithLocalProgress } from '../pose/training-local-progress.js?v=f3188a5275bf';
 import { POST_TRAINING_TARGETS, POST_TRAINING_DEFAULTS, POST_TRAINING_TARGET_HINT, inferencePipelineFor, trainedModels,
-    skeletonChangeProblem, handoffPlan } from '../pose/training-handoff.js?v=61521bdc0fe3';
-import { runTrainedModels, showInferencePanel } from './inference-panel.js?v=61521bdc0fe3';
-import { openTrainingConfigDialog, trainingConfigDialog } from './training-config-dialog.js?v=61521bdc0fe3';
-import { openTrainingMetricsDialog } from './training-metrics-dialog.js?v=61521bdc0fe3';
-import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js?v=61521bdc0fe3';
-import { setAnchorCropPreview } from './anchor-crop-preview.js?v=61521bdc0fe3';
-import { drawAllOverlays } from './rendering.js?v=61521bdc0fe3';
-import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=61521bdc0fe3';
-import { isPending, isRemoved, nextPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove, pendingOfBlock } from '../pose/pending-queue.js?v=61521bdc0fe3';
-import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js?v=61521bdc0fe3';
+    skeletonChangeProblem, handoffPlan } from '../pose/training-handoff.js?v=f3188a5275bf';
+import { runTrainedModels, showInferencePanel } from './inference-panel.js?v=f3188a5275bf';
+import { openTrainingConfigDialog, trainingConfigDialog } from './training-config-dialog.js?v=f3188a5275bf';
+import { openTrainingMetricsDialog } from './training-metrics-dialog.js?v=f3188a5275bf';
+import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js?v=f3188a5275bf';
+import { setAnchorCropPreview } from './anchor-crop-preview.js?v=f3188a5275bf';
+import { drawAllOverlays } from './rendering.js?v=f3188a5275bf';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=f3188a5275bf';
+import { isPending, isRemoved, nextPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove, pendingOfBlock, blockRemoved } from '../pose/pending-queue.js?v=f3188a5275bf';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js?v=f3188a5275bf';
 
 export const TRAINING_TAB_ID = 'tabTraining';
 
@@ -1365,7 +1366,10 @@ function stampRows(plans) {
 /** The run's model of block `block` (`run.groups` entry). */
 function runGroup(block) { return run.groups.find(function (g) { return g.id === block; }) || null; }
 
-/** Pending rows leave the run before they start: each stays in the list, 'cancelled' and `removed`, and never runs. */
+/**
+ * Pending rows leave the run before they start: each stays in `run.rows`, 'cancelled' and `removed`, and never runs.
+ * The progress list shows a removed head struck through; a model all of whose heads are removed leaves the list.
+ */
 function removeRows(ids, what) {
     let n = 0;
     ids.forEach(function (id) {
@@ -1385,7 +1389,10 @@ async function askRemoveRow(id) {
     const label = run.rows[k].label;
     if (!(await confirmQueueRemoval(label))) return;
     if (!isRunning() || !canRemove(run.rows, id)) return;
-    removeRows([id], label);
+    // Its model's last head left: the model leaves the list, so the log names the model.
+    const block = run.rows[rowIndex(id)].block, g = runGroup(block);
+    const last = g && modelUnstarted(block) && pendingOfBlock(run.rows, block).length === 1;
+    removeRows([id], last ? 'model ' + g.name : label);
 }
 
 /** Whether none of model `block`'s heads has started (removed ones have not). */
@@ -2440,6 +2447,8 @@ function buildProgress(root) {
             rowEls = [];
             let lastGroup = null;
             run.rows.forEach(function (r, i) {
+                // A model all of whose heads were removed is no longer listed (its rows stay in the run, removed).
+                if (blockRemoved(run.rows, r.block)) return;
                 if (grouped && r.groupId !== lastGroup) {
                     lastGroup = r.groupId;
                     const g = run.groups.find(function (x) { return x.id === r.groupId; });
