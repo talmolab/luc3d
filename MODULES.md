@@ -16262,8 +16262,9 @@ users on one Arc B50, 7–8 of a user's 8 `<video>`s went to software (~2 cores
 per user) and every user drew 17–23 frames/s; with the prefetch off (fewer
 decoders) all stayed on hardware at 37–38. So a `<video>` claims its decoder
 first: `init` and `switchSource` from `src` until `canplay`, `startPlayback`
-(native path) from its pre-play seeks until every shown `<video>`'s `play()`
-has resolved (or `stopPlayback`). A claim closes every stepping decoder open on
+(native path) from its pre-play seeks until every shown `<video>` has played
+on from where it was (`play()` resolved, then its first `timeupdate` that moves
+its media time, `playedOn`, 1 s at most; or `stopPlayback`). A claim closes every stepping decoder open on
 the page (`closeStepDecoders`, through `trackStepDecoder`'s count): their
 owners' step streams and prefetches are released first (`releaseStepCursor`,
 so the next step opens a new stream instead of failing on a closed one and
@@ -16284,6 +16285,36 @@ rather than loading `_peekEl`. A claim ends by itself after
 stepping never waits on a claim: none is open while paused with the videos
 loaded. Test: `tests/e2e/playback-keeps-hw-decoders.mjs`; step timings:
 `tests/e2e/_bench-step-latency.mjs`.
+
+**Playback keeps its decoders on resume (`stepDecoderBudget`, `stepDecodersFreed`).**
+The claim alone held only for the first play. Paused, Chrome suspends a
+`<video>` after a while (freeing its decoder), and the next Play's pre-play
+seek takes one again. On an Arc B50 VM (6 users of 8 H.264 cameras), 5 of 12
+such re-takes were refused (37 of 48 `<video>`s ended in software); with the
+back-step prefetch off, 0 of 11. At those Plays LUC3D held 16 stepping decoders
+(8 with the prefetch off), and 16 + 8 is within Chrome's ~24, so the slots of
+the decoders the claim had just closed were not free yet: Chrome frees them
+later, in its GPU process, the later the busier. LUC3D seeks and plays a
+playback `<video>` only at Play, under the claim
+(`tests/e2e/_diag-playback-resume-decoders.mjs` logs each one beside Chrome's
+decoder picks). With `HW_DECODER_SLOTS` (24; `window.LUCID_HW_DECODER_SLOTS`)
+and one slot per loaded `<video>` kept free (`playbackVideos`: `init` to
+`close`, shown or not):
+- stepping holds at most `stepDecoderBudget()` decoders at once: slots minus
+  `<video>`s, never fewer than the `<video>`s (a jump decodes every camera at
+  once); 16 at 8 cameras, 2 per camera. `_gateStepDecoders` checks it in the
+  same synchronous step as the claim (a first decoder being made counts,
+  `reservedStepDecoders`); at the budget it makes room (`freeStepDecoderSlot`,
+  at most every 250 ms per request): the step stream idle longest
+  (`_stepCursor.idleSince`), else a back-step prefetch; then waits for a close
+  (`stepDecoderSlotChange`), and after `STEP_BUDGET_WAIT_MS` (2 s) opens anyway.
+- `startPlayback`'s pre-play seeks wait until at most the budget's worth of
+  stepping decoders closed in the last `DECODER_FREE_MS` (500 ms;
+  `window.LUCID_DECODER_FREE_MS`) (`stepDecodersFreed`, from `recentCloses`):
+  a closed decoder's slot counts as taken until then. After ordinary stepping
+  that is no wait (the claim closes at most the budget); right after a burst of
+  back-steps, up to 500 ms. Paused stepping itself never waits on it.
+Test: `tests/e2e/playback-resume-keeps-hw-decoders.mjs`.
 
 **Callers must coalesce rapid single-frame steps via `scrubToFrame`, never
 call `seekToFrame` directly for repeatable user input.** With backend calls
@@ -16499,7 +16530,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
-- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches.
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (24), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500).
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
