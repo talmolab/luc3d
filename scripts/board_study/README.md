@@ -99,7 +99,10 @@ calibrat3 or sleap-anipose print):
   ffmpeg decoding the videos (HEVC included), so it also runs on a cluster node. Needs a
   calibrat3 checkout that has `cli/`, Node 20+ and ffmpeg (`CALIBRAT3_NODE` names another
   node binary). A whole take is linked as is; parts of a take are cut into frame-exact
-  H.264 copies first (the command line takes no frame list). Slower (it detects again).
+  H.264 copies first (`libx264 -crf 6`; the command line takes no frame list). So a take's
+  full calibration detects on the original pixels and its split calibrations on
+  re-encoded ones: compare full against splits with that in mind. Slower (it detects
+  again).
   Each run leaves `<tag>.toml`, `<tag>.report.json` (calibrat3's summary) and `<tag>.log`
   under `OUT/calibrat3/<take>/`.
 

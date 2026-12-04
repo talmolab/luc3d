@@ -80,17 +80,21 @@ def link_session(videos: dict[str, str], board: Board, out: Path) -> Path | None
     """The whole take as a calibrat3 session without copying the videos: board.toml plus a
     link per camera named after the camera (campy names every video 0.mp4, so the link's
     name is what tells calibrat3 the camera). None if a video has an extension calibrat3
-    does not open; the caller then cuts a copy instead."""
+    does not open, or if the folder already holds a real file in a link's place (an earlier
+    run's H.264 copy, never deleted here); the caller then cuts a copy instead."""
     if not all(Path(v).suffix.lower() in _CALIBRAT3_VIDEO_EXT for v in videos.values()):
+        return None
+    dsts = {cam: out / f"{cam}{Path(v).suffix.lower()}" for cam, v in videos.items()}
+    if any(d.exists() and not d.is_symlink() for d in dsts.values()):
         return None
     out.mkdir(parents=True, exist_ok=True)
     (out / "board.toml").write_text(board.to_toml())
     for cam, v in videos.items():
-        dst = out / f"{cam}{Path(v).suffix.lower()}"
-        if dst.is_symlink() or dst.exists():
+        dst = dsts[cam]
+        if dst.is_symlink():
             if dst.resolve() == Path(v).resolve():
                 continue
-            dst.unlink()
+            dst.unlink()  # a stale link, never a file
         dst.symlink_to(Path(v).resolve())
     return out
 
