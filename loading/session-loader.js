@@ -52,7 +52,7 @@ import {
 import {
     camerasOnOtherNodesNote, camerasRefusedNote, readCameraPosesByName,
 } from './folder-skeleton.js';
-import { keepSuggestions } from '../import-export/kept-suggestions.js';
+import { keepSuggestions, adoptLazySuggestions } from '../import-export/kept-suggestions.js';
 // Pure `.slp`-per-camera selection rule. Extracted so it can be bridged into
 // the browser test runner (session-loader itself pulls app.js) — same reason
 // and same shape as `resolveImportTrackIdx` above.
@@ -3288,6 +3288,8 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
                 renumberUnopenedMembers(unopened, framesData, kill, survBefore);
             };
         }
+        // The Suggestions panel lists the file's suggestions on this session's cameras.
+        adoptLazySuggestions(session);
 
         // Rebuild grouping + 3D (lightweight, memory-bounded).
         var nodeNames = skeleton.nodes.map(function (n) { return typeof n === 'string' ? n : (n.name || ''); });
