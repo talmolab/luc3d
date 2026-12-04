@@ -9,14 +9,14 @@
  * camera still loaded, with no error. End-of-line comments are valid TOML.
  *
  * Same loader hook as tests/test-calibration-toml-multiline.mjs: every module
- * but file-io.js and pose/pose-data.js is served as a stub with the same names.
+ * but file-io.js, calibration-parse.js and pose/pose-data.js is served as a stub with the same names.
  */
 import { register } from 'node:module';
 
 const HOOK = `
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-const REAL = [/\\/import-export\\/file-io\\.js$/, /\\/pose\\/pose-data\\.js$/];
+const REAL = [/\\/import-export\\/file-io\\.js$/, /\\/import-export\\/calibration-parse\\.js$/, /\\/pose\\/pose-data\\.js$/];
 export async function resolve(spec, ctx, next) {
   if (!spec.startsWith('.') && !spec.startsWith('/') && !spec.startsWith('file:') && !spec.startsWith('node:'))
     return { url: 'stub:' + spec, shortCircuit: true };

@@ -3,7 +3,8 @@
 In-depth reference for every ES module in the LUCID codebase. Use this to
 locate which module owns a given concern before editing. 
 
-The codebase is split across four directories plus two root files:
+The codebase is split across four directories plus two root files (and the
+command-line LUCID in `cli/`):
 
 - `pose/` — data model, triangulation/reprojection math, cross-view tracker.
 - `ui/` — DOM-side controllers, overlays, panes, modals, viewport.
@@ -108,6 +109,8 @@ helpers used by every load path. Calls `init()` at module-load.
   the first `[data-infotip]` element exists.
 - `../ui/node-tooltip.js` — `installNodeTooltip`, right after it (the listeners
   that put the node tooltip away on a press, key, wheel, scroll or resize).
+- `../ui/video-read-status.js` — `installVideoReadStatus`, once: what the app does
+  when a video's file can't be read.
 - `../ui/panel-rail.js` — `setupPanelRail({ toggleInfoPanel })` (builds the
   right-edge icon rail and wraps each panel in its collapsible section; `toggleInfoPanel` from `../ui/ui-wiring.js` is handed
   in so the rail stays free of that import).
@@ -1987,6 +1990,8 @@ line (the worker plus the main thread).
 epipolar/reprojection scoring, Hungarian assignment, multi-frame
 identity propagation.
 
+**The pass itself is `pose/track-all-core.js`** (DOM-free, shared with the command-line LUCID): detections, the tracker run, the commit, the threshold snapshot `thr`, the auto-detected animal count and the range helpers. This module imports them and keeps the page side.
+
 **Track All closes the Timeline and the 3D viewer.** On success, a full Track
 All calls `collapseTimeline()` (`ui/timeline-controller.js`) and
 `collapseViewport3D(viewport3d)` (`ui/panel-visibility.js`) — there is no 3D pose
@@ -2438,6 +2443,33 @@ the benchmark harness (`scripts/bench/speed_test.mjs`, `bench_driver.mjs`) and
 
 ---
 
+### pose/track-all-core.js
+
+**Purpose.** Track All's tracking pass without the page: build each frame's
+detections (`buildTrackerDetections`, honouring the detection filter), step the
+`CrossViewTracker`, and commit its targets as identities, per-frame identity
+entries and InstanceGroups (`commitTrackedFrame`). Split out of
+`pose/tracker.js` unchanged, so the app and the command-line LUCID
+(`cli/track.mjs`) run the same code; `pose/tracker.js` keeps the dialog, the
+progress card, the tracker worker and the summary box. DOM-free.
+
+**Key exports.** `thr(id)` / `snapshotTrackingThresholds()` (the run's
+threshold snapshot, also read by the legacy bench matcher in `pose/tracker.js`),
+`createTrackerRun(session, cameras, maxTargets, identityPool)`,
+`stepTrackerFrame(session, run, fi)`, `trackFramesInline(session, run, frames)`
+(the inline loop, = `trackFrameListProgress` without progress or worker),
+`buildTrackerDetections`, `commitTrackedFrame`, `crossViewHyperparams`,
+`computeMaxInstancesPerView`, `nextGroupId`, `clearTrackingState(session)` (Track
+All's reset), `clearTrackingStateInRange(session, lo, hi)` and
+`trackableFrameBounds(session)` (Track Frame Range).
+
+**Imports.** `./cross-view-tracker.js`, `./pose-data.js`,
+`./detection-filter-stats.js`, `../ui/settings.js` (DOM-free). **Imported by**
+`pose/tracker.js` (re-exports `commitTrackedFrame`, `trackableFrameBounds`),
+`cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
+`tests/e2e/cli-parity.mjs`, `tests/e2e/track-all-worker.mjs`.
+
+
 ### pose/cross-view-tracker.js
 
 **Purpose.** `CrossViewTracker` — LUCID's cross-view 3D tracker and the app's
@@ -2789,7 +2821,11 @@ pre-smoothing 3D (`gatherTrajectory`), then every sample's covariance
 where `triangulateAndReproject` would take it: a camera of `session.cameras`
 the solve may use (`cameraIncludedInSolves`, the Camera Views hook), the node
 placed and not nulled, with the reprojection threshold
-(`solveReprojErrorThreshold`) — all read once per run (`ataContext`). A
+(`solveReprojErrorThreshold`) — all read once per run (`ataContext`). The
+views go in `session.cameras` order, never the group's member order: a nearly
+degenerate point's covariance turns the sums' rounding into a gate decision,
+so member order once moved a point of a real recording 134 mm (test: "the
+order a group's members were added in"). A
 released member of a lazy project (`_lazy2d`) is read straight from its store
 row (`SioLazyLoader.storeRowPoints`), so no frame is hydrated; a loader without
 it gets the frame hydrated around the read (`hydrateFrameMembers2d` /
@@ -3044,6 +3080,8 @@ run; used by the this-frame and frame-range runs),
 math, fundamental-matrix / epipolar utilities, Hungarian assignment. Also
 hosts the lazy-H5 frame loader and the user-facing triangulation orchestration
 (single-frame, all-frames, multi-frame range).
+
+**Triangulate All's per-group step, identity grouping, prior-3D adoption, eager sweep and the resident frame sweep are `pose/triangulate-all-core.js`** (DOM-free, shared with the command-line LUCID); this module imports and re-exports them and keeps the progress card, the lazy windows and the redraws.
 
 **The pure math lives in `pose/triangulation-core.js`** (DLT, refinement,
 reprojection, errors, `triangulateAndReproject`, `invert3x3`, and the tracker's
@@ -3674,6 +3712,38 @@ Frame / All / Multi-Frame, reprojection-error visualization, lazy SLP
 loading, "Triangulation needed" badge.
 
 ---
+
+### pose/triangulate-all-core.js
+
+**Purpose.** Triangulate All without the page. The per-group step
+(`prepareGroupStep`: camera-name fix-ups and the >=2-usable-views gate;
+`applyGroupStep`, which also sets `volumeFused` / `skeletonRepaired`;
+`triangulateGroupStep(group, cameras, method, volume?, skeletonCheck?)`), the solve-settings key
+(`triangulationSettingsKey`), identity grouping after Track All
+(`ensureGroupsFromIdentities`), adoption of an identical prior group's 3D
+(`findEquivalentPriorGroup`, `adoptPrior3d`), the eager Triangulate All sweep
+(`framesToTriangulate`, `dropGroupsDerivedReprojections`,
+`triangulateFramesEager(session, cameras, frames, solver, hooks)`; the app's
+hooks give each frame's volume, `volumeFor`, and mark landed frames for the
+blue Triangulate button, `onFrameTriangulated`; the CLI passes neither), Group by
+Identity & Triangulate (`createIdentityGroupingRun`, `groupFrameByIdentity`, the
+per-frame body `ui/export-modals.js` sweeps; `groupByIdentityAndTriangulateResident`),
+the fully resident frame sweep (`sweepResidentFrames`, `opts.frames` to visit
+only some frames; the non-windowed branch of
+`sweepLazyFrameWindows`) and the toolbar's choice of pass
+(`triangulateAllRoute(method, session)`: `'ba'` | `'identity'` | `'dlt'`). Split
+out of `pose/triangulation.js` and `ui/export-modals.js` unchanged, so the app
+and the command-line LUCID (`cli/track.mjs`) run the same code. Importing it
+registers the solver core's settings hooks (as `pose/triangulation.js` did).
+DOM-free.
+
+**Imports.** `./pose-data.js`, `./triangulation-core.js`, `../ui/settings.js`.
+**Imported by** `pose/triangulation.js` (re-exports `triangulationSettingsKey`,
+`ensureGroupsFromIdentities`, `findEquivalentPriorGroup`, `adoptPrior3d`),
+`ui/export-modals.js`, `ui/ui-wiring.js` (`triangulateAllRoute`),
+`cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
+`tests/e2e/cli-parity.mjs`.
+
 
 ### pose/lazy-residency.js
 
@@ -5379,6 +5449,8 @@ clicks, alignment and fit at 1400 and 640 px, the frame editor, an FPS edit).
 **Purpose.** Modal dialogs for bulk-triangulation and export (Group-by-Track,
 Group-by-Identity, multi-frame triangulation, SLP per-session, SLP by-camera,
 SLP all-sessions, JSON labels, points3d H5, reproj H5).
+
+`groupByIdentityAndTriangulateAll`'s per-frame grouping and its counts are `pose/triangulate-all-core.js` (`createIdentityGroupingRun`, `groupFrameByIdentity`); this module keeps the progress card and the status line.
 
 **Key exports.**
 - `showGroupByTrackModal()` — modal that bulk-groups by trackIdx, then
@@ -8177,6 +8249,19 @@ through the hub's `triangulatePlaneAndReport` / `fitPlaneAndReport`.
 
 **Imported by** `ui/plane-definition.js`.
 
+### ui/plane-state.js
+
+**Purpose.** The `planeState` (plane model, editor selection, display sizes) and
+`originState` (Set Origin wizard step, the defined origin `frame`) objects,
+moved unchanged out of `ui/plane-definition.js` and `ui/origin-definition.js`
+(which re-export them) so `import-export/plane-metadata.js` — and through it the
+command-line LUCID — loads without the page. DOM-free.
+
+**Imports.** `../pose/plane-data.js` (`PlaneModel`). **Imported by**
+`ui/plane-definition.js`, `ui/origin-definition.js`,
+`import-export/plane-metadata.js`.
+
+
 ### ui/plane-definition.js
 
 > **This module was SPLIT.** The panel's parts and three cross-cutting helpers
@@ -8213,6 +8298,8 @@ the user marks up; this module owns how the user *draws* that plane and owns
 nothing about the solve. The data model (`PlaneNodePool`, `PlaneSkeleton`,
 `PlaneInstance`, `PlaneModel`) lives in `pose/plane-nodes.js` +
 `pose/plane-data.js` and is partly re-exported here.
+
+`planeState` is declared in `ui/plane-state.js` (DOM-free) and re-exported here.
 
 The pool, the planes and the origin frame live in app-session memory; the
 per-view 2D lives on the active `Session`. **All of it is persisted** by
@@ -8827,6 +8914,8 @@ the Planes section's "+ Add" deliberately have neither paragraph nor ⓘ.
 **Purpose.** "Set Origin Mode" — the wizard that collects the two inputs
 `pose/origin-frame.js` needs, applies the result, and reports it.
 
+`originState` is declared in `ui/plane-state.js` (DOM-free) and re-exported here.
+
 **The wizard.** Three steps, because both inputs are picked in the 3D scene and
 each must be committed before the next is meaningful:
 
@@ -9017,6 +9106,14 @@ because for a given origin the two produce byte-identical TOML.
 deliberately makes no claim that a folder `.toml` beats the calibration embedded
 in the `.slp`: true of `handleLoadSessionFolderSingleSlp`, but NOT of reopening
 the `project.slp`, which never scans a folder.
+
+**After the swap, `finishRebase` redraws the 3D scene:** planes, the pose
+skeletons, the overlays and the camera pyramids. The cameras' extrinsics are
+re-set in place, but their pyramids are meshes built from the old numbers, so it
+re-assigns the active session's cameras to the viewport and calls
+`addCameraPyramids` (as a session switch does) before `fitToScene`; without that
+the drawn cameras sat off the re-based points until a switch or reload. Test:
+`tests/test-rebase-redraws-cameras.mjs`.
 
 **The project IS saved, automatically.** `autoSaveAfterRebase` runs `quickSave`
 as the commit's last step, so `project.slp` agrees with the calibration written
@@ -10171,8 +10268,9 @@ Change…; the progress dialog's sample crop resizes to the model's input side),
 `ui/load-graph.js` (`createLoadMeter`, `createLoadGraph`, `setLoadLine`, `cpuCores`, `createPressureWatch`),
 `ui/browser-hints.js` (`renderBraveFingerprintingHint`: in Brave with its fingerprinting
 protection on, the note under the CPU and GPU lines — `prog.braveHint(cores)`),
-`ui/id-switch-review.js` (row keys, change-point helpers, `linkIdSwitchResults`,
-`idSwitchFixPlan`, `idSwitchFixFor`, `idSwitchRenameForFix`),
+`ui/id-switch-review.js` (row keys, change-point helpers, `hasTrackedIdentities`,
+`idSwitchRows`, `recordIdSwitchResults` (keeping a run's results on the session,
+shared with the command line), `idSwitchFixPlan`, `idSwitchFixFor`, `idSwitchRenameForFix`),
 `ui/id-switch-highlight.js` (`setIdSwitchHighlight`, `updateIdSwitchHighlight`,
 `refreshIdSwitchHighlight`, `ID_SWITCH_SECTION_RGB`).
 
@@ -10208,6 +10306,12 @@ points), `idSwitchMarkers(res)` (+ repeats), `idSwitchOnsets(res)` (the
 change point of the same pair at the same contact as `agree` — "Both": their close
 spells overlap, give or take 1 s; or, without start frames, they end within 1 s —
 the nearest one wins);
+`hasTrackedIdentities(session)` (a group with 3D and an identity: what either check
+reads); `idSwitchRows(st, withRepeats)` (the tab's rows, a "Both" pair once, by frame);
+`recordIdSwitchResults(session, results, navigate?)` -> the cues kept (each check
+that ran replaces its own results, one that did not keeps them; fixes are dropped;
+ticks on rows still listed are kept; the caller marks the project dirty) — used by
+`ui/id-switch-modal.js` and `cli/track.mjs`, so the CLI's checklist is the app's;
 `serializeIdSwitchReview(session)` -> payload or `null` (no check results -> no
 key, so untouched projects keep their bytes); `ingestIdSwitchReview(session,
 payload)` (rebuilds `session._idSwitch`, re-links "Both"; ignores anything
@@ -11094,6 +11198,8 @@ of every keyboard shortcut**
 `outlineBrush` `b`, all dispatched, are the animal outlines'). Settings persist to `localStorage` (`lucid.settings.v1`) and
 survive reloads. The catalog is the single source of truth for the Settings ▸
 Keyboard Shortcuts panel — see the keyboard-shortcuts note in `CLAUDE.md`.
+
+**No storage (the command-line LUCID).** `useSettingsSnapshot(obj)` replaces the settings in effect with `obj` — the JSON stored under `SETTINGS_STORAGE_KEY` (`lucid.settings.v1`), read with the same checks and clamps — without persisting it; `null` = the defaults. Without `localStorage` the module loads its defaults (its read is in a try).
 
 **Catalog entries.** `{ id, label, category, binding, editable, dispatched }`.
 Two Navigation entries serve the Suggestions panel: `nextSuggestion` (`.`) and
@@ -12486,6 +12592,27 @@ constants).
 
 ---
 
+### ui/video-read-status.js
+
+**Purpose.** What the app does when a video's file can't be read
+(`fileUnreadable` on its decoder, `loading/video.js`): says so in the status bar,
+pauses playback, and redraws the current frame once the file is back. The decoder
+gives each such view no picture and the view goes blank under its poses, so this line
+is the reason for the blank; it is written again whenever a frame or Play runs into
+the same file, since any other message can have replaced it.
+
+**Key exports.** `installVideoReadStatus()` (once, at startup: the one
+`setVideoReadListener`), `unreadableVideosText(views)` (the line, by view name since
+campy names every camera's video `0.mp4`, the first 3 and "and N more"; images
+embedded in a `.slp` get their own sentence, as they don't come back by themselves).
+
+**Imports from project modules.** `./app-state.js` (`state`, `videoController`),
+`../import-export/save-load.js` (`setStatus`), `../loading/video.js`.
+
+**Imported by.** `pose/initialization.js`.
+
+**Tests.** `tests/e2e/video-file-gone.mjs`.
+
 ### ui/video-filters.js
 
 **Purpose.** Per-CAMERA video display settings — brightness, contrast and
@@ -12587,6 +12714,8 @@ drive a private timer-based stepper (`startNoVideoPlayback` /
 `stopNoVideoPlayback` / `toggleNoVideoPlayback`) that advances frames at
 `state.fps` over `[0, totalFrames-1]`, rendering each via `navigateToFrame` and
 stopping at the last frame; the step transport buttons/keys stop it first.
+
+The toolbar's Triangulate All picks its pass with `triangulateAllRoute` (`pose/triangulate-all-core.js`), which the command-line LUCID reads too.
 
 **The save handle is recorded after the load.** File ▸ Open and File ▸ Load SLP
 set `state.slpFileHandle` only once the loader has not returned `false`. Save writes
@@ -14297,8 +14426,20 @@ sessions, and stays open as long as the project does (`state.frameWorkers`,
   `{type: 'videos', videos}`, `{type: 'frame', videoKey, embeddedIdx, pngBytes,
   format, ...}`, `{type: 'error', error}`.
 - A `getFrame` that fails still answers: `{type: 'frame', videoKey, embeddedIdx,
-  error}`. Whoever asked is waiting (`seekToFrame`, a load's size probe), and a plain
-  `error` reaches none of them, which left the load stuck behind its overlay.
+  error, failedRead}`. Whoever asked is waiting (`seekToFrame`, a load's size probe),
+  and a plain `error` reaches none of them, which left the load stuck behind its
+  overlay.
+
+**After a failed read it reads nothing more.** `FS.read` is wrapped at init. When a
+read of the file throws (moved, or a share dropped) HDF5 stops mid-call and does not
+recover. Measured without the wrap, on a real file moved away: once one read has
+failed, every later read "succeeds" with all zeros and no error, also once the file is
+back. Raw pixels then show as a black picture, and an encoded image fails to decode
+with nothing to say why. So from then on every answer is that error
+(`failedRead: true` on a frame; `EmbeddedVideoDecoder.fileUnreadable`) and nothing is
+asked of HDF5 again. The images stay blank until the project is opened again, which
+starts a new worker. A hole the h5wasm `cold-read` patch repairs never reaches the
+wrap; a re-read of its that throws does. Test: `tests/e2e/video-file-gone.mjs` part 9.
 
 **Imports from project modules.**
 - `./slp-package-reader.js` — `SLPPackageReader`.
@@ -14750,6 +14891,8 @@ its poses (`keepGroupAside`, `import-export/outside-frames.js`). Import-free, be
 session, per-camera SLPs, single-SLP, multi-session, video-only,
 calibration-only. Owns view/grid layout, video selection prompts,
 filesystem enumeration, decoder rebuild.
+
+The per-camera folder loader's instance loop (with what each file holds beyond its camera's poses), its folder-to-camera rule and its move-to-unlinked step are `addCameraSlpDataToSession`, `cameraDirMatches` and `moveInstancesToUnlinked` in `import-export/slp-session-build.js` (with `addColumnarFramesToSession`, re-exported here), shared with the command-line LUCID.
 
 **Compact copies.** The single-SLP folder loader and the lazy project reopen end on `withCompactNote` (`import-export/compact-save.js`): a file saved as a compact copy opens with a warning status saying its keypoints and 3D were rounded.
 
@@ -15915,9 +16058,33 @@ console warning and are counted in `coldReadStats`.
   mediabunny's `BlobSource`); keeps the most recent `RANGE_CACHE_BYTES` (4 MiB)
   and answers with copies so mediabunny's cache never pins a window. A failed
   window is dropped, so the next request reads again.
-- `zeroRuns(bytes, position)`, `repairZeroRuns(blob, bytes, position, depth)`,
-  `coldReadStats`, `COLD_READ_BLOCK`, `COLD_READ_RETRY_MS`,
-  `RANGE_WINDOW_BYTES`, `RANGE_CACHE_BYTES`.
+- `createReadWatch(blob, opts?)` → a watch, for a file kept open: pass it to
+  `readBlobRange(blob, start, end, watch)` and `guardedRangeSource(blob, {watch})`.
+  See below. `isWatchedReadFailure(err)`: is this the error of a read a watch has seen
+  fail (`loading/video.js`'s `unhandledrejection` listener).
+- `zeroRuns(bytes, position)`, `repairZeroRuns(blob, bytes, position, depth, watch)`,
+  `coldReadStats`, `COLD_READ_BLOCK`, `COLD_READ_RETRY_MS`, `FILE_RECHECK_MS`,
+  `READ_STALL_MS`, `READ_STALL_FAILING_MS`, `RANGE_WINDOW_BYTES`, `RANGE_CACHE_BYTES`.
+
+**A file that has gone away.** It fails like a file still downloading, but for
+good, and the retries then cost 4.2 s per read for nothing. A watch tells the two
+apart for one open file. Until `arm()` it does nothing, since a read made while a
+file is being opened must keep all its retries. Armed:
+- a read that has used up its retries makes the file `failing` (`onChange(true,
+  err)`), and from then on each read gets one try;
+- any read that works ends that (`onChange(false)`). Any read, because a cloud file
+  can be readable in the parts downloaded. For the same reason the recheck, every
+  `FILE_RECHECK_MS`, reads what failed: byte 0 would call such a file back when it
+  is not;
+- a read has a deadline, `READ_STALL_MS` (15 s), or `READ_STALL_FAILING_MS` (2 s)
+  once the file is failing, for a share that hangs a read for minutes instead of
+  failing it. Past it the read counts as failed with no retry; while one is
+  unanswered (`stalled`) new reads fail at once without touching the file, so they
+  don't pile up, and its late answer still ends the failure;
+- `check()` reads the file now (what failed, else byte 0), with the same retries,
+  for what the watch can't see: a `<video>` reads natively. One at a time.
+`stop()` ends it for good. Tests: §6 of `tests/test-cold-read-guard.mjs` (fake Blob),
+`tests/e2e/video-file-gone.mjs` (real files).
 
 **Imports from project modules.** None, so a Node test can load it.
 
@@ -16091,7 +16258,60 @@ steps; going hidden mid-wait ends it), or when `currentTime` already equals the
 target (Chrome presents no frame then). A frame that never comes ends the wait
 `HTML5_FRAME_WAIT_MS` (1 s) after `seeked`, with a warning. Resolves `true` once
 `seeked` fired, `false` on a video error or no `seeked` in 5 s (`_peekHTML5`
-then returns null).
+then returns null; `_getFrameHTML5` gives it `HTML5_WAIT_LIMIT_MS` inside
+`_whileFileReads`, below).
+
+**A video file that has gone away.** Moved, or its share dropped, while open.
+Before this each frame took 8.4–18.4 s and then gave the last picture the `<video>`
+showed, cached as frame N, with nothing said. What a `<video>` does then (measured on
+real files). Chrome 156 and Chromium 153: a seek it can't serve from what it has read
+hangs, `seeking` true and `readyState` 1, no `seeked` and no error, and `drawImage`
+gives the old picture; the seek finishes by itself when the file is back. After ~30 s
+of failed reads with no new seek it fires `error` (code 2), stays dead until `load()`,
+and from then taints any canvas it is drawn on, for good. While playing it plays on
+from what it has read, and `error` came 64 s later. WebKit 26.6: `seeked` fires at once
+with the old picture, and the clock plays on. Firefox 155: `error` (code 3) at the
+first read that fails, and `load()` brings it back.
+- `fileUnreadable` is `createReadWatch`'s `failing`
+  (`loading/cold-read-guard.js`) for this file, which mediabunny's reads go through
+  (`_watchFile` per source; armed at the end of `init` / `switchSource`, so a file
+  being opened keeps every retry).
+- While it holds, `getFrame` gives a frame only if it can give the right one: from the
+  backend's cache, or decoded from what is still readable, or a shared-cache hit, and
+  otherwise null at once. No second decode (`_mbGetFrameOnce` rethrows), no back-step
+  prefetch, no `<video>`. `peekFrame` the same. So the first failure costs one read's
+  retries (4.2 s) and later ones almost nothing. A read that works, or the recheck,
+  ends it (`_onFileReadChange`): the shared cache is dropped, the playback `<video>` is
+  loaded again and the preview one released, whatever they were left doing (a seek
+  hanging, given up, or in WebKit parked on the old picture at the frame asked for,
+  where seeking to that same frame shows nothing new).
+- `_getFrameHTML5` and `_peekHTML5` return null unless the element landed AND the file
+  reads (`check()`, one small read per frame on this path): without a backend nothing
+  else reads the file, and in WebKit landing proves nothing. A failed attempt sets
+  `_html5Moved`, since `currentTime` then says the target and the picture does not.
+  Nothing is written to the shared cache unless it landed.
+- `_getFrameHTML5` waits for a slow seek as long as the file reads, up to
+  `HTML5_WAIT_LIMIT_MS` (20 s), asking the file every 5 s (`_whileFileReads`). The old
+  5 s limit drew whatever was showing; a limit that blank would leave the view blank
+  until the next step, on a healthy file on a busy machine or a slow share.
+- `drawCurrentFrame`, `_getFrameHTML5` and `_peekHTML5` never draw an element with
+  `.error` set. `_onVideoElError` asks the file, and reloads the element if it reads and
+  the element gave up reading (code 2). Any other code waits for whoever next needs it
+  (`_getFrameHTML5`, `seekNativeSettled`), since loading could bring a decode error
+  straight back.
+- mediabunny rethrows a failed read-ahead nobody is waiting for
+  (`ReadOrchestrator.runWorker`), so when a file goes at the wrong moment there is an
+  unhandled rejection. A module-level `unhandledrejection` listener silences those
+  (`isWatchedReadFailure`), and only those.
+- While playing, `playNative` starts `_checkWhilePlaying`: `check()` every
+  `FILE_RECHECK_MS`, until `pauseNative`. The app pauses on failure, and
+  `startPlayback` refuses while a shown view's file is gone, saying why.
+- `VideoController.seekToFrame` blanks a view with no picture for a frame it has
+  (and any frame of embedded images), so the last picture does not stay up under this
+  frame's poses, and says it again (`notifyVideoRead`), as another message may have
+  replaced it. `redrawCurrentFrame()` is what the app calls when a file is back.
+Not covered: a video export or the image check don't stop for it. They get no picture
+for those frames, quickly now, and carry on. Test: `tests/e2e/video-file-gone.mjs`.
 
 **A codec WebCodecs cannot decode drops the backend up front
 (`_mbCannotDecode`).** Firefox demuxes HEVC — `MediaBunnyVideoBackend`
@@ -16222,6 +16442,48 @@ prefetched frames ARE the least recently used, and LRU evicted exactly them.
 `window.LUCID_STEP_BACK_PREFETCH = 0` turns prefetch and warm-up off. Chunking
 fills the cache sooner but does not raise its ceiling. Guarded by
 `tests/e2e/step-cursor.mjs`.
+
+**Playback gets its hardware decoders first (`claimPlaybackDecoders`).** Every
+decoder a camera holds: its playback `<video>` (from `init` / `switchSource`
+until `close`; Chrome suspends a paused one after a while, which frees its
+decoder until the next seek or play), and WebCodecs decoders, each a mediabunny
+`VideoSampleSink` stream with its own decoder: the step stream (`_stepCursor`,
+from a step until `STEP_CURSOR_IDLE_MS` idle), the back-step chunk (one run),
+the back-step prefetch / landing warm-up (one run), and the single decodes of
+`be.getFrame` and `peekFrame` (`sink.getSample`). `_peekEl` is a second
+`<video>`, only where mediabunny cannot decode; `_decodeRangeInternal`'s
+`new VideoDecoder` runs only without mediabunny (URL sources). Up to 3 stepping
+decoders per camera are open at once (stream idling + chunk or prefetch +
+a preview). Chrome lends a browser only so many hardware decoders (~24 measured
+with VA-API, Intel Arc and AMD) and decodes the rest in software ("too many
+decoders", status 206); a `<video>` that resumes while stepping holds the slots
+plays in software for as long as it plays. On an 8-camera H.264 project with 6
+users on one Arc B50, 7–8 of a user's 8 `<video>`s went to software (~2 cores
+per user) and every user drew 17–23 frames/s; with the prefetch off (fewer
+decoders) all stayed on hardware at 37–38. So a `<video>` claims its decoder
+first: `init` and `switchSource` from `src` until `canplay`, `startPlayback`
+(native path) from its pre-play seeks until every shown `<video>`'s `play()`
+has resolved (or `stopPlayback`). A claim closes every stepping decoder open on
+the page (`closeStepDecoders`, through `trackStepDecoder`'s count): their
+owners' step streams and prefetches are released first (`releaseStepCursor`,
+so the next step opens a new stream instead of failing on a closed one and
+taking the slow fallback), and anything else reading one ends in an error its
+caller handles. No stepping decoder opens while a claim is open: the backend
+sink's `_createDecoder` waits (`_gateStepDecoders`, set up by
+`_initMediabunny`), as does `_decodeRangeInternal`. The check and the
+decoder's construction must be one synchronous step, or a claim opened during
+mediabunny's own awaits (`canDecode()` is an `isConfigSupported` round trip;
+Play from a promise continuation, as the seekbar's resume does) still saw a
+decoder made: so after the first decoder, `_gateStepDecoders` builds
+mediabunny's decoder wrapper itself, with the class the first call returned
+and the arguments mediabunny 1.30 passes it (6; another arity falls back to
+`_createDecoder`), and asks `canDecode()` once per track. On a mediabunny bump
+run `tests/e2e/playback-keeps-hw-decoders.mjs` and `step-cursor.mjs`. A preview whose decoder a claim closed returns null
+rather than loading `_peekEl`. A claim ends by itself after
+`PLAYBACK_CLAIM_MAX_MS` (10 s; `window.LUCID_PLAYBACK_CLAIM_MAX_MS`). Paused
+stepping never waits on a claim: none is open while paused with the videos
+loaded. Test: `tests/e2e/playback-keeps-hw-decoders.mjs`; step timings:
+`tests/e2e/_bench-step-latency.mjs`.
 
 **Callers must coalesce rapid single-frame steps via `scrubToFrame`, never
 call `seekToFrame` directly for repeatable user input.** With backend calls
@@ -16437,6 +16699,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches.
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
@@ -16462,7 +16725,10 @@ How it behaves:
   `drawImage` gives the new frame (`seeked` + the seek's rVFC; see "A `<video>`
   seek is drawn only once its frame is presented" above); `HTML5_FRAME_WAIT_MS`
   is its frame-wait cap.
-- `OnDemandVideoDecoder` — class. Selected methods: `init(source)`,
+- `setVideoReadListener(fn)` — `fn(decoder, failing)` when a decoder's file stops
+  being readable, when a frame or Play runs into that again, and when it can be read
+  again (see "A video file that has gone away"). One listener: `ui/video-read-status.js`.
+- `OnDemandVideoDecoder` — class. Selected methods: `init(source)`, `fileUnreadable`,
   `getFrame(frameIndex)` (mediabunny: via `_mbGetFrame`),
   `peekFrame(frameIndex, width)` (a caller-owned copy scaled to `width`, for the
   seekbar's hover thumbnail, `ui/seekbar-preview.js` — it touches NOTHING
@@ -16618,16 +16884,17 @@ applies; that module imports nothing itself — and
 `loading/video-codec-diagnosis.js` (`diagnoseUnplayableVideo`, for
 `_awaitPlayable`) — and `loading/cold-read-guard.js`: `_initMediabunny` builds
 the frame-accurate backend with `MediaBunnyVideoBackend.fromRangeSource` over
-`guardedRangeSource(file)` (falling back to `fromBlob` when a bundle lacks it),
-and `readChunk` (mp4box's index scan) reads through `readBlobRange`, so both
+`guardedRangeSource(file, {watch})` (falling back to `fromBlob` when a bundle lacks
+it), and `readChunk` (mp4box's index scan) reads through `readBlobRange`, so both
 retry a failed read and re-read zeroed pages of a cloud file still downloading
-(see that module and CLAUDE.md). `mediabunny` (`EncodedPacketSink`, for
+(see that module and CLAUDE.md); `createReadWatch`, `FILE_RECHECK_MS` for a file that
+has gone away. `mediabunny` (`EncodedPacketSink`, for
 `getKeyPacket`) is imported lazily by `_keyTimestamp`. Otherwise none (uses the global `MP4Box` from script tag, and
 `window.SleapIO.MediaBunnyVideoBackend`).
 
 **Imported by.** `pose/initialization.js`, `import-export/save-load.js`,
 `import-export/slp-import.js`, `loading/session-loader.js`,
-`ui/sessions-panes.js`, `ui/ui-wiring.js`.
+`ui/sessions-panes.js`, `ui/ui-wiring.js`, `ui/video-read-status.js`.
 
 **User-facing features.** All video playback (play/pause/seek/scrub),
 zoom-in-on-rectangle, multi-view zoom sync, frame-accurate stepping,
@@ -16990,6 +17257,8 @@ project state, so it is saved, and plane edits mark the project dirty. Same
 shape and the same three invariants as `import-export/visibility-metadata.js`;
 one module owns the key list so a writer and a reader cannot drift.
 
+Reads `planeState` / `originState` from `ui/plane-state.js` (no longer from the two UI modules), so it loads without the page.
+
 **The scope split, and why one payload is written N times.** `metadata.lucid` is
 per SESSION, but the plane model is not:
 - The **node pool, the planes, the 3D Mesh Objects and the origin frame are
@@ -17093,6 +17362,8 @@ there, `SioLazyLoader.commitAddedRows`) and flags the second kind so nothing rea
 position (`loading/poses-not-shown.js`), every row of a camera whose whole file is on other
 nodes; this module holds them for the eager path, on
 `session.outsideFrames`, and has the rules both share.
+
+Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`) and `makePooledSioInstances` from `import-export/slp-labels-build.js`, so it loads without the page (the command-line LUCID uses it).
 
 **Key exports.**
 - `headerVideoForOutsideFrames(SIO, video, id)` — the `SIO.Video` a header lists for
@@ -17270,6 +17541,8 @@ vendored `writeSuggestions` finds a suggestion's video in the header by object a
 -1 for one the header lacks, which Python reads as the LAST video: the wrong video, with
 no error. The header holds fresh objects, so a suggestion is never handed along as read.
 
+Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`), so it loads without the page (the command-line LUCID uses it).
+
 **Key exports.**
 - `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` of the sessions
   in `opened` (`[{session, cameraByVideo}]`): one on a camera's video into that session's
@@ -17412,6 +17685,8 @@ the shared table first and SLEAP's **separate** edge-type id space (1 = regular,
 SLP-LABELS bytes-builder used by export, points3d / reproj H5 builders,
 parser stubs that spawn `slp-import-worker.js`. The "low-level" file
 layer.
+
+**Moved out, re-exported here:** `parseSlpH5`, `parseSlpWithRawFallback`, `parseSlpViaSleapIO`, `instancePointsMatch`, `instanceMatchesPoints` to `import-export/slp-read.js`; `parseCalibrationTOML` / `parseCalibrationJSON` to `import-export/calibration-parse.js`; `makePooledSioInstances`, `buildSlpLabelsAllViews` to `import-export/slp-labels-build.js` — all DOM-free, shared with the command-line LUCID.
 
 **Per-camera export is STREAMED on a lazy project (`exportCameraSlpStreaming`).**
 The eager builders iterate `session.frameGroups` — the RESIDENT map — so on a
@@ -18024,6 +18299,8 @@ saveAs, saveCompactCopy, saveProjectSlp, saveProject), load dispatcher
 (`handleLoadProject`), session-frame serialization helpers, the
 loading-overlay/status-text UI helpers.
 
+`buildSlpBytes`'s eager branch builds its `Labels` with `buildProjectSlpLabels` (`import-export/slp-labels-build.js`, shared with the command-line LUCID), passing each session's views and video files, and hooks that note the embedded videos (below).
+
 **Embedded images.** A project with images embedded in its `.slp` saves them too: each path
 in `buildSlpBytes` writes the labels to bytes rather than the sink, and `addImagesToSlp`
 (`./slp-image-save.js`) adds the images and sends the file on, to the sink or as a Blob for a
@@ -18321,6 +18598,86 @@ the status bar at the bottom.
 
 ---
 
+### import-export/slp-read.js
+
+**Purpose.** Read a `.slp` into the `slpData` shape the importers build sessions
+from: `parseSlpViaSleapIO` (sleap-io.js's streaming reader, from
+`globalThis.SleapIO`), `parseSlpH5` (the raw `loading/slp-import-worker.js`,
+`{ columnar: true }` for per-camera folders), `parseSlpWithRawFallback` (the
+streaming reader, then the raw one when it can stand in), plus the dedup matchers
+`instancePointsMatch` / `instanceMatchesPoints`. Moved unchanged from
+`import-export/file-io.js` (which re-exports them). Both readers run in a Worker
+whose files resolve against `document.baseURI`, or without a page against
+`setAppBaseURI(url)` (`appBaseURI()`). DOM-free.
+
+**Imported by** `import-export/file-io.js`, `import-export/slp-session-build.js`,
+`cli/track.mjs`.
+
+
+### import-export/calibration-parse.js
+
+**Purpose.** `parseCalibrationTOML(text)` (sleap-io / anipose `[cam_N]`
+sections) and `parseCalibrationJSON(text)` -> `Camera[]`, with their TOML
+helpers; `quoteTOMLString(text)` for the TOML writer. Moved unchanged from
+`import-export/file-io.js` (which re-exports both parsers). DOM-free. **Imported by**
+`import-export/file-io.js`, `cli/track.mjs`.
+
+
+### import-export/slp-session-build.js
+
+**Purpose.** Build LUCID sessions from a parsed `.slp`, DOM-free, shared by the
+app's loaders and the command-line LUCID. From `import-export/slp-import.js`:
+`parseSlpForImport`, `reconstructInstanceGroupsFromDicts`,
+`reconstructInstanceGroupsFromSession(Lazy)`, `restoreGroupingAndUnlink`, and
+`buildSessionFromSlpData(slpData, sessIdx, skeleton, {onProgress})` — one
+session's cameras (calibration, else one per video), skeleton and tracks, the
+`metadata.lucid` readers (visibility, outline flags, smoothing, planes, unless
+`planeMetadataConflict` finds them not the project's; call `resetPlaneState()`
+before a load), file provenance, every 2D instance on the session's skeleton,
+then grouping and 3D; takes the load's shared `claimedVideos` /
+`videoReaders`; returns `{session, cameras, videoIdxToCameraName,
+sessVideoIndices, sessionHas3d, planeConflict}`. `keepWhatNoSessionShows(sessions,
+slpData, claimedVideos, videoReaders, opened)` — after the last session, the
+poses on videos no session reads or on other skeletons, and the suggestions,
+kept for the save (outside-frames.js, kept-suggestions.js).
+From `loading/session-loader.js` (per-camera folders):
+`addColumnarFramesToSession`, `noteCameraSlpFile(session, cam, slpData)` (the
+camera's own video, its `fileVideos` record and the file's suggestions; returns
+the video index), `addCameraSlpDataToSession(session, cam, slpData, trackRemap,
+ownVideo)` (that video's poses, and the rest of its file kept; the loader decides
+first whether the camera's skeleton is shown, `loading/folder-skeleton.js`),
+`moveInstancesToUnlinked(session)` and `cameraDirMatches(dir, cam)`. Reads sleap-io.js from `globalThis.SleapIO`.
+
+**Imports.** `../pose/pose-data.js`, `./slp-read.js`,
+`./import-track-resolve.js`, `./smoothing-metadata.js`,
+`./visibility-metadata.js`, `./plane-metadata.js`, `./outline-flags-metadata.js`,
+`./frame-identity-metadata.js`, `./slp-provenance.js`, `./detection-labels.js`,
+`./file-edits.js`, `./outside-frames.js`, `./kept-suggestions.js`, `./slp-merge.js`,
+`../pose/placeholder-cameras.js`, `../loading/track-union.js`. **Imported by** `import-export/slp-import.js`,
+`loading/session-loader.js`, `cli/track.mjs`. **Tests.**
+`tests/test-track-triangulate-cores.mjs`, `tests/test-cli-track.mjs`,
+`tests/e2e/cli-parity.mjs` (and every load e2e).
+
+
+### import-export/slp-labels-build.js
+
+**Purpose.** Turn sessions into a sleap-io.js `Labels` for saving, DOM-free:
+`buildSlpLabelsAllViews(session, views, videoFiles)` and
+`makePooledSioInstances` (moved unchanged from `import-export/file-io.js`,
+re-exported there), and `buildProjectSlpLabels(sessions, viewsFor,
+videoFilesFor, hooks)` — the eager branch of `save-load.js` `buildSlpBytes`:
+every session's labels with what its file held beyond them (outside frames,
+suggestions) and the sessions of its file nobody opened, skeletons and tracks
+deduplicated by name, provenance from `buildSaveProvenance`; `hooks`
+(`onSessionLabels`, `beforeLabels`) let the app note its embedded videos. Reads sleap-io.js from `globalThis.SleapIO`. Bytes are
+unchanged (`tests/e2e/save-golden-digest.mjs`).
+
+**Imports.** the `metadata.lucid` writers, `./slp-provenance.js`,
+`./detection-labels.js`, `./outside-frames.js`, `./kept-suggestions.js`,
+`./unopened-sessions.js`, `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
+`import-export/save-load.js`, `cli/track.mjs`.
+
+
 ### import-export/slp-import.js
 
 **Purpose.** SLP/H5 project import + 3D-points-overlay import. Three
@@ -18330,6 +18687,8 @@ gets a camera per video, named by `cameraNamesFromVideos`
 (`pose/placeholder-cameras.js`), which the lazy route and the single-SLP folder
 loader share. `reconstructInstanceGroupsFromSessionLazy` takes a null session,
 and returns its usual result with nothing restored.
+
+**Session building moved to `import-export/slp-session-build.js`** (DOM-free, shared with the command-line LUCID): `parseSlpForImport`, the grouping reconstructors, `restoreGroupingAndUnlink` (re-exported here) `buildSessionFromSlpData` (each session's cameras, tracks, `metadata.lucid` readers, 2D and grouping), which `handleLoadSlpFile` calls per session before opening its videos, and `keepWhatNoSessionShows`, which it calls after the last.
 
 **Compact copies.** `handleLoadSlpFile`'s end-of-load status goes through `withCompactNote` (`import-export/compact-save.js`): a compact copy opens with a warning saying what was rounded.
 
@@ -18714,6 +19073,62 @@ store instead (`loading/lazy-store-rows.js`).
 
 ---
 
+## cli/
+
+The command-line LUCID: Track All, Triangulate All and save in plain Node, for
+cluster array jobs. Usage and cluster notes: `cli/README.md`.
+
+### cli/track.mjs
+
+**Purpose.** `node cli/track.mjs --slp <project.slp | per-camera .slp files>
+[--calibration calibration.toml] --num-animals N|auto --out tracked.slp
+[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--settings settings.json]`. Loads like File ▸
+Load SLP (`buildSessionFromSlpData`) or Load Session Folder
+(`parseSlpH5` columnar + `addCameraSlpDataToSession` + `moveInstancesToUnlinked`,
+files matched to calibration cameras by folder, then file name, or `CAM=path`),
+tracks like `runTrackingPass` (whole project, or Track Frame Range with
+`--frames`, 0-based), triangulates by `triangulateAllRoute`, smooths every frame
+as the toolbar's Smooth does (`smoothSessionAsync` with `getSmoothingParams()`,
+then `noteSmoothingRun`; `--no-smooth` skips it) and saves like
+`buildSlpBytes`'s eager branch with no video open (each camera's video from the
+file's record of it). Eager only. After Track All, with `--fps`, it runs the
+ID-switch check by body size as `runTrackingPass` does (`autoSwitchCheck`, on the
+tracker's 3D, before Triangulate All: `checkSizeSwitches` + `recordIdSwitchResults`),
+so the file carries the same `idSwitchReview`; without `--fps` (the app reads the rate
+from the video) it is skipped and says so. Not run (it reads the videos): the image
+check. `--settings` takes the app's stored settings JSON
+(`useSettingsSnapshot`). Exports `parseArgs`, `main`.
+
+**Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app
+modules above. **Tests.** `tests/test-cli-track.mjs`, `tests/e2e/cli-parity.mjs`,
+`tests/e2e/_real-cli-parity.mjs` (real data).
+
+### cli/node-platform.mjs
+
+**Purpose.** The browser APIs the app's readers use, for Node.
+`installNodePlatform()` sets `globalThis.Worker` = `NodeWebWorker` (a Web Worker
+on `node:worker_threads`: `blob:` classic scripts such as sleap-io.js's I/O
+worker, and module workers such as `loading/slp-import-worker.js`) and hides
+Node's `localStorage`; returns the repository root for `document.baseURI`.
+`DiskFile` is a lazily read `File` for a path, posted to a worker as its path.
+`setWorkerConsoleQuiet(q)`.
+
+### cli/node-worker-bootstrap.mjs
+
+**Purpose.** The worker side of `NodeWebWorker`: `self`, `postMessage`,
+`onmessage`, `importScripts` (global scope), `WorkerGlobalScope` (Emscripten's
+worker test) and `FileReaderSync` over a revived `DiskFile`, which h5wasm's
+WORKERFS reads through (with the cold-read patch).
+
+### cli/node-resolve.mjs
+
+**Purpose.** `index.html`'s import map for Node (`module.registerHooks`, Node >=
+22.15): bare specifiers to `lib/`, CDN URLs to their `offline-deps.json` copies,
+and a stub that throws on use for one that is not vendored (`yaml` unless
+`scripts/offline_deps.py install` ran; sleap-io.js reads `.slp` without it).
+
+---
+
 ## root
 
 ### app.js
@@ -18828,7 +19243,7 @@ checks pinning the API each package must still expose), `check_pins()`
 **Purpose.** Offline study tool, not part of the app: compares ChArUco calibration
 boards across camera rigs. Detects corners in calibration videos (cached), calibrates
 whole recordings, disjoint parts and first-N-second prefixes (aniposelib, as
-sleap-anipose; or calibrat3 headless), and scores every calibration the same way:
+sleap-anipose; or calibrat3 through its Node command line `cli/calibrate.mjs`), and scores every calibration the same way:
 reprojection, held-out board geometry ("ruler" lengths, flat-board fit), repeatability
 (intrinsics, camera poses, 3D points), detection range (square size in pixels, tilt),
 proofread-pose and ruler errors. `simulate` renders calib.io boards into a copy of a real

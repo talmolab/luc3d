@@ -198,7 +198,7 @@ function panelRows(session, cameraNames) {
  *   entry, the session's suggestions, for `suggestionsInFileOrder`
  */
 export function suggestionsForSave(session, listed) {
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     var cameraNames = new Set(session.cameras.map(function (c) { return c.name; }));
     var panel = panelRows(session, cameraNames);
     var inPanel = new Set(panel.map(function (r) { return r.camera + '\u0000' + r.frameIdx; }));
