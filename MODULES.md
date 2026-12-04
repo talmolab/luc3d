@@ -2809,7 +2809,11 @@ pre-smoothing 3D (`gatherTrajectory`), then every sample's covariance
 where `triangulateAndReproject` would take it: a camera of `session.cameras`
 the solve may use (`cameraIncludedInSolves`, the Camera Views hook), the node
 placed and not nulled, with the reprojection threshold
-(`solveReprojErrorThreshold`) — all read once per run (`ataContext`). A
+(`solveReprojErrorThreshold`) — all read once per run (`ataContext`). The
+views go in `session.cameras` order, never the group's member order: a nearly
+degenerate point's covariance turns the sums' rounding into a gate decision,
+so member order once moved a point of a real recording 134 mm (test: "the
+order a group's members were added in"). A
 released member of a lazy project (`_lazy2d`) is read straight from its store
 row (`SioLazyLoader.storeRowPoints`), so no frame is hydrated; a loader without
 it gets the frame hydrated around the read (`hydrateFrameMembers2d` /
@@ -16339,6 +16343,48 @@ prefetched frames ARE the least recently used, and LRU evicted exactly them.
 fills the cache sooner but does not raise its ceiling. Guarded by
 `tests/e2e/step-cursor.mjs`.
 
+**Playback gets its hardware decoders first (`claimPlaybackDecoders`).** Every
+decoder a camera holds: its playback `<video>` (from `init` / `switchSource`
+until `close`; Chrome suspends a paused one after a while, which frees its
+decoder until the next seek or play), and WebCodecs decoders, each a mediabunny
+`VideoSampleSink` stream with its own decoder: the step stream (`_stepCursor`,
+from a step until `STEP_CURSOR_IDLE_MS` idle), the back-step chunk (one run),
+the back-step prefetch / landing warm-up (one run), and the single decodes of
+`be.getFrame` and `peekFrame` (`sink.getSample`). `_peekEl` is a second
+`<video>`, only where mediabunny cannot decode; `_decodeRangeInternal`'s
+`new VideoDecoder` runs only without mediabunny (URL sources). Up to 3 stepping
+decoders per camera are open at once (stream idling + chunk or prefetch +
+a preview). Chrome lends a browser only so many hardware decoders (~24 measured
+with VA-API, Intel Arc and AMD) and decodes the rest in software ("too many
+decoders", status 206); a `<video>` that resumes while stepping holds the slots
+plays in software for as long as it plays. On an 8-camera H.264 project with 6
+users on one Arc B50, 7–8 of a user's 8 `<video>`s went to software (~2 cores
+per user) and every user drew 17–23 frames/s; with the prefetch off (fewer
+decoders) all stayed on hardware at 37–38. So a `<video>` claims its decoder
+first: `init` and `switchSource` from `src` until `canplay`, `startPlayback`
+(native path) from its pre-play seeks until every shown `<video>`'s `play()`
+has resolved (or `stopPlayback`). A claim closes every stepping decoder open on
+the page (`closeStepDecoders`, through `trackStepDecoder`'s count): their
+owners' step streams and prefetches are released first (`releaseStepCursor`,
+so the next step opens a new stream instead of failing on a closed one and
+taking the slow fallback), and anything else reading one ends in an error its
+caller handles. No stepping decoder opens while a claim is open: the backend
+sink's `_createDecoder` waits (`_gateStepDecoders`, set up by
+`_initMediabunny`), as does `_decodeRangeInternal`. The check and the
+decoder's construction must be one synchronous step, or a claim opened during
+mediabunny's own awaits (`canDecode()` is an `isConfigSupported` round trip;
+Play from a promise continuation, as the seekbar's resume does) still saw a
+decoder made: so after the first decoder, `_gateStepDecoders` builds
+mediabunny's decoder wrapper itself, with the class the first call returned
+and the arguments mediabunny 1.30 passes it (6; another arity falls back to
+`_createDecoder`), and asks `canDecode()` once per track. On a mediabunny bump
+run `tests/e2e/playback-keeps-hw-decoders.mjs` and `step-cursor.mjs`. A preview whose decoder a claim closed returns null
+rather than loading `_peekEl`. A claim ends by itself after
+`PLAYBACK_CLAIM_MAX_MS` (10 s; `window.LUCID_PLAYBACK_CLAIM_MAX_MS`). Paused
+stepping never waits on a claim: none is open while paused with the videos
+loaded. Test: `tests/e2e/playback-keeps-hw-decoders.mjs`; step timings:
+`tests/e2e/_bench-step-latency.mjs`.
+
 **Callers must coalesce rapid single-frame steps via `scrubToFrame`, never
 call `seekToFrame` directly for repeatable user input.** With backend calls
 serialized (`_mbSeekLock`), uncoalesced rapid presses queue FULLY IN ORDER, so
@@ -16553,6 +16599,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches.
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
