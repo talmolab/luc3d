@@ -47,22 +47,22 @@
 // dirty. Entering and leaving the mode does not — a wizard the user backed out
 // of changed nothing.
 
-import { state, viewport3d } from './app-state.js?v=761763e3054f';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=761763e3054f';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=761763e3054f';
-import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=761763e3054f';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=761763e3054f';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=761763e3054f';
+import { state, viewport3d } from './app-state.js?v=8878d64c8b3f';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=8878d64c8b3f';
+import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=8878d64c8b3f';
+import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=8878d64c8b3f';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=8878d64c8b3f';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=8878d64c8b3f';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
 import {
     planeState, planeModel, getPlane, planePoints3d, planeNodeNameAt, syncPlanes3D,
     showPlaneDialog,
-} from './plane-definition.js?v=761763e3054f';
+} from './plane-definition.js?v=8878d64c8b3f';
 // Circular for the same reason and under the same rule: this module owns the
 // button, that one owns what the button does.
-import { showSetCalibrationModal } from './origin-rebase.js?v=761763e3054f';
+import { showSetCalibrationModal } from './origin-rebase.js?v=8878d64c8b3f';
 
 export const originState = {
     /** @type {boolean} True while Set Origin Mode is active. */

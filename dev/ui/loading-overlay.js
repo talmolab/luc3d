@@ -32,9 +32,9 @@
 // fingerprinting protection on, a note under it explains that the core count is
 // a random one and how to stop that (ui/browser-hints.js).
 
-import { noteProgress } from './progress-delta.js?v=761763e3054f';
-import { createLoadMeter, createBusyClock, createLoadGraph, formatCpuLoad, setLoadLine, cpuCores } from './load-graph.js?v=761763e3054f';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=761763e3054f';
+import { noteProgress } from './progress-delta.js?v=8878d64c8b3f';
+import { createLoadMeter, createBusyClock, createLoadGraph, formatCpuLoad, setLoadLine, cpuCores } from './load-graph.js?v=8878d64c8b3f';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=8878d64c8b3f';
 
 /** Default pacer interval. Each yield waits for one paint (~one display frame),
  *  so this bounds the overhead at roughly frame-time / interval (a few %). The
