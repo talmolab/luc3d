@@ -409,8 +409,9 @@ def _calibrate(engine: str, take: Take, dets, frames, out: Path, calibrat3: Path
             raise RuntimeError("--calibrat3 <checkout> is required for the calibrat3 engine")
         work = out / "calibrat3" / take.id
         work.mkdir(parents=True, exist_ok=True)
-        if frames is None:  # always an H.264 copy: Playwright's Chromium has no HEVC decoder
-            session = engines.cut_session(take.videos, np.arange(max(d.n_frames for d in dets)), take.board, work / "full")
+        if frames is None:  # the take's own videos, linked (the command line decodes HEVC with ffmpeg)
+            session = (engines.link_session(take.videos, take.board, work / "full")
+                       or engines.cut_session(take.videos, np.arange(max(d.n_frames for d in dets)), take.board, work / "full"))
             tag = "full"
         else:
             tag = f"f{int(frames[0])}-{int(frames[-1])}-{len(frames)}"

@@ -4,21 +4,21 @@
   sleap-anipose's ``slap-calibrate`` makes (one focal length + k1 per camera,
   principal point at the image centre). Fed this study's cached detections, so
   subsets (splits, first N seconds) cost no re-detection.
-- ``calibrat3``: the browser app the lab's campy rigs use now
-  (https://talmolab.github.io/calibrat3/), driven headless through its own
-  ``tests/e2e/real-session.mjs`` harness (detection, intrinsics, extrinsics, bundle
-  adjustment, export). Needs a calibrat3 checkout with ``tests/e2e`` npm-installed.
-  It is always given frame-exact H.264 copies (Playwright's Chromium cannot decode
-  HEVC), of the whole take or of the chosen frames.
+- ``calibrat3``: the app the lab's campy rigs use now
+  (https://talmolab.github.io/calibrat3/), run through its command line
+  ``cli/calibrate.mjs`` (the app's own detection, intrinsics, extrinsics, bundle
+  adjustment and export, in Node, with ffmpeg decoding the videos, HEVC included). Needs
+  a calibrat3 checkout that has ``cli/``, Node 20+ and ffmpeg; no browser, so it runs on
+  a cluster node. A whole take is linked as is; parts of a take are cut into frame-exact
+  H.264 copies (the command line samples frames from a video, it takes no frame list).
 """
 from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
-import socket
 import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -63,38 +63,39 @@ def calibrate_anipose(dets: list[Detections], board: Board, frames: np.ndarray |
 
 # ---- calibrat3 -------------------------------------------------------------------------
 
-_server = {}
 
-
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
-
-def _calibrat3_base(repo: Path) -> str:
-    if repo in _server:
-        return _server[repo][1]
-    port = int(os.environ.get("CALIBRAT3_PORT", 0)) or _free_port()
-    proc = subprocess.Popen([sys.executable, "server.py", str(port)], cwd=repo,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    base = f"http://127.0.0.1:{port}"
-    for _ in range(100):
-        try:
-            socket.create_connection(("127.0.0.1", port), 0.2).close()
-            break
-        except OSError:
-            time.sleep(0.1)
-    _server[repo] = (proc, base)
-    return base
+def _calibrat3_cli(repo: Path) -> Path:
+    cli = Path(repo).expanduser() / "cli" / "calibrate.mjs"
+    if not cli.exists():
+        raise RuntimeError(f"{cli} not found: --calibrat3 must be a calibrat3 checkout that has the "
+                           "command line (cli/calibrate.mjs)")
+    return cli
 
 
 def stop_servers():
-    for proc, _ in _server.values():
-        proc.terminate()
-    _server.clear()
+    """Nothing to stop: the calibrat3 engine runs its command line, not a server. Kept for callers."""
+
+
+def link_session(videos: dict[str, str], board: Board, out: Path) -> Path | None:
+    """The whole take as a calibrat3 session without copying the videos: board.toml plus a
+    link per camera named after the camera (campy names every video 0.mp4, so the link's
+    name is what tells calibrat3 the camera). None if a video has an extension calibrat3
+    does not open; the caller then cuts a copy instead."""
+    if not all(Path(v).suffix.lower() in _CALIBRAT3_VIDEO_EXT for v in videos.values()):
+        return None
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "board.toml").write_text(board.to_toml())
+    for cam, v in videos.items():
+        dst = out / f"{cam}{Path(v).suffix.lower()}"
+        if dst.is_symlink() or dst.exists():
+            if dst.resolve() == Path(v).resolve():
+                continue
+            dst.unlink()
+        dst.symlink_to(Path(v).resolve())
+    return out
+
+
+_CALIBRAT3_VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm"}  # calibrat3's loading/folder-loader.js VIDEO_EXT
 
 
 def cut_session(videos: dict[str, str], frames: np.ndarray, board: Board, out: Path) -> Path:
@@ -128,16 +129,35 @@ def _runs(frames: np.ndarray):
 
 def calibrate_calibrat3(session_dir: Path, out_toml: Path, repo: Path, target: int = 600,
                         log: Path | None = None) -> tuple[Calibration, dict]:
-    base = _calibrat3_base(repo)
-    env = {**os.environ, "BASE": base, "SESSION": str(session_dir), "TARGET": str(target),
-           "OUT_TOML": str(out_toml), "PLAY_SECONDS": "0.5", "REFERENCE": ""}
+    """Calibrate a session folder with calibrat3's command line (cli/calibrate.mjs): the
+    app's own detection, intrinsics, extrinsics and bundle adjustment in Node, with the
+    app's defaults, the videos decoded by ffmpeg (HEVC included). Needs Node 20+ and
+    ffmpeg on PATH (CALIBRAT3_NODE names another node binary)."""
+    cli = _calibrat3_cli(repo)
+    node = os.environ.get("CALIBRAT3_NODE", "node")
+    report_path = Path(out_toml).with_suffix(".report.json")
+    cmd = [node, str(cli), str(session_dir), "--out", str(out_toml), "--report", str(report_path),
+           "--target", str(int(target))]
     t0 = time.time()
-    p = subprocess.run(["node", "tests/e2e/real-session.mjs"], cwd=repo, env=env, capture_output=True, text=True)
+    p = subprocess.run(cmd, capture_output=True, text=True)
     secs = time.time() - t0
     if log:
-        log.write_text(p.stdout + p.stderr)
-    if not out_toml.exists():
-        raise RuntimeError(f"calibrat3 failed on {session_dir}:\n{p.stdout[-2000:]}\n{p.stderr[-2000:]}")
+        log.write_text(" ".join(cmd) + "\n\n" + p.stdout + p.stderr)
+    report = {}
+    if report_path.exists():
+        with contextlib.suppress(ValueError):
+            report = json.loads(report_path.read_text())
+    if p.returncode != 0 or not Path(out_toml).exists():
+        why = report.get("error") or (p.stderr or p.stdout)[-2000:]
+        raise RuntimeError(f"calibrat3 failed on {session_dir} (exit {p.returncode}): {why}")
     cal = read_calibration(out_toml)
     cal.meta["engine"] = "calibrat3"
-    return cal, {"seconds": secs}
+    ex = {"seconds": secs}
+    final = ((report.get("final") or {}).get("reprojection") or {}).get("overall") or {}
+    for k in ("median", "mean", "p95", "max"):
+        if isinstance(final.get(k), (int, float)):
+            ex[f"calibrat3_reprojection_{k}_px"] = float(final[k])
+    det = report.get("detection") or {}
+    if det:
+        ex["calibrat3_detection"] = {k: v for k, v in det.items() if isinstance(v, (int, float, str))}
+    return cal, ex

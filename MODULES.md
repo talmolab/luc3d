@@ -19135,7 +19135,7 @@ checks pinning the API each package must still expose), `check_pins()`
 **Purpose.** Offline study tool, not part of the app: compares ChArUco calibration
 boards across camera rigs. Detects corners in calibration videos (cached), calibrates
 whole recordings, disjoint parts and first-N-second prefixes (aniposelib, as
-sleap-anipose; or calibrat3 headless), and scores every calibration the same way:
+sleap-anipose; or calibrat3 through its Node command line `cli/calibrate.mjs`), and scores every calibration the same way:
 reprojection, held-out board geometry ("ruler" lengths, flat-board fit), repeatability
 (intrinsics, camera poses, 3D points), detection range (square size in pixels, tilt),
 proofread-pose and ruler errors. `simulate` renders calib.io boards into a copy of a real

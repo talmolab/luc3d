@@ -93,11 +93,15 @@ calibrat3 or sleap-anipose print):
   settings, which is what sleap-anipose's `slap-calibrate` runs (one focal length and
   k1 per camera, principal point at the image centre, iterative bundle adjustment). Fed
   this study's cached detections, so splits and prefixes need no re-detection.
-- `calibrat3`: the browser app the campy rigs use now
-  (<https://talmolab.github.io/calibrat3/>), run headless through its own
-  `tests/e2e/real-session.mjs` (detection, intrinsics with k1+k2, extrinsics, its bundle
-  adjustment, TOML export). Needs a calibrat3 checkout with `tests/e2e` npm-installed;
-  parts of a take are cut into frame-exact H.264 copies first. Slower (it detects again).
+- `calibrat3`: the app the campy rigs use now (<https://talmolab.github.io/calibrat3/>),
+  run through its command line `cli/calibrate.mjs`: the app's own detection, intrinsics,
+  extrinsics, bundle adjustment and TOML export with the app's defaults, in Node, with
+  ffmpeg decoding the videos (HEVC included), so it also runs on a cluster node. Needs a
+  calibrat3 checkout that has `cli/`, Node 20+ and ffmpeg (`CALIBRAT3_NODE` names another
+  node binary). A whole take is linked as is; parts of a take are cut into frame-exact
+  H.264 copies first (the command line takes no frame list). Slower (it detects again).
+  Each run leaves `<tag>.toml`, `<tag>.report.json` (calibrat3's summary) and `<tag>.log`
+  under `OUT/calibrat3/<take>/`.
 
 ## Simulations
 
@@ -124,7 +128,7 @@ a small one.
 | `boards.py` | calib.io catalogue (sizes, prices, part numbers), board.toml I/O, OpenCV board objects, ideal corner positions |
 | `camgeom.py` | anipose calibration.toml read/write, projection, DLT triangulation, rigid fits |
 | `detect.py` | corner detection over videos (one decode, a pool of detector processes), cache format |
-| `engines.py` | calibration: aniposelib, calibrat3 (headless) |
+| `engines.py` | calibration: aniposelib, calibrat3 (command line) |
 | `metrics.py` | reprojection, board geometry, repeatability, coverage |
 | `poses.py` | proofread poses and rulers |
 | `study.py` | study.toml, the run, `scan` |
