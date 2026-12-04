@@ -2107,7 +2107,13 @@ rebuilds only identity buckets resolving on >= 2 cameras via
 lookup can return null for every instance (identity is carried on
 `group.identityId`, and the per-frame entries need not key by the rehydrated
 `trackIdx`), which emptied every frame. So it (a) seeds the buckets from the
-existing groups' `identityId` when the per-frame lookup yields nothing, and (b)
+existing groups' `identityId` when the per-frame lookup yields nothing
+— only with an instance whose own identity did NOT resolve, each once: after an
+identity edit in one camera the old group still holds a pose that now resolves
+to the other identity, and seeding with it put one pose into two groups (a
+camera seeing one of two mice: that group's 3D missed its own animal by ~100+ px
+on every such frame, and undoing the edit kept it; a project saved that way
+heals on the next run). Test: `tests/e2e/regroup-one-pose-one-group.mjs`. And (b)
 returns early WITHOUT touching the frame when nothing would be rebuilt, warning
 instead. It also guards `fg === undefined` (the sweep's contract) — otherwise the
 first 3D-only frame throws mid-sweep, after deletes have run on an arbitrary
