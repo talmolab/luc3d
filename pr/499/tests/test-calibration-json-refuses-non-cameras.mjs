@@ -7,7 +7,7 @@
 // distortions/rotation/translation spellings, all or some of them) still load.
 //
 // file-io.js imports browser-only modules, so a loader hook loads the real
-// file-io.js and pose/pose-data.js and replaces every other module with stubs
+// file-io.js, calibration-parse.js and pose/pose-data.js and replaces every other module with stubs
 // exporting the same names. The calibration parsers touch none of them.
 import { register } from 'node:module';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 const HOOK = `
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-const REAL = [/\\/import-export\\/file-io\\.js$/, /\\/pose\\/pose-data\\.js$/];
+const REAL = [/\\/import-export\\/file-io\\.js$/, /\\/import-export\\/calibration-parse\\.js$/, /\\/pose\\/pose-data\\.js$/];
 export async function resolve(spec, ctx, next) {
   if (!spec.startsWith('.') && !spec.startsWith('/') && !spec.startsWith('file:') && !spec.startsWith('node:') && !spec.startsWith('data:'))
     return { url: 'stub:' + spec, shortCircuit: true };
