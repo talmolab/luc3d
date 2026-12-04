@@ -3,7 +3,8 @@
 In-depth reference for every ES module in the LUCID codebase. Use this to
 locate which module owns a given concern before editing. 
 
-The codebase is split across four directories plus two root files:
+The codebase is split across four directories plus two root files (and the
+command-line LUCID in `cli/`):
 
 - `pose/` — data model, triangulation/reprojection math, cross-view tracker.
 - `ui/` — DOM-side controllers, overlays, panes, modals, viewport.
@@ -1977,6 +1978,8 @@ line (the worker plus the main thread).
 epipolar/reprojection scoring, Hungarian assignment, multi-frame
 identity propagation.
 
+**The pass itself is `pose/track-all-core.js`** (DOM-free, shared with the command-line LUCID): detections, the tracker run, the commit, the threshold snapshot `thr`, the auto-detected animal count and the range helpers. This module imports them and keeps the page side.
+
 **Track All closes the Timeline and the 3D viewer.** On success, a full Track
 All calls `collapseTimeline()` (`ui/timeline-controller.js`) and
 `collapseViewport3D(viewport3d)` (`ui/panel-visibility.js`) — there is no 3D pose
@@ -2427,6 +2430,33 @@ the benchmark harness (`scripts/bench/speed_test.mjs`, `bench_driver.mjs`) and
 `track3dWeight`) are hidden from the Tracking Wizard.
 
 ---
+
+### pose/track-all-core.js
+
+**Purpose.** Track All's tracking pass without the page: build each frame's
+detections (`buildTrackerDetections`, honouring the detection filter), step the
+`CrossViewTracker`, and commit its targets as identities, per-frame identity
+entries and InstanceGroups (`commitTrackedFrame`). Split out of
+`pose/tracker.js` unchanged, so the app and the command-line LUCID
+(`cli/track.mjs`) run the same code; `pose/tracker.js` keeps the dialog, the
+progress card, the tracker worker and the summary box. DOM-free.
+
+**Key exports.** `thr(id)` / `snapshotTrackingThresholds()` (the run's
+threshold snapshot, also read by the legacy bench matcher in `pose/tracker.js`),
+`createTrackerRun(session, cameras, maxTargets, identityPool)`,
+`stepTrackerFrame(session, run, fi)`, `trackFramesInline(session, run, frames)`
+(the inline loop, = `trackFrameListProgress` without progress or worker),
+`buildTrackerDetections`, `commitTrackedFrame`, `crossViewHyperparams`,
+`computeMaxInstancesPerView`, `nextGroupId`, `clearTrackingState(session)` (Track
+All's reset), `clearTrackingStateInRange(session, lo, hi)` and
+`trackableFrameBounds(session)` (Track Frame Range).
+
+**Imports.** `./cross-view-tracker.js`, `./pose-data.js`,
+`./detection-filter-stats.js`, `../ui/settings.js` (DOM-free). **Imported by**
+`pose/tracker.js` (re-exports `commitTrackedFrame`, `trackableFrameBounds`),
+`cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
+`tests/e2e/cli-parity.mjs`, `tests/e2e/track-all-worker.mjs`.
+
 
 ### pose/cross-view-tracker.js
 
@@ -3038,6 +3068,8 @@ run; used by the this-frame and frame-range runs),
 math, fundamental-matrix / epipolar utilities, Hungarian assignment. Also
 hosts the lazy-H5 frame loader and the user-facing triangulation orchestration
 (single-frame, all-frames, multi-frame range).
+
+**Triangulate All's per-group step, identity grouping, prior-3D adoption, eager sweep and the resident frame sweep are `pose/triangulate-all-core.js`** (DOM-free, shared with the command-line LUCID); this module imports and re-exports them and keeps the progress card, the lazy windows and the redraws.
 
 **The pure math lives in `pose/triangulation-core.js`** (DLT, refinement,
 reprojection, errors, `triangulateAndReproject`, `invert3x3`, and the tracker's
@@ -3668,6 +3700,38 @@ Frame / All / Multi-Frame, reprojection-error visualization, lazy SLP
 loading, "Triangulation needed" badge.
 
 ---
+
+### pose/triangulate-all-core.js
+
+**Purpose.** Triangulate All without the page. The per-group step
+(`prepareGroupStep`: camera-name fix-ups and the >=2-usable-views gate;
+`applyGroupStep`, which also sets `volumeFused` / `skeletonRepaired`;
+`triangulateGroupStep(group, cameras, method, volume?, skeletonCheck?)`), the solve-settings key
+(`triangulationSettingsKey`), identity grouping after Track All
+(`ensureGroupsFromIdentities`), adoption of an identical prior group's 3D
+(`findEquivalentPriorGroup`, `adoptPrior3d`), the eager Triangulate All sweep
+(`framesToTriangulate`, `dropGroupsDerivedReprojections`,
+`triangulateFramesEager(session, cameras, frames, solver, hooks)`; the app's
+hooks give each frame's volume, `volumeFor`, and mark landed frames for the
+blue Triangulate button, `onFrameTriangulated`; the CLI passes neither), Group by
+Identity & Triangulate (`createIdentityGroupingRun`, `groupFrameByIdentity`, the
+per-frame body `ui/export-modals.js` sweeps; `groupByIdentityAndTriangulateResident`),
+the fully resident frame sweep (`sweepResidentFrames`, `opts.frames` to visit
+only some frames; the non-windowed branch of
+`sweepLazyFrameWindows`) and the toolbar's choice of pass
+(`triangulateAllRoute(method, session)`: `'ba'` | `'identity'` | `'dlt'`). Split
+out of `pose/triangulation.js` and `ui/export-modals.js` unchanged, so the app
+and the command-line LUCID (`cli/track.mjs`) run the same code. Importing it
+registers the solver core's settings hooks (as `pose/triangulation.js` did).
+DOM-free.
+
+**Imports.** `./pose-data.js`, `./triangulation-core.js`, `../ui/settings.js`.
+**Imported by** `pose/triangulation.js` (re-exports `triangulationSettingsKey`,
+`ensureGroupsFromIdentities`, `findEquivalentPriorGroup`, `adoptPrior3d`),
+`ui/export-modals.js`, `ui/ui-wiring.js` (`triangulateAllRoute`),
+`cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
+`tests/e2e/cli-parity.mjs`.
+
 
 ### pose/lazy-residency.js
 
@@ -5340,6 +5404,8 @@ clicks, alignment and fit at 1400 and 640 px, the frame editor, an FPS edit).
 **Purpose.** Modal dialogs for bulk-triangulation and export (Group-by-Track,
 Group-by-Identity, multi-frame triangulation, SLP per-session, SLP by-camera,
 SLP all-sessions, JSON labels, points3d H5, reproj H5).
+
+`groupByIdentityAndTriangulateAll`'s per-frame grouping and its counts are `pose/triangulate-all-core.js` (`createIdentityGroupingRun`, `groupFrameByIdentity`); this module keeps the progress card and the status line.
 
 **Key exports.**
 - `showGroupByTrackModal()` — modal that bulk-groups by trackIdx, then
@@ -8135,6 +8201,19 @@ through the hub's `triangulatePlaneAndReport` / `fitPlaneAndReport`.
 
 **Imported by** `ui/plane-definition.js`.
 
+### ui/plane-state.js
+
+**Purpose.** The `planeState` (plane model, editor selection, display sizes) and
+`originState` (Set Origin wizard step, the defined origin `frame`) objects,
+moved unchanged out of `ui/plane-definition.js` and `ui/origin-definition.js`
+(which re-export them) so `import-export/plane-metadata.js` — and through it the
+command-line LUCID — loads without the page. DOM-free.
+
+**Imports.** `../pose/plane-data.js` (`PlaneModel`). **Imported by**
+`ui/plane-definition.js`, `ui/origin-definition.js`,
+`import-export/plane-metadata.js`.
+
+
 ### ui/plane-definition.js
 
 > **This module was SPLIT.** The panel's parts and three cross-cutting helpers
@@ -8171,6 +8250,8 @@ the user marks up; this module owns how the user *draws* that plane and owns
 nothing about the solve. The data model (`PlaneNodePool`, `PlaneSkeleton`,
 `PlaneInstance`, `PlaneModel`) lives in `pose/plane-nodes.js` +
 `pose/plane-data.js` and is partly re-exported here.
+
+`planeState` is declared in `ui/plane-state.js` (DOM-free) and re-exported here.
 
 The pool, the planes and the origin frame live in app-session memory; the
 per-view 2D lives on the active `Session`. **All of it is persisted** by
@@ -8784,6 +8865,8 @@ the Planes section's "+ Add" deliberately have neither paragraph nor ⓘ.
 
 **Purpose.** "Set Origin Mode" — the wizard that collects the two inputs
 `pose/origin-frame.js` needs, applies the result, and reports it.
+
+`originState` is declared in `ui/plane-state.js` (DOM-free) and re-exported here.
 
 **The wizard.** Three steps, because both inputs are picked in the 3D scene and
 each must be committed before the next is meaningful:
@@ -10135,8 +10218,9 @@ Change…; the progress dialog's sample crop resizes to the model's input side),
 `ui/load-graph.js` (`createLoadMeter`, `createLoadGraph`, `setLoadLine`, `cpuCores`, `createPressureWatch`),
 `ui/browser-hints.js` (`renderBraveFingerprintingHint`: in Brave with its fingerprinting
 protection on, the note under the CPU and GPU lines — `prog.braveHint(cores)`),
-`ui/id-switch-review.js` (row keys, change-point helpers, `linkIdSwitchResults`,
-`idSwitchFixPlan`, `idSwitchFixFor`, `idSwitchRenameForFix`),
+`ui/id-switch-review.js` (row keys, change-point helpers, `hasTrackedIdentities`,
+`idSwitchRows`, `recordIdSwitchResults` (keeping a run's results on the session,
+shared with the command line), `idSwitchFixPlan`, `idSwitchFixFor`, `idSwitchRenameForFix`),
 `ui/id-switch-highlight.js` (`setIdSwitchHighlight`, `updateIdSwitchHighlight`,
 `refreshIdSwitchHighlight`, `ID_SWITCH_SECTION_RGB`).
 
@@ -10172,6 +10256,12 @@ points), `idSwitchMarkers(res)` (+ repeats), `idSwitchOnsets(res)` (the
 change point of the same pair at the same contact as `agree` — "Both": their close
 spells overlap, give or take 1 s; or, without start frames, they end within 1 s —
 the nearest one wins);
+`hasTrackedIdentities(session)` (a group with 3D and an identity: what either check
+reads); `idSwitchRows(st, withRepeats)` (the tab's rows, a "Both" pair once, by frame);
+`recordIdSwitchResults(session, results, navigate?)` -> the cues kept (each check
+that ran replaces its own results, one that did not keeps them; fixes are dropped;
+ticks on rows still listed are kept; the caller marks the project dirty) — used by
+`ui/id-switch-modal.js` and `cli/track.mjs`, so the CLI's checklist is the app's;
 `serializeIdSwitchReview(session)` -> payload or `null` (no check results -> no
 key, so untouched projects keep their bytes); `ingestIdSwitchReview(session,
 payload)` (rebuilds `session._idSwitch`, re-links "Both"; ignores anything
@@ -11058,6 +11148,8 @@ of every keyboard shortcut**
 `outlineBrush` `b`, all dispatched, are the animal outlines'). Settings persist to `localStorage` (`lucid.settings.v1`) and
 survive reloads. The catalog is the single source of truth for the Settings ▸
 Keyboard Shortcuts panel — see the keyboard-shortcuts note in `CLAUDE.md`.
+
+**No storage (the command-line LUCID).** `useSettingsSnapshot(obj)` replaces the settings in effect with `obj` — the JSON stored under `SETTINGS_STORAGE_KEY` (`lucid.settings.v1`), read with the same checks and clamps — without persisting it; `null` = the defaults. Without `localStorage` the module loads its defaults (its read is in a try).
 
 **Catalog entries.** `{ id, label, category, binding, editable, dispatched }`.
 `binding` is a "+"-joined accelerator (modifier tokens: `Mod` = Ctrl-or-Cmd,
@@ -12569,6 +12661,8 @@ drive a private timer-based stepper (`startNoVideoPlayback` /
 `stopNoVideoPlayback` / `toggleNoVideoPlayback`) that advances frames at
 `state.fps` over `[0, totalFrames-1]`, rendering each via `navigateToFrame` and
 stopping at the last frame; the step transport buttons/keys stop it first.
+
+The toolbar's Triangulate All picks its pass with `triangulateAllRoute` (`pose/triangulate-all-core.js`), which the command-line LUCID reads too.
 
 **The save handle is recorded after the load.** File ▸ Open and File ▸ Load SLP
 set `state.slpFileHandle` only once the loader has not returned `false`. Save writes
@@ -14702,6 +14796,8 @@ its poses (`keepGroupAside`, `import-export/outside-frames.js`). Import-free, be
 session, per-camera SLPs, single-SLP, multi-session, video-only,
 calibration-only. Owns view/grid layout, video selection prompts,
 filesystem enumeration, decoder rebuild.
+
+The per-camera folder loader's instance loop (with what each file holds beyond its camera's poses), its folder-to-camera rule and its move-to-unlinked step are `addCameraSlpDataToSession`, `cameraDirMatches` and `moveInstancesToUnlinked` in `import-export/slp-session-build.js` (with `addColumnarFramesToSession`, re-exported here), shared with the command-line LUCID.
 
 **Compact copies.** The single-SLP folder loader and the lazy project reopen end on `withCompactNote` (`import-export/compact-save.js`): a file saved as a compact copy opens with a warning status saying its keypoints and 3D were rounded.
 
@@ -17061,6 +17157,8 @@ project state, so it is saved, and plane edits mark the project dirty. Same
 shape and the same three invariants as `import-export/visibility-metadata.js`;
 one module owns the key list so a writer and a reader cannot drift.
 
+Reads `planeState` / `originState` from `ui/plane-state.js` (no longer from the two UI modules), so it loads without the page.
+
 **The scope split, and why one payload is written N times.** `metadata.lucid` is
 per SESSION, but the plane model is not:
 - The **node pool, the planes, the 3D Mesh Objects and the origin frame are
@@ -17164,6 +17262,8 @@ there, `SioLazyLoader.commitAddedRows`) and flags the second kind so nothing rea
 position (`loading/poses-not-shown.js`), every row of a camera whose whole file is on other
 nodes; this module holds them for the eager path, on
 `session.outsideFrames`, and has the rules both share.
+
+Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`) and `makePooledSioInstances` from `import-export/slp-labels-build.js`, so it loads without the page (the command-line LUCID uses it).
 
 **Key exports.**
 - `headerVideoForOutsideFrames(SIO, video, id)` — the `SIO.Video` a header lists for
@@ -17339,6 +17439,8 @@ vendored `writeSuggestions` finds a suggestion's video in the header by object a
 -1 for one the header lacks, which Python reads as the LAST video: the wrong video, with
 no error. The header holds fresh objects, so a suggestion is never handed along as read.
 
+Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`), so it loads without the page (the command-line LUCID uses it).
+
 **Key exports.**
 - `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` onto
   `session.keptSuggestions` of the sessions in `opened`
@@ -17475,6 +17577,8 @@ the shared table first and SLEAP's **separate** edge-type id space (1 = regular,
 SLP-LABELS bytes-builder used by export, points3d / reproj H5 builders,
 parser stubs that spawn `slp-import-worker.js`. The "low-level" file
 layer.
+
+**Moved out, re-exported here:** `parseSlpH5`, `parseSlpWithRawFallback`, `parseSlpViaSleapIO`, `instancePointsMatch`, `instanceMatchesPoints` to `import-export/slp-read.js`; `parseCalibrationTOML` / `parseCalibrationJSON` to `import-export/calibration-parse.js`; `makePooledSioInstances`, `buildSlpLabelsAllViews` to `import-export/slp-labels-build.js` — all DOM-free, shared with the command-line LUCID.
 
 **Per-camera export is STREAMED on a lazy project (`exportCameraSlpStreaming`).**
 The eager builders iterate `session.frameGroups` — the RESIDENT map — so on a
@@ -18087,6 +18191,8 @@ saveAs, saveCompactCopy, saveProjectSlp, saveProject), load dispatcher
 (`handleLoadProject`), session-frame serialization helpers, the
 loading-overlay/status-text UI helpers.
 
+`buildSlpBytes`'s eager branch builds its `Labels` with `buildProjectSlpLabels` (`import-export/slp-labels-build.js`, shared with the command-line LUCID), passing each session's views and video files, and hooks that note the embedded videos (below).
+
 **Embedded images.** A project with images embedded in its `.slp` saves them too: each path
 in `buildSlpBytes` writes the labels to bytes rather than the sink, and `addImagesToSlp`
 (`./slp-image-save.js`) adds the images and sends the file on, to the sink or as a Blob for a
@@ -18384,6 +18490,86 @@ the status bar at the bottom.
 
 ---
 
+### import-export/slp-read.js
+
+**Purpose.** Read a `.slp` into the `slpData` shape the importers build sessions
+from: `parseSlpViaSleapIO` (sleap-io.js's streaming reader, from
+`globalThis.SleapIO`), `parseSlpH5` (the raw `loading/slp-import-worker.js`,
+`{ columnar: true }` for per-camera folders), `parseSlpWithRawFallback` (the
+streaming reader, then the raw one when it can stand in), plus the dedup matchers
+`instancePointsMatch` / `instanceMatchesPoints`. Moved unchanged from
+`import-export/file-io.js` (which re-exports them). Both readers run in a Worker
+whose files resolve against `document.baseURI`, or without a page against
+`setAppBaseURI(url)` (`appBaseURI()`). DOM-free.
+
+**Imported by** `import-export/file-io.js`, `import-export/slp-session-build.js`,
+`cli/track.mjs`.
+
+
+### import-export/calibration-parse.js
+
+**Purpose.** `parseCalibrationTOML(text)` (sleap-io / anipose `[cam_N]`
+sections) and `parseCalibrationJSON(text)` -> `Camera[]`, with their TOML
+helpers; `quoteTOMLString(text)` for the TOML writer. Moved unchanged from
+`import-export/file-io.js` (which re-exports both parsers). DOM-free. **Imported by**
+`import-export/file-io.js`, `cli/track.mjs`.
+
+
+### import-export/slp-session-build.js
+
+**Purpose.** Build LUCID sessions from a parsed `.slp`, DOM-free, shared by the
+app's loaders and the command-line LUCID. From `import-export/slp-import.js`:
+`parseSlpForImport`, `reconstructInstanceGroupsFromDicts`,
+`reconstructInstanceGroupsFromSession(Lazy)`, `restoreGroupingAndUnlink`, and
+`buildSessionFromSlpData(slpData, sessIdx, skeleton, {onProgress})` — one
+session's cameras (calibration, else one per video), skeleton and tracks, the
+`metadata.lucid` readers (visibility, outline flags, smoothing, planes, unless
+`planeMetadataConflict` finds them not the project's; call `resetPlaneState()`
+before a load), file provenance, every 2D instance on the session's skeleton,
+then grouping and 3D; takes the load's shared `claimedVideos` /
+`videoReaders`; returns `{session, cameras, videoIdxToCameraName,
+sessVideoIndices, sessionHas3d, planeConflict}`. `keepWhatNoSessionShows(sessions,
+slpData, claimedVideos, videoReaders, opened)` — after the last session, the
+poses on videos no session reads or on other skeletons, and the suggestions,
+kept for the save (outside-frames.js, kept-suggestions.js).
+From `loading/session-loader.js` (per-camera folders):
+`addColumnarFramesToSession`, `noteCameraSlpFile(session, cam, slpData)` (the
+camera's own video, its `fileVideos` record and the file's suggestions; returns
+the video index), `addCameraSlpDataToSession(session, cam, slpData, trackRemap,
+ownVideo)` (that video's poses, and the rest of its file kept; the loader decides
+first whether the camera's skeleton is shown, `loading/folder-skeleton.js`),
+`moveInstancesToUnlinked(session)` and `cameraDirMatches(dir, cam)`. Reads sleap-io.js from `globalThis.SleapIO`.
+
+**Imports.** `../pose/pose-data.js`, `./slp-read.js`,
+`./import-track-resolve.js`, `./smoothing-metadata.js`,
+`./visibility-metadata.js`, `./plane-metadata.js`, `./outline-flags-metadata.js`,
+`./frame-identity-metadata.js`, `./slp-provenance.js`, `./detection-labels.js`,
+`./file-edits.js`, `./outside-frames.js`, `./kept-suggestions.js`, `./slp-merge.js`,
+`../pose/placeholder-cameras.js`, `../loading/track-union.js`. **Imported by** `import-export/slp-import.js`,
+`loading/session-loader.js`, `cli/track.mjs`. **Tests.**
+`tests/test-track-triangulate-cores.mjs`, `tests/test-cli-track.mjs`,
+`tests/e2e/cli-parity.mjs` (and every load e2e).
+
+
+### import-export/slp-labels-build.js
+
+**Purpose.** Turn sessions into a sleap-io.js `Labels` for saving, DOM-free:
+`buildSlpLabelsAllViews(session, views, videoFiles)` and
+`makePooledSioInstances` (moved unchanged from `import-export/file-io.js`,
+re-exported there), and `buildProjectSlpLabels(sessions, viewsFor,
+videoFilesFor, hooks)` — the eager branch of `save-load.js` `buildSlpBytes`:
+every session's labels with what its file held beyond them (outside frames,
+suggestions) and the sessions of its file nobody opened, skeletons and tracks
+deduplicated by name, provenance from `buildSaveProvenance`; `hooks`
+(`onSessionLabels`, `beforeLabels`) let the app note its embedded videos. Reads sleap-io.js from `globalThis.SleapIO`. Bytes are
+unchanged (`tests/e2e/save-golden-digest.mjs`).
+
+**Imports.** the `metadata.lucid` writers, `./slp-provenance.js`,
+`./detection-labels.js`, `./outside-frames.js`, `./kept-suggestions.js`,
+`./unopened-sessions.js`, `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
+`import-export/save-load.js`, `cli/track.mjs`.
+
+
 ### import-export/slp-import.js
 
 **Purpose.** SLP/H5 project import + 3D-points-overlay import. Three
@@ -18393,6 +18579,8 @@ gets a camera per video, named by `cameraNamesFromVideos`
 (`pose/placeholder-cameras.js`), which the lazy route and the single-SLP folder
 loader share. `reconstructInstanceGroupsFromSessionLazy` takes a null session,
 and returns its usual result with nothing restored.
+
+**Session building moved to `import-export/slp-session-build.js`** (DOM-free, shared with the command-line LUCID): `parseSlpForImport`, the grouping reconstructors, `restoreGroupingAndUnlink` (re-exported here) `buildSessionFromSlpData` (each session's cameras, tracks, `metadata.lucid` readers, 2D and grouping), which `handleLoadSlpFile` calls per session before opening its videos, and `keepWhatNoSessionShows`, which it calls after the last.
 
 **Compact copies.** `handleLoadSlpFile`'s end-of-load status goes through `withCompactNote` (`import-export/compact-save.js`): a compact copy opens with a warning saying what was rounded.
 
@@ -18774,6 +18962,62 @@ compatibility check, track merging, frame merging, group rebuild.
 an existing session without overwriting it. On a lazy project `handleAddSlp` uses
 only the skeleton check, the track merge and `videosClaimedBy`: its poses go in the
 store instead (`loading/lazy-store-rows.js`).
+
+---
+
+## cli/
+
+The command-line LUCID: Track All, Triangulate All and save in plain Node, for
+cluster array jobs. Usage and cluster notes: `cli/README.md`.
+
+### cli/track.mjs
+
+**Purpose.** `node cli/track.mjs --slp <project.slp | per-camera .slp files>
+[--calibration calibration.toml] --num-animals N|auto --out tracked.slp
+[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--settings settings.json]`. Loads like File ▸
+Load SLP (`buildSessionFromSlpData`) or Load Session Folder
+(`parseSlpH5` columnar + `addCameraSlpDataToSession` + `moveInstancesToUnlinked`,
+files matched to calibration cameras by folder, then file name, or `CAM=path`),
+tracks like `runTrackingPass` (whole project, or Track Frame Range with
+`--frames`, 0-based), triangulates by `triangulateAllRoute`, smooths every frame
+as the toolbar's Smooth does (`smoothSessionAsync` with `getSmoothingParams()`,
+then `noteSmoothingRun`; `--no-smooth` skips it) and saves like
+`buildSlpBytes`'s eager branch with no video open (each camera's video from the
+file's record of it). Eager only. After Track All, with `--fps`, it runs the
+ID-switch check by body size as `runTrackingPass` does (`autoSwitchCheck`, on the
+tracker's 3D, before Triangulate All: `checkSizeSwitches` + `recordIdSwitchResults`),
+so the file carries the same `idSwitchReview`; without `--fps` (the app reads the rate
+from the video) it is skipped and says so. Not run (it reads the videos): the image
+check. `--settings` takes the app's stored settings JSON
+(`useSettingsSnapshot`). Exports `parseArgs`, `main`.
+
+**Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app
+modules above. **Tests.** `tests/test-cli-track.mjs`, `tests/e2e/cli-parity.mjs`,
+`tests/e2e/_real-cli-parity.mjs` (real data).
+
+### cli/node-platform.mjs
+
+**Purpose.** The browser APIs the app's readers use, for Node.
+`installNodePlatform()` sets `globalThis.Worker` = `NodeWebWorker` (a Web Worker
+on `node:worker_threads`: `blob:` classic scripts such as sleap-io.js's I/O
+worker, and module workers such as `loading/slp-import-worker.js`) and hides
+Node's `localStorage`; returns the repository root for `document.baseURI`.
+`DiskFile` is a lazily read `File` for a path, posted to a worker as its path.
+`setWorkerConsoleQuiet(q)`.
+
+### cli/node-worker-bootstrap.mjs
+
+**Purpose.** The worker side of `NodeWebWorker`: `self`, `postMessage`,
+`onmessage`, `importScripts` (global scope), `WorkerGlobalScope` (Emscripten's
+worker test) and `FileReaderSync` over a revived `DiskFile`, which h5wasm's
+WORKERFS reads through (with the cold-read patch).
+
+### cli/node-resolve.mjs
+
+**Purpose.** `index.html`'s import map for Node (`module.registerHooks`, Node >=
+22.15): bare specifiers to `lib/`, CDN URLs to their `offline-deps.json` copies,
+and a stub that throws on use for one that is not vendored (`yaml` unless
+`scripts/offline_deps.py install` ran; sleap-io.js reads `.slp` without it).
 
 ---
 
