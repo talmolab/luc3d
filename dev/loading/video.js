@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=ec3125c70429';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=ec3125c70429';
-import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=ec3125c70429';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=0af13c05f97e';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=0af13c05f97e';
+import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=0af13c05f97e';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -174,10 +174,135 @@ function trackStepDecoder(dec, owner) {
         if (closed) return;
         closed = true;
         stepDecoders.delete(dec);
+        recentCloses.push(nowMs());
+        if (recentCloses.length > 256) recentCloses.splice(0, recentCloses.length - 256);
+        var waiting = slotWaiters;
+        slotWaiters = [];
+        waiting.forEach(function (w) { w(); });
         return close.apply(dec, arguments);
     };
     stepDecoders.add(dec);
     return dec;
+}
+
+/*
+ * Playback keeps its decoders on resume too, not only on the first play.
+ *
+ * Paused, Chrome suspends a `<video>` after a while (it frees its decoder), and
+ * the next Play's pre-play seek takes one again, under the claim. On an Arc B50
+ * VM (Chrome 158, VA-API), 6 users of 8 H.264 cameras each, 5 of the 12 such
+ * re-takes were refused (status 206) and those users' `<video>`s played on in
+ * software (37 refusals; 25 of the 48 in software at the end). With the
+ * back-step prefetch off, 0 of 11 were. At those Plays LUC3D held 16 stepping
+ * decoders (8 with the prefetch off), and 16 + 8 `<video>`s is still within
+ * Chrome's ~24: so the slots of the
+ * decoders the claim had just closed were not free yet. Chrome frees them
+ * later, in its GPU process, the later the busier it is; with one user, no
+ * re-take was refused. LUC3D seeks and plays a playback `<video>` only at Play,
+ * under the claim (tests/e2e/_diag-playback-resume-decoders.mjs logs each one).
+ *
+ * So LUC3D plans with HW_DECODER_SLOTS (16) slots, not Chrome's ~24, and keeps
+ * one per loaded `<video>` free. On that VM, at 6 users: 16 kept all 48
+ * `<video>`s on VA-API to the end (0 refused) at 34–38 drawn/s, against 9 of 48
+ * with 24 (as with no fix), with no clear slowdown of held back-steps. So:
+ *  - stepping holds at most `stepDecoderBudget()` decoders at once (slots -
+ *    videos: 8 at 8 cameras, 1 per camera; no cap once that is fewer than the
+ *    videos, past 8 cameras, where a jump needs one per camera and the videos
+ *    cannot all stay on hardware anyway). A stepping decoder asked for at
+ *    the budget first makes room (`freeStepDecoderSlot`: the step stream idle
+ *    longest, else a back-step prefetch), then waits for one to close; after
+ *    STEP_BUDGET_WAIT_MS it opens anyway, as before;
+ *  - Play's pre-play seeks wait until at most that many stepping decoders have
+ *    closed in the last DECODER_FREE_MS (`stepDecodersFreed`), counting a closed
+ *    decoder's slot as taken until then. After ordinary stepping that is no
+ *    wait (the claim closes at most the budget); right after a burst of back-
+ *    steps, up to DECODER_FREE_MS.
+ */
+/**
+ * Hardware decoder slots LUC3D plans with: Chrome lends ~24 per browser with VA-API
+ * (Intel Arc B50, AMD), but frees a closed decoder's slot late, and 16 is what kept
+ * every playback `<video>` on hardware (see above). `window.LUCID_HW_DECODER_SLOTS`
+ * overrides it.
+ */
+export const HW_DECODER_SLOTS = 16;
+/** Longest a stepping decoder waits for a slot under the budget before opening anyway. */
+export const STEP_BUDGET_WAIT_MS = 2000;
+/** How long a closed stepping decoder's hardware slot is counted as still taken (`stepDecodersFreed`). `window.LUCID_DECODER_FREE_MS` overrides it. */
+export const DECODER_FREE_MS = 500;
+var recentCloses = [];            // when stepping decoders closed (nowMs), newest last
+// Every loaded <video>, shown or not (an off-screen session's too): a paused one Chrome has
+// not suspended yet still holds its decoder, and nothing here can tell which.
+var playbackVideos = new Set();   // OnDemandVideoDecoders with a loaded <video> (each may hold a decoder)
+var reservedStepDecoders = 0;     // being made right now (counted against the budget)
+var slotWaiters = [];             // resolved when a stepping decoder closes
+
+/**
+ * Most stepping decoders open at once on this page: the hardware slots the loaded
+ * `<video>`s leave (see above). No cap (Infinity) when that is fewer than the
+ * `<video>`s (past 8 cameras): a jump decodes every camera at once, and with one
+ * stepping decoder per camera the `<video>`s cannot all stay on hardware anyway,
+ * so a cap would only slow stepping, on every platform.
+ */
+export function stepDecoderBudget() {
+    var w = typeof window !== 'undefined' ? window : {};
+    var slots = w.LUCID_HW_DECODER_SLOTS > 0 ? Math.floor(w.LUCID_HW_DECODER_SLOTS) : HW_DECODER_SLOTS;
+    var videos = playbackVideos.size;
+    return slots - videos >= Math.max(1, videos) ? slots - videos : Infinity;
+}
+
+function stepBudgetFull() {
+    return stepDecoders.size + reservedStepDecoders >= stepDecoderBudget();
+}
+
+/**
+ * Make room for one stepping decoder: close the step stream idle longest (any
+ * camera's), else cancel a back-step prefetch. Both reopen as needed. Returns
+ * whether it closed anything (its decoder closes a moment later).
+ */
+function freeStepDecoderSlot() {
+    var owners = new Set();
+    stepDecoders.forEach(function (d) { if (d._lucidOwner) owners.add(d._lucidOwner); });
+    var idle = null;
+    owners.forEach(function (o) {
+        var c = o._stepCursor;
+        if (c && c.timer && (!idle || c.idleSince < idle._stepCursor.idleSince)) idle = o;
+    });
+    if (idle) { idle._closeStepStream(); return true; }
+    var fetching = null;
+    owners.forEach(function (o) { if (!fetching && o._backPrefetch) fetching = o; });
+    if (fetching) { fetching._cancelBackPrefetch(); return true; }
+    return false;
+}
+
+function nowMs() {
+    return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+/**
+ * Resolves once at most `stepDecoderBudget()` stepping decoders have closed in
+ * the last DECODER_FREE_MS, i.e. once the slots of the decoders closed before
+ * that are taken to be free again (see above). At once when that already holds.
+ * @returns {Promise<void>|null} null when there is nothing to wait for
+ */
+export function stepDecodersFreed() {
+    var w = typeof window !== 'undefined' ? window : {};
+    var freeMs = w.LUCID_DECODER_FREE_MS >= 0 ? +w.LUCID_DECODER_FREE_MS : DECODER_FREE_MS;
+    var budget = stepDecoderBudget();
+    var now = nowMs();
+    while (recentCloses.length && recentCloses[0] <= now - freeMs) recentCloses.shift();
+    if (recentCloses.length <= budget) return null;
+    // the (n - budget)th oldest close must age out: then at most `budget` are left
+    var waitMs = recentCloses[recentCloses.length - budget - 1] + freeMs - now;
+    return new Promise(function (resolve) { setTimeout(resolve, Math.max(0, Math.ceil(waitMs)) + 1); });
+}
+
+/** Resolves when a stepping decoder closes, or after `ms`. */
+function stepDecoderSlotChange(ms) {
+    return new Promise(function (resolve) {
+        var t = setTimeout(done, ms);
+        slotWaiters.push(done);
+        function done() { clearTimeout(t); resolve(); }
+    });
 }
 
 /** Stepping decoders open on the page right now (tests, benches). */
@@ -268,6 +393,28 @@ export function scaledBitmap(src, width) {
         resizeWidth: Math.round(width),
         resizeHeight: Math.max(1, Math.round(h * width / w)),
         resizeQuality: "medium",
+    });
+}
+
+/**
+ * Resolve once a playing `el`'s media time has moved on (its first `timeupdate`:
+ * frames decoded), or after `ms`. Never rejects. Not requestVideoFrameCallback:
+ * registering it on every view changes how Chrome presents them (startPlayback).
+ */
+function playedOn(el, ms) {
+    return new Promise(function (resolve) {
+        if (!el || el.paused) { resolve(); return; }   // play() failed: nothing to wait for
+        var t = el.currentTime;
+        var timer = setTimeout(done, ms);
+        function onTime() { if (el.currentTime !== t || el.paused) done(); }
+        function done() {
+            clearTimeout(timer);
+            el.removeEventListener('timeupdate', onTime);
+            el.removeEventListener('pause', done);
+            resolve();
+        }
+        el.addEventListener('timeupdate', onTime);
+        el.addEventListener('pause', done);
     });
 }
 
@@ -494,6 +641,7 @@ export class OnDemandVideoDecoder {
 
         // --- Phase 1: Instant load via HTML5 <video> element ---
         this._videoEl = document.createElement("video");
+        playbackVideos.add(this);   // counts against the stepping budget (stepDecoderBudget)
         this._videoEl.muted = true;
         this._videoEl.playsInline = true;
         this._videoEl.preload = "auto";
@@ -887,16 +1035,26 @@ export class OnDemandVideoDecoder {
         }
         var create = sink._createDecoder, owner = this, Wrapper = null;
         sink._createDecoder = async function (onSample, onError) {
+            var t0 = Date.now(), freedAt = -Infinity;
+            // Under the budget (stepDecoderBudget), or waited STEP_BUDGET_WAIT_MS for it.
+            // One room-making per 250 ms: a closed stream's decoder closes a moment later.
+            var budgetOk = function () {
+                if (!stepBudgetFull() || Date.now() - t0 >= STEP_BUDGET_WAIT_MS) return true;
+                if (Date.now() - freedAt > 250 && freeStepDecoderSlot()) freedAt = Date.now();
+                return false;
+            };
             for (;;) {
                 var wait = waitForPlaybackClaims();
                 if (wait) await wait;
+                if (!budgetOk()) { await stepDecoderSlotChange(50); continue; }
                 var dec;
                 if (Wrapper) {
                     var config = await track.getDecoderConfig();
-                    if (claimsDone) continue;
+                    if (claimsDone || !budgetOk()) continue;
                     dec = new Wrapper(onSample, onError, track.codec, config, track.rotation, track.timeResolution);
                 } else {
-                    dec = await create.apply(this, arguments);
+                    reservedStepDecoders++;
+                    try { dec = await create.apply(this, arguments); } finally { reservedStepDecoders--; }
                     var C = dec && dec.constructor;
                     if (typeof C === 'function' && C.length === 6 && track) Wrapper = C;
                 }
@@ -1283,6 +1441,7 @@ export class OnDemandVideoDecoder {
                 be.cacheFrame(frameIndex, bitmap);
                 var self = this;
                 c.timer = setTimeout(function () { if (self._stepCursor === c) self._closeStepStream(); }, STEP_CURSOR_IDLE_MS);
+                c.idleSince = performance.now();   // freeStepDecoderSlot closes the one idle longest
                 return bitmap;
             }
         } catch (e) {
@@ -2313,6 +2472,7 @@ export class OnDemandVideoDecoder {
             }
             this._videoEl = null;
         }
+        playbackVideos.delete(this);
 
         this.samples = [];
         this.keyframeIndices = [];
@@ -3701,18 +3861,27 @@ export class VideoController {
         // were released above, this also closes those still shutting down and
         // other views'). Held until every shown <video> plays.
         var releaseClaim = this._playClaim = claimPlaybackDecoders();
-        Promise.all(views.map(function (v) {
-            var d = v.decoder;
-            if (d._videoEl) d._videoEl.playbackRate = rate;
-            if (typeof d.seekNativeSettled === 'function') return d.seekNativeSettled(startFrame);
-            if (d.seekNative) d.seekNative(startFrame);
-            return Promise.resolve();
-        })).then(function () {
+        var seekAll = function () {
+            return Promise.all(views.map(function (v) {
+                var d = v.decoder;
+                if (d._videoEl) d._videoEl.playbackRate = rate;
+                if (typeof d.seekNativeSettled === 'function') return d.seekNativeSettled(startFrame);
+                if (d.seekNative) d.seekNative(startFrame);
+                return Promise.resolve();
+            }));
+        };
+        // ...and once the stepping decoders closed just now have given their slots back
+        // (stepDecodersFreed: no wait after ordinary stepping; up to DECODER_FREE_MS after
+        // a burst of back-steps)
+        var freed = stepDecodersFreed();
+        (freed ? freed.then(function () { return self.state.isPlaying ? seekAll() : null; }) : seekAll()).then(function () {
             if (!self.state.isPlaying) { releaseClaim(); return; }   // user paused during the seek wait
             var playing = [];
             for (var i = 0; i < views.length; i++) {
-                if (views[i].decoder.playNative) playing.push(views[i].decoder.playNative());
+                var dv = views[i].decoder;
+                if (dv.playNative) playing.push(Promise.resolve(dv.playNative()).then(playedOn.bind(null, dv._videoEl, 1000)));
             }
+            // held until each has played on from where it was (decoding: its decoder exists by then)
             Promise.all(playing).then(releaseClaim, releaseClaim);
             startLoop();
         });
