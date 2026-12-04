@@ -98,13 +98,14 @@ calibrat3 or sleap-anipose print):
   extrinsics, bundle adjustment and TOML export with the app's defaults, in Node, with
   ffmpeg decoding the videos (HEVC included), so it also runs on a cluster node. Needs a
   calibrat3 checkout that has `cli/`, Node 20+ and ffmpeg (`CALIBRAT3_NODE` names another
-  node binary). A whole take is linked as is; parts of a take are cut into frame-exact
-  H.264 copies first (`libx264 -crf 6`; the command line takes no frame list). So a take's
-  full calibration detects on the original pixels and its split calibrations on
-  re-encoded ones: compare full against splits with that in mind. Slower (it detects
-  again).
-  Each run leaves `<tag>.toml`, `<tag>.report.json` (calibrat3's summary) and `<tag>.log`
-  under `OUT/calibrat3/<take>/`.
+  node binary). A take's videos are linked as they are, and a part of a take (a split) is
+  the same linked videos with its frames listed (`--frames`), so every calibrat3 variant
+  detects on the original pixels. With a calibrat3 whose command line has no `--frames`,
+  parts are cut into frame-exact H.264 copies (`libx264 -crf 6`) instead; each record's
+  `calibrat3_input` says which. Slower (it detects again).
+  Each run leaves `<tag>.toml`, `<tag>.report.json` (calibrat3's summary), `<tag>.log`
+  and, for a part, `<tag>.frames.txt` (the frames it was given) under
+  `OUT/calibrat3/<take>/`.
 
 ## Simulations
 

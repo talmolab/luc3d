@@ -131,17 +131,43 @@ def _runs(frames: np.ndarray):
     return list(zip(starts.tolist(), ends.tolist()))
 
 
+def calibrat3_takes_frames(repo: Path) -> bool:
+    """Whether this calibrat3 checkout's command line has --frames (a frame list)."""
+    if repo not in _frames_support:
+        try:
+            p = subprocess.run([os.environ.get("CALIBRAT3_NODE", "node"), str(_calibrat3_cli(repo)), "--help"],
+                               capture_output=True, text=True, timeout=60)
+            _frames_support[repo] = "--frames" in p.stdout
+        except (OSError, subprocess.SubprocessError):
+            _frames_support[repo] = False
+    return _frames_support[repo]
+
+
+_frames_support: dict = {}
+
+
 def calibrate_calibrat3(session_dir: Path, out_toml: Path, repo: Path, target: int = 600,
-                        log: Path | None = None) -> tuple[Calibration, dict]:
+                        log: Path | None = None, frames: np.ndarray | None = None) -> tuple[Calibration, dict]:
     """Calibrate a session folder with calibrat3's command line (cli/calibrate.mjs): the
     app's own detection, intrinsics, extrinsics and bundle adjustment in Node, with the
     app's defaults, the videos decoded by ffmpeg (HEVC included). Needs Node 20+ and
-    ffmpeg on PATH (CALIBRAT3_NODE names another node binary)."""
+    ffmpeg on PATH (CALIBRAT3_NODE names another node binary).
+
+    frames: detect on these frames of the session's videos only (--frames, written to
+    <out>.frames.txt), evenly thinned to at most `target` as --target would thin a cut
+    copy of them; None = --target over the whole video."""
     cli = _calibrat3_cli(repo)
     node = os.environ.get("CALIBRAT3_NODE", "node")
     report_path = Path(out_toml).with_suffix(".report.json")
-    cmd = [node, str(cli), str(session_dir), "--out", str(out_toml), "--report", str(report_path),
-           "--target", str(int(target))]
+    cmd = [node, str(cli), str(session_dir), "--out", str(out_toml), "--report", str(report_path)]
+    if frames is None:
+        cmd += ["--target", str(int(target))]
+    else:
+        frames = np.unique(np.asarray(frames, dtype=np.int64))
+        stride = max(1, len(frames) // max(1, int(target)))  # stridedFrames over a cut of these frames
+        frames_path = Path(out_toml).with_suffix(".frames.txt")
+        frames_path.write_text("\n".join(str(int(f)) for f in frames[::stride]) + "\n")
+        cmd += ["--frames", f"@{frames_path}"]
     t0 = time.time()
     p = subprocess.run(cmd, capture_output=True, text=True)
     secs = time.time() - t0
