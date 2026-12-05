@@ -21,7 +21,8 @@
  *  3. The in-memory (eager) project's path shows it too.
  *  4. Inline (`LUCID_TRIANGULATION_WORKERS = 0`): the main thread does it all,
  *     never waits on a worker, so the load is exactly one core's share; the
- *     tooltip says so.
+ *     tooltip says so. Long enough (INLINE_FRAMES) for the 1 s sampler to
+ *     measure it before it ends.
  *  5. Another operation's progress (no CPU source) shows no CPU line.
  *  6. The popup is the image check's card (fixtures/progress-card.js): titled
  *     "Triangulate All", opaque, the app behind it not greyed out, the CPU line
@@ -38,6 +39,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
 const PORT = Number(process.env.PORT || 8284);
 const WINDOWED_FRAMES = 200000;
+const INLINE_FRAMES = 60000;   // ~6.5 s inline (Refined): several CPU sampler ticks, see section 4
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
 
@@ -105,9 +107,13 @@ try {
     const loadOf = (t) => { const m = /^CPU: \d+ cores? · load (\d+)%$/.exec(t); return m ? +m[1] : NaN; };
     const cores = await page.evaluate(() => navigator.hardwareConcurrency);
     const oneCore = 100 / cores;
-    // the row visible AND measured — never the last run's line, which setLoadingCpu clears when it stops
-    const waitLoad = () => page.waitForFunction(() => !document.getElementById('loadingHardware').classList.contains('hidden') &&
-        /· load \d+%$/.test(document.getElementById('loadingCpu').textContent), null, { timeout: 30000 });
+    // the row visible AND measured — never the last run's line, which setLoadingCpu clears when it stops;
+    // resolves to the line's text and tooltip, read in the same task that saw it measured
+    const waitLoad = () => page.waitForFunction(() => {
+        const line = document.getElementById('loadingCpu');
+        return !document.getElementById('loadingHardware').classList.contains('hidden') &&
+            /· load \d+%$/.test(line.textContent) && { text: line.textContent, title: line.title };
+    }, null, { timeout: 30000 }).then(h => h.jsonValue());
 
     // ---- 5 first: another operation's progress has no CPU source, so no CPU row
     const plain = await page.evaluate(async () => {
@@ -173,10 +179,12 @@ try {
     await page.evaluate(() => window.__done);
 
     // ---- 4. inline: the main thread alone, and never waiting on a worker -> exactly one core
-    // (read as soon as it is measured: inline it is exactly one core from the first reading, and the run is short)
-    await page.evaluate(() => { window.LUCID_TRIANGULATION_WORKERS = 0; return window.__start(12000, true); });
-    await waitLoad();
-    const r4 = await readRow(), l4 = loadOf(r4.text);
+    // (read as soon as it is measured: inline it is exactly one core from the first reading). INLINE_FRAMES
+    // makes the run last several sampler ticks: the first reading needs 0.5 s of history, so it is the
+    // tick due 1 s (CPU_SAMPLE_MS) in, on a main thread the solve holds for up to ~0.4 s at a time.
+    // 12,000 frames ran ~1.3 s and often ended before that tick fired, or right after it.
+    await page.evaluate((n) => { window.LUCID_TRIANGULATION_WORKERS = 0; return window.__start(n, true); }, INLINE_FRAMES);
+    const r4 = await waitLoad(), l4 = loadOf(r4.text);
     check(Math.abs(l4 - oneCore) <= 1 && /by Triangulate All, solving on the main thread\./.test(r4.title),
           `inline: one core's share (${l4}% vs ${oneCore.toFixed(1)}%), and the tooltip says it is the main thread ("${r4.title}")`);
     await page.evaluate(async () => { await window.__done; delete window.LUCID_TRIANGULATION_WORKERS; });

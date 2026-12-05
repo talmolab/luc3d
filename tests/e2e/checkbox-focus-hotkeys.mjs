@@ -136,13 +136,14 @@ try {
     // ---- 3. KEYBOARD focus is left alone ------------------------------------
     // Tab to the checkbox rather than calling .focus(): only a real keyboard
     // focus sets :focus-visible, which is what the blur rule keys on.
+    // Shift+Tab from its neighbour #visPredicted, not Tab from a toolbar button
+    // before it: the Track / Triangulate / Smooth hover menus put their items
+    // in the Tab order (styles.css `.tri-dropdown:focus-within`), so the count
+    // from there grows with every menu item, and a stale count left focus on
+    // Track ▸ Settings…, where the Space below opened Settings.
     await reset();
-    await page.evaluate(() => { document.getElementById('tbTrackAll').focus(); });
-    for (let i = 0; i < 6; i++) {
-        await page.keyboard.press('Tab');
-        const id = await page.evaluate(() => document.activeElement.id);
-        if (id === 'visUser') break;
-    }
+    await page.evaluate(() => { document.getElementById('visPredicted').focus(); });
+    await page.keyboard.press('Shift+Tab');
     const kb = await page.evaluate(() => ({
         id: document.activeElement.id,
         focusVisible: document.activeElement.matches(':focus-visible'),
@@ -169,6 +170,8 @@ try {
         `arrow keys step frames while the checkbox holds focus (${beforeArrow.frame} -> ${s.frame})`);
     check(s.user === beforeArrow.user,
         `and the arrow does not disturb the checkbox (checked=${s.user})`);
+    const modalOpen = await page.evaluate(() => !!document.querySelector('.settings-overlay, .multi-frame-modal-overlay'));
+    check(!modalOpen, 'and no key on the way opened a dialog');
 
     // ---- 4. A real text field still swallows everything ---------------------
     // The per-camera rotation row lives in the Visibility tab, which has to be
