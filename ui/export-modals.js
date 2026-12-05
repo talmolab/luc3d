@@ -31,7 +31,7 @@ import { Viewport3D } from './viewport3d.js';
 import { getTrackColor, getGroupColor } from './overlays.js';
 import { drawAllOverlays, setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE } from './rendering.js';
 import { updateInfoPanel } from './info-panel.js';
-import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js';
+import { showLoading, hideLoading, setStatus, markDirty } from '../import-export/save-load.js';
 import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js';
 import { createGroupSolver } from '../pose/triangulation-pool.js';
 import {
@@ -549,9 +549,11 @@ export async function groupByIdentityAndTriangulateAll(explicitMethod) {
         },
     });
     await gSolver.finish();
+    markDirty();   // the regrouped frames and their 3D are saved in the .slp
     noteTriangulateRun(session, null);   // Triangulate turns blue (ui/run-buttons.js)
     } catch (e) {
         gSolver.cancel();
+        markDirty();   // the frames regrouped before the failure stay regrouped
         throw e;
     }
 
@@ -816,6 +818,7 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
     });
 
     // Post-triangulation updates — hide loading first so user sees results
+    markDirty();   // the regrouped frames and their 3D are saved in the .slp
     noteTriangulateRun(session, null);   // Triangulate turns blue (ui/run-buttons.js)
     hideLoading();
     setReprojErrorVisible(true, { checkBoxes: false });

@@ -974,6 +974,7 @@ export function setupSkeletonEditing() {
                     // One skeleton per project: applies to ALL sessions (warns
                     // first if a skeleton already exists — it overwrites all).
                     applyProjectSkeleton(sk, function () {
+                        markDirty();   // the project's one skeleton is saved in the .slp
                         setStatus('Loaded skeleton for all sessions: ' + sk.nodes.length + ' nodes, ' + sk.edges.length + ' edges', 'success');
                     });
                 } catch (err) {
@@ -1728,6 +1729,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                         // "(none)" → make the whole group trackless.
                         for (var [cnN, ginstN] of g.instances) ginstN.trackIdx = null;
                         state.session.assignIdentityToGroup(g, -1);
+                        markDirty();   // (a track goes through swapAssignTrack, which marks it)
                         setStatus('Track → (none)', 'success');
                         drawAllOverlays(state.currentFrame);
                         updateInfoPanel();
@@ -2128,6 +2130,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                             // User explicitly chose "None" — leave trackless.
                             if (inst.trackIdx == null) return;
                             inst.trackIdx = null;
+                            markDirty();
                             setStatus('Track → (none) on ' + camNameForUl, 'success');
                             drawAllOverlays(state.currentFrame);
                             updateInfoPanel();

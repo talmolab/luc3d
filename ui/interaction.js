@@ -89,8 +89,12 @@ export class InteractionManager {
      * @param {Function} callbacks.onInstanceConverted - (instanceGroup) => void
      *   Called after a predicted instance is converted to a user instance
      *   (double-click interaction).
-     * @param {Function} callbacks.onNodeSetNull - (viewName, instanceGroup, nodeIdx) => void  (toggle null state)
-     *   Called after a right-click toggles a node's visibility.
+     * @param {Function} callbacks.onNodeSetNull - (viewName, instanceGroup, nodeIdx, onReprojected) => void  (toggle null state)
+     *   Called after a right-click toggles a grouped node's visibility.
+     *   `onReprojected` is true when the toggled node is on the group's
+     *   (derived, unsaved) reprojected instance rather than a member.
+     * @param {Function} [callbacks.onUnlinkedNodeSetNull] - (viewName, instance, nodeIdx) => void
+     *   Called after a right-click toggles an ungrouped user instance's node.
      * @param {Function} callbacks.requestRedraw - () => void
      *   Triggers a full overlay redraw across all views.
      * @param {Function} [callbacks.isPlaneEditMode] - () => boolean
@@ -1084,7 +1088,7 @@ export class InteractionManager {
                     }
                     this._requestRedraw();
                     if (this.callbacks.onNodeSetNull) {
-                        this.callbacks.onNodeSetNull(viewName, hit.instanceGroup, nullNodeIdx);
+                        this.callbacks.onNodeSetNull(viewName, hit.instanceGroup, nullNodeIdx, true);
                     }
                 } else {
                     this._toggleNodeNull(viewName, hit.instanceGroup, nullNodeIdx);
@@ -1104,6 +1108,9 @@ export class InteractionManager {
                     ulInst.nulledNodes.delete(ulNullNodeIdx);
                 } else {
                     ulInst.nulledNodes.add(ulNullNodeIdx);
+                }
+                if (this.callbacks.onUnlinkedNodeSetNull) {
+                    this.callbacks.onUnlinkedNodeSetNull(viewName, ulInst, ulNullNodeIdx);
                 }
                 this._requestRedraw();
             }

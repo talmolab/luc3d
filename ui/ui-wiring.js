@@ -225,6 +225,7 @@ function showRenameModal(kind) {
             renameHiddenIdentity(state.session, oldIdName, newName);
             setStatus('Renamed identity to: ' + newName, 'success');
         }
+        markDirty();   // track and identity names are saved in the .slp
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session, { keepSize: true });
@@ -320,6 +321,7 @@ function showCreateModal(kind) {
             state.session.addIdentity(name);
             setStatus('Created identity: ' + name, 'success');
         }
+        markDirty();
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session, { keepSize: true });
@@ -431,6 +433,7 @@ function showDeleteModal(kind) {
         var deletedName = isTrack
             ? deleteTrackAt(state.session, selectedIdx)
             : deleteIdentityAt(state.session, selectedIdx);
+        markDirty();
         setStatus('Deleted ' + (isTrack ? 'track' : 'identity') + ': ' + deletedName, 'success');
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
@@ -912,6 +915,7 @@ export function setupMenus() {
         if (!state.session) { setStatus('No session loaded', 'warning'); return; }
         var session = state.session;
         var res = session.propagateTracksToIdentities();
+        markDirty();
         // Mark tracks as trusted (persisted in project metadata) and show IDs.
         session.trustTracks = true;
         setColorByIdentity(state, true);
@@ -930,6 +934,9 @@ export function setupMenus() {
         closeMenus();
         if (!state.session) { setStatus('No session loaded', 'warning'); return; }
         var res = state.session.propagateIdentitiesToTracks();
+        // Before the "no identities" bail-out: the call has already replaced
+        // the track list (with an empty one) by then.
+        markDirty();
         if (res.tracks === 0) {
             setStatus('Propagate IDs → Tracks: no identities are assigned to any group', 'warning');
             return;
@@ -1765,6 +1772,9 @@ export function unlinkGroup(group) {
     }
 
     var trackName = state.session.tracks[group.identityId] || 'Track ' + group.identityId;
+    // Every Ungroup comes here (Shift+U, the Group button / Shift+G on a
+    // selected group, Edit ▸ Unlink Group, the row's × and context menu).
+    markDirty();
     state.session.unlinkGroup(frameIdx, group);
     purgeTriangulationDataForGroup(frameIdx, group);
     setStatus('Unlinked ' + trackName, 'success');
