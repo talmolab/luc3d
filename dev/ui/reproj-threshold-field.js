@@ -15,10 +15,10 @@
 // Not in Defining Plane Mode's toolbar lock: it is a setting a run reads when
 // it starts, not an action on annotation.
 
-import { setStatus } from '../import-export/save-load.js?v=0af13c05f97e';
+import { setStatus } from '../import-export/save-load.js?v=8f3fe900488b';
 import {
     getTrackingThreshold, getTrackingThresholdDefs, updateTrackingThresholds, onTrackingThresholdsChange,
-} from './settings.js?v=0af13c05f97e';
+} from './settings.js?v=8f3fe900488b';
 
 var ID = 'reprojErrorThreshold';
 
