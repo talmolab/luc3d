@@ -169,16 +169,22 @@ function closeStepDecoders() {
 /** Count `dec` (anything with close()) as an open stepping decoder of `owner` until it is closed; close() becomes idempotent. */
 function trackStepDecoder(dec, owner) {
     dec._lucidOwner = owner || null;
-    var close = dec.close, closed = false;
-    dec.close = function () {
-        if (closed) return;
-        closed = true;
+    var close = dec.close, closed = false, released = false;
+    // Its slot is given back once: at close(), or as soon as it fails (`_lucidReleaseSlot`).
+    dec._lucidReleaseSlot = function () {
+        if (released) return;
+        released = true;
         stepDecoders.delete(dec);
         recentCloses.push(nowMs());
         if (recentCloses.length > 256) recentCloses.splice(0, recentCloses.length - 256);
         var waiting = slotWaiters;
         slotWaiters = [];
         waiting.forEach(function (w) { w(); });
+    };
+    dec.close = function () {
+        if (closed) return;
+        closed = true;
+        dec._lucidReleaseSlot();
         return close.apply(dec, arguments);
     };
     stepDecoders.add(dec);
@@ -1048,17 +1054,34 @@ export class OnDemandVideoDecoder {
                 if (wait) await wait;
                 if (!budgetOk()) { await stepDecoderSlotChange(50); continue; }
                 var dec;
+                // A decoder that fails gives its slot back at once: the browser has closed it
+                // (a WebCodecs error closes the decoder), but nothing may call close() on it.
+                // Refused HEVC decoders fail this way (Chrome on Linux has no software HEVC
+                // decoder), and each one kept a slot: 8 of them filled the budget, and every
+                // stepping decoder after them waited STEP_BUDGET_WAIT_MS, ~2 s per step.
+                var failed = { dec: null, yes: false };
+                var onErr = (function (failed) {
+                    return function () {
+                        failed.yes = true;
+                        if (failed.dec) failed.dec._lucidReleaseSlot();
+                        return onError.apply(this, arguments);
+                    };
+                })(failed);
                 if (Wrapper) {
                     var config = await track.getDecoderConfig();
                     if (claimsDone || !budgetOk()) continue;
-                    dec = new Wrapper(onSample, onError, track.codec, config, track.rotation, track.timeResolution);
+                    dec = new Wrapper(onSample, onErr, track.codec, config, track.rotation, track.timeResolution);
                 } else {
                     reservedStepDecoders++;
-                    try { dec = await create.apply(this, arguments); } finally { reservedStepDecoders--; }
+                    try { dec = await create.call(this, onSample, onErr); } finally { reservedStepDecoders--; }
                     var C = dec && dec.constructor;
                     if (typeof C === 'function' && C.length === 6 && track) Wrapper = C;
                 }
-                if (!claimsDone) return trackStepDecoder(dec, owner);
+                if (!claimsDone) {
+                    failed.dec = trackStepDecoder(dec, owner);
+                    if (failed.yes) failed.dec._lucidReleaseSlot();
+                    return failed.dec;
+                }
                 try { dec.close(); } catch (_) { /* ignore */ }
             }
         };

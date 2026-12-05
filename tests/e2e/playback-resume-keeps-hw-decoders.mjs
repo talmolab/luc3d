@@ -35,6 +35,12 @@
  *     open than the budget, and jumps, steps forward and held back-steps land on
  *     the right frames. (In section 2, with decoding slowed, a decoder that
  *     waited STEP_BUDGET_WAIT_MS opens anyway, so the peak there is only shown.)
+ *  4. Stepping decoders that fail (as Chrome fails an HEVC decoder it refuses:
+ *     Linux has no software HEVC decoder) give their budget slot back at once:
+ *     12 fail, more than the budget; steps don't wait out STEP_BUDGET_WAIT_MS,
+ *     nothing stays counted once idle, frames right. (Before: each failed
+ *     decoder kept its slot, and HEVC forward steps took ~2 s on an AMD
+ *     Radeon 8060S with 6 users.)
  *  Chrome's own media log (DevTools Media domain): no player may report
  *  "too many decoders".
  *
@@ -84,7 +90,7 @@ try {
     await page.addInitScript(() => {
         const W = window.VideoDecoder;
         const open = new Set(), taking = new Map();
-        const H = window.__hw = { open, taking, max: 0, made: 0, madeWhileTaking: 0, openAtTake: [], closes: [] };
+        const H = window.__hw = { open, taking, max: 0, made: 0, madeWhileTaking: 0, openAtTake: [], closes: [], failNext: 0, failed: 0 };
         // `H.slowMs`: hand out at most one decoded frame per slowMs per decoder, as a busy
         // machine does (6 users on one GPU). Then a back-step chunk and the prefetch
         // behind it decode at the same time, as they did there; this tiny clip
@@ -99,10 +105,26 @@ try {
                         .then(() => { if (box.closed) f.close(); else init.output(f); });
                 };
                 super({ output, error: (e) => { open.delete(box.d); init.error(e); } });
-                box.d = this; box.q = () => q; open.add(this); H.made++;
+                box.d = this; box.q = () => q; box.init = init; open.add(this); H.made++;
                 this._box = box;
                 if (open.size > H.max) H.max = open.size;
                 if (taking.size) H.madeWhileTaking++;
+            }
+            // `H.failNext`: the next decoders configured fail as Chrome fails one it refuses with no
+            // software fallback (HEVC on Linux): configure() returns, then the error callback, and the
+            // decoder is closed. Nothing calls close() on it.
+            configure(c) {
+                if (H.failNext > 0) {
+                    H.failNext--; H.failed++;
+                    const box = this._box;
+                    setTimeout(() => {
+                        try { W.prototype.close.call(this); } catch (e) { /* already closed */ }
+                        open.delete(this); box.closed = true;
+                        box.init.error(new DOMException('Decoder failed (simulated: no hardware slot)', 'NotSupportedError'));
+                    }, 0);
+                    return;
+                }
+                return super.configure(c);
             }
             flush() { return super.flush().then(() => this._box.q()); }
             close() { if (!this._box.closed && open.has(this)) H.closes.push(performance.now()); this._box.closed = true; open.delete(this); return super.close(); }
@@ -296,6 +318,43 @@ try {
         check(r3.heldMs < 20000 && same(r3.shown, refs3[0]), `30 held back-steps in ${r3.heldMs.toFixed(0)} ms; the last frame (${r3.landed}) is right`);
         check(r3.frame === 401 && same(r3.fwd, refs3[1]), 'a jump and a step forward land on the right frame');
     }
+
+    // ---- 4. decoders that fail (as Chrome refuses an HEVC decoder it has no hardware slot for) give
+    // their slot back: 12 fail, more than the budget (8); then stepping must not wait for slots
+    const r4 = await page.evaluate(async () => {
+        const T = window.__t, H = window.__hw, V = T.V, st = window.__lucid.state;
+        T.decs().forEach(d => d.releaseFrames());
+        await T.sleep(300);
+        H.reset(); H.failed = 0;
+        H.failNext = 12;
+        await T.step(1100);
+        const ms = [];
+        for (let i = 1; i <= 12; i++) { const t = performance.now(); await T.step(1100 + i); ms.push(performance.now() - t); }
+        const failed = H.failed;
+        H.failNext = 0;
+        // jumps: each needs a new decoder per camera, so a budget still full of failed decoders shows
+        const after = [];
+        for (const f of [337, 1537, 613, 1418]) { const t = performance.now(); await T.step(f); after.push(performance.now() - t); }
+        await T.step(1118);
+        const last = T.px(await T.decs()[2].getFrame(1118));
+        await T.sleep(4000);                           // past STEP_CURSOR_IDLE_MS: every stream closed
+        return { failed, ms, after, open: V.openStepDecoderCount(), frame: st.currentFrame, last };
+    });
+    const ref4 = await page.evaluate(async () => {
+        const T = window.__t;
+        const d = new T.V.OnDemandVideoDecoder({ cacheSize: 60 });
+        await d.init(new File([document.getElementById('__vid').files[0]], 'ref.mp4', { type: 'video/mp4' }));
+        const out = T.px(await d.getFrame(1118));
+        d.close();
+        return out;
+    });
+    const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    console.log('\n• stepping decoders that fail (as a refused HEVC decoder) give their slot back');
+    check(r4.failed >= 9, `${r4.failed} decoders failed (more than the budget of 8)`);
+    check(r4.open === 0, `once idle, no stepping decoder still counted against the budget (${r4.open})`);
+    check(med(r4.ms) < 1000 && med(r4.after) < 1000,
+        `steps and jumps never wait out STEP_BUDGET_WAIT_MS (2 s): steps median ${med(r4.ms).toFixed(0)} ms while decoders failed, jumps after it ${r4.after.map(x => x.toFixed(0)).join(', ')} ms`);
+    check(r4.frame === 1118 && same(r4.last, ref4), 'stepping lands on the right frame afterwards');
 
     // Chrome's media log
     const pl = [...players.values()];
