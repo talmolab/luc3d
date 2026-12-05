@@ -16412,6 +16412,13 @@ as with no fix; held back-steps showed no clear difference:
   at most every 250 ms per request): the step stream idle longest
   (`_stepCursor.idleSince`), else a back-step prefetch; then waits for a close
   (`stepDecoderSlotChange`), and after `STEP_BUDGET_WAIT_MS` (2 s) opens anyway.
+  A stepping decoder that fails gives its slot back at once (the gate wraps
+  its error callback; `trackStepDecoder`'s `_lucidReleaseSlot`): the browser
+  closes a failed WebCodecs decoder, but nothing has to call `close()` on it.
+  Chrome on Linux has no software HEVC decoder, so a refused HEVC stepping
+  decoder fails: before this, each kept its slot, and after 8 every stepping
+  decoder waited the full 2 s (HEVC forward steps ~2 s at 6 users on an AMD
+  Radeon 8060S).
 - `startPlayback`'s pre-play seeks wait until at most the budget's worth of
   stepping decoders closed in the last `DECODER_FREE_MS` (500 ms;
   `window.LUCID_DECODER_FREE_MS`) (`stepDecodersFreed`, from `recentCloses`):
