@@ -6,41 +6,41 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=274a6f4fa18d';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=274a6f4fa18d';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=274a6f4fa18d';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=895efb84b914';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=895efb84b914';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=895efb84b914';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=274a6f4fa18d';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=274a6f4fa18d';
-import { drawFrameOverlays } from './overlays.js?v=274a6f4fa18d';
-import { syncViewLegends } from './view-legend.js?v=274a6f4fa18d';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=274a6f4fa18d';
-import { poseCheckOf } from '../pose/pose-check-session.js?v=274a6f4fa18d';
-import { syncSeekbarPoseFlags } from './seekbar-pose-flags.js?v=274a6f4fa18d';
+} from '../pose/triangulation.js?v=895efb84b914';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=895efb84b914';
+import { drawFrameOverlays } from './overlays.js?v=895efb84b914';
+import { syncViewLegends } from './view-legend.js?v=895efb84b914';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=895efb84b914';
+import { poseCheckOf } from '../pose/pose-check-session.js?v=895efb84b914';
+import { syncSeekbarPoseFlags } from './seekbar-pose-flags.js?v=895efb84b914';
 
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=274a6f4fa18d';
-import { drawAnimalOutlines } from './animal-outlines.js?v=274a6f4fa18d';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=895efb84b914';
+import { drawAnimalOutlines } from './animal-outlines.js?v=895efb84b914';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=274a6f4fa18d';
-import { syncTailMarkField } from './tail-mark-field.js?v=274a6f4fa18d';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=274a6f4fa18d';
-import { syncSmoothingButton } from './smoothing-button.js?v=274a6f4fa18d';
-import { syncRunButtons } from './run-buttons.js?v=274a6f4fa18d';
+import { syncAnimalCountField } from './animal-count-field.js?v=895efb84b914';
+import { syncTailMarkField } from './tail-mark-field.js?v=895efb84b914';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=895efb84b914';
+import { syncSmoothingButton } from './smoothing-button.js?v=895efb84b914';
+import { syncRunButtons } from './run-buttons.js?v=895efb84b914';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=274a6f4fa18d';
-import { updateFrameInfo } from './info-panel.js?v=274a6f4fa18d';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=895efb84b914';
+import { updateFrameInfo } from './info-panel.js?v=895efb84b914';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=274a6f4fa18d';
+} from './frame-counters.js?v=895efb84b914';
 
 // A view's verdict function for drawFrameOverlays' pose-check marks.
 function poseCheckOfView(session, viewName) {

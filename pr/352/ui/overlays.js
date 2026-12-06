@@ -2653,7 +2653,7 @@ export function groupReprojection(group, viewName, camera) {
  * nearest first (index 0 = current) — sparse-aware, like SLEAP.
  *
  * Walks BACK from `frameIdx` instead of scanning and sorting every loaded
- * frame: on a project held fully in memory (36,000 frames for HardFight) the
+ * frame: on a project held fully in memory (36,000 frames for an 8-camera recording) the
  * scan + sort ran for every view on every redraw — a fixed ~3 ms of each
  * playback frame as soon as trails were on, growing the further into the video
  * you were. The walk touches ~`trailLength` frames. On a SPARSE project

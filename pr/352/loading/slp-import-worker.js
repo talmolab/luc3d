@@ -21,9 +21,9 @@
  *   { type: 'error', message: string, name?: string }
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=274a6f4fa18d';   // local vendored 0.10.3 ESM
-import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=274a6f4fa18d';
-import { guardH5Status } from './h5-status-guard.js?v=274a6f4fa18d';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=895efb84b914';   // local vendored 0.10.3 ESM
+import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=895efb84b914';
+import { guardH5Status } from './h5-status-guard.js?v=895efb84b914';
 
 var h5wasmReady = false;
 var FS = null;
@@ -1219,7 +1219,7 @@ function closeLazy() {
  * WHY: the nested form is ~1.6M boxed `[x, y]` arrays + ~200k objects per
  * 36k-frame camera, and structured-cloning eight of those to the main thread was
  * most of what remained of a "Load Single Session Folder" once the compound
- * reads were fixed (~2 s of ~5 s on HardFight_1kModels). These buffers are
+ * reads were fixed (~2 s of ~5 s on an 8-camera fight recording). These buffers are
  * TRANSFERRED (zero-copy) instead.
  *
  * `skipRow(row)`, when given, leaves out a row (a pose on another skeleton).
@@ -1301,7 +1301,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
  * not a plain-numeric compound or lacks one of `fields`.
  *
  * WHY: `Dataset.value` on a compound dataset builds one JS array of small
- * TypedArrays PER ROW — measured ~7 µs per cell. On the HardFight_1kModels set
+ * TypedArrays PER ROW — measured ~7 µs per cell. On an 8-camera fight recording
  * (8 cameras × 36,000 frames, ~1.6M `pred_points` rows per camera) that was
  * ~52–58 s of a 72 s "Load Single Session Folder", every worker in parallel,
  * plus ~7 s for `instances`. This is a port of sleap-io.js's

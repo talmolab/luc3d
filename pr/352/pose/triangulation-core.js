@@ -16,9 +16,9 @@
  * `options.reprojErrorThreshold` instead.
  */
 
-import { makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d, clearPoint3d, mat3x3Multiply } from './pose-data.js?v=274a6f4fa18d';
-import { jacobiEigen } from './plane-fit.js?v=274a6f4fa18d';
-import { checkChains, SKELETON_CHECK_DEFAULTS } from './skeleton-check.js?v=274a6f4fa18d';
+import { makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d, clearPoint3d, mat3x3Multiply } from './pose-data.js?v=895efb84b914';
+import { jacobiEigen } from './plane-fit.js?v=895efb84b914';
+import { checkChains, SKELETON_CHECK_DEFAULTS } from './skeleton-check.js?v=895efb84b914';
 export { jacobiEigen };
 
 // Settings readers for `triangulateAndReproject` (see the header). Unset means
@@ -147,7 +147,7 @@ export function svd3x4(A) {
 //
 // `triangulatePointDLT` used to build A as an array of row arrays, then
 // `matTranspose` + `matMul` (fresh arrays) and the generic `jacobiEigen`, which
-// allocates four arrays per Givens rotation. Profiled on HardFight_1kModels that
+// allocates four arrays per Givens rotation. Profiled on an 8-camera recording that
 // was ~5 s of an 8.6 s DLT Triangulate All and ~5 s of Track All, mostly
 // allocation and GC. The kernel below builds the same A entries and the same
 // k-ordered sums for M = AᵀA (starting from 0, as matMul does), so M is
@@ -989,7 +989,7 @@ function projectAndJacobian(point, P) {
 // step. Through `projectAndJacobianCamera` each projection allocated a result
 // object, Ju/Jv arrays (twice), the 2x2 distortion Jacobian, an [u, v] pair for
 // `distortJacobian` and another from `Camera.distortPoint` — ~11.6 s of GC in an
-// 80 s Refined Triangulate All on HardFight_1kModels. These write into a
+// 80 s Refined Triangulate All on an 8-camera recording. These write into a
 // caller-owned scratch `out = {u, v, Ju: Float64Array(3), Jv: Float64Array(3)}`
 // instead, with the SAME expressions as `projectAndJacobian`,
 // `distortJacobian` and `Camera.distortPoint` (including their differing
@@ -1845,7 +1845,7 @@ export function triangulateAndReproject(instanceGroup, cameras, options) {
 
     // Skeleton check: a chain (a tail point, the ears, ...) whose bones break their usual lengths gets the fewest
     // point changes that make it plausible, each to a re-solve from a group of cameras that agree, or kept; a point is
-    // never dropped, since nothing independent says which end of a bad bone is wrong (July 13 frame 105,413 lost a
+    // never dropped, since nothing independent says which end of a bad bone is wrong (a pile-up's frame 105,413 lost a
     // right nose that was right), and a point every camera agrees on is never changed (pose/skeleton-check.js).
     let skeletonInfo = null;
     if (skeleton) {
@@ -2340,7 +2340,7 @@ export function cameraCenter(P) {
 // `backProjectToRay(s)` derive from P alone (its null vector, and M⁻¹ with the
 // centre −M⁻¹·p4). Track All asks for the rays once per detection per frame,
 // and recomputing their geometry — then a 4x4 Jacobi eigen-solve plus four
-// matMuls — was ~6.8 s of a 17 s run on HardFight_1kModels. Keyed by the P
+// matMuls — was ~6.8 s of a 17 s run on an 8-camera recording. Keyed by the P
 // array itself (`Camera.projectionMatrix` is cached per camera) and VALIDATED
 // on every hit against a snapshot of its 12 entries, so a P mutated in place
 // recomputes rather than returning stale geometry. A hit returns exactly what
