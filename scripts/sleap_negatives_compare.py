@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["sleap-nn>=0.2.0", "matplotlib", "scipy"]
+# dependencies = ["sleap-nn>=0.3.5", "sleap-io", "torch", "opencv-python", "omegaconf", "numpy", "scipy", "matplotlib"]
 # ///
 """
 Compare centroid models for hallucination: does training with negative frames help?
@@ -73,7 +73,7 @@ import sleap_io as sio  # noqa: E402
 import torch  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 from scipy.optimize import linear_sum_assignment  # noqa: E402
-from sleap_nn.inference.peak_finding import find_local_peaks  # noqa: E402
+from sleap_nn.inference.ops.peaks import find_local_peaks  # noqa: E402  (peak_finding is a shim due for deletion)
 
 # A spot the model held out on, whose confidence never rose above this, gave the
 # optimizer no slope to climb: that is "flat here", not "resisted". A gradient probe
