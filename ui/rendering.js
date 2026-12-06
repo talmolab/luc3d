@@ -38,7 +38,7 @@ import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
 } from './frame-counters.js';
-import { modelCheckQuietsLabels } from './model-check-highlight.js';
+import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js';
 
 // ============================================
 // Reproj/Error visibility
@@ -418,6 +418,8 @@ var _coverRedrawPending = false;
  * zoom redraw sharpens it, as before).
  */
 export function noteOverlayViewTransform(view) {
+    // The Model Check mark's canvas follows the zoom's scale (it repaints once, only on its own view and frame).
+    modelCheckViewTransformed(view);
     if (!view || !view.overlayCanvas || !videoController) return;
     var plan = view._overlayPlan;
     var zs = view.zoom ? view.zoom.scale : 1;
@@ -486,6 +488,10 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     if (editGroupState && frameIdx !== state.currentFrame) {
         finishEditGroup();
     }
+
+    // The Model Check mark reads the instances afresh for this draw (an edit, a
+    // lazy frame arriving) and repaints once after it, on its own frame only.
+    modelCheckBeforeDraw(frameIdx);
 
     const frameGroup = state.session.getFrameGroup(frameIdx);
     const instanceGroups = getInstanceGroupsForFrame(frameIdx);

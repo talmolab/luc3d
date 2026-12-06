@@ -1,5 +1,5 @@
 /**
- * pose/model-check.js — a model check (`scan.json`, written by
+ * import-export/model-check.js — a model check (`scan.json`, written by
  * `scripts/sleap_explain_error.py --sweep`) read and matched to the open project.
  * DOM-free and import-free, so the parsing and matching are unit-tested in Node
  * (`tests/test-model-check.mjs`); the tab is `ui/model-check-panel.js`.
@@ -60,6 +60,10 @@ export var DISTANCE_TOLERANCE = 0.1;
 
 /** Above this many instances on a camera-frame, no search past file order. */
 var MAX_SEARCH_INSTANCES = 12;
+// The most assignments `matchAnimals` tries for one row: M!/(M-k)! for k animals
+// named among M on the frame (12 animals: 5 named is 95,040, 6 named 665,280).
+// Past it the row says there are too many to search instead of holding the page.
+export var MAX_SEARCH_ASSIGNMENTS = 200000;
 
 /**
  * Bare NaN / Infinity / -Infinity outside strings -> null, so JSON.parse reads
@@ -345,6 +349,14 @@ function passes(c, map, instances) {
  *   check), 'positions' (the only instance whose nodes fit, not file order's), or
  *   'unmatched'; `checks` = how many distances were checked.
  */
+/** M!/(M-k)!: the injective assignments of k animals to M instances (0 when k > M). */
+export function searchSize(M, k) {
+    if (k > M) return 0;
+    var n = 1;
+    for (var i = 0; i < k; i++) n *= (M - i);
+    return n;
+}
+
 export function matchAnimals(frameRows, instances) {
     var out = new Map();
     var counted = frameRows.reduce(function (m, r) { return Math.max(m, r.animal + 1); }, frameRows.length);
@@ -379,6 +391,11 @@ export function matchAnimals(frameRows, instances) {
         // Who else the row's distances name, then every injective assignment of them.
         var involved = [row.animal];
         cons.forEach(function (c) { [c.a, c.b].forEach(function (x) { if (x != null && involved.indexOf(x) < 0) involved.push(x); }); });
+        if (searchSize(M, involved.length) > MAX_SEARCH_ASSIGNMENTS) {
+            res.reason = 'file order does not fit the node positions, and there are too many animals to search (' +
+                involved.length + ' named among ' + M + ')';
+            return;
+        }
         var fits = new Set(), map = new Map(), used = new Array(M).fill(false);
         (function assign(d) {
             if (d === involved.length) {

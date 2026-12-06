@@ -1,6 +1,6 @@
 /**
  * test-model-check.mjs — reading a model check's scan.json and matching it to a
- * project (pose/model-check.js): Python's bare NaN, malformed rows, the
+ * project (import-export/model-check.js): Python's bare NaN, malformed rows, the
  * `read_on` text, matching scan cameras by video then camera name (never on a
  * generic campy `0.mp4` alone), sorting and filtering, and matching a row's
  * `animal` to an instance in file order, checked against node positions.
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const mc = await import(pathToFileURL(path.join(HERE, '..', 'pose', 'model-check.js')).href);
+const mc = await import(pathToFileURL(path.join(HERE, '..', 'import-export', 'model-check.js')).href);
 
 let passed = 0, failed = 0; const failures = [];
 function eq(a, e, m) {
@@ -184,6 +184,36 @@ const edge = mc.parseModelCheck(JSON.stringify([
     row({ animal: 1, misread: true, misread_nodes: { Ear_L: { px: 17.96, cause: 'neighbour_same', read_on: "animal 0's Ear_L (2.0 px)" } } }),
 ])).rows;
 eq(mc.matchAnimals(edge, [inst(A0), inst(A1)]).get(1).status, 'verified', 'a 0.04 px rounding slack passes');
+
+// The search is capped: a row naming many neighbours among many animals gives up
+// at once instead of trying M!/(M-k)! assignments on the page's thread.
+eq(mc.searchSize(12, 7), 3991680, 'searchSize = M!/(M-k)!');
+eq(mc.searchSize(3, 4), 0, 'more animals named than instances: no assignment');
+// Scattered, so no other order of the animals gives the same distances.
+const manyPts = (i) => { const o = {}; for (let j = 0; j < 7; j++) o['N' + j] = [(i * 397) % 1009 + j * 5, (i * i * 613) % 997]; return o; };
+const manyRows = (named) => {
+    const nodes = {};
+    for (let k = 1; k <= named; k++) {
+        const p = manyPts(0)['N' + k], q = manyPts(k)['N' + k], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+        nodes['N' + k] = { px: d, cause: 'neighbour_same', read_on: `animal ${k}'s N${k} (0.5 px)` };
+    }
+    const rs = [row({ animal: 0, misread: true, max_px: 999, misread_nodes: nodes })];
+    for (let a = 1; a < 12; a++) rs.push(row({ animal: a }));
+    return mc.parseModelCheck(JSON.stringify(rs)).rows;
+};
+// File order reversed, so the order does not fit and the search must run.
+const twelve = Array.from({ length: 12 }, (_, i) => inst(manyPts(11 - i)));
+let t0 = performance.now();
+res = mc.matchAnimals(manyRows(6), twelve);
+const tooMany = performance.now() - t0;
+eq(res.get(0).status, 'unmatched', '7 animals named among 12: past the cap, unmatched');
+ok(/too many animals to search \(7 named among 12\)/.test(res.get(0).reason), 'reason says why: ' + res.get(0).reason);
+ok(tooMany < 50, 'gives up at once (' + tooMany.toFixed(1) + ' ms)');
+t0 = performance.now();
+res = mc.matchAnimals(manyRows(3), twelve);
+const searched = performance.now() - t0;
+eq(res.get(0).status + ':' + res.get(0).index, 'positions:11', '4 named among 12 (11,880 assignments): searched, found');
+console.log('  matchAnimals: 7 of 12 named gave up in ' + tooMany.toFixed(1) + ' ms; 4 of 12 searched in ' + searched.toFixed(1) + ' ms');
 
 // ---- The region an entry zooms to ----
 eq(mc.frameRegion([]), null, 'no box, no region');

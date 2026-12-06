@@ -4549,71 +4549,6 @@ read and given back.
 `pose/placeholder-cameras.js`. **Imported by** `ui/threshold-examples-panel.js`.
 **Tests.** `tests/test-threshold-examples.mjs`.
 
-### pose/model-check.js
-
-**Purpose.** A model check — the `scan.json` that `scripts/sleap_explain_error.py
---sweep` writes, one row per hand-labelled animal the sweep read — parsed and
-matched to the open project, DOM-free and import-free so it is unit-tested in Node.
-The panel is `ui/model-check-panel.js`.
-
-**Key exports.**
-- `parseModelCheck(text)` → `{rows, skipped}`, rows camelCased (`videoIndex`,
-  `video`, `camera`, `frame`, `animal`, `split`, `medianPx`, `maxPx`, `barPx`,
-  `misread`, `name`, `nodes: [{node, px, cause, readOn, ref}]`, worst first).
-  Python writes NaN as a bare `NaN`, which JSON.parse refuses, so
-  `jsonWithoutNaN` turns bare NaN / ±Infinity outside strings into null first and
-  missing numbers read as NaN (`maxPx` NaN = never detected). Rows without a video,
-  frame and animal are counted in `skipped`, never fatal. Throws a plain message
-  for a file that is not a check.
-- `parseReadOn(text)` → `{own, animal, node, px}` for "animal 2's Ear_L (5.4 px)" /
-  "its own Neck (10.2 px)", null for the background (null) or unknown text.
-- `scanCameras(rows)`, `scanCameraKey(row)` (video_index + video + camera),
-  `rowKey(row)`.
-- `matchScanCameras(scanCams, projectCams)` → Map key → `{status: matched |
-  ambiguous | unmatched, cam, candidates, how: video | camera, reason}`. By video
-  file name when the name is distinctive (not `GENERIC_VIDEO_NAME` — campy writes
-  every video as `0.mp4` — and used by one scan camera only), narrowed by camera
-  name when several project cameras share it; else by camera name (exact, then
-  case-insensitive). Ambiguous when several fit, or when the one camera of that
-  name has a different distinctive video in the project (the check may have read
-  another recording). Never matches on a generic name alone.
-- `matchAnimals(frameRows, instances)` → Map animal → `{index, status, reason,
-  checks}` for the misread rows of ONE camera-frame. `instances` are the
-  project's hand-labelled instances there, in file order, as `{points: {node:
-  [x, y]}}`. File order first, checked by `rowConstraints`: each misread node
-  must be labelled, the node it was read on too, and since node k was read `px`
-  from its own label and `d` from the named label, the two labels are between
-  `px - d` and `px + d` apart (± `DISTANCE_TOLERANCE`, 0.1 px: `read_on` is
-  printed to 0.1 px). Status `verified` (file order, distances agree), `order`
-  (file order, the row gives no distance — background / imprecise only, or never
-  detected), `positions` (file order fails or the counts differ: the ONE instance
-  whose nodes fit, found by trying every injective assignment of the animals the
-  row names; up to 12 instances), `unmatched` (with why: count differs and nothing
-  to check, a misread node not labelled, none or several fit).
-- `reviewEntries(rows, {split, cause})` — the misread rows, filtered, worst first
-  (`worstPx`: never detected first). `rowCauses(row)` (adds `not_detected`).
-- `describeNode(n, animalName?)` — "Ear_L read on animal 2 (id_1)'s Ear_L",
-  "Nose read on the background", "Neck read near its own label, just past the bar".
-- `CAUSE_TEXT` (the sweep's wording), `CAUSE_LABELS` (filter names), `SPLITS`,
-  `MATCH_STATUS_TEXT`, `formatPx`, `baseName`.
-- `frameRegion(boxes)` — the video-pixel region a selected entry zooms to: the
-  union of the animals' boxes (the misread one and the ones its nodes were read
-  on) plus 60% of the largest animal side on every side, at least
-  `MODEL_CHECK_MIN_FRAME_PX` (240) square; null without a box.
-- `spreadLabels(ys, gap, lo, hi)` — heights for a column of labels: each as close
-  to its ring's height as it can be, `gap` apart, inside [lo, hi] when they fit.
-
-**Imports from project modules.** None.
-
-**Imported by.** `ui/model-check-panel.js`, `ui/model-check-highlight.js`.
-
-**Coverage.** `tests/test-model-check.mjs` (NaN, malformed rows, read_on, camera
-matching incl. campy `0.mp4` and multi-session ambiguity, filters and order,
-file order verified / reordered / count changed / labels edited / ambiguous /
-rounding slack); `tests/e2e/model-check-review.mjs`.
-
----
-
 ### pose/view-align.js
 
 **Purpose.** The math behind View ▸ **Align Views to References…**:
@@ -7861,6 +7796,10 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
 - `./model-check-highlight.js` — `modelCheckQuietsLabels(view, frame)`: the
   selected Model Check entry's view and frame draw with user and reprojected
   node names off (that draw only; the Visibility settings stay as they are).
+  `modelCheckBeforeDraw(frameIdx)` at the start of every `drawAllOverlays` (the
+  mark and the panel read that frame afresh; the mark repaints once after) and
+  `modelCheckViewTransformed(view)` from `noteOverlayViewTransform` (its canvas
+  follows the zoom).
 
 **Imported by.** `pose/triangulation.js`, `pose/tracker.js`,
 `pose/initialization.js`, `import-export/save-load.js`,
@@ -10614,7 +10553,7 @@ only). **Imported by.** `ui/ui-wiring.js`, `ui/info-panel.js`,
 **Purpose.** File ▸ **Load Model Check…** and the right panel's **Model Check**
 panel (`#tabModelCheck` / `#modelCheckPanel`, on the right-edge rail after
 Outlines as **Misreads**, since "Model Check" is wider than the rail's labels; `openModelCheckPanel` opens it with `showPanelTab`): the animals a
-model misread, from a `scan.json` (`pose/model-check.js`), to step through while
+model misread, from a `scan.json` (`import-export/model-check.js`), to step through while
 proofreading.
 
 **Loading.** `openModelCheckFile(pick)` reads the file through
@@ -10670,6 +10609,14 @@ stored.
 **Nothing is saved.** The check lives in this module until Close or reload: no
 `markDirty`, nothing on the session, nothing in the `.slp`.
 
+**Each row is matched once.** `resolveRow` (camera, instance match, name) is
+cached per row (`_check.resolved`) and dropped for a frame's rows when the
+overlays next draw that frame (`setModelCheckDrawListener`: an edit, a lazy frame
+arriving and a session switch all redraw). The filtered list is cached per filter
+(`entries`). A selection (click, M / Shift+M) redraws only the entry left and the
+entry selected and the position (`refreshSelection`), never the whole list; the
+whole tab is rebuilt only on load, a filter change and Close.
+
 **Key exports.** `openModelCheckFile`, `loadModelCheckText`, `closeModelCheck`,
 `refreshModelCheckPanel`, `openModelCheckPanel`, `stepModelCheck`, `goToEntry`,
 `updateModelCheckFrame(frame)` (every frame change, ui-wiring
@@ -10683,7 +10630,7 @@ switchSession, zoomTo, redraw, reviewLayout})` (ui-wiring registers
 **Imports from project modules.** `ui/app-state.js` (`state`),
 `import-export/save-load.js` (`setStatus`), `pose/pose-data.js`
 (`groupDisplayName`), `ui/frame-readout.js` (`formatFrameNumber`),
-`loading/cold-read-guard.js` (`readBlobArrayBuffer`), `pose/model-check.js`,
+`loading/cold-read-guard.js` (`readBlobArrayBuffer`), `import-export/model-check.js`,
 `ui/model-check-highlight.js`, `ui/panel-rail.js` (`showPanelTab`).
 
 **Imported by.** `ui/ui-wiring.js`.
@@ -10711,10 +10658,15 @@ entry's animal is matched; neighbours only on a verified row.
 **How.** Its own canvas per view (`.model-check-canvas` in the view's
 `.canvas-wrapper`), like `ui/id-switch-highlight.js`: zoom / pan / rotation come
 from the wrapper's transform, overlay redraws never clear it, exports leave it
-out; lines and text sized in screen pixels. Static: a requestAnimationFrame loop
-runs only while the active session is on the entry's frame and repaints only when
-the canvas size or the positions it drew change (a node dragged, a lazy frame
-hydrated). Leaving the frame clears it. The canvas follows the zoom up to the
+out; lines and text sized in screen pixels. Static, and repainted only on the
+app's own signals, at most once per animation frame (`schedule`): a frame change
+(`updateModelCheckHighlight`), an overlay redraw on its frame
+(`modelCheckBeforeDraw`, from `drawAllOverlays`: an edit, a lazy frame hydrated, a
+session switch) and its view's zoom, pan or resize (`modelCheckViewTransformed`).
+Nothing runs while nothing changes. `locate()` runs at most once per overlay
+redraw, shared by the repaint and every view's `modelCheckQuietsLabels`; a repaint
+whose picture would not change (canvas size and positions) draws nothing.
+Leaving the frame clears it. The canvas follows the zoom up to the
 overlay's own limits (16,384 px a side, 2^28 px; `ui/rendering.js`). `onLocated`
 runs once per selection, the first time `locate()` finds the animal (the panel
 zooms then: a lazy frame can arrive after the seek).
@@ -10727,11 +10679,13 @@ Visibility settings are never written). The panel redraws the overlays whenever
 the mark changes (`setMark`, navigator `redraw`).
 
 **Key exports.** `setModelCheckHighlight({session, camera, frame, label, locate,
-onLocated?}) | null`, `modelCheckQuietsLabels(view, frame)`, `updateModelCheckHighlight(frame)`, `getModelCheckHighlight()` (tests),
+onLocated?}) | null`, `modelCheckQuietsLabels(view, frame)`, `updateModelCheckHighlight(frame)`,
+`modelCheckBeforeDraw(frame)`, `modelCheckViewTransformed(view)`,
+`setModelCheckDrawListener(fn)` (the panel hears each redraw's frame), `getModelCheckHighlight()` (tests),
 `MODEL_CHECK_COLORS`.
 
 **Imports from project modules.** `ui/app-state.js` (`state`), `ui/overlays.js`
-(`makeVideoToCanvasTransform`), `pose/model-check.js` (`spreadLabels`).
+(`makeVideoToCanvasTransform`), `import-export/model-check.js` (`spreadLabels`).
 
 **Imported by.** `ui/model-check-panel.js`, `ui/rendering.js`.
 
@@ -19234,6 +19188,73 @@ compatibility check, track merging, frame merging, group rebuild.
 an existing session without overwriting it. On a lazy project `handleAddSlp` uses
 only the skeleton check, the track merge and `videosClaimedBy`: its poses go in the
 store instead (`loading/lazy-store-rows.js`).
+
+---
+
+### import-export/model-check.js
+
+**Purpose.** A model check — the `scan.json` that `scripts/sleap_explain_error.py
+--sweep` writes, one row per hand-labelled animal the sweep read — parsed and
+matched to the open project, DOM-free and import-free so it is unit-tested in Node.
+The panel is `ui/model-check-panel.js`.
+
+**Key exports.**
+- `parseModelCheck(text)` → `{rows, skipped}`, rows camelCased (`videoIndex`,
+  `video`, `camera`, `frame`, `animal`, `split`, `medianPx`, `maxPx`, `barPx`,
+  `misread`, `name`, `nodes: [{node, px, cause, readOn, ref}]`, worst first).
+  Python writes NaN as a bare `NaN`, which JSON.parse refuses, so
+  `jsonWithoutNaN` turns bare NaN / ±Infinity outside strings into null first and
+  missing numbers read as NaN (`maxPx` NaN = never detected). Rows without a video,
+  frame and animal are counted in `skipped`, never fatal. Throws a plain message
+  for a file that is not a check.
+- `parseReadOn(text)` → `{own, animal, node, px}` for "animal 2's Ear_L (5.4 px)" /
+  "its own Neck (10.2 px)", null for the background (null) or unknown text.
+- `scanCameras(rows)`, `scanCameraKey(row)` (video_index + video + camera),
+  `rowKey(row)`.
+- `matchScanCameras(scanCams, projectCams)` → Map key → `{status: matched |
+  ambiguous | unmatched, cam, candidates, how: video | camera, reason}`. By video
+  file name when the name is distinctive (not `GENERIC_VIDEO_NAME` — campy writes
+  every video as `0.mp4` — and used by one scan camera only), narrowed by camera
+  name when several project cameras share it; else by camera name (exact, then
+  case-insensitive). Ambiguous when several fit, or when the one camera of that
+  name has a different distinctive video in the project (the check may have read
+  another recording). Never matches on a generic name alone.
+- `matchAnimals(frameRows, instances)` → Map animal → `{index, status, reason,
+  checks}` for the misread rows of ONE camera-frame. `instances` are the
+  project's hand-labelled instances there, in file order, as `{points: {node:
+  [x, y]}}`. File order first, checked by `rowConstraints`: each misread node
+  must be labelled, the node it was read on too, and since node k was read `px`
+  from its own label and `d` from the named label, the two labels are between
+  `px - d` and `px + d` apart (± `DISTANCE_TOLERANCE`, 0.1 px: `read_on` is
+  printed to 0.1 px). Status `verified` (file order, distances agree), `order`
+  (file order, the row gives no distance — background / imprecise only, or never
+  detected), `positions` (file order fails or the counts differ: the ONE instance
+  whose nodes fit, found by trying every injective assignment of the animals the
+  row names; up to 12 instances and `MAX_SEARCH_ASSIGNMENTS` (200,000) tries,
+  `searchSize(M, k)` = M!/(M-k)!), `unmatched` (with why: count differs and
+  nothing to check, a misread node not labelled, none or several fit, too many to
+  search).
+- `reviewEntries(rows, {split, cause})` — the misread rows, filtered, worst first
+  (`worstPx`: never detected first). `rowCauses(row)` (adds `not_detected`).
+- `describeNode(n, animalName?)` — "Ear_L read on animal 2 (id_1)'s Ear_L",
+  "Nose read on the background", "Neck read near its own label, just past the bar".
+- `CAUSE_TEXT` (the sweep's wording), `CAUSE_LABELS` (filter names), `SPLITS`,
+  `MATCH_STATUS_TEXT`, `formatPx`, `baseName`.
+- `frameRegion(boxes)` — the video-pixel region a selected entry zooms to: the
+  union of the animals' boxes (the misread one and the ones its nodes were read
+  on) plus 60% of the largest animal side on every side, at least
+  `MODEL_CHECK_MIN_FRAME_PX` (240) square; null without a box.
+- `spreadLabels(ys, gap, lo, hi)` — heights for a column of labels: each as close
+  to its ring's height as it can be, `gap` apart, inside [lo, hi] when they fit.
+
+**Imports from project modules.** None.
+
+**Imported by.** `ui/model-check-panel.js`, `ui/model-check-highlight.js`.
+
+**Coverage.** `tests/test-model-check.mjs` (NaN, malformed rows, read_on, camera
+matching incl. campy `0.mp4` and multi-session ambiguity, filters and order,
+file order verified / reordered / count changed / labels edited / ambiguous /
+rounding slack); `tests/e2e/model-check-review.mjs`.
 
 ---
 

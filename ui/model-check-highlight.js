@@ -11,23 +11,31 @@
  * Drawn on its OWN canvas in the view's `.canvas-wrapper` (`.model-check-canvas`),
  * like ui/id-switch-highlight.js: the wrapper's CSS transform carries zoom / pan /
  * rotation, the overlay redraws never clear it, and the overlay-video export does
- * not include it. Static, so it repaints only when something it depends on
- * changes: the frame, the canvas size (zoom), or the instances it was drawn from
- * (a lazy frame arriving, a node dragged). A requestAnimationFrame loop runs only
- * while the view is on the entry's frame, and does nothing on a tick where none of
- * those changed.
+ * not include it. Static, so it repaints only on the signals the app already
+ * sends when something it depends on changes, one repaint per animation frame at
+ * most, and none while nothing changes:
+ *  - a frame change (`updateModelCheckHighlight`, from ui/ui-wiring.js
+ *    `updateSeekbarVisual`, beside the ID Switches bar);
+ *  - every overlay redraw (`modelCheckBeforeDraw`, from ui/rendering.js
+ *    `drawAllOverlays`): an edit, a lazy frame arriving, a session switch;
+ *  - a view's zoom, pan or resize (`modelCheckViewTransformed`, from
+ *    `noteOverlayViewTransform`), since the canvas follows the zoom's scale.
+ * Where the animal is (`locate()`) is computed at most once per overlay redraw
+ * and shared by the repaint and `modelCheckQuietsLabels` (every view's draw).
  *
  * Driven by ui/model-check-panel.js: `setModelCheckHighlight(target)` on
- * selection, `updateModelCheckHighlight(frame)` on every frame change (from
- * ui/ui-wiring.js `updateSeekbarVisual`, beside the ID Switches bar).
+ * selection; `setModelCheckDrawListener(fn)` hears each overlay redraw's frame,
+ * so the panel can drop what it worked out for that frame's rows.
  */
 
 import { state } from './app-state.js';
 import { makeVideoToCanvasTransform } from './overlays.js';
-import { spreadLabels } from '../pose/model-check.js';
+import { spreadLabels } from '../import-export/model-check.js';
 
 var _target = null;     // {session, camera, frame, label, locate: () => {target, nodes, others} | null, onLocated?}
 var _raf = 0;
+var _loc;               // locate()'s answer for this redraw (undefined = not asked yet)
+var _drawListener = null;
 var _canvases = new WeakMap();
 var _drawn = null;      // {canvas, sig} — what is on screen
 var _lastSig = '';
@@ -45,6 +53,7 @@ export var MODEL_CHECK_COLORS = Object.freeze({ animal: '255, 140, 40', node: '2
  */
 export function setModelCheckHighlight(target) {
     _target = target ? Object.assign({}, target, { located: false }) : null;
+    _loc = undefined;
     _lastSig = '';
     clear();
     updateModelCheckHighlight(state.currentFrame);
@@ -60,8 +69,35 @@ export function setModelCheckHighlight(target) {
 export function modelCheckQuietsLabels(view, frame) {
     if (!_target || frame !== _target.frame || state.session !== _target.session) return false;
     if ((view.cameraName || view.name) !== _target.camera) return false;
-    var loc = _target.locate();
+    var loc = currentLoc();
     return !!(loc && loc.target);
+}
+
+/** Where the animal is: worked out once per overlay redraw (`modelCheckBeforeDraw` forgets it). */
+function currentLoc() {
+    if (_loc === undefined) _loc = _target ? _target.locate() : null;
+    return _loc;
+}
+
+/** ui/model-check-panel.js hears each overlay redraw's frame (to drop what it cached for that frame's rows). */
+export function setModelCheckDrawListener(fn) { _drawListener = fn || null; }
+
+/**
+ * Called by ui/rendering.js `drawAllOverlays` before it draws `frame`: whatever
+ * changed (an edit, a lazy frame arriving) is read afresh, and the mark repaints
+ * once after the draw if it is on that frame.
+ */
+export function modelCheckBeforeDraw(frame) {
+    if (_drawListener) _drawListener(frame);
+    if (!_target) return;
+    _loc = undefined;
+    if (frame === _target.frame && state.session === _target.session) schedule();
+}
+
+/** Called on a view's zoom, pan or resize (ui/rendering.js `noteOverlayViewTransform`): the canvas follows the zoom. */
+export function modelCheckViewTransformed(view) {
+    if (!_target || !view || (view.cameraName || view.name) !== _target.camera) return;
+    if (state.currentFrame === _target.frame && state.session === _target.session) schedule();
 }
 
 /** @returns {?{camera, frame, label}} (tests) */
@@ -69,9 +105,14 @@ export function getModelCheckHighlight() {
     return _target ? { camera: _target.camera, frame: _target.frame, label: _target.label, drawn: !!_drawn } : null;
 }
 
-/** Every frame change: start the loop on the entry's frame, clear it elsewhere. */
+/** Every frame change: repaint on the entry's frame, clear it elsewhere. */
 export function updateModelCheckHighlight(frame) {
     if (!_target || frame !== _target.frame || state.session !== _target.session) { stopLoop(); clear(); return; }
+    schedule();
+}
+
+/** One repaint on the next animation frame (several asks in one frame make one). */
+function schedule() {
     if (!_raf && typeof requestAnimationFrame === 'function') _raf = requestAnimationFrame(tick);
 }
 
@@ -135,7 +176,7 @@ function tick() {
     if (!_target || state.currentFrame !== _target.frame || state.session !== _target.session) { clear(); return; }
     var v = viewOf(_target.camera);
     var c = v && canvasFor(v);
-    var loc = c ? _target.locate() : null;
+    var loc = c ? currentLoc() : null;
     // Once per selection, the first time the animal is there to draw: let the panel frame it.
     if (loc && loc.target && !_target.located) {
         _target.located = true;
@@ -155,7 +196,6 @@ function tick() {
         if (c && loc && loc.target) paint(v, c, loc);
         _lastSig = sig;
     }
-    if (typeof requestAnimationFrame === 'function') _raf = requestAnimationFrame(tick);
 }
 
 function label(ctx, text, x, y, fs, s, rgb) {
