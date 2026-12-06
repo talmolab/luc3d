@@ -75,7 +75,7 @@
  * arena wall) plus one target with nothing real to follow (a spare target
  * left over from an earlier false birth) is enough for the solver to trade a
  * correct match away. Measured on a real 5-mouse, 8-camera recording
- * (194366_05mice_flippers, frame 3,620, Camera4_topR): the spare target's
+ * (frame 3,620, Camera4_topR): the spare target's
  * forced match was cheapest on the real mouse (-26.7) while that mouse's own
  * target scored +55.9 on it, and the reflection scored about -600 for both.
  * Summed, giving the mouse to the spare and its own target the reflection
@@ -227,8 +227,8 @@ import {
     hungarianAlgorithm,
     computeFundamentalMatrix,
     epipolarErrorMatrix,
-} from './triangulation-core.js?v=1ba185d159db';
-import { points3dNodeCount, readPoint3d } from './pose-data.js?v=1ba185d159db';
+} from './triangulation-core.js?v=a2be5632fd9e';
+import { points3dNodeCount, readPoint3d } from './pose-data.js?v=a2be5632fd9e';
 
 // ---------------------------------------------------------------------------
 // Normalized-coordinate helpers

@@ -5,7 +5,7 @@
  * Used by index.html for the additive merge path in handleAddSlp().
  */
 
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=1ba185d159db';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=a2be5632fd9e';
 
 /**
  * Validate that incoming skeleton is compatible with existing session skeleton.
@@ -89,13 +89,49 @@ export function mergeTracksIntoSession(session, incomingTracks) {
  * @param {number[]|null} nodeReorderMap - If non-null, reorderMap[incomingIdx] = existingIdx
  * @returns {number[]} List of affected frame indices
  */
+/**
+ * The video indices a session's frame loop reads from a file: its camera map's, or,
+ * when it maps no video at all, each camera's own index. A video past the last
+ * camera has no camera (wrapping round would merge its poses into another camera's).
+ * Frames on any other video are kept aside: import-export/outside-frames.js.
+ *
+ * @param {Object<string, string>} videoIdxToCameraName
+ * @param {number} nCameras
+ * @returns {Set<number>}
+ */
+export function videosClaimedBy(videoIdxToCameraName, nCameras) {
+    var claimed = new Set(Object.keys(videoIdxToCameraName).map(Number));
+    if (claimed.size === 0) for (var i = 0; i < nCameras; i++) claimed.add(i);
+    return claimed;
+}
+
+/**
+ * `videoIdxToCameraName`, with the cameras `videosClaimedBy` reads by their own index
+ * when it maps no video.
+ *
+ * @param {Object<string, string>} videoIdxToCameraName
+ * @param {Array<{name: string}>} cameras
+ * @returns {Object<string, string>}
+ */
+export function cameraOfClaimedVideos(videoIdxToCameraName, cameras) {
+    var cameraOf = {};
+    videosClaimedBy(videoIdxToCameraName, cameras.length).forEach(function (id) {
+        cameraOf[id] = videoIdxToCameraName[id] || cameras[id].name;
+    });
+    return cameraOf;
+}
+
 export function mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName, cameras, trackRemap, nodeReorderMap) {
     var affectedFrames = new Set();
+    var claimedVideos = videosClaimedBy(videoIdxToCameraName, cameras.length);
     for (var fi = 0; fi < slpData.frames.length; fi++) {
         var fd = slpData.frames[fi];
+        // A video no camera has must not merge into another camera's poses. The
+        // caller keeps it aside (outside-frames.js).
+        if (cameras.length > 0 && !claimedVideos.has(fd.videoIdx)) continue;
         var camName = videoIdxToCameraName[fd.videoIdx];
         if (!camName && cameras.length > 0) {
-            camName = cameras[fd.videoIdx % cameras.length].name;
+            camName = cameras[fd.videoIdx].name;
         }
         if (!camName) camName = 'cam_' + fd.videoIdx;
 

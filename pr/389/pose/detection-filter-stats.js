@@ -420,7 +420,7 @@ export const OUTLIER_MIN_RATIO = 2;
 /**
  * The cameras that lose MUCH more than the rest — what the total row hides.
  *
- * On the real HardFight session (sideC unfiltered), the filters at the values
+ * On a real 8-camera fight recording (sideC unfiltered), the filters at the values
  * used at inference removed 13.7% of sideC's detections and 0% of each of the
  * other seven, and the total read 0.6%. So a camera is compared with the
  * MEDIAN share of the other tracked cameras, never with the total (which it

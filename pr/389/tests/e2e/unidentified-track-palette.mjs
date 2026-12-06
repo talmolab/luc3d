@@ -13,9 +13,10 @@
  *  2. A GROUPED instance whose identity is removed labels itself in the muted
  *     palette too: the label takes its skeleton's color. Before, it fell back
  *     to drawInstanceLabels' Track-mode color.
- *  3. The timeline's track rows and the Visibility tab's track swatches are in
- *     the muted palette, switch to the vivid one on the Tracks button and back
- *     on the Identity button. Rows are recolored in place, not rebuilt.
+ *  3. The timeline's track rows (put back on Tracks: Track All moves it to IDs)
+ *     and the Visibility tab's track swatches are in the muted palette, switch
+ *     to the vivid one on the Tracks button and back on the Identity button.
+ *     Rows are recolored in place, not rebuilt.
  * Track mode's own canvas colors are covered by
  * tests/test-track-identity-palette.mjs §7 (predicted labels are drawn only in
  * Identity mode, so there is no Track-mode label to read here).
@@ -168,6 +169,16 @@ try {
     }
 
     // ---- 3. timeline rows and Visibility swatches follow the mode ----------------------
+    // Track All closes the timeline and leaves it on IDs (track-all-switches-to-id.mjs),
+    // and a closed timeline builds its rows when it is opened again (Timeline.catchUp):
+    // open it, as a user would to look at them, and show the track rows again with
+    // its own Tracks button.
+    await page.evaluate(async () => {
+        if (document.getElementById('timelineContainer').classList.contains('collapsed')) {
+            (await import('/ui/timeline-controller.js')).toggleTimeline();
+        }
+    });
+    await page.click('#timelineModeToggle .timeline-mode-btn[data-mode="tracks"]');
     const panels = () => page.evaluate(async () => {
         const tl = window.__lucid.timeline;
         const rows = (tl && tl._trackSegments || []).filter(r => r._isTrack && r._trackColored);
