@@ -201,7 +201,7 @@ group('top-down rig: the arena keeps one layout in every overhead view');
     }
 }
 
-// --- top + side references in the rig's symmetry plane (HardFight / Mimica) --------
+// --- top + side references in the rig's symmetry plane (an 8-camera fight rig / a 150 fps rig) --------
 
 group('top and front references in one plane (failed the old plane-intersection solve)');
 {

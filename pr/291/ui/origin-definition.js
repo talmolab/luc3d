@@ -47,47 +47,26 @@
 // dirty. Entering and leaving the mode does not — a wizard the user backed out
 // of changed nothing.
 
-import { state, viewport3d } from './app-state.js?v=8ffa9dd596ce';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=8ffa9dd596ce';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=8ffa9dd596ce';
-import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=8ffa9dd596ce';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=8ffa9dd596ce';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=8ffa9dd596ce';
+import { state, viewport3d } from './app-state.js?v=476f43b60e96';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=476f43b60e96';
+import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=476f43b60e96';
+import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=476f43b60e96';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=476f43b60e96';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=476f43b60e96';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
 import {
     planeState, planeModel, getPlane, planePoints3d, planeNodeNameAt, syncPlanes3D,
     showPlaneDialog,
-} from './plane-definition.js?v=8ffa9dd596ce';
+} from './plane-definition.js?v=476f43b60e96';
 // Circular for the same reason and under the same rule: this module owns the
 // button, that one owns what the button does.
-import { showSetCalibrationModal } from './origin-rebase.js?v=8ffa9dd596ce';
+import { showSetCalibrationModal } from './origin-rebase.js?v=476f43b60e96';
 
-export const originState = {
-    /** @type {boolean} True while Set Origin Mode is active. */
-    active: false,
-    /** @type {'node'|'axis'|'confirm'} Wizard step; meaningless when inactive. */
-    step: 'node',
-    /** @type {number|null} Plane the picked node belongs to. */
-    planeId: null,
-    /** @type {number|null} Index of the picked node, in PLANE order. */
-    nodeIdx: null,
-    /** @type {number[]|null} The picked node, in old-world coordinates. */
-    originPoint: null,
-    /** @type {number[]|null} The fitted plane's normal at pick time. */
-    normal: null,
-    /** @type {number} Candidate-arrow length, scaled to the plane's extent. */
-    arrowLength: 0,
-    /** @type {'positive'|'negative'|null} Which arrow is chosen. */
-    chosen: null,
-    /**
-     * @type {Object|null} The APPLIED frame from `buildOriginFrame`, or null
-     * while the calibration's own frame is in force. Survives leaving the mode
-     * — that is the point of the whole exercise.
-     */
-    frame: null,
-};
+// The origin state object lives in ./plane-state.js (DOM-free); re-exported here.
+import { originState } from './plane-state.js?v=476f43b60e96';
+export { originState };
 
 const STEP_TEXT = {
     node: 'Click any node of a fitted plane in the 3D view. That node becomes the new origin.',
