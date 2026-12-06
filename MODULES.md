@@ -58,7 +58,9 @@ helpers used by every load path. Calls `init()` at module-load.
   `markDirty()`, so the delete survives a session switch (which evicts the
   session's lazy store). Pinned by `tests/e2e/sequence-lazy-workflow.mjs`
   cycle 5c.
-- `setup3DViewport()` — instantiates `Viewport3D` and wires the
+- `setup3DViewport()` — instantiates `Viewport3D` (with `getViewFrame:
+  activeViewFrame`, `ui/view-frame-3d.js`, so a session with a campy cage is
+  drawn standing on its floor) and wires the
   "Show Camera View"/"Show Initial View" buttons. **Respects the `\` toggle**
   (`isViewport3DVisible()`, `ui/panel-visibility.js`): every session load
   funnels through here, so it never clears the `collapsed` class; when collapsed
@@ -4777,9 +4779,27 @@ Load Calibration, which replaces the cameras, drops it
 (`handleLoadCalibration`).
 
 **Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`),
-`ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also moved by
-`pose/origin-rebase.js`.
+`ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
+`pose/view-frame.js` (the 3D view's floor) and moved by `pose/origin-rebase.js`.
 **Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box).
+
+### pose/view-frame.js
+
+**Purpose.** The frame the 3D view is DRAWN in when a session has a campy cage.
+A calibration's world frame is usually camera 0's, so a box filmed from above
+shows tipped over or upside down; the cage says where the floor is and which
+way is up. View only: nothing stored moves (`Viewport3D.setViewFrame`, as Set
+Origin's frame). DOM-free.
+
+**Exports.** `cageViewFrame(cage)` → `buildOriginFrame`'s shape plus
+`source: 'cage'`: origin the middle of the floor, +Z the cage's up, +X along
+the first floor edge (corner 0 → 1), so every floor corner is at height 0. Null
+for no usable cage (not four finite corners, no up). `sameViewFrame(a, b)`:
+origin and axes within 1e-9 (null matches only null).
+
+**Imports.** `./origin-frame.js`. **Imported by.** `ui/view-frame-3d.js`,
+`ui/viewport3d.js` (`sameViewFrame`). **Tests.** `tests/test-view-frame.mjs`,
+`tests/e2e/view-align-cage.mjs`.
 
 ### pose/outline-edits.js
 
@@ -5575,7 +5595,9 @@ SLP all-sessions, JSON labels, points3d H5, reproj H5).
   wired to a File-menu item; retained for reference.
 - `showExport3DVideoModal()` — File ▸ "Export 3D Video". Mounts a second
   `Viewport3D` (reusing the panel code) in a modal so the user can orbit/zoom to
-  pick the camera angle. Controls: a preview transport; **draggable start/end
+  pick the camera angle. It is handed the session's view frame
+  (`setViewFrame(viewFrameFor(session))`, `ui/view-frame-3d.js`), so the video
+  stands on the cage floor as the panel does. Controls: a preview transport; **draggable start/end
   nodes** backed by **validated Start/End fields** (non-integer, out of
   `[0, lastFrame]`, or crossing the other bound is rejected and reverted); an
   editable FPS; a **`Quality` picker** — the four shared tiers 480p / 720p /
@@ -12501,6 +12523,22 @@ chord); every other view is rotated to match, from the calibration
 
 ---
 
+### ui/view-frame-3d.js
+
+**Purpose.** Which frame the 3D view stands in: the active session's cage floor
+(`pose/view-frame.js`) when it has a campy cage and View ▸ Align 3D View to
+Cage is on, else none (the calibration's own frame). The toggle is
+browser-local display taste (`localStorage.view3dAlignToCage`: `'off'` when
+turned off, absent when on; on when storage fails), never the `.slp`.
+
+**Exports.** `alignToCageEnabled()`, `setAlignToCage(on)`,
+`viewFrameFor(session)`, `activeViewFrame()` (for `state.session`).
+
+**Imports.** `./app-state.js`, `../pose/view-frame.js`. **Imported by.**
+`pose/initialization.js` (the panel's `getViewFrame`), `ui/ui-wiring.js` (the
+menu item), `ui/export-modals.js` (the 3D video's viewport). **Tests.**
+`tests/e2e/view-align-cage.mjs`.
+
 ### ui/view-legend.js
 
 **Purpose.** The Visibility panel's **Display Legend** key, as DOM chrome in
@@ -12825,6 +12863,11 @@ environment file is too new, rather than triangulating from the readable cameras
   `updateVideoGridDisplay` and the `setGridMode` layout restore carry each
   view's `zoom.native` across the pane rebuild (a restored 1:1 view gets
   `reapplyZoom`, not the old box's scale).
+- View ▸ **Align 3D View to Cage** (`menuAlignToCage`, ticked when the View
+  menu opens from `alignToCageEnabled()`) toggles `setAlignToCage`
+  (`ui/view-frame-3d.js`, browser-local), hands the panel
+  `activeViewFrame()` and fits it; the status says so when the session has no
+  cage. No shortcut.
 - View ▸ **Define Planes** (`menuDefinePlanes`) and **`Mod+Shift+P`**
   (`definePlanes`) both call the SAME `togglePlaneMode()`
   (`ui/plane-definition.js`) — exiting has unwinding to do, so a second entry
@@ -13195,7 +13238,7 @@ via the options bag.
   `setAnglePreview`, `clearAnglePreview`, `setPlaneRoles`, `clearPlaneRoles`,
   `setOriginPickMode`, `setOriginCandidates`,
   `clearOriginCandidates`, `setOriginFrame`, `clearOriginFrame`,
-  `addCameraPyramids`, `selectCamera`, `showSelectedCameraView`,
+  `setViewFrame`, `shownFrame`, `addCameraPyramids`, `selectCamera`, `showSelectedCameraView`,
   `showInitialView`, `setMissingVideoCameras`, `highlightCamera`,
   `resize`, `resetCamera`, `lookAtOrigin`, `fitToScene`, `originPivot`,
   `originUp`, `setVisible(visible)` / `isVisible()`, `dispose`.
@@ -13365,12 +13408,25 @@ outlives the viewport.
   frame via `makeBasis` (basis **columns**). Only the frame and the ORBIT move;
   no data group is touched.
 
+**The automatic view frame** (`setViewFrame` / `shownFrame` / the `getViewFrame`
+option). `setViewFrame(frame)` stores a frame the view stands in when the user
+has set no origin: the active session's cage floor (`ui/view-frame-3d.js`,
+`pose/view-frame.js`). `shownFrame()` is `_originFrame || _viewFrame || null`,
+and every frame-relative reader (`originPivot`, `originUp`, `fitToScene`) asks
+it, so a user's origin always wins and clearing it falls back to the cage.
+`_applyShownFrame()` is the one place that moves `_framePivot` and rebuilds the
+orbit. A frame equal to the current one (`sameViewFrame`) does nothing.
+`addCameraPyramids()` asks the `getViewFrame` option (set by
+`pose/initialization.js` to `activeViewFrame`) once its hidden-defer check
+passes, so a session switch or load re-reads it; the export modal's own
+viewport is handed the session's with `setViewFrame(viewFrameFor(session))`.
+
 **The orbit follows the applied origin** (`originPivot` / `originUp` /
 `_rebaseControls`, `_frameDirection`). Re-basing only the grid would leave drag,
 pan and wheel pivoting on an invisible calibration origin. `_rebaseControls`
 moves `controls.target` to the frame's origin and `camera.up` to its +Z, and
 translates the camera by the same delta so the **view does not jump**.
-`setOriginFrame(null)` is symmetric.
+`setOriginFrame(null)` is symmetric (back to the cage frame, if any).
 
 **Why the controls get REBUILT, not just re-aimed.** r147's OrbitControls
 captures its orbit-axis quaternion from `camera.up` once, at construction, so a
@@ -14951,7 +15007,8 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   returns beside the calibration the load read, parsed (`pose/cage-mirrors.js`)
   onto `session.campyCage` (in memory only, never written; null without one or
   when it does not parse). Called by the per-camera and single-SLP loaders,
-  needing no session.json. Animal outlines use its walls and floor as mirrors.
+  needing no session.json. Animal outlines use its walls and floor as mirrors,
+  and the 3D view stands on its floor (`ui/view-frame-3d.js`).
   `handleLoadCalibration` drops it when it replaces the session's cameras (it
   was measured in the old calibration's frame).
 - **campy recordings** (`loading/campy-session.js`):
