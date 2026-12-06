@@ -30,16 +30,16 @@
  * ui/toolbar-menu-keys.js.
  */
 
-import { state, getActiveSession } from './app-state.js?v=b8c69b20c375';
-import { setStatus } from '../import-export/save-load.js?v=b8c69b20c375';
-import { getNodeWeight, updateNodeWeights, getTrackingThresholdDefs, updateTrackingThresholds } from './settings.js?v=b8c69b20c375';
-import { buildNodeWeightFields, buildImageCheckFields, IMAGE_CHECK_IDS } from './track-setup-modal.js?v=b8c69b20c375';
-import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys.js?v=b8c69b20c375';
+import { state, getActiveSession } from './app-state.js?v=bcdd8bec4ed3';
+import { setStatus } from '../import-export/save-load.js?v=bcdd8bec4ed3';
+import { getNodeWeight, updateNodeWeights, getTrackingThresholdDefs, updateTrackingThresholds } from './settings.js?v=bcdd8bec4ed3';
+import { buildNodeWeightFields, buildImageCheckFields, IMAGE_CHECK_IDS } from './track-setup-modal.js?v=bcdd8bec4ed3';
+import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys.js?v=bcdd8bec4ed3';
 import {
     trackFrameRange, trackableFrameBounds,
     getTrackerNumAnimals, setTrackerNumAnimals,
-} from '../pose/tracker.js?v=b8c69b20c375';
-import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=b8c69b20c375';
+} from '../pose/tracker.js?v=bcdd8bec4ed3';
+import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=bcdd8bec4ed3';
 
 // Frames pre-filled into the End field, measured from the current frame. The
 // feature is for narrow windows around a suspected switch, so the default is a

@@ -4,7 +4,7 @@
  * `scripts/sleap_explain_error.py --sweep` writes, to step through while
  * proofreading.
  *
- * Loading reads the file (`parseModelCheck`, pose/model-check.js), matches each
+ * Loading reads the file (`parseModelCheck`, import-export/model-check.js), matches each
  * of its cameras to the project's (`matchScanCameras`: by video file name, then
  * camera name; the user picks when more than one fits) and reports how many rows
  * matched. The tab lists the misread animals, worst first, filterable by split and
@@ -21,21 +21,29 @@
  * registered by ui/ui-wiring.js through `setModelCheckNavigator`.
  */
 
-import { state } from './app-state.js?v=b8c69b20c375';
-import { setStatus } from '../import-export/save-load.js?v=b8c69b20c375';
-import { groupDisplayName } from '../pose/pose-data.js?v=b8c69b20c375';
-import { formatFrameNumber } from './frame-readout.js?v=b8c69b20c375';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=b8c69b20c375';
+import { state } from './app-state.js?v=bcdd8bec4ed3';
+import { setStatus } from '../import-export/save-load.js?v=bcdd8bec4ed3';
+import { groupDisplayName } from '../pose/pose-data.js?v=bcdd8bec4ed3';
+import { formatFrameNumber } from './frame-readout.js?v=bcdd8bec4ed3';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=bcdd8bec4ed3';
 import {
     parseModelCheck, scanCameras, matchScanCameras, scanCameraKey, rowKey, reviewEntries, rowCauses,
     matchAnimals, describeNode, formatPx, baseName, frameRegion, CAUSE_LABELS, CAUSE_TEXT, SPLITS, MATCH_STATUS_TEXT,
-} from '../pose/model-check.js?v=b8c69b20c375';
-import { setModelCheckHighlight, updateModelCheckHighlight } from './model-check-highlight.js?v=b8c69b20c375';
-import { showPanelTab } from './panel-rail.js?v=b8c69b20c375';
+} from '../import-export/model-check.js?v=bcdd8bec4ed3';
+import { setModelCheckHighlight, updateModelCheckHighlight, setModelCheckDrawListener } from './model-check-highlight.js?v=bcdd8bec4ed3';
+import { showPanelTab } from './panel-rail.js?v=bcdd8bec4ed3';
 
 var FILTER_KEY = 'modelCheckFilter';
-var _check = null;   // {fileName, loadedAt, rows, skipped, camMatch: Map, byFrame: Map, current, sessions}
+var _check = null;   // {fileName, loadedAt, rows, skipped, camMatch: Map, byFrame: Map, byKey: Map, atFrame: Map, resolved: Map, current, listCache}
 var _nav = {};
+
+// What `resolveRow` worked out stays until the overlays next draw that row's frame
+// (an edit, a lazy frame arriving, a session switch all redraw): a thousand-row
+// check then matches each row once, not on every selection and keypress.
+setModelCheckDrawListener(function (frame) {
+    var keys = _check && _check.atFrame.get(frame);
+    if (keys) keys.forEach(function (k) { _check.resolved.delete(k); });
+});
 
 /** ui-wiring registers `{goToFrame(frame), showView(camera), switchSession(idx) -> Promise, zoomTo(camera, x0, y0, x1, y1), redraw(), reviewLayout(on)}`. */
 export function setModelCheckNavigator(nav) { _nav = nav || {}; }
@@ -173,8 +181,15 @@ function instanceName(session, inst, cam, frame) {
     return null;
 }
 
-/** Everything known about one row now: its camera match and its instance match. */
+/** Everything known about one row now (cached: see `setModelCheckDrawListener` above). */
 function resolveRow(row) {
+    var k = rowKey(row), r = _check.resolved.get(k);
+    if (!r) { r = resolveRowNow(row); _check.resolved.set(k, r); }
+    return r;
+}
+
+/** Its camera match and its instance match, worked out afresh. */
+function resolveRowNow(row) {
     var cm = _check.camMatch.get(scanCameraKey(row));
     var out = { row: row, cam: cm && cm.status === 'matched' ? cm.cam : null, camReason: cm ? cm.reason : '', status: 'unmatched', reason: '',
         checks: 0, index: -1, inst: null, name: null, other: function () { return null; } };
@@ -245,8 +260,15 @@ export async function loadModelCheckText(text, fileName) {
         if (!byFrame.has(k)) byFrame.set(k, []);
         byFrame.get(k).push(r);
     });
+    var byKey = new Map(), atFrame = new Map();
+    parsed.rows.forEach(function (r) {
+        var k = rowKey(r);
+        byKey.set(k, r);
+        if (!atFrame.has(r.frame)) atFrame.set(r.frame, []);
+        atFrame.get(r.frame).push(k);
+    });
     _check = { fileName: fileName || 'scan.json', loadedAt: new Date(), rows: parsed.rows, skipped: parsed.skipped,
-        camMatch: camMatch, byFrame: byFrame, current: null };
+        camMatch: camMatch, byFrame: byFrame, byKey: byKey, atFrame: atFrame, resolved: new Map(), current: null, listCache: null };
     var rep = matchReport();
     // Room for the video: the review hides the 3D viewer and the Timeline (Close brings them back).
     if (rep.matched && _nav.reviewLayout) _nav.reviewLayout(true);
@@ -334,7 +356,13 @@ function time12(d) {
     return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
-function entries() { return _check ? reviewEntries(_check.rows, readFilter()) : []; }
+/** The filtered, sorted list (kept until the filters change). */
+function entries() {
+    if (!_check) return [];
+    var f = readFilter(), sig = f.split + '|' + f.cause;
+    if (!_check.listCache || _check.listCache.sig !== sig) _check.listCache = { sig: sig, list: reviewEntries(_check.rows, f) };
+    return _check.listCache.list;
+}
 
 var STATUS_ICON = { verified: '✓', order: '·', positions: '↔', unmatched: '⚠' };
 
@@ -452,7 +480,7 @@ export function refreshModelCheckPanel() {
     host.querySelector('#modelCheckList').addEventListener('click', function (e) {
         var el = e.target.closest('.model-check-row');
         if (!el) return;
-        var row = list.find(function (r) { return rowKey(r) === el.dataset.key; });
+        var row = _check && _check.byKey.get(el.dataset.key);
         if (row) goToEntry(row);
     });
     var curEl = host.querySelector('.model-check-row.is-current');
@@ -469,13 +497,38 @@ export function stepModelCheck(dir) {
     return goToEntry(list[next]);
 }
 
+/**
+ * After a selection: redraw only the entry left and the entry selected, and the
+ * position, not the whole list (a sweep of a large project has thousands).
+ */
+function refreshSelection(prevKey) {
+    var host = typeof document !== 'undefined' && document.getElementById('modelCheckList');
+    if (!host || !_check) { refreshModelCheckPanel(); return; }
+    var find = function (k) {
+        var els = host.querySelectorAll('.model-check-row');
+        for (var i = 0; i < els.length; i++) if (els[i].dataset.key === k) return els[i];
+        return null;
+    };
+    [prevKey, _check.current].forEach(function (k, i) {
+        if (k == null || (i === 0 && k === _check.current)) return;
+        var el = find(k), row = _check.byKey.get(k);
+        if (el && row) el.outerHTML = entryHtml(row, k === _check.current);
+    });
+    var list = entries(), at = list.findIndex(function (r) { return rowKey(r) === _check.current; });
+    var pos = document.querySelector('#modelCheckPanel .model-check-pos');
+    if (pos) pos.textContent = (at >= 0 ? count(at + 1) + ' of ' : '') + plural(list.length, 'animal');
+    var curEl = find(_check.current);
+    if (curEl && curEl.scrollIntoView) curEl.scrollIntoView({ block: 'nearest' });
+}
+
 /** Select an entry: go to its session, camera and frame, and mark the animal. */
 export async function goToEntry(row) {
+    var prevKey = _check.current;
     _check.current = rowKey(row);
     var r = resolveRow(row);
     if (!r.cam) {
         setMark(null);
-        refreshModelCheckPanel();
+        refreshSelection(prevKey);
         setStatus('Model check: ' + r.reason, 'warning');
         return;
     }
@@ -491,7 +544,7 @@ export async function goToEntry(row) {
         locate: function () { return locate(row); },
         onLocated: function (loc) { if (readFilter().zoom) frameAnimal(r.cam.camera, loc); },
     });
-    refreshModelCheckPanel();
+    refreshSelection(prevKey);
     var list = entries(), at = list.indexOf(row);
     var where = 'Model check' + (at >= 0 ? ' ' + count(at + 1) + ' of ' + count(list.length) : '') + ': ' + r.cam.camera +
         ', frame ' + formatFrameNumber(row.frame + 1) + ', animal ' + row.animal + (r.name ? ' (' + r.name + ')' : '');
