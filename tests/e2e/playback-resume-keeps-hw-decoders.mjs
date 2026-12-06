@@ -97,12 +97,15 @@ try {
         // otherwise decodes too fast for them ever to overlap.
         class Counted extends W {
             constructor(init) {
-                const box = {};
+                const box = { gen: 0 };
                 let q = Promise.resolve();
                 const output = (f) => {
                     if (!H.slowMs) return init.output(f);
-                    q = q.then(() => new Promise(r => setTimeout(r, H.slowMs)))
-                        .then(() => { if (box.closed) f.close(); else init.output(f); });
+                    // a frame held back here when reset() is called is dropped, as Chrome drops
+                    // every output from before a reset (LUC3D reuses stepping decoders through reset)
+                    const gen = box.gen;
+                    q = q.then(() => new Promise(r => setTimeout(r, gen === box.gen ? H.slowMs : 0)))
+                        .then(() => { if (box.closed || gen !== box.gen) f.close(); else init.output(f); });
                 };
                 super({ output, error: (e) => { open.delete(box.d); init.error(e); } });
                 box.d = this; box.q = () => q; box.init = init; open.add(this); H.made++;
@@ -127,6 +130,7 @@ try {
                 return super.configure(c);
             }
             flush() { return super.flush().then(() => this._box.q()); }
+            reset() { this._box.gen++; return super.reset(); }
             close() { if (!this._box.closed && open.has(this)) H.closes.push(performance.now()); this._box.closed = true; open.delete(this); return super.close(); }
         }
         Counted.isConfigSupported = W.isConfigSupported.bind(W);
@@ -338,7 +342,9 @@ try {
         await T.step(1118);
         const last = T.px(await T.decs()[2].getFrame(1118));
         await T.sleep(4000);                           // past STEP_CURSOR_IDLE_MS: every stream closed
-        return { failed, ms, after, open: V.openStepDecoderCount(), frame: st.currentFrame, last };
+        // parked decoders (kept for reuse, STEP_DECODER_PARK_MS) are healthy ones; a failed one is never parked
+        const parked = V.stepDecoderReuseStats ? V.stepDecoderReuseStats().parked : 0;
+        return { failed, ms, after, open: V.openStepDecoderCount() - parked, parked, frame: st.currentFrame, last };
     });
     const ref4 = await page.evaluate(async () => {
         const T = window.__t;
@@ -351,7 +357,7 @@ try {
     const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
     console.log('\n• stepping decoders that fail (as a refused HEVC decoder) give their slot back');
     check(r4.failed >= 9, `${r4.failed} decoders failed (more than the budget of 8)`);
-    check(r4.open === 0, `once idle, no stepping decoder still counted against the budget (${r4.open})`);
+    check(r4.open === 0, `once idle, no stepping decoder still counted against the budget but the ${r4.parked} parked for reuse (${r4.open})`);
     check(med(r4.ms) < 1000 && med(r4.after) < 1000,
         `steps and jumps never wait out STEP_BUDGET_WAIT_MS (2 s): steps median ${med(r4.ms).toFixed(0)} ms while decoders failed, jumps after it ${r4.after.map(x => x.toFixed(0)).join(', ')} ms`);
     check(r4.frame === 1118 && same(r4.last, ref4), 'stepping lands on the right frame afterwards');
