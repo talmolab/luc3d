@@ -343,7 +343,8 @@ campy writes `<recording>/session.json` (`campy-session/1`); campy-live writes `
 - A calibration FILE is hashed (`checkCampyCalibration`, through `readBlobArrayBuffer`) and compared with campy-live's `calibration.sha256`. A status other than `complete`, a mismatch, or cameras in only one of the two files go on the load's final status (`withCampyWarnings`) and in the section. Never a modal.
 - A folder prompt that keeps only videos must also pass the root-level manifests through (`campyManifestsAmong`).
 - **A campy cage beside the calibration** (`<calibration>.cage.json`, campy's `campy-cage`: the floor's corners, up, height) is never a calibration: `pickCalibrationFile` leaves it out (it matches `*calib*.json` and sorts first, so it used to load AS the calibration) and returns the picked file's own as `cage`; a re-based calibration takes none (another frame). `adoptCampyCage` reads it onto `session.campyCage` (`pose/cage-mirrors.js`), needing no session.json. Read, never written. Animal outlines use it (below).
-Tests: `tests/test-campy-session.mjs`, `tests/test-calibration-file-pick.mjs` §6, `tests/test-cage-mirrors.mjs`, `tests/e2e/campy-session-folder.mjs`.
+- **A cage follows its calibration:** Set as New Calibration moves it with the cameras (`planOriginRebase`'s `cages`); File ▸ Load Calibration drops it. A new way to replace a session's cameras must do one or the other.
+Tests: `tests/test-campy-session.mjs`, `tests/test-calibration-file-pick.mjs` §6, `tests/test-cage-mirrors.mjs`, `tests/test-origin-rebase.mjs` §15, `tests/e2e/campy-session-folder.mjs`.
 
 ## UI conventions
 

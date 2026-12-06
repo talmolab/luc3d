@@ -680,8 +680,10 @@ first. Move the points without the cameras (or vice versa) and every
 reprojection error in the project silently explodes. So the set is not
 negotiable: `InstanceGroup.points3d` across every session it is handed, the 3D of
 any group kept aside (`session.outsideGroups`, not shown but in the same world, and
-not in the dialog's tally), the plane node pool, each plane's stored fit, and every
-camera. 2D data is invariant and is not touched.
+not in the dialog's tally), the plane node pool, each plane's stored fit, every
+camera, and each session's campy cage (`session.campyCage`: corners as points, up
+as a direction; the plan's `cages`, replaced by a new object, never edited in
+place). 2D data is invariant and is not touched.
 
 **The `sessions` argument is the SUBSET the user chose** — no function here
 takes a "which sessions" flag, so there is no partial code path to drift. A
@@ -4769,9 +4771,15 @@ normal (into the box), quad}`; `mirroredPoint(X, plane)`;
 `reflectionVisible(C, X, Xm, plane)` (camera and point on the box's side, and
 the line from the camera to the image crosses the plane inside its quad).
 
+**The cage lives in its calibration's frame**, so it follows it: Set as New
+Calibration moves it with the cameras (`pose/origin-rebase.js`), and File ▸
+Load Calibration, which replaces the cameras, drops it
+(`handleLoadCalibration`).
+
 **Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`),
-`ui/animal-outlines.js`. **Tests.** `tests/test-cage-mirrors.mjs` (a real
-8-camera mouse box).
+`ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also moved by
+`pose/origin-rebase.js`.
+**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box).
 
 ### pose/outline-edits.js
 
@@ -14944,6 +14952,8 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   onto `session.campyCage` (in memory only, never written; null without one or
   when it does not parse). Called by the per-camera and single-SLP loaders,
   needing no session.json. Animal outlines use its walls and floor as mirrors.
+  `handleLoadCalibration` drops it when it replaces the session's cameras (it
+  was measured in the old calibration's frame).
 - **campy recordings** (`loading/campy-session.js`):
   `adoptCampyRecording(session, files, {record, calibFile, calibrationNames})`
   reads a picked folder's session.json (+ campy-live's manifests) onto
