@@ -332,6 +332,33 @@ export class FrameIdentityMap extends Map {
     forEach(cb, thisArg) {
         for (var e of this._iter(0)) cb.call(thisArg, e[1], e[0], this);
     }
+
+    /**
+     * `cb(key, value)` for every live entry, in insertion order, with no
+     * allocation per entry (the iterators build a `[k, v]` array each, ~4M of
+     * them on a large project). `cb` must not modify the map.
+     * `from` / `to` (entry positions, default 0 / `entrySpan()`) visit a stretch,
+     * so a long scan can be done in pieces: consecutive stretches visit what one
+     * call visits, in the same order, while `layoutStamp()` is unchanged.
+     * @returns {number} where the next stretch starts (`to`)
+     */
+    forEachKeyValue(cb, from, to) {
+        var end = to == null ? this._n : Math.min(to, this._n);
+        for (var i = from > 0 ? from : 0; i < end; i++) {
+            if (!(this._state[i] & FIM_LIVE)) continue;
+            cb(this._keyAt(i), this._valAt(i));
+        }
+        return end;
+    }
+
+    /** Entry positions in use (live + deleted): `forEachKeyValue`'s whole range. */
+    entrySpan() { return this._n; }
+
+    /**
+     * Changes when entries move to other positions (a clear or a compaction), so a
+     * scan done in stretches knows its positions no longer mean the same entries.
+     */
+    layoutStamp() { return this._clears + ':' + this._compactions; }
 }
 
 export class Skeleton {
@@ -970,6 +997,13 @@ export class Instance {
         this._ps = other ? other._ps : -1;
     }
 
+    /** Take over what the file said about this detection (import-export/detection-labels.js). */
+    adoptFileLabelsFrom(other) {
+        if (!other) return;
+        if (other.trackingScore) this.trackingScore = other.trackingScore;
+        if (other.fileLabels) this.fileLabels = other.fileLabels;
+    }
+
     /** Does this instance carry the model's per-node scores? @returns {boolean} */
     hasPointScores() { return this._ps >= 0; }
 
@@ -1073,6 +1107,11 @@ export class Instance {
         }
     }
 }
+
+// What the file said about a detection, carried through a save unread and unused
+// (import-export/detection-labels.js). Defaults here, so one with none costs nothing.
+Instance.prototype.trackingScore = 0;
+Instance.prototype.fileLabels = null;
 
 
 // --------------------------------------------------------------------------
@@ -1851,6 +1890,12 @@ export class Session {
         this.imageModel = null;
         /** @type {LazyFrameLoader|null} Set when using lazy H5 loading */
         this.lazyLoader = null;
+        /**
+         * True once `commitSessionForMultiSessionSave` has dropped this session's
+         * loader and groups on purpose. No save will write it from then on
+         * (`saveRefusal`, import-export/save-load.js). File ▸ Save never does this.
+         */
+        this.lazyEvicted = false;
         /** @type {Map<string,{data:Uint8Array,nTracks:number,nFrames:number}>|null} Per-camera track occupancy for timeline */
         this.trackOccupancy = null;
         /**
@@ -1861,6 +1906,40 @@ export class Session {
          * @type {Object|null}
          */
         this.fileProvenance = null;
+        /**
+         * Eager loads only: poses of the loaded .slp this session does not show.
+         * `frames` are on a video no session names, `otherSkeletonFrames` (the
+         * reader's own sleap-io.js instances) on another skeleton, on any video. A
+         * save writes them back on their own video and skeleton
+         * (`import-export/outside-frames.js`). A lazy session keeps these in its
+         * store. Null when there are none.
+         * @type {{videos: Array, tracks: string[], frames: Array<{video: number, frameIdx: number, instances: Instance[]}>, otherSkeletonFrames: Array<{video: number, frameIdx: number, instances: Object[]}>}|null}
+         */
+        this.outsideFrames = null;
+        /**
+         * A loader that opens only a file's first session (lazy, or the single-`.slp`
+         * folder loader): the file's other recording sessions, as typed columns
+         * (`import-export/unopened-sessions.js`). Not shown and not editable; a save
+         * writes them back whole. Null when the file has no other.
+         * @type {{sessions: Array, identities: Array, eager: (Object|undefined)}|null}
+         */
+        this.unopenedSessions = null;
+        /**
+         * Lazy sessions only: frame index -> the file's groups that link a pose this
+         * session does not show (`keepGroupAside`, `import-export/outside-frames.js`).
+         * Not shown, and written back as they were. Null when there are none.
+         * @type {Map<number, Array<{members: Map<string, {row: number, offset: number}>, instance3d: Object, identity: Object, score: number, metadata: Object}>>|null}
+         */
+        this.outsideGroups = null;
+        /**
+         * Eager loads only: suggestions of the loaded .slp (`suggestions_json`, SLEAP's
+         * frames to label next). Not shown; a save writes them back on their own video
+         * (`import-export/kept-suggestions.js`). `camera` is the camera whose video it
+         * is on, null for a video no camera of this session reads. Null when there are
+         * none.
+         * @type {Array<{camera: string|null, video: Object, frameIdx: number, group: *, order: number}>|null}
+         */
+        this.keptSuggestions = null;
     }
 
     addIdentity(name, color) {
@@ -2695,6 +2774,48 @@ export class Session {
     }
 
     /**
+     * The records of `frameIdentityEntries()`, same order and same skips, as
+     * `cb(frameIdx, camName, trackIdx, identityId)`: no record object, no
+     * `[k, v]` pair and no generator step per entry. For whole-map scans that
+     * run in one task (the ID timeline's rebuild). `cb` must not modify the map.
+     * `from` / `to` scan a stretch of positions (see `frameIdentityScan`).
+     * @param {function(number, string, number, number): void} cb
+     * @returns {number} where the next stretch starts
+     */
+    forEachFrameIdentity(cb, from, to) {
+        var self = this, map = this.frameIdentityMap;
+        if (!map) return 0;
+        var visit = function (key, identityId) {
+            if (_fimIsPacked(key)) {
+                // _fimUnpack + _fimDecode, inlined
+                var frameIdx = Math.floor(key / FIM_CAM_STRIDE);
+                var rem = key - frameIdx * FIM_CAM_STRIDE;
+                var camIdx = Math.floor(rem / FIM_TRACK_STRIDE);
+                var cam = self.cameras[camIdx];
+                cb(frameIdx, cam ? cam.name : String(camIdx), (rem - camIdx * FIM_TRACK_STRIDE) - 1, identityId);
+                return;
+            }
+            var parts = self._fimDecode(key);
+            if (parts) cb(parts.frameIdx, parts.camName, parts.trackIdx, identityId);
+        };
+        if (typeof map.forEachKeyValue === 'function') return map.forEachKeyValue(visit, from, to);
+        for (var e of map) visit(e[0], e[1]);
+        return Infinity;
+    }
+
+    /**
+     * `forEachFrameIdentity`'s whole range of positions for a scan in stretches
+     * (`from` / `to`), and a stamp that changes when the positions stop meaning
+     * the same entries; null when the map cannot be scanned in stretches.
+     * @returns {?{span: number, stamp: string}}
+     */
+    frameIdentityScan() {
+        var map = this.frameIdentityMap;
+        if (!map || typeof map.entrySpan !== 'function') return null;
+        return { span: map.entrySpan(), stamp: map.layoutStamp() };
+    }
+
+    /**
      * Raw per-frame identity value (may be the negative "explicit no identity"
      * sentinel), or undefined when there is no entry.
      * @returns {number|undefined}
@@ -3475,6 +3596,11 @@ export class Session {
     renameCameraInAllData(oldName, newName) {
         if (oldName === newName) return;
 
+        if (this.fileVideos && this.fileVideos.has(oldName)) {
+            this.fileVideos.set(newName, this.fileVideos.get(oldName));
+            this.fileVideos.delete(oldName);
+        }
+
         // Rename in all FrameGroups
         for (const fg of this.frameGroups.values()) {
             // Rename in fg.instances (Map<string, Instance[]>)
@@ -3509,6 +3635,68 @@ export class Session {
                     const inst = group.instances.get(oldName);
                     group.instances.delete(oldName);
                     group.instances.set(newName, inst);
+                }
+            }
+        }
+
+        // Poses kept aside on this camera's video stay with the camera.
+        if (this.outsideFrames) {
+            for (const video of this.outsideFrames.videos) {
+                if (video.camera === oldName) video.camera = newName;
+            }
+        }
+        if (this.outsideGroups) {
+            for (const groups of this.outsideGroups.values()) {
+                for (const group of groups) {
+                    if (!group.members.has(oldName)) continue;
+                    group.members.set(newName, group.members.get(oldName));
+                    group.members.delete(oldName);
+                }
+            }
+        }
+
+        // A lazy project's other frames are under this name in its loader.
+        if (this.lazyLoader && typeof this.lazyLoader.renameCamera === 'function') {
+            this.lazyLoader.renameCamera(oldName, newName);
+        }
+
+        // Suggestions on this camera's video
+        for (const row of this.keptSuggestions || []) {
+            if (row.camera === oldName) row.camera = newName;
+        }
+    }
+
+    /**
+     * A delete compacts a lazy store, so a pose left in the same camera-frame moves
+     * down in it. `outsideGroups` names its poses by that position, as `_rawInstIndex`
+     * does for a shown one (`ui/custom-delete-ops.js` `deleteTargetsFromStore`).
+     *
+     * @param {Map<string, Map<number, Set<number>>>} killByCam - camera -> frame -> the
+     *   deleted rows' positions before the delete
+     */
+    shiftOutsideGroupMembers(killByCam) {
+        const loader = this.lazyLoader;
+        if (!this.outsideGroups || !loader || !loader.frameRowByCam) return;
+        const killsByRow = new Map();     // camera -> store frame row -> positions
+        for (const [cam, perFrame] of killByCam) {
+            const rowMap = loader.frameRowByCam.get(cam);
+            if (!rowMap) continue;
+            const rows = new Map();
+            for (const [frameIdx, kills] of perFrame) {
+                const row = rowMap.get(frameIdx);
+                if (row !== undefined) rows.set(row, kills);
+            }
+            killsByRow.set(cam, rows);
+        }
+        for (const groups of this.outsideGroups.values()) {
+            for (const group of groups) {
+                for (const [cam, member] of group.members) {
+                    const camRows = killsByRow.get(cam);
+                    const kills = camRows ? camRows.get(member.row) : null;
+                    if (!kills) continue;
+                    let shift = 0;
+                    for (const k of kills) if (k < member.offset) shift++;
+                    member.offset -= shift;
                 }
             }
         }
@@ -3586,6 +3774,11 @@ export class Session {
                 }
             }
         }
+        // Poses on a video no session names get an empty slot: nobody can click
+        // a node on a frame that is not shown, so none is placed there.
+        for (const inst of this._outsideFrameInstances()) inst.insertNodeAt(inst.numNodes);
+        // After an eager read those poses include the closed sessions', so their 3D goes too.
+        if (this.unopenedSessions && this.unopenedSessions.eager) this.unopenedSessions.eager.addNode();
         // Keep the 3D node-aligned with the 2D. `points3d` is a flat
         // Float64Array(3N) on the SAME node index space, so a group left at the
         // old length would report the new node as triangulated-at-garbage the
@@ -3605,6 +3798,12 @@ export class Session {
                 group.markDirty();
             }
         }
+    }
+
+    /** Every pose in `outsideFrames`. */
+    *_outsideFrameInstances() {
+        if (!this.outsideFrames) return;
+        for (const frame of this.outsideFrames.frames) yield* frame.instances;
     }
 
     /**
@@ -3641,6 +3840,8 @@ export class Session {
                 }
             }
         }
+        for (const inst of this._outsideFrameInstances()) inst.removeNodeAt(nodeIdx);
+        if (this.unopenedSessions && this.unopenedSessions.eager) this.unopenedSessions.eager.removeNode(nodeIdx);
         // Mark all instance groups as dirty (triangulation needs recomputing)
         // and splice the removed node out of their 3D, re-pooling it for the
         // same reason as in `propagateNodeAdded`.

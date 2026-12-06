@@ -32,30 +32,30 @@
  *      reports no progress), painted before close() runs.
  *   4. An eager (non-lazy) project: "Writing the file", step 1 of 2; through
  *      a picker, the same MB bar (no steps line: one step) and close spinner.
- *   5. A failing save takes the card down and clears `isSaving`.
+ *   5. A failing save takes the card down and clears `isSaving`. Through a
+ *      picker it also discards the file's write (abort, never close), so the
+ *      file stays as it was and no swap file is left behind.
  *   6. File ▸ Export ▸ Labels (JSON) (`exportLabels`, ui/export-modals.js):
  *      "Exporting labels: x/6,000 frames…" bar that only rises to 6,000/6,000,
  *      then "Closing the file…" before the picked file's close().
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8139);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 let fails = 0;
 const check = (c, m, extra) => {
     console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || extra === undefined ? '' : '  ' + JSON.stringify(extra).slice(0, 600)));
     if (!c) fails++;
 };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
 let browser;
 try {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     const page = await browser.newPage();
     page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
     await page.goto(`http://localhost:${PORT}/index.html`);
@@ -319,6 +319,26 @@ try {
     });
     check(/Save failed: disk on fire/.test(failed.status) && !failed.after.visible && failed.savingAfter === false && failed.clicks === 0,
         'a failing save reports the error, takes the card down and clears isSaving', failed);
+
+    const failedPicked = await page.evaluate(async () => {
+        const saveLoad = await import('/import-export/save-load.js');
+        const AS = await import('/ui/app-state.js');
+        let writes = 0, closed = 0, aborted = 0;
+        const keepPicker = window.showSaveFilePicker, keepOpen = window.SleapIO.openSlpWriter;
+        window.showSaveFilePicker = async () => ({ createWritable: async () => ({
+            write: async () => { writes++; },
+            close: async () => { closed++; },
+            abort: async () => { aborted++; },
+        }) });
+        window.SleapIO.openSlpWriter = async () => { throw new Error('disk on fire'); };
+        try { await saveLoad.saveAs(); }
+        finally { window.SleapIO.openSlpWriter = keepOpen; window.showSaveFilePicker = keepPicker; }
+        return { writes, closed, aborted, after: window.__rec.snap(), savingAfter: AS.state.isSaving,
+            status: (document.getElementById('statusText') || {}).textContent || '' };
+    });
+    check(/Save failed: disk on fire/.test(failedPicked.status) && failedPicked.aborted === 1 && failedPicked.closed === 0 &&
+        failedPicked.writes === 0 && !failedPicked.after.visible && failedPicked.savingAfter === false,
+        'a failing save through the picker discards its write (aborted, not closed) and reports the error', failedPicked);
 
     // ---- 6. JSON labels export ----
     await page.evaluate(() => window.__fx.use('lazy'));

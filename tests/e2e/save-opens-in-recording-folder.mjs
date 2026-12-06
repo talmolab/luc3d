@@ -32,11 +32,10 @@
  *     opens beside that file.
  *  8. File ▸ Save Compact Copy opens in the recording's folder too.
  *
- * Run: node tests/e2e/save-opens-in-recording-folder.mjs   (spawns its own
- * http.server; PORT= to move it)
+ * Run: node tests/e2e/save-opens-in-recording-folder.mjs   (serves the app
+ * itself; PORT= to choose the port)
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -44,14 +43,13 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8391);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 const CALIB = fs.readFileSync(path.join(repoRoot, 'tests', 'fixtures', 'campy-recording', 'calibration.toml'), 'utf8');
 
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-save-folder-'));
 
 /**
@@ -139,7 +137,7 @@ const saveAs = (page) => page.evaluate(async () => {
 
 let browser;
 try {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     const newPage = async (opts) => {
         const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
         page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
@@ -151,8 +149,8 @@ try {
     console.log('\n1. Recording A, per-camera folder, then File ▸ Save');
     let page = await newPage();
     {
-        const r = await openPerCamera(page, '20260605_123859-HardFight');
-        check(r.views === 2 && r.session === '20260605_123859-HardFight', 'A loads: 2 views, session named after the folder (' + JSON.stringify(r) + ')');
+        const r = await openPerCamera(page, '20260605_123859-fight');
+        check(r.views === 2 && r.session === '20260605_123859-fight', 'A loads: 2 views, session named after the folder (' + JSON.stringify(r) + ')');
         const d = await page.evaluate(() => window.__t.dirCalls[0]);
         check(d && d.id === 'lucid-recording-folder' && d.mode === 'read', 'folder picker has its own id, read-only (' + JSON.stringify(d) + ')');
         const s = await page.evaluate(async () => {
@@ -162,8 +160,8 @@ try {
             const text = t.written[0] ? new TextDecoder('latin1').decode(new Uint8Array(t.written[0].flatMap(c => Array.from(c)))) : '';
             return Object.assign(t.lastSave(), { status: t.status(), bytes, mentionsHandle: /_recordingFolder|recordingFolder/.test(text) });
         });
-        check(s.startIn === '20260605_123859-HardFight:directory', 'Save opens in A\'s folder (' + s.startIn + ')');
-        check(s.suggestedName === '20260605_123859-HardFight.slp', 'suggested name is A\'s (' + s.suggestedName + ')');
+        check(s.startIn === '20260605_123859-fight:directory', 'Save opens in A\'s folder (' + s.startIn + ')');
+        check(s.suggestedName === '20260605_123859-fight.slp', 'suggested name is A\'s (' + s.suggestedName + ')');
         check(/^Saved/.test(s.status) && s.bytes > 0, 'the save completes (' + s.status + ', ' + s.bytes + ' bytes)');
         check(!s.mentionsHandle, 'the file does not mention the folder handle');
     }
@@ -173,10 +171,10 @@ try {
     await page.close();
     page = await newPage();
     {
-        await openPerCamera(page, '20260605_131220-HardFight');
+        await openPerCamera(page, '20260605_131220-fight');
         const s = await page.evaluate(async () => { await window.__t.save.quickSave(); return window.__t.lastSave(); });
-        check(s.startIn === '20260605_131220-HardFight:directory', 'Save opens in B\'s folder, not A\'s (' + s.startIn + ')');
-        check(s.suggestedName === '20260605_131220-HardFight.slp', 'suggested name is B\'s (' + s.suggestedName + ')');
+        check(s.startIn === '20260605_131220-fight:directory', 'Save opens in B\'s folder, not A\'s (' + s.startIn + ')');
+        check(s.suggestedName === '20260605_131220-fight.slp', 'suggested name is B\'s (' + s.suggestedName + ')');
     }
 
     // =================================================================

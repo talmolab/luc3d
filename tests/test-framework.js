@@ -7,12 +7,70 @@ const TestFramework = (function () {
     const suites = [];
     let currentSuite = null;
 
+    // Test files that failed to load. A classic file that throws while it
+    // loads (a SyntaxError, or an exception inside describe()) registers
+    // fewer tests or none, and the run would still read "N/N passed". So
+    // every error until runAll() starts is kept here and reported as a failed
+    // test naming the file. Load this file before every test file.
+    const loadErrors = [];
+    let loading = true;
+
+    function shortName(url) {
+        if (!url) return '(unknown file)';
+        try {
+            const u = new URL(url, document.baseURI);
+            const base = new URL('.', document.baseURI);
+            return u.href.startsWith(base.href) ? u.pathname.slice(base.pathname.length) : u.href;
+        } catch (e) { return String(url); }
+    }
+
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        // Capture phase: a <script src> that fails to load fires `error` on
+        // the element, which does not bubble to window.
+        window.addEventListener('error', function (ev) {
+            if (!loading) return;
+            const t = ev.target;
+            if (t && t !== window && t.tagName === 'SCRIPT') {
+                loadErrors.push({ file: shortName(t.src), message: 'the script could not be loaded' });
+                return;
+            }
+            if (t && t !== window) return;     // other elements' resource errors
+            // Chrome's benign layout notice, not an exception in any file.
+            if (/^ResizeObserver loop/.test(ev.message || '')) return;
+            const where = ev.lineno ? ':' + ev.lineno + (ev.colno ? ':' + ev.colno : '') : '';
+            loadErrors.push({ file: shortName(ev.filename), message: (ev.message || String(ev.error)) + where });
+        }, true);
+    }
+
+    // An exception inside describe(): recorded here rather than rethrown,
+    // because an uncaught rethrow is reported at the rethrow (this file), not
+    // in the test file. The file is the classic script running describe(),
+    // the line the first frame of the stack in that file.
+    function recordDescribeError(name, e) {
+        const src = (typeof document !== 'undefined' && document.currentScript && document.currentScript.src) || '';
+        let where = '';
+        const stack = (e && e.stack) || '';
+        if (src) {
+            const i = stack.indexOf(src + ':');
+            const m = i >= 0 ? /^:(\d+)(?::(\d+))?/.exec(stack.slice(i + src.length)) : null;
+            if (m) where = ':' + m[1] + (m[2] ? ':' + m[2] : '');
+        }
+        const message = (e && e.message !== undefined) ? (e.name || 'Error') + ': ' + e.message : String(e);
+        loadErrors.push({ file: shortName(src), message: message + where + ' (in describe "' + name + '")' });
+    }
+
     function describe(name, fn) {
         const suite = { name: name, tests: [], beforeEachFn: null, passed: 0, failed: 0, errors: [] };
         currentSuite = suite;
         suites.push(suite);
-        fn();
-        currentSuite = null;
+        try {
+            fn();
+        } catch (e) {
+            if (!loading) throw e;
+            recordDescribeError(name, e);
+        } finally {
+            currentSuite = null;
+        }
     }
 
     function beforeEach(fn) {
@@ -157,6 +215,16 @@ const TestFramework = (function () {
     async function runAll() {
         const results = { total: 0, passed: 0, failed: 0, suites: [] };
 
+        loading = false;
+        if (loadErrors.length) {
+            const tests = loadErrors.map(function (e) {
+                return { name: e.file + ' failed to load', status: 'failed', error: e.message };
+            });
+            results.total += tests.length;
+            results.failed += tests.length;
+            results.suites.push({ name: 'Test files that failed to load', tests: tests, passed: 0, failed: tests.length });
+        }
+
         for (const suite of suites) {
             const suiteResult = { name: suite.name, tests: [], passed: 0, failed: 0 };
 
@@ -247,5 +315,6 @@ const TestFramework = (function () {
         assertLessThan: assertLessThan,
         runAll: runAll,
         renderResults: renderResults,
+        loadErrors: function () { return loadErrors.slice(); },
     };
 })();

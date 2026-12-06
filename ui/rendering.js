@@ -21,6 +21,7 @@ import { isCameraTracked, getTrackingThreshold } from './settings.js';
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
 import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js';
+import { drawAnimalOutlines } from './animal-outlines.js';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
@@ -72,7 +73,8 @@ export function setReprojErrorVisible(visible, opts) {
  * the reprojections and hide what competes with them — User, Predicted and
  * Errors off, Reprojections on (the toolbar checkboxes). Each change fires the
  * checkbox's own `change` event, exactly as a click would, so the existing
- * handler deselects an instance whose type just got hidden and redraws.
+ * handler deselects an instance whose type just got hidden — but does NOT
+ * redraw: the caller redraws once afterwards (see `setToolbarLayers`).
  *
  * Pair it with `setReprojErrorVisible(true, { checkBoxes: false })` so the
  * boxes are compared with what the USER had, not with Errors just re-ticked.
@@ -91,7 +93,8 @@ export var REPROJ_ONLY_NOTE = ' · showing Reprojections only (toolbar)';
  * After Track Frame / Track Frame Range / Track All: the run's product is the
  * tracked PREDICTIONS (now colored by identity), so show only those — Predictions
  * on; User, Reprojections and Errors off. Same mechanics as `showReprojectionsOnly`
- * (each box fires its own `change` event). Returns whether anything changed.
+ * (each box fires its own `change` event; the caller redraws). Returns whether
+ * anything changed.
  */
 export function showPredictedOnly() {
     return setToolbarLayers([['visUser', false], ['visPredicted', true], ['visReprojections', false], ['visErrors', false]]);
@@ -100,17 +103,48 @@ export function showPredictedOnly() {
 // Suffix for a tracking status line when `showPredictedOnly` changed anything.
 export var PREDICTED_ONLY_NOTE = ' · showing Predictions only (toolbar)';
 
-/** Set toolbar layer checkboxes `[[id, checked], …]` as clicks would; true if any changed. */
-function setToolbarLayers(want) {
-    var changed = false;
-    for (var i = 0; i < want.length; i++) {
-        var el = document.getElementById(want[i][0]);
-        if (!el || el.checked === want[i][1]) continue;
-        el.checked = want[i][1];
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        changed = true;
+/**
+ * While `depth` is above 0, `drawAllOverlays` returns at once and counts the
+ * call in `held` (`holdOverlayDraws`). Exported for tests.
+ */
+export var overlayDrawHold = { depth: 0, held: 0 };
+
+/**
+ * Run `fn` with `drawAllOverlays` held: every redraw asked for meanwhile is
+ * skipped, and the CALLER redraws once afterwards. For a run's end, where
+ * several view switches (layer boxes, Color by ID, trails) each redraw every
+ * view and each redraw forces a layout of the page the previous one changed
+ * (the info panel's tables): at the end of a Triangulate All on an 8-camera
+ * project, four redraws in a row, 23 ms, 14 ms of it layout. Only the overlay
+ * redraw is held; the switches' other work (deselecting, menus, 3D, timeline)
+ * still runs. Returns `fn`'s result.
+ */
+export function holdOverlayDraws(fn) {
+    overlayDrawHold.depth++;
+    try {
+        return fn();
+    } finally {
+        overlayDrawHold.depth--;
     }
-    return changed;
+}
+
+/**
+ * Set toolbar layer checkboxes `[[id, checked], …]` as clicks would; true if
+ * any changed. Their redraws are held (`holdOverlayDraws`): every caller of
+ * `showReprojectionsOnly` / `showPredictedOnly` calls `drawAllOverlays` next.
+ */
+function setToolbarLayers(want) {
+    return holdOverlayDraws(function () {
+        var changed = false;
+        for (var i = 0; i < want.length; i++) {
+            var el = document.getElementById(want[i][0]);
+            if (!el || el.checked === want[i][1]) continue;
+            el.checked = want[i][1];
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            changed = true;
+        }
+        return changed;
+    });
 }
 
 // ============================================
@@ -212,7 +246,8 @@ const MAX_OVERLAY_AREA = 268435456; // 2^28 px
 //    or not, and with or without a method: a re-solve would show LUCID's
 //    answer rather than the 3D the project holds. SMOOTHED 3D
 //    (`isPoints3dSmoothed`) is reprojected the same way, or the display would
-//    re-solve the unsmoothed answer from the 2D. Any other group (Track
+//    re-solve the unsmoothed answer from the 2D; so is 3D the skeleton check
+//    REPAIRED (`group.skeletonRepaired`, pose/skeleton-check-run.js). Any other group (Track
 //    All's provisional 3D, an edited group) is re-solved, as before.
 //  - **It keeps what it made for at most DERIVED_FRAMES_KEEP frames per
 //    session** (`noteDerivedFrame`), dropping the least recently filled
@@ -236,6 +271,7 @@ export function fillLazyReprojections(fi, instanceGroups) {
                 if (_threshold == null) _threshold = getTrackingThreshold('reprojErrorThreshold') || 0;
                 var _triRes;
                 if (!_grp.dirty && (isPoints3dFromFile(_grp.points3d) || isPoints3dSmoothed(_grp.points3d) ||
+                    _grp.skeletonRepaired ||   // a re-solve would undo Triangulate's skeleton check
                     (_grp.triangulationMethod != null && !(_threshold > 0)))) {
                     _triRes = reprojectStoredPoints3d(_grp, state.session.cameras);
                 } else {
@@ -415,6 +451,7 @@ export function noteOverlayViewTransform(view) {
  *   `frameIdx` (seek / step / edits).
  */
 export function drawAllOverlays(frameIdx, viewFrames) {
+    if (overlayDrawHold.depth > 0) { overlayDrawHold.held++; return; }
     if (!state.session) return;
 
     // A node tooltip names a node on the frame it was hovered on; on any other
@@ -542,8 +579,10 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         // project — the shared `frameIdx`.
         var vFrameGroup = frameGroup, vGroups = instanceGroups, vSelected = selectedInstanceGroup;
         var vFrame = viewFrames ? viewFrames[view.name] : undefined;
+        var vIdx = frameIdx;
         if (vFrame != null && vFrame !== frameIdx &&
             !(state.session.lazyLoader && !state.session.frameGroups.has(vFrame))) {
+            vIdx = vFrame;
             vFrameGroup = state.session.getFrameGroup(vFrame);
             vGroups = getInstanceGroupsForFrame(vFrame);
             if (!filledFrames) filledFrames = new Set();
@@ -719,6 +758,10 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             editGroupTarget: editGroupTarget,
             trackingExcluded: !isCameraTracked(view.name),
         });
+
+        // Visibility ▸ Animal Outlines: drawn BEHIND the skeletons just drawn
+        // (`destination-over`), at the frame this view shows. A no-op when off.
+        drawAnimalOutlines(view, vIdx, vFrameGroup, vGroups, { overlaySizeScale: overlaySizeScale });
 
         // Annotated planes (View ▸ Define Planes). Frame-independent, so they
         // are drawn on every frame regardless of the current FrameGroup.
