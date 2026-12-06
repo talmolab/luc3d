@@ -265,6 +265,43 @@ group('a lazy project\'s released members: read from the store, same 3D');
 }
 
 // ---------------------------------------------------------------------------
+group('the order a group\'s members were added in does not matter');
+{
+    // Track All adds a group's members in the order its tracker target met
+    // the cameras, which differs between runs of the same recording (the app's
+    // and the command line's). The covariance sums run in camera order, so the
+    // 3D is the same bit for bit; in member order a real recording's lazy app
+    // and command line disagreed in 1.4M last bits and one point by 134 mm.
+    const reorder = (session, how) => {
+        let i = 0;
+        for (const groups of session.instanceGroups.values()) for (const g of groups) {
+            const e = [...g.instances.entries()];
+            const r = how === 'reverse' ? e.reverse() : e.slice(i % e.length).concat(e.slice(0, i % e.length));
+            g.instances.clear();
+            for (const [k, v] of r) g.instances.set(k, v);
+            i++;
+        }
+    };
+    const base = buildSession({ seed: 4242 });
+    smoothSession(base, ADAPTIVE);
+    for (const how of ['reverse', 'rotate']) {
+        const s = buildSession({ seed: 4242 });
+        reorder(s, how);
+        ok([...groupOf(s, 7, 0).instances.keys()].join() !== CAMS.map(c => c.name).join(), `(fixture: members ${how}d)`);
+        smoothSession(s, ADAPTIVE);
+        ok(snapshot3d(s) === snapshot3d(base), `members ${how}d: same 3D, bit for bit`);
+        const t = buildSession({ seed: 4242 });
+        reorder(t, how);
+        for (const f of t.instanceGroups.keys()) smoothFrame(t, ADAPTIVE, f);
+        ok(snapshot3d(t) === snapshot3d(base), `members ${how}d, This frame: same 3D, bit for bit`);
+    }
+    const lazy = buildSession({ seed: 4242, lazy: true });
+    reorder(lazy, 'reverse');
+    smoothSession(lazy, ADAPTIVE);
+    ok(snapshot3d(lazy) === snapshot3d(base), 'released members read from the store, reversed: same 3D, bit for bit');
+}
+
+// ---------------------------------------------------------------------------
 group('metadata.lucid.temporalSmoothing');
 {
     const s = buildSession();

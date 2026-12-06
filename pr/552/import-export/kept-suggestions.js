@@ -29,7 +29,7 @@
  * byte-identically (`tests/e2e/save-golden-digest.mjs`).
  */
 
-import { keptVideoOf, headerVideoOfKept } from './outside-frames.js?v=e2c47b5e50d4';
+import { keptVideoOf, headerVideoOfKept } from './outside-frames.js?v=b8c69b20c375';
 
 // Rows of one file sit on the sessions that read their videos. This puts them back in
 // the file's order at save, and rows of a file added later after them.
@@ -136,7 +136,7 @@ function lazySuggestionRows(session) {
  *   entry, the session's suggestions, for `suggestionsInFileOrder`
  */
 export function suggestionsForSave(session, listed) {
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     var rows = (session.lazyLoader ? lazySuggestionRows(session) : []).concat(session.keptSuggestions || []);
     var cameraNames = new Set(session.cameras.map(function (c) { return c.name; }));
     rows.forEach(function (row) {

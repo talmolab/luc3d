@@ -39,8 +39,8 @@
 // DOM-free, and its only import is the rotation maths it would otherwise
 // duplicate, so `tests/test-calibration-compare.mjs` can run it under Node.
 
-import { rotationAboutAxis, rotationMatrixToAxisAngle, normalize3 } from './origin-frame.js?v=e2c47b5e50d4';
-import { hasRealCalibration } from './placeholder-cameras.js?v=e2c47b5e50d4';
+import { rotationAboutAxis, rotationMatrixToAxisAngle, normalize3 } from './origin-frame.js?v=b8c69b20c375';
+import { hasRealCalibration } from './placeholder-cameras.js?v=b8c69b20c375';
 
 // "The same number", for values that came from parsing the same file twice, or
 // from one f64 round trip through a `.slp`. Deliberately not `===`: a TOML
@@ -368,4 +368,92 @@ export function compareSessionCalibrations(sessions) {
     }
     report.frameOnly = allFrameOnly;
     return report;
+}
+
+/**
+ * The camera-like entries of a calibration a `.slp` embeds in its
+ * `sessions_json` (`{ cam_0: {name, matrix, distortions, rotation,
+ * translation, size}, …, metadata }`), with the same field fallbacks the folder
+ * loaders use to build `Camera`s from it. A field the file does not carry
+ * (sleap-io writes `size: ""` when it has none) is left null, not defaulted, so
+ * a comparison never reads a loader's stand-in as the file's value.
+ */
+function embeddedCameraEntries(calibration) {
+    var out = [];
+    if (!calibration || typeof calibration !== 'object') return out;
+    var keys = Object.keys(calibration).filter(function (k) { return k !== 'metadata'; });
+    for (var i = 0; i < keys.length; i++) {
+        var cd = calibration[keys[i]];
+        if (!cd || typeof cd !== 'object') continue;
+        var dist = cd.distortions || cd.dist;
+        out.push({
+            name: cd.name || keys[i],
+            matrix: cd.matrix || null,
+            dist: Array.isArray(dist) && dist.length ? dist : null,
+            size: Array.isArray(cd.size) && cd.size.length === 2 ? cd.size : null,
+            rvec: cd.rotation || cd.rvec || null,
+            tvec: cd.translation || cd.tvec || null,
+        });
+    }
+    return out;
+}
+
+/**
+ * What a folder loader tells the user when the folder's calibration FILE and
+ * the calibration EMBEDDED in the folder's `.slp` disagree, or '' when there is
+ * nothing to say.
+ *
+ * The loaders use the file and never look at the embedded one. Set as New
+ * Calibration writes `calibration-rebased.toml` before the project's auto-save,
+ * so a save that never lands (a killed tab, or a project with no file handle
+ * that was never saved) leaves the new frame's calibration beside a `.slp`
+ * whose 3D is still in the old one, and the folder reopened every reprojection
+ * off with no word. This does not change which calibration is used: it only
+ * names both sources.
+ *
+ * Agreement is `compareSessionCalibrations`' own (the same tolerances, so a
+ * re-saved identical calibration or doubles printed differently stay silent).
+ * Silent too when either side has no real calibration (none, or only
+ * placeholder cameras). A lens field the `.slp` does not carry (no `size`, no
+ * distortion) is left out of the comparison on both sides.
+ *
+ * @param {string} fileName - the calibration file the loader used
+ * @param {Array<Object>} fileCameras - the cameras read from it
+ * @param {string} slpName - where the embedded calibration came from, as the
+ *   user should read it (e.g. `project.slp`)
+ * @param {Object|null} embeddedCalibration - the `.slp`'s raw calibration dict
+ * @returns {string}
+ */
+export function folderCalibrationNote(fileName, fileCameras, slpName, embeddedCalibration) {
+    var emb = embeddedCameraEntries(embeddedCalibration);
+    if (!fileName || !fileCameras || !fileCameras.length || !emb.length) return '';
+    var embByName = {};
+    for (var i = 0; i < emb.length; i++) if (!embByName[emb[i].name]) embByName[emb[i].name] = emb[i];
+    var fromFile = [];
+    for (var j = 0; j < fileCameras.length; j++) {
+        var c = fileCameras[j];
+        if (!c) continue;
+        var e = embByName[c.name];
+        fromFile.push({
+            name: c.name,
+            matrix: c.matrix,
+            dist: e && !e.dist ? null : c.dist,
+            size: e && !e.size ? null : c.size,
+            rvec: c.rvec,
+            tvec: c.tvec,
+        });
+    }
+    var report = compareSessionCalibrations([
+        { name: fileName, cameras: fromFile },
+        { name: slpName, cameras: emb },
+    ]);
+    if (report.ok) return '';
+    var d = report.diffs[0] || {};
+    var how = d.kind === 'origin' && d.frame
+        ? 'a different origin, ' + (Math.round(d.frame.distanceMm * 10) / 10).toLocaleString('en-US') + ' mm away'
+        : d.kind === 'cameras' ? 'different cameras'
+            : d.kind === 'lens' ? 'different lenses'
+                : 'the cameras are placed differently';
+    return 'calibration file ' + fileName + ' disagrees with the calibration saved in ' + slpName +
+        ' (' + how + '); ' + fileName + ' was used, so the 3D saved in ' + slpName + ' may not line up with the videos';
 }

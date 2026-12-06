@@ -29,7 +29,7 @@
  */
 (async function () {
   const q = new URLSearchParams(location.search);
-  const media = JSON.parse(q.get('media') || '{}');   // { hardfight: [urls], mimica: [urls], fps: {...} }
+  const media = JSON.parse(q.get('media') || '{}');   // { set60: [urls], set150: [urls], fps: {...} }
   const R = { browser: q.get('browser'), run: q.get('run'), ua: navigator.userAgent,
               dpr: devicePixelRatio, started: new Date().toISOString(), checks: {} };
   const logEl = document.getElementById('log');
@@ -305,9 +305,9 @@
     }
   }
 
-  await mediaSet('hardfight-hevc-hev1', media.hardfight, (media.fps || {}).hardfight || 60);
-  await mediaSet('hardfight-hevc-hvc1', media.hardfightHvc1, (media.fps || {}).hardfight || 60);
-  await mediaSet('mimica-h264', media.mimica, (media.fps || {}).mimica || 150.1066);
+  await mediaSet('set60-hevc-hev1', media.set60, (media.fps || {}).set60 || 60);
+  await mediaSet('set60-hevc-hvc1', media.set60Hvc1, (media.fps || {}).set60 || 60);
+  await mediaSet('set150-h264', media.set150, (media.fps || {}).set150 || 150.1066);
   for (const x of (media.extra || [])) await mediaSet(x.name, x.urls, x.fps);
 
   // ---- what the app's decoder says about files this browser can't play ------

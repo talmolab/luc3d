@@ -22,9 +22,9 @@
  * ui/ui-wiring.js `updateSeekbarVisual`, beside the ID Switches bar).
  */
 
-import { state } from './app-state.js?v=e2c47b5e50d4';
-import { makeVideoToCanvasTransform } from './overlays.js?v=e2c47b5e50d4';
-import { spreadLabels } from '../pose/model-check.js?v=e2c47b5e50d4';
+import { state } from './app-state.js?v=b8c69b20c375';
+import { makeVideoToCanvasTransform } from './overlays.js?v=b8c69b20c375';
+import { spreadLabels } from '../pose/model-check.js?v=b8c69b20c375';
 
 var _target = null;     // {session, camera, frame, label, locate: () => {target, nodes, others} | null, onLocated?}
 var _raf = 0;
