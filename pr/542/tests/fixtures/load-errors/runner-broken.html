@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Load-error fixture (broken)</title>
+</head>
+<body>
+    <!-- Fixture for tests/e2e/unit-runner-load-errors.mjs. Three test files that fail to load (a SyntaxError, an exception inside describe(), a missing file) beside one that loads; run-unit-tests.mjs must fail on this page and name all three.
+         The run below mirrors the end of tests/test-runner.html. -->
+    <div id="results"><div class="loading">Running tests...</div></div>
+    <script src="../../test-framework.js?v=2ee7efedfad7"></script>
+    <script src="good.js?v=2ee7efedfad7"></script>
+    <script src="syntax-error.js?v=2ee7efedfad7"></script>
+    <script src="describe-throws.js?v=2ee7efedfad7"></script>
+    <script src="missing.js?v=2ee7efedfad7"></script>
+    <script type="module">
+        const results = await TestFramework.runAll();
+        TestFramework.renderResults(results, document.getElementById('results'));
+        console.log('Test results:', results.passed + '/' + results.total + ' passed');
+        for (const suite of results.suites) {
+            for (const test of suite.tests) {
+                if (test.status === 'failed') console.error('  FAIL: ' + suite.name + ' > ' + test.name + ': ' + test.error);
+            }
+        }
+    </script>
+</body>
+</html>

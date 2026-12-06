@@ -85,7 +85,12 @@ def read(path):
         sio.load_slp(path)  # the default call opens the videos too
     except Exception as e:
         return {"error": type(e).__name__ + ": " + str(e)[:160]}
-    poses = sorted(pose_row(lf.video.filename, lf.frame_idx, i) for lf in labels.labeled_frames for i in lf.instances)
+    # A video whose images are in this file is named by the file. The app reads a save as a
+    # File called saved.slp and names such a video after it, so name it that way here too.
+    own = os.path.abspath(path)
+    def vname(v):
+        return "saved.slp" if os.path.abspath(v.filename) == own else v.filename
+    poses = sorted(pose_row(vname(lf.video), lf.frame_idx, i) for lf in labels.labeled_frames for i in lf.instances)
     sessions, groups, tvecs, tracking = [], [], {}, {}
     camera_of = {}
     for si, s in enumerate(labels.sessions):
@@ -94,7 +99,7 @@ def read(path):
             tvecs[c.name] = float(np.asarray(c.tvec)[0])
             v = s.get_video(c)
             if v is not None:
-                cams[c.name] = v.filename
+                cams[c.name] = vname(v)
                 camera_of[id(v)] = c.name
         sessions.append(cams)
         for f, fg in s.frame_groups.items():
@@ -108,7 +113,7 @@ def read(path):
         cam = camera_of.get(id(lf.video))
         for i in lf.instances:
             if i.identity is not None or i.category is not None:
-                model_labels[(cam or lf.video.filename) + "|" + str(lf.frame_idx) + "|" + num(i.points["xy"][0][0])] = "|".join([
+                model_labels[(cam or vname(lf.video)) + "|" + str(lf.frame_idx) + "|" + num(i.points["xy"][0][0])] = "|".join([
                     (i.identity.name + "=" + num(i.identity_score)) if i.identity is not None else "",
                     (i.category.name + "=" + num(i.category_score)) if i.category is not None else "",
                 ])
@@ -119,7 +124,7 @@ def read(path):
                 ts = i.tracking_score
                 tracking[cam + "|" + str(lf.frame_idx)] = None if ts is None or ts != ts else round(float(ts), 3)
     return {
-        "error": None, "videos": [v.filename for v in labels.videos], "tracks": [t.name for t in labels.tracks],
+        "error": None, "videos": [vname(v) for v in labels.videos], "tracks": [t.name for t in labels.tracks],
         "skeletons": [[n.name for n in sk.nodes] for sk in labels.skeletons], "tvecs": tvecs, "tracking": tracking, "modelLabels": model_labels,
         "sessions": sessions, "poses": poses, "cameraPoses": sorted(camera_poses), "groups": sorted(groups),
     }
@@ -246,6 +251,13 @@ def frames_on_sk2(v, base):
 c2, o3 = video("camR.mp4"), video("second_skeleton.mp4")
 s = session([("camR", c2, [])], groups=False, tvec_base=95.0)
 save("added_sk2.slp", frames_on(c2, 64000, 2, (T1,)) + frames_on_sk2(o3, 65000), [c2, o3], [s], tracks=(T1,), skeletons=(sk, sk2))
+# A second skeleton on a camera's own video, in that camera's frames.
+c5 = video("camT.mp4")
+s = session([("camT", c5, [])], groups=False, tvec_base=97.0)
+ft = frames_on(c5, 64500, 2, (T1,))
+for lf, extra in zip(ft, frames_on_sk2(c5, 65500)):
+    lf.instances.extend(extra.instances)
+save("added_sk2_camera.slp", ft, [c5], [s], tracks=(T1,), skeletons=(sk, sk2))
 # Smaller than the small project, for the mixed one.
 c3, o4 = video("camS.mp4"), video("small_outside.mp4")
 s = session([("camS", c3, [])], groups=False, tvec_base=96.0)
@@ -591,7 +603,7 @@ const merged = (...lists) => [].concat(...lists).sort();
 try {
     const minimalPkg = path.join(repoRoot, 'tests', 'fixtures', 'slp-embedded', 'minimal_instance.pkg.slp');
     uv(PY_WRITE, [tmp, minimalPkg]);
-    const NAMES = ['project', 'project_plain', 'project_small', 'project_no_session', 'project_for_pkg', 'added', 'added_same', 'added_plain', 'added_all_outside', 'added_sk2', 'added_small', 'camA_alone', 'camB_alone', 'camC_alone', 'camD_alone', 'project_3d', 'added_3d'];
+    const NAMES = ['project', 'project_plain', 'project_small', 'project_no_session', 'project_for_pkg', 'added', 'added_same', 'added_plain', 'added_all_outside', 'added_sk2', 'added_sk2_camera', 'added_small', 'camA_alone', 'camB_alone', 'camC_alone', 'camD_alone', 'project_3d', 'added_3d'];
     const sourcePaths = NAMES.map(n => path.join(tmp, n + '.slp'));
     const rawSources = JSON.parse(uv(PY_READ, sourcePaths.concat(minimalPkg)).trim().split('\n').pop());
     const sources = {};
@@ -773,6 +785,41 @@ try {
         await page.close();
     }
     if (wants('C')) {
+        // A second skeleton on an added camera's own video: not shown, and a correction
+        // beside such a pose leaves it on its own skeleton with its own nodes.
+        const page = await open('lazy', readFile('project_small'));
+        await addSlp(page, fileOf('added_sk2_camera.slp'));
+        const status = await statusOf(page);
+        check(/2 poses on a camera's video are on another skeleton \("other"\) and are not shown/.test(status), 'a second skeleton on a camera: the status says so', status);
+        const shown = await page.evaluate(async () => {
+            const tri = await import('/pose/triangulation.js');
+            const { state } = await import('/ui/app-state.js');
+            await tri.ensureLazyFrameData(0);
+            const unlinked = state.session.frameGroups.get(0).getUnlinkedInstances('camT');
+            const seen = unlinked.map(u => [u.instance.numNodes, u.instance._rawInstIndex]);
+            const inst = unlinked[0].instance;
+            inst.setPoint(0, 999, 999);
+            inst.type = 'user';
+            inst.modified = true;
+            return seen;
+        });
+        check(eq(shown, [[2, 0]]), 'a second skeleton on a camera: only the session\'s pose is shown', shown);
+        const poses = sources.added_sk2_camera.poses.map(r => {
+            const c = r.split('|');
+            if (c[0] !== 'camT.mp4' || c[1] !== '0' || c[4].split(';').length !== 2) return r;
+            c[2] = 'U';
+            c[4] = '999.000,999.000;' + c[4].split(';')[1];
+            c[5] = '';
+            return c.join('|');
+        });
+        const want = { poses: merged(sources.project_small.poses, poses), groups: sources.project_small.groups, skeletons: [['nose', 'tail'], ['a', 'b', 'c']] };
+        for (const what of ['save 1', 'save 2']) {
+            const saved = await saveAndRead(page);
+            savedForPython(saved.bytes, 'a second skeleton on a camera, a correction, ' + what + ', Python', want);
+        }
+        await page.close();
+    }
+    if (wants('C')) {
         // An analysis .h5, parsed eagerly: every node takes its instance's score.
         const page = await open('lazy', readFile('project_small'));
         await addSlp(page, fileOf('h5cam.analysis.h5'));
@@ -814,7 +861,7 @@ try {
     }
     if (wants('C')) {
         // A file with images inside: its images show, its poses go on the camera its
-        // video becomes, and a save writes no images, so that video becomes its source.
+        // video becomes, and a save keeps the images (#49), so that video is the saved file.
         const page = await open('lazy', readFile('project_for_pkg'));
         const beforeRows = await storeRows(page);
         await addSlp(page, minimalPkg);
@@ -1079,13 +1126,14 @@ try {
     }
 
     console.log('\nG. Other save routes');
-    if (wants('G')) {
-        // Two lazy sessions: pass 2 re-reads each from its files, which do not hold added rows.
+    // Two lazy sessions. File ▸ Save keeps them loaded; the evicting writer's pass 2
+    // re-reads each from its files, which do not hold added rows.
+    for (const keepLoaded of [true, false]) if (wants('G')) {
         const page = await open('lazy', readFile('project'));
         await addSlp(page, fileOf('added.slp'));
         await putBytes(page, '__camC', readFile('camC_alone'));
         await putBytes(page, '__camD', readFile('camD_alone'));
-        const err = await page.evaluate(async () => {
+        const err = await page.evaluate(async (keepLoaded) => {
             const pd = await import('/pose/pose-data.js');
             const { SioLazyLoader } = await import('/loading/sio-lazy-loader.js');
             const AS = await import('/ui/app-state.js');
@@ -1100,15 +1148,15 @@ try {
             second.lazyLoader = loader;
             AS.state.sessions.push(second);
             try {
-                window.__saved = await sl.saveAllSessionsStreaming(AS.state.sessions.slice());
+                window.__saved = await sl.saveAllSessionsStreaming(AS.state.sessions.slice(), { keepLoaded });
                 return null;
             } catch (e) { return String(e && e.stack || e); }
-        });
+        }, keepLoaded);
         check(!err, 'the two-pass save runs', err);
         if (!err) {
             const read = await page.evaluate(readInPage);
             const bytes = await savedBytes(page);
-            checkSave('a lazy multi-session save', { bytes, read }, {
+            checkSave('a lazy multi-session save' + (keepLoaded ? '' : ', evicting writer'), { bytes, read }, {
                 poses: merged(sources.project.poses, sources.added.poses, sources.camC_alone.poses, sources.camD_alone.poses),
                 groups: sources.project.groups,
                 sessions: [Object.assign({}, sources.project.sessions[0], { camX: 'camX.mp4', camY: 'camY.mp4' }), { camC: 'camC.mp4', camD: 'camD.mp4' }],

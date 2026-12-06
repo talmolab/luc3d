@@ -33,7 +33,7 @@
  * Writes OUT/lucid-<side>.json and prints a summary.
  */
 import { chromium } from 'playwright';
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execSync, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -57,10 +57,12 @@ const log = (m) => process.stdout.write(`[${new Date().toISOString().slice(11, 1
 let appDir = repoRoot, tmpApp = null;
 if (process.env.APP_REF) {
     tmpApp = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-synth-app-'));
-    execSync(`git archive ${process.env.APP_REF} | tar -x -C "${tmpApp}"`, { cwd: repoRoot, shell: '/bin/sh' });
+    // No shell: the ref is an argument, the archive goes to tar's stdin.
+    const archive = execFileSync('git', ['archive', process.env.APP_REF], { cwd: repoRoot, maxBuffer: 1 << 30 });
+    execFileSync('tar', ['-x', '-C', tmpApp], { input: archive });
     appDir = tmpApp;
 }
-const appSha = process.env.APP_REF ? execSync(`git rev-parse ${process.env.APP_REF}`, { cwd: repoRoot }).toString().trim()
+const appSha = process.env.APP_REF ? execFileSync('git', ['rev-parse', process.env.APP_REF], { cwd: repoRoot }).toString().trim()
     : execSync('git rev-parse HEAD', { cwd: repoRoot }).toString().trim() + ' (working tree)';
 // RESCORE=1: re-score the snapshots a previous run saved (lucid-<side>.json) against
 // the current truth.json and scoring, without running LUCID again.

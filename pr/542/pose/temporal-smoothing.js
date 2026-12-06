@@ -139,7 +139,7 @@ import {
     isPoints3dSmoothed,
     unsmoothedPoints3d,
     clearPoints3dSmoothed,
-} from './pose-data.js?v=5bbace9a62d3';
+} from './pose-data.js?v=2ee7efedfad7';
 import {
     ATA_DEFAULT_K,
     ATA_DEFAULT_HMAX,
@@ -147,9 +147,9 @@ import {
     ataSmoothSeriesInto,
     dltPointCovarianceInto,
     secondDifferenceSigma,
-} from './adaptive-temporal-averaging.js?v=5bbace9a62d3';
-import { cameraIncludedInSolves, solveReprojErrorThreshold } from './triangulation-core.js?v=5bbace9a62d3';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from './lazy-residency.js?v=5bbace9a62d3';
+} from './adaptive-temporal-averaging.js?v=2ee7efedfad7';
+import { cameraIncludedInSolves, solveReprojErrorThreshold } from './triangulation-core.js?v=2ee7efedfad7';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from './lazy-residency.js?v=2ee7efedfad7';
 
 // Identity id meaning "no identity" (matches `InstanceGroup`'s default).
 const NO_IDENTITY = -1;
@@ -659,16 +659,23 @@ function groupNeedsHydration(ctx, group) {
  * camera the solve may use, the node placed, not nulled. A released member
  * (`_lazy2d`) is read from the store row it would be hydrated from; one the
  * store cannot give back is skipped (callers hydrate such frames first).
+ * Views go in the session's camera order, so the result does not depend on
+ * the order the group's members were added in.
  * @returns {number} nodes given a covariance
  */
 function groupCovariancesInto(ctx, frameIdx, group, data, base, nNodes, cov, cbase) {
     if (ctx.cams.size < 2 || !group.instances) return 0;
     var memCam = ctx.memCam, memInst = ctx.memInst, memRow = ctx.memRow;
     var nm = 0;
-    for (var [camName, m] of group.instances) {
+    // In the session's camera order, never the group's insertion order: the
+    // sums in `dltPointCovarianceInto` round differently in another order, and
+    // a nearly degenerate point's covariance (two almost parallel rays) turns
+    // that last bit into a gate distance on the other side of k. The same
+    // group then smoothed differently depending on how Track All (or a reader)
+    // happened to insert its members: 134 mm on one point of a real recording.
+    for (var [camName, camera] of ctx.cams) {
+        var m = group.instances.get(camName);
         if (!m) continue;
-        var camera = ctx.cams.get(camName);
-        if (!camera) continue;
         var row = null;
         if (m._lazy2d) {
             if (!canReadStoreRows(ctx) || m._rawInstIndex == null) continue;

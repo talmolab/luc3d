@@ -21,8 +21,9 @@
  *   { type: 'error', message: string, name?: string }
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=5bbace9a62d3';   // local vendored 0.10.3 ESM
-import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=5bbace9a62d3';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=2ee7efedfad7';   // local vendored 0.10.3 ESM
+import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=2ee7efedfad7';
+import { guardH5Status } from './h5-status-guard.js?v=2ee7efedfad7';
 
 var h5wasmReady = false;
 var FS = null;
@@ -38,6 +39,10 @@ var wantColumnar = false;
 // empty result, for a loader that must know before it changes anything
 // (`checkSlpFileFormat` in import-export/file-io.js).
 var formatOnly = false;
+// `{ type: 'parse', poseDetail: true }` also gives each pose on the file's first
+// skeleton what a save writes back besides the pose, for a caller keeping them aside
+// (import-export/outside-frames.js). The poses on its other skeletons always have it.
+var wantPoseDetail = false;
 var pendingMessages = [];
 
 // --- Lazy H5 data service state ---
@@ -50,7 +55,7 @@ var lazyNFrames = 0;
 var lazyTransposed = false;
 var lazyTrackOccupancy = null; // optional, full array (small: nFrames * nTracks bytes)
 var lazyTracksVal = null;      // full decompressed tracks TypedArray (loaded once, fast indexing)
-var failedRead = null;         // the first read of the file that threw (see the init below)
+var failedRead = null;         // the first read of the file that failed (see the init below)
 
 // Initialize h5wasm, then drain any queued messages
 (async function () {
@@ -74,6 +79,11 @@ var failedRead = null;         // the first read of the file that threw (see the
                 throw e;
             }
         };
+        // The same for a read HDF5 says it gave up on (a damaged compressed chunk):
+        // nothing else reports that, and the try/catches below would take the error
+        // for a table the file doesn't have. HDF5 isn't stopped by this one, but the
+        // parse would still be missing what it couldn't read.
+        guardH5Status(h5wasm, function (e) { failedRead = failedRead || e; });
         h5wasmReady = true;
         progress('h5wasm initialized');
 
@@ -92,6 +102,7 @@ async function handleMessage(data) {
         slowCompound = !!data.slowCompound;
         wantColumnar = !!data.columnar;
         formatOnly = !!data.formatOnly;
+        wantPoseDetail = !!data.poseDetail;
         await parseSlp(data.file);
     } else if (data.type === 'open' && data.file) {
         openH5Lazy(data.file);
@@ -118,6 +129,13 @@ function progress(msg) {
 
 function throwIfFailedRead() {
     if (failedRead) throw failedRead;
+}
+
+/** What to tell the user about a failed parse, as it stands or with where it came from. */
+function parseErrorText(err) {
+    var errMsg = (err.message || String(err));
+    if (err.stack && !err.failedRead) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
+    return errMsg;
 }
 
 async function parseSlp(file) {
@@ -463,9 +481,7 @@ async function parseSlp(file) {
                         occluded: occludedFlags,
                         pointScores: ptScores,
                     };
-                    if (onFirst) {
-                        instances.push(instRecord);
-                    } else {
+                    if (!onFirst || wantPoseDetail) {
                         // What a save writes back besides the pose (outside-frames.js).
                         var rowFrom = instancesData.from_predicted ? Number(instancesData.from_predicted[ji]) : -1;
                         var rowTracking = instancesData.tracking_score ? Number(instancesData.tracking_score[ji]) : 0;
@@ -473,6 +489,10 @@ async function parseSlp(file) {
                         instRecord.fromPredicted = rowFrom === rowFrom ? rowFrom : -1;
                         instRecord.trackingScore = rowTracking === rowTracking ? rowTracking : 0;
                         if (pts.complete) instRecord.complete = Array.prototype.slice.call(pts.complete, ptStart, ptStart + rowNodes).map(Boolean);
+                    }
+                    if (onFirst) {
+                        instances.push(instRecord);
+                    } else {
                         if (!otherInstances) otherInstances = new Map();
                         if (!otherInstances.has(rowEntry)) otherInstances.set(rowEntry, []);
                         otherInstances.get(rowEntry).push(instRecord);
@@ -593,9 +613,7 @@ async function parseSlp(file) {
             postMessage({ type: 'error', message: err.message, name: err.name });
             return;
         }
-        var errMsg = (err.message || String(err));
-        if (err.stack) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
-        postMessage({ type: 'error', message: errMsg });
+        postMessage({ type: 'error', message: parseErrorText(err) });
     }
 }
 
@@ -942,9 +960,7 @@ function parseAnalysisH5(f, filename) {
     } catch (err) {
         try { f.close(); } catch (e) { }
         try { FS.unmount('/work'); } catch (e) { }
-        var errMsg = (err.message || String(err));
-        if (err.stack) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
-        postMessage({ type: 'error', message: errMsg });
+        postMessage({ type: 'error', message: parseErrorText(err) });
     }
 }
 
@@ -1092,9 +1108,7 @@ function openH5Lazy(file) {
 
     } catch (err) {
         closeLazy();
-        var errMsg = (err.message || String(err));
-        if (err.stack) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
-        postMessage({ type: 'error', message: errMsg });
+        postMessage({ type: 'error', message: parseErrorText(err) });
     }
 }
 
@@ -1205,7 +1219,7 @@ function closeLazy() {
  * WHY: the nested form is ~1.6M boxed `[x, y]` arrays + ~200k objects per
  * 36k-frame camera, and structured-cloning eight of those to the main thread was
  * most of what remained of a "Load Single Session Folder" once the compound
- * reads were fixed (~2 s of ~5 s on HardFight_1kModels). These buffers are
+ * reads were fixed (~2 s of ~5 s on an 8-camera fight recording). These buffers are
  * TRANSFERRED (zero-copy) instead.
  *
  * `skipRow(row)`, when given, leaves out a row (a pose on another skeleton).
@@ -1287,7 +1301,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
  * not a plain-numeric compound or lacks one of `fields`.
  *
  * WHY: `Dataset.value` on a compound dataset builds one JS array of small
- * TypedArrays PER ROW — measured ~7 µs per cell. On the HardFight_1kModels set
+ * TypedArrays PER ROW — measured ~7 µs per cell. On an 8-camera fight recording
  * (8 cameras × 36,000 frames, ~1.6M `pred_points` rows per camera) that was
  * ~52–58 s of a 72 s "Load Single Session Folder", every worker in parallel,
  * plus ~7 s for `instances`. This is a port of sleap-io.js's

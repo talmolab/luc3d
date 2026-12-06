@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["sleap-nn>=0.2.0"]
+# dependencies = ["sleap-nn>=0.3.5", "sleap-io", "torch", "opencv-python", "numpy"]
 # ///
 """
 Explain a real SLEAP prediction error: what would have to change in the frame
