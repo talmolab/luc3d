@@ -49,6 +49,13 @@ options):
 
 `HEADED=1` runs one file at a time (a visible window: see `scripts/browser-lock.mjs`).
 
+The browser unit suite (`tests/*.js`) has its own runner,
+`node tests/e2e/run-unit-tests.mjs`: it loads `tests/test-runner.html` (or
+`--page=<path>`) and fails on any failed test, and on any test file that threw
+while loading, which it names (`tests/test-framework.js` counts each as a
+failed test). `unit-runner-load-errors.mjs` checks that on the fixture pages in
+`tests/fixtures/load-errors/`.
+
 Environment switches (any file, through `lib/harness.mjs`):
 
 - `LUC3D_E2E_CHANNEL=chrome` runs Google Chrome instead of Playwright's
@@ -111,6 +118,13 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
 
 ## Tests
 
+- **`video-file-gone.mjs`** — a video file that goes away while the project is
+  open (real files moved by `rename`, in the real app): the view goes blank and
+  never shows another frame's picture, the status bar says so, stepping costs
+  almost nothing after the first failure, the seekbar preview and playback behave,
+  and everything recovers by itself, frame-accurate, when the file is back. Also
+  without the frame-accurate backend, when the `<video>` has given up, with a read
+  that hangs, and for images embedded in a `.slp`. Needs ffmpeg. A few minutes.
 - **`move-video-lazy-members.mjs`** — moving a view to another session must
   re-solve the origin session's groups from REAL 2D on a lazy project. A
   synthetic 4-camera project is reopened lazily (so non-resident frames' group

@@ -18,7 +18,7 @@
  *  8. The async walk equals the sync one, and stops when cancelled.
  *  9. `fmtShare` (ui/detection-filter-preview.js).
  * 10. `flagOutlierCameras`: the camera losing far more than the rest, with
- *     the real HardFight shape, and the cases it must NOT flag.
+ *     a real fight recording's shape, and the cases it must NOT flag.
  *
  * Run:  node tests/test-detection-filter-stats.mjs
  */
@@ -362,11 +362,11 @@ function eagerSession() {
 {
     const row = (name, removed, detections, extra) => Object.assign({ name, removed, detections, included: true }, extra || {});
     const names = (f) => f.map((x) => x.name).join();
-    // The real HardFight shape: sideC 984 of 7,204 removed, every other camera 0.
+    // A real fight recording's shape: sideC 984 of 7,204 removed, every other camera 0.
     const fight = [row('mid', 0, 20390), row('topB', 0, 21006), row('topC', 0, 20731), row('sideC', 984, 7204),
         row('topR', 0, 22208), row('topL', 0, 21118), row('sideL', 0, 20199), row('sideR', 0, 20510)];
     const f = F.flagOutlierCameras(fight, 'removed');
-    ok(names(f) === 'sideC' && near(f[0].share, 984 / 7204) && f[0].othersMedian === 0, `HardFight: sideC flagged (${names(f)})`);
+    ok(names(f) === 'sideC' && near(f[0].share, 984 / 7204) && f[0].othersMedian === 0, `fight recording: sideC flagged (${names(f)})`);
 
     ok(F.flagOutlierCameras([row('a', 4, 1000), row('b', 1, 1000), row('c', 1, 1000)], 'removed').length === 0,
         '0.4% against 0.1% is not "far more" (under 5 points)');

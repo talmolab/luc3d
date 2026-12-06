@@ -59,6 +59,11 @@ export const REBASED_CALIBRATION_NAME = 'calibration-rebased.toml';
  * `cage`; a cage made with another calibration (the original beside a
  * re-based one) is in another frame, and none comes back.
  *
+ * A macOS AppleDouble sidecar (`._<name>`, which macOS writes beside every
+ * file with extended attributes on exFAT/FAT drives and SMB shares) matches
+ * too and sorts first ('.' before 'c'): it is binary, parses to no cameras,
+ * and is never a candidate or a cage, nor named in `ambiguous`.
+ *
  * Does not mutate its argument: the loaders keep scanning afterwards, and
  * re-ordering their list under them would be a nasty thing to debug.
  *
@@ -70,6 +75,7 @@ export const REBASED_CALIBRATION_NAME = 'calibration-rebased.toml';
  */
 export function pickCalibrationFile(matches) {
     if (!matches || !matches.length) return { file: null, ambiguous: [], cage: null };
+    matches = matches.filter(function (f) { return String(f && f.name || '').indexOf('._') !== 0; });
     var isCage = function (f) { return /\.cage\.json$/i.test(String(f && f.name || '')); };
     var cages = matches.filter(isCage);
     matches = matches.filter(function (f) { return !isCage(f); });
@@ -93,4 +99,30 @@ export function pickCalibrationFile(matches) {
     var cage = null;
     for (var k = 0; k < cages.length; k++) if (cages[k].name.toLowerCase() === stem + '.cage.json') { cage = cages[k]; break; }
     return { file: pick, ambiguous: others, cage: cage };
+}
+
+/**
+ * What a folder loader tells the user when the calibration file it picked gave
+ * it no cameras, or '' when there is nothing to say.
+ *
+ * A calibration file that is present but reads as nothing (a parse that
+ * throws, or one that finds no camera, e.g. a `calibration.toml` saved as
+ * UTF-16 by Windows PowerShell 5.1's `>`) used to turn the session into an
+ * uncalibrated one with no word: the loaders only warned on a throw, and that
+ * warning was overwritten by the load's final status. A folder with NO
+ * calibration file stays silent (pass `fileName` null).
+ *
+ * @param {string|null} fileName - the picked calibration file's name, or null
+ * @param {number} cameraCount - cameras read from it
+ * @param {*} [error] - what the parser threw, if it did
+ * @param {string} [text] - the file's text as read, for an encoding hint
+ * @returns {string}
+ */
+export function calibrationReadNote(fileName, cameraCount, error, text) {
+    if (!fileName || (cameraCount > 0 && !error)) return '';
+    var why = error ? 'could not be read (' + String(error && error.message || error) + ')'
+        : 'has no cameras LUC3D can read';
+    var hint = (typeof text === 'string' && /[\u0000�]/.test(text))
+        ? ' (it does not look like UTF-8 text: save it as UTF-8)' : '';
+    return 'calibration file ' + fileName + ' ' + why + hint + ', so it was not used';
 }
