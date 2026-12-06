@@ -8,17 +8,17 @@
 import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
-    toBoxedPoints3d, someValidPoint3d, pooledPoints3d,
+    toBoxedPoints3d, pooledPoints3d,
 } from '../pose/pose-data.js';
 import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js';
 import {
     getInstanceGroupsForFrame, storeReprojectedInstances, reprojectPoints,
 } from '../pose/triangulation.js';
-import { OnDemandVideoDecoder, hasEmbeddedVideos, closeEmbeddedFrames } from '../loading/video.js';
+import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js';
 import { readBlobRange } from '../loading/cold-read-guard.js';
 import { createDemoSkeleton } from '../demo-data.js';
 import {
-    pickFiles, parseCalibrationJSON, buildSlpLabelsAllViews,
+    pickFiles, parseCalibrationJSON,
 } from './file-io.js';
 import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js';
 import {
@@ -42,8 +42,6 @@ import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js
 import { slpHasEmbeddedImages } from './slp-import.js';
 import { fitTimelineToData } from '../ui/timeline-controller.js';
 import { handleLoadSlpFile } from './slp-import.js';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
     openProjectWriter, streamSessionIntoWriter, finalizeProjectWriter,
@@ -59,10 +57,13 @@ import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-f
 import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js';
 import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js';
 import { buildSaveProvenance } from './slp-provenance.js';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js';
+import { withUnopenedSessions } from './unopened-sessions.js';
+import { buildProjectSlpLabels } from './slp-labels-build.js';
 import { withCompactSave } from './compact-save.js';
 import { showCompactSaveModal } from '../ui/compact-save-modal.js';
 import { fileSystemAccessHint } from '../ui/browser-hints.js';
+import { readImagesFromSavedFile } from './slp-import.js';
+import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js';
 import { saveStartFolder } from '../loading/recording-folder.js';
 import { setPageDirty, setPageProject } from '../ui/page-title.js';
 
@@ -698,6 +699,7 @@ var SAVE_STEP_LABELS = {
     refs: 'Collecting 3D groups',          // counted, over grouped frames
     header: 'Writing 3D groups and points',
     frames: 'Writing 2D poses',
+    images: 'Copying images',              // counted, over images
     finish: 'Finishing the file',
     eager: 'Writing the file',
     download: 'Opening the save dialog',
@@ -705,12 +707,29 @@ var SAVE_STEP_LABELS = {
 
 /**
  * The step list a save will report, in order: the streaming path's four stages
- * or the eager path's one, plus Brave's download hand-off.
+ * or the eager path's one, then copying a project's embedded images into the file,
+ * plus Brave's download hand-off.
  */
-function saveSteps(streaming, download) {
-    var steps = streaming ? ['refs', 'header', 'frames', 'finish'] : ['eager'];
+function saveSteps(streaming, download, images) {
+    var steps = streaming ? ['refs', 'header', 'frames'] : ['eager'];
+    if (images) steps.push('images');
+    if (streaming || images) steps.push('finish');
     if (download) steps.push('download');
     return steps;
+}
+
+/** Whether the project being saved holds embedded images, which a save copies into the file. */
+function projectHasImages() {
+    return sessionsToSave().some(function (s) { return s && anyEmbeddedVideo(sessionVideoFilesForSave(s)); });
+}
+
+/** A file name for a save: SLEAP's name for a file with its images in it, when this one has them. */
+function suggestedSaveName() {
+    var stem = 'project';
+    if (state.sessions.length === 1 && state.session.name) {
+        stem = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+    }
+    return stem + (projectHasImages() ? '.pkg.slp' : '.slp');
 }
 
 /**
@@ -790,16 +809,6 @@ async function buildSlpBytes(opts) {
     var SIO = window.SleapIO;
     var onProgress = opts.onProgress || null;
 
-    var allLabeledFrames = [];
-    var allVideos = [];
-    var allSessions = [];
-    var allSkeletons = [];
-    var allTracks = [];
-    var allIdentities = [];
-    var seenSkeletonNames = new Set();
-    var seenTrackNames = new Set();
-    var allSuggestions = [];
-
     var sessionsToExport = sessionsToSave();
 
     // Before anything changes. `quickSave` and `saveProjectSlp` have asked already;
@@ -827,6 +836,27 @@ async function buildSlpBytes(opts) {
                 _pcAdded.join(', '));
         }
     }
+
+    // A project with embedded images: each path below writes the labels as usual, to
+    // bytes rather than the sink, then the images go in (`slp-image-save.js`). The plan
+    // is left in `opts.images`: the caller has the project read them from the saved file.
+    var hasImages = projectHasImages();
+    var imagePlan = opts.images || [];
+    var withImages = function (labelsBytes) {
+        return addImagesToSlp(labelsBytes, imagePlan, {
+            sink: opts.sink, onProgress: onProgress, scratch: globalThis.__lucidSaveScratch || null,
+        });
+    };
+    // The labels' own last step: finishing comes after the images.
+    var labelsProgress = hasImages && onProgress
+        ? function (stage, done, total, unit) { return stage === 'finish' ? null : onProgress(stage, done, total, unit); }
+        : onProgress;
+    var noteStreamedImages = function (ctx, written) {
+        written.forEach(function (w) {
+            noteEmbeddedVideos(w.refGraph.sioSession, sessionVideoFilesForSave(w.session), imagePlan);
+        });
+        adoptEmbeddedVideos(SIO, imagePlan, ctx.allVideos);
+    };
 
     // Large lazy prediction sessions: build the file INCREMENTALLY via sleap-io.js's
     // streaming writer so the whole ~108k×N-frame graph is never resident and no
@@ -870,112 +900,47 @@ async function buildSlpBytes(opts) {
             });
             console.log('[save-slp] lazy session → streaming writer (', lazySess.lazyLoader.nFrames, 'frames ×',
                 lazySess.cameras.length, 'cameras )');
-            return await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles,
-                { sink: opts.sink || undefined, chunkBytes: opts.chunkBytes, provenance: buildSaveProvenance(withUnopenedSessions([lazySess])), onProgress: onProgress });
+            var streamedOne = await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles, {
+                sink: hasImages ? undefined : (opts.sink || undefined),
+                chunkBytes: opts.chunkBytes,
+                provenance: buildSaveProvenance(withUnopenedSessions([lazySess])),
+                onProgress: labelsProgress,
+                beforeWriting: hasImages ? noteStreamedImages : undefined,
+            });
+            return imagePlan.length > 0 ? await withImages(streamedOne) : streamedOne;
         }
-        // The project goes on being worked on after a save: keep every session loaded.
-        return await saveAllSessionsStreaming(sessionsToExport, { sink: opts.sink, chunkBytes: opts.chunkBytes, onProgress: onProgress, keepLoaded: true });
+        var streamed = await saveAllSessionsStreaming(sessionsToExport, {
+            sink: hasImages ? undefined : opts.sink,
+            chunkBytes: opts.chunkBytes,
+            onProgress: labelsProgress,
+            beforeWriting: hasImages ? noteStreamedImages : undefined,
+            // The project goes on being worked on after a save: keep every session loaded.
+            keepLoaded: true,
+        });
+        return imagePlan.length > 0 ? await withImages(streamed) : streamed;
     }
 
     // The eager writer below runs without a break: show its one step first.
     if (onProgress) await onProgress('eager');
 
-    for (var si = 0; si < sessionsToExport.length; si++) {
-        var sess = sessionsToExport[si];
-
-        // Debug: count 3D data in this session
-        var dbgGroupCount = 0, dbgWith3d = 0;
-        for (var [_dbgFi, _dbgGroups] of sess.instanceGroups) {
-            for (var _dbgG of _dbgGroups) {
-                dbgGroupCount++;
-                if (someValidPoint3d(_dbgG.points3d)) dbgWith3d++;
-            }
-        }
-        console.log('[save-slp] Session', si, '(' + sess.name + '):', sess.frameGroups.size, 'frames,',
-            dbgGroupCount, 'instance groups,', dbgWith3d, 'with 3D points,',
-            sess.cameras.length, 'cameras:', sess.cameras.map(function(c){return c.name;}).join(', '));
-
-        // Find views and videoFiles for this session
-        var sessViews = state.views.filter(function (v) {
+    // Every session's Labels, merged (import-export/slp-labels-build.js,
+    // shared with the command-line LUCID): the views and video files of each
+    // session's cameras.
+    var labels = buildProjectSlpLabels(sessionsToExport, function (sess) {
+        return state.views.filter(function (v) {
             return sess.cameras.some(function (c) { return c.name === v.name; });
         });
-        var sessVideoFiles = state.videoFiles.filter(function (vf) {
+    }, function (sess) {
+        return state.videoFiles.filter(function (vf) {
             return sess.cameras.some(function (c) { return c.name === vf.assignedCamera; });
         });
-
-        // Poses LUC3D does not show go back on their own video and skeleton.
-        var sessOutside = outsideFramesForSave(sess);
-        // A video only a suggestion names joins this list, so this goes before the
-        // Labels are built.
-        var sessListed = sessOutside || { videos: [], placedVideos: new Map() };
-        var sessSuggestions = suggestionsForSave(sess, sessListed);
-        var sessPlaces = instancePlacesForSave(sess.unopenedSessions);
-        var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles, sessPlaces);
-
-        var sessOutsideBase = allLabeledFrames.length + (sessLabels.labeledFrames || []).length;
-
-        // Merge into combined Labels
-        allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || [], sessOutside ? sessOutside.labeledFramesFor(sessLabels) : []);
-        allVideos = allVideos.concat(sessLabels.videos || [], sessListed.videos);
-        for (var sk = 0; sk < (sessLabels.skeletons || []).length; sk++) {
-            var skel = sessLabels.skeletons[sk];
-            if (!seenSkeletonNames.has(skel.name)) {
-                allSkeletons.push(skel);
-                seenSkeletonNames.add(skel.name);
-            }
-        }
-        var sessAllTracks = (sessLabels.tracks || []).concat(sessOutside ? sessOutside.tracks : []);
-        for (var ti = 0; ti < sessAllTracks.length; ti++) {
-            var trk = sessAllTracks[ti];
-            if (!seenTrackNames.has(trk.name)) {
-                allTracks.push(trk);
-                seenTrackNames.add(trk.name);
-            }
-        }
-        allIdentities = allIdentities.concat(sessLabels.identities || []);
-        allSessions = allSessions.concat(sessLabels.sessions || []);
-        // SLEAP's frames to label next, each on this header's video for it.
-        allSuggestions = allSuggestions.concat(sessSuggestions(sessLabels.videos));
-        // The sessions of this session's file that nobody opened go right after it.
-        if (sess.unopenedSessions) {
-            allSessions = allSessions.concat(unopenedSessionsForEagerSave(SIO, sess, sessLabels, sessOutside, sessOutsideBase, allVideos, allIdentities, sessPlaces));
-        }
-    }
-
-    // Re-point every instance's track to the canonical (deduped) Track object
-    // for its NAME. buildSlpLabelsAllViews creates a fresh SIO.Track array per
-    // session, but the allTracks dedup above keeps only the FIRST session's
-    // object per shared name. sleap-io serializes each instance's track via
-    // labels.tracks.indexOf(instance.track) using OBJECT IDENTITY, so a later
-    // session's instance still pointing at its own (discarded) Track object
-    // would serialize as -1 (trackless) — dropping the track on any shared-name
-    // track. Mapping every instance.track to the canonical object makes indexOf
-    // resolve it to the correct global slot. (Tracks are then re-localized to
-    // each session's own list by NAME on load — see slp-import.js.)
-    var canonicalTrackByName = {};
-    for (var ctI = 0; ctI < allTracks.length; ctI++) {
-        canonicalTrackByName[allTracks[ctI].name] = allTracks[ctI];
-    }
-    for (var lfI = 0; lfI < allLabeledFrames.length; lfI++) {
-        var lfInsts = allLabeledFrames[lfI].instances || [];
-        for (var inI = 0; inI < lfInsts.length; inI++) {
-            var sioInst = lfInsts[inI];
-            if (sioInst && sioInst.track && canonicalTrackByName[sioInst.track.name]) {
-                sioInst.track = canonicalTrackByName[sioInst.track.name];
-            }
-        }
-    }
-
-    var labels = new SIO.Labels({
-        labeledFrames: allLabeledFrames,
-        videos: allVideos,
-        skeletons: allSkeletons,
-        tracks: allTracks,
-        suggestions: suggestionsInFileOrder(allSuggestions),
-        identities: allIdentities,
-        sessions: allSessions,
-        // Keeps the loaded files' provenance (slp-provenance.js).
-        provenance: buildSaveProvenance(withUnopenedSessions(sessionsToExport)),
+    }, {
+        // A project with embedded images: each session's embedded videos are noted,
+        // then the header's videos take them (slp-image-save.js).
+        onSessionLabels: hasImages ? function (sess, sessLabels) {
+            noteEmbeddedVideos(sessLabels.sessions[0], sessionVideoFilesForSave(sess), imagePlan);
+        } : null,
+        beforeLabels: function (allVideos) { adoptEmbeddedVideos(SIO, imagePlan, allVideos); },
     });
 
     // PR 5.2: export sleap-io.js's canonical bytes directly. The typed graph
@@ -985,7 +950,8 @@ async function buildSlpBytes(opts) {
     // typed importer round-trips. The old v0.6-compat post-pass (hand-rolled
     // sessions_json + flat→compound rewrite + format_id 1.4) is gone; SLEAP >=
     // 1.6 (sleap-io >= 0.7) reads the raw flat-matrix output natively.
-    return await SIO.saveSlpToBytes(labels);
+    var labelsBytes = await SIO.saveSlpToBytes(labels);
+    return imagePlan.length > 0 ? await withImages(labelsBytes) : labelsBytes;
 }
 
 /**
@@ -1220,6 +1186,9 @@ export async function finalizeMultiSessionSave(handle, opts) {
     // The Save progress card's hook (see `buildSessionSlpBytesStreaming`): the
     // same stages, with the 2D step counted over sessions.
     var onProgress = (opts && opts.onProgress) || null;
+    if (opts && opts.beforeWriting) {
+        opts.beforeWriting(handle.ctx, handle.pending.map(function (p) { return { session: p.session, refGraph: p.refGraph }; }));
+    }
     if (onProgress) await onProgress('header');
     var writerSessions = [];
     handle.pending.forEach(function (p) { writerSessions.push.apply(writerSessions, [p.refGraph.sioSession].concat(p.refGraph.unopened)); });
@@ -1291,14 +1260,30 @@ export async function saveAllSessionsStreaming(sessions, opts) {
 }
 
 /**
- * What a save leaves out of a project with images embedded in its `.slp`. A save
- * writes the poses and each video's name, not the images, so the menus never make
- * that `.slp` the save target (`ui/ui-wiring.js`), and the status says so here.
+ * What a save leaves out: images in the opened `.slp` that no session holds. The menus
+ * do not make that file the save target (`ui/ui-wiring.js`), so they are still in it.
  */
-function embeddedImagesSaveNote() {
-    return hasEmbeddedVideos(state)
-        ? '. Labels only: the images are still in the file you opened, not in this one'
+function imagesLeftOutNote() {
+    var n = state.embeddedImagesLeftOut;
+    return n > 0
+        ? '. Not in this file: ' + n.toLocaleString('en-US') + ' video(s) in the file you opened that are in no session'
         : '';
+}
+
+/**
+ * Have the project read its images from the file just saved, which may have replaced the
+ * one they were read from. The save itself is done either way: returns what to tell the user.
+ */
+async function readImagesFromSaved(fileHandle, plan) {
+    try {
+        await readImagesFromSavedFile(await fileHandle.getFile(), plan);
+        // A frame on its way when the workers changed came back empty.
+        if (videoController && !state.isPlaying) await videoController.seekToFrame(state.currentFrame);
+        return '';
+    } catch (err) {
+        console.error('Could not read the images back from the saved file:', err);
+        return '. Its images could not be read back from it: ' + err.message;
+    }
 }
 
 export async function quickSave(previousFile) {
@@ -1320,12 +1305,8 @@ export async function quickSave(previousFile) {
                 await saveProjectSlp();
                 return;
             }
-            var filename = 'project.slp';
-            if (state.sessions.length === 1 && state.session.name) {
-                filename = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.slp';
-            }
             var pickOpts = {
-                suggestedName: filename,
+                suggestedName: suggestedSaveName(),
                 types: [{
                     description: 'SLEAP Labels',
                     accept: { 'application/x-hdf5': ['.slp'] }
@@ -1349,14 +1330,16 @@ export async function quickSave(previousFile) {
 
         state.isSaving = true;
         setStatus('Saving...', 'warning');
-        var bytesWritten = await writeProjectToHandle(state.slpFileHandle, 'Save');
+        var written = await writeProjectToHandle(state.slpFileHandle, 'Save', { readImagesBack: true });
+        var bytesWritten = written.bytesWritten;
+        var imagesNote = written.imagesNote + imagesLeftOutNote();
         state.isSaving = false;
         hideLoading();
         clearDirty();
         // The project is now the file it was saved to (Save As retitles the tab).
         if (state.slpFileHandle && state.slpFileHandle.name) setPageProject(state.slpFileHandle.name);
         var sizeMB = (bytesWritten / 1024 / 1024).toFixed(1);
-        setStatus('Saved (' + sizeMB + ' MB)' + embeddedImagesSaveNote(), hasEmbeddedVideos(state) ? 'warning' : 'success');
+        setStatus('Saved (' + sizeMB + ' MB)' + imagesNote, imagesNote ? 'warning' : 'success');
     } catch (err) {
         state.isSaving = false;
         hideLoading();
@@ -1372,16 +1355,25 @@ export async function quickSave(previousFile) {
 }
 
 /**
- * Build the project file and write it to `handle`; returns the bytes written.
- * Shared by Save and Save Compact Copy. On a failed or cancelled save the swap file
- * is discarded (abort), never closed: close() would overwrite the file at `handle`
- * with a partial or empty one. Rethrows, for the caller's status.
+ * Build the project file and write it to `handle`. Shared by Save and Save Compact
+ * Copy. A project's embedded images go into the file too (`slp-image-save.js`). On a
+ * failed or cancelled save the swap file is discarded (abort), never closed: close()
+ * would overwrite the file at `handle` with a partial or empty one, and that file may
+ * be the one the project's images are read from. Rethrows, for the caller's status.
+ *
+ * @param {FileSystemFileHandle} handle
+ * @param {string} title - the progress card's
+ * @param {{readImagesBack?: boolean}} [opts] - Save: afterwards the project reads its
+ *   images from the file just written, which may have replaced the one they came from.
+ *   A copy leaves the project reading its own file.
+ * @returns {Promise<{bytesWritten: number, imagesNote: string}>} `imagesNote` is for
+ *   the status: empty unless the images could not be read back
  */
-async function writeProjectToHandle(handle, title) {
+async function writeProjectToHandle(handle, title, opts) {
     // The progress card goes up only AFTER the picker: it needs the click's
     // user activation, which an awaited paint first could lose.
     await ensureSleapIO();
-    var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), false));
+    var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), false, projectHasImages()));
     showLoading('Preparing to save…', { title: title });
 
     // Stream straight to the file handle when the streaming path is used
@@ -1395,9 +1387,10 @@ async function writeProjectToHandle(handle, title) {
     var bytesWritten = 0;
     var sink = {
         setTotalBytes: function (n) { progress.diskTotal(n); },
+        // A chunk is bytes, or a Blob when a project's images come from a file on disk.
         write: async function (chunk) {
             await writable.write(chunk);
-            bytesWritten += chunk.byteLength;
+            bytesWritten += chunk.byteLength !== undefined ? chunk.byteLength : chunk.size;
             await progress.disk(bytesWritten);
         },
         close: async function () {
@@ -1409,7 +1402,8 @@ async function writeProjectToHandle(handle, title) {
         // `__lucidSaveChunkBytes` (tests only) shrinks the write chunks so a
         // small file still reaches the disk in several writes.
         var chunkBytes = globalThis.__lucidSaveChunkBytes || DISK_CHUNK_BYTES;
-        var bytes = await buildSlpBytes({ sink: sink, onProgress: progress, chunkBytes: chunkBytes });
+        var images = [];
+        var bytes = await buildSlpBytes({ sink: sink, onProgress: progress, chunkBytes: chunkBytes, images: images });
         if (bytes) {
             // Eager (non-streaming) path returned bytes directly instead of
             // using the sink — write them out now, in chunks, so the disk
@@ -1429,7 +1423,8 @@ async function writeProjectToHandle(handle, title) {
         }
         throw err;
     }
-    return bytesWritten;
+    var imagesNote = images.length > 0 && opts && opts.readImagesBack ? await readImagesFromSaved(handle, images) : '';
+    return { bytesWritten: bytesWritten, imagesNote: imagesNote };
 }
 
 /**
@@ -1457,7 +1452,7 @@ export async function saveCompactCopy(opts) {
     state.isSaving = true;
     setStatus('Saving a compact copy...', 'warning');
     try {
-        var bytesWritten = await withCompactSave(function () { return writeProjectToHandle(handle, 'Save compact copy'); });
+        var bytesWritten = (await withCompactSave(function () { return writeProjectToHandle(handle, 'Save compact copy'); })).bytesWritten;
         state.isSaving = false;
         hideLoading();
         setStatus('Saved a compact copy, ' + (bytesWritten / 1024 / 1024).toFixed(1) + ' MB, as ' + (handle.name || 'the chosen file') +
@@ -1503,30 +1498,26 @@ export async function saveProjectSlp() {
             : 'Building SLP...', 'warning');
         showLoading('Preparing to save…', { title: 'Save' });
         await ensureSleapIO();
-        var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), true));
+        var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), true, projectHasImages()));
 
         var bytes = await buildSlpBytes({ onProgress: progress });
         await progress('download');
         var blob = new Blob([bytes], { type: 'application/x-hdf5' });
         bytes = null;   // the Blob holds its own copy: let this one go before the download
 
-        var filename = 'project.slp';
-        if (state.sessions.length === 1 && state.session.name) {
-            filename = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.slp';
-        }
-
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = filename;
+        a.download = suggestedSaveName();
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 
+        var leftOut = imagesLeftOutNote();
         setStatus('Project saved as SLP (' + (blob.size / 1024 / 1024).toFixed(1) + ' MB)' +
-            (fsaHint ? ' — downloaded, not saved in place. ' + fsaHint : '') + embeddedImagesSaveNote(),
-            hasEmbeddedVideos(state) ? 'warning' : 'success');
+            (fsaHint ? ' — downloaded, not saved in place. ' + fsaHint : '') + leftOut,
+            leftOut ? 'warning' : 'success');
     } catch (err) {
         if (err && err.name === 'SaveCancelledError') {
             setStatus('Save cancelled', 'warning');

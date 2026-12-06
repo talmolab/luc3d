@@ -7,6 +7,7 @@
 // playback-rate helper. Extracted from app.js per the consolidated
 // Pass 3 plan, Module 9.
 
+import { triangulateAllRoute } from '../pose/triangulate-all-core.js';
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline, VIEW_NAMES,
          getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js';
@@ -51,7 +52,7 @@ import { isNewerSlpFormatError } from '../loading/slp-format-check.js';
 import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
          loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js';
-import { OnDemandVideoDecoder, VideoController, hasEmbeddedVideos } from '../loading/video.js';
+import { OnDemandVideoDecoder, VideoController } from '../loading/video.js';
 import { loadDemoProject } from '../loading/demo-project.js';
 
 // Pass 3i-1: tracker functions moved out of app.js.
@@ -1615,9 +1616,9 @@ export function setupMenus() {
                 if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                 handleLoadProject();
             }
-            // Never a file with embedded images: a save writes no images, so it would
+            // Never a file with images no session holds: a save leaves them out, so it would
             // destroy them. The next Save asks where to save instead.
-            if (hasEmbeddedVideos(state)) state.slpFileHandle = null;
+            if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;
         } else {
             handleLoadProject();
         }
@@ -1682,7 +1683,7 @@ export function setupMenus() {
                     if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     handleLoadSlpFile(slpFiles[0]);
                 }
-                if (hasEmbeddedVideos(state)) state.slpFileHandle = null;   // see menuLoadProject
+                if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;   // see menuLoadProject
             } else {
                 var slpFiles = await pickFiles({ accept: '.slp,.h5' });
                 if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
@@ -3224,10 +3225,11 @@ export function setupUI() {
     // (or the default when given none).
     wireActionMenu('triangulateDropdown', {
         all: function () {
-            var method = getDefaultTriangulationMethod();
-            if (method === 'ba') {
+            // pose/triangulate-all-core.js `triangulateAllRoute` (the CLI reads it too).
+            var route = triangulateAllRoute(getDefaultTriangulationMethod(), state.session);
+            if (route === 'ba') {
                 triangulateAllFrames('ba');
-            } else if (state.session && state.session.identities.length > 0) {
+            } else if (route === 'identity') {
                 groupByIdentityAndTriangulateAll('dlt');
             } else {
                 triangulateAllFrames('dlt');

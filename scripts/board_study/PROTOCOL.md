@@ -15,8 +15,8 @@ squares; *fine* has more, smaller squares. Plate sizes are in mm.
 
 | Rig size | Example rigs | Boards to record |
 |---|---|---|
-| Small: one home cage, cameras within ~60 cm | ChronicRecord (4 cameras), DoublePoke box, Rig205 | 200×150 coarse, 200×150 fine, **300×200 coarse** (owned), 300×200 fine |
-| Medium: an arena of ~0.5–1 m | the 8-camera arena rig (2026), SLAP, Polina's rig | **300×200 coarse** (owned), **400×300 coarse** (owned), 400×300 fine, 600×400 fine, 9×15 custom (25 mm squares) |
+| Small: one home cage, cameras within ~60 cm | a 4-camera home cage, an 8-camera mouse box, a 3-camera 120 fps rig | 200×150 coarse, 200×150 fine, **300×200 coarse** (owned), 300×200 fine |
+| Medium: an arena of ~0.5–1 m | the 8-camera arena rig (2026), SLAP, another 8-camera rig | **300×200 coarse** (owned), **400×300 coarse** (owned), 400×300 fine, 600×400 fine, 9×15 custom (25 mm squares) |
 | Large: a room-size arena or many cameras | 18-camera rig, marmoset cages | **600×400 coarse** (owned), 600×400 fine, 800×600 coarse, 800×600 fine, 9×15 custom (38 mm squares) |
 
 **Bold** = the lab seems to own it already (found in past recordings: the 14×9-square

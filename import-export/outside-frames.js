@@ -49,7 +49,7 @@
  */
 
 import { Instance, pooledPoints3d } from '../pose/pose-data.js';
-import { makePooledSioInstances } from './file-io.js';
+import { makePooledSioInstances } from './slp-labels-build.js';   // DOM-free (was file-io.js)
 import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js';
 import { shownSkeletonEntry } from '../loading/poses-not-shown.js';
 import { identityCatalogFinder, writeFileLabels } from './detection-labels.js';
@@ -68,8 +68,8 @@ function newHeaderVideo(SIO, filename, shape) {
 /**
  * The video a header lists for frames outside a session. The file's own record when
  * it has a usable one, so the filename, shape and everything else LUC3D does not
- * read survive. A save does not copy embedded images, so such a video is replaced by
- * its source video. A video the file does not list at all (`id` past the end of
+ * read survive. A save copies the images of a session's cameras only (`slp-image-save.js`),
+ * so such a video is replaced by its source video. A video the file does not list at all (`id` past the end of
  * `videos_json`, as older LUC3D saves left it) gets a placeholder, so the poses stay
  * apart from every other video's and Python can open the file.
  *
@@ -430,7 +430,7 @@ export function noteVideoReaders(readers, session, entry, claimedVideos, videoId
 export function keepOtherSkeletonFrames(slpData, readers, fallback, fallbackEntry) {
     var entries = fileSkeletons(slpData);
     if (entries.length <= 1 && fallbackEntry) return;
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     var trackByName = new Map();
     function trackOf(trackIdx) {
         // `null >= 0` is true in JS.
@@ -636,7 +636,7 @@ function skeletonSignature(skeleton) {
  *   session's are its store's.
  */
 export function outsideFramesForSave(session) {
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     // A lazy session on this path (a project mixing lazy and eager sessions): its
     // store holds them, and the eager writer would otherwise leave them behind.
     var loader = session.lazyLoader;

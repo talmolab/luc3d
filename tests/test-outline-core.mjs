@@ -239,7 +239,7 @@ console.log('\n11. Skeletons: the tail chain and an animal from an instance');
     check(normalizeAnimal({ body: [1, 2, NaN, 3], segments: [0, 0, 1, NaN], tail: [1, 1] }).body.length === 2, 'normalizeAnimal drops non-finite points, short tails');
 }
 
-console.log('\n12. The DoublePoke skeleton: every tail node hangs off TTI (no tail path)');
+console.log('\n12. A star skeleton: every tail node hangs off TTI (no tail path)');
 {
     const dp = ['Nose', 'Ear_R', 'Ear_L', 'TTI', 'TailTip', 'Head', 'Trunk', 'Tail_0', 'Tail_1', 'Tail_2', 'Shoulder_left', 'Shoulder_right', 'Haunch_left', 'Haunch_right', 'Neck'];
     const e = [[3, 5], [3, 7], [3, 8], [3, 9], [3, 12], [3, 13], [3, 6], [3, 4], [5, 0], [5, 14], [5, 10], [5, 11], [5, 1], [5, 2]];
