@@ -19,26 +19,27 @@ import {
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
     markPoints3dFromFile,
-} from '../pose/pose-data.js?v=e6d02a70b8d1';
-import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js?v=e6d02a70b8d1';
-import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=e6d02a70b8d1';
-import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=e6d02a70b8d1';
-import { readVisibilityMetadata } from './visibility-metadata.js?v=e6d02a70b8d1';
-import { readPlaneMetadata, planeMetadataConflict } from './plane-metadata.js?v=e6d02a70b8d1';
-import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=e6d02a70b8d1';
-import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=e6d02a70b8d1';
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=e6d02a70b8d1';
-import { remapTrackIdx } from '../loading/track-union.js?v=e6d02a70b8d1';
-import { adoptTypedLabels, adoptIdentityMetadata } from './detection-labels.js?v=e6d02a70b8d1';
+} from '../pose/pose-data.js?v=09caeaad2c9e';
+import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js?v=09caeaad2c9e';
+import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=09caeaad2c9e';
+import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=09caeaad2c9e';
+import { readVisibilityMetadata } from './visibility-metadata.js?v=09caeaad2c9e';
+import { readPlaneMetadata, planeMetadataConflict } from './plane-metadata.js?v=09caeaad2c9e';
+import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=09caeaad2c9e';
+import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=09caeaad2c9e';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=09caeaad2c9e';
+import { remapTrackIdx } from '../loading/track-union.js?v=09caeaad2c9e';
+import { adoptTypedLabels, adoptIdentityMetadata } from './detection-labels.js?v=09caeaad2c9e';
 import { reconcileSessionIdentities, typedSessionGroups, applyMovedGroupIdentities,
-         reconcileSessionTracks, remapFrameIdentityTrackSlots } from './file-edits.js?v=e6d02a70b8d1';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=e6d02a70b8d1';
+         reconcileSessionTracks, remapFrameIdentityTrackSlots } from './file-edits.js?v=09caeaad2c9e';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=09caeaad2c9e';
 import { sessionSkeletonEntry, fileSkeletons, noteVideoReaders, keepOutsideFrames, keepOtherSkeletonFrames,
          ownVideoOfColumnar, ownVideoOfFrames, keepOutsideColumnarFrames, keepCameraOtherSkeletonFrames,
-         groupLinksPoseNotShown, keepGroupAside } from './outside-frames.js?v=e6d02a70b8d1';
-import { videosClaimedBy } from './slp-merge.js?v=e6d02a70b8d1';
-import { keepSuggestions } from './kept-suggestions.js?v=e6d02a70b8d1';
-import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js?v=e6d02a70b8d1';
+         groupLinksPoseNotShown, keepGroupAside } from './outside-frames.js?v=09caeaad2c9e';
+import { videosClaimedBy } from './slp-merge.js?v=09caeaad2c9e';
+import { keepSuggestions } from './kept-suggestions.js?v=09caeaad2c9e';
+import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js?v=09caeaad2c9e';
+import { adoptProvenanceCage } from '../pose/cage-mirrors.js?v=09caeaad2c9e';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through
@@ -1120,6 +1121,8 @@ export async function buildSessionFromSlpData(slpData, slpSessIdx, skeleton, opt
     // The file's provenance (e.g. campy-live-export's records), written back on save.
     session.fileProvenance = fileSessionProvenance(slpData.provenance,
         fileSessionNames(slpData.sessions), slpSessIdx);
+    // A campy cage the file carries (campy-label-pack), moved onto these cameras.
+    adoptProvenanceCage(session);
     // What the file says about each camera's video, for a save with none loaded.
     session.fileVideos = new Map();
     for (var fvk in videoIdxToCameraName) {

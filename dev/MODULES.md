@@ -4772,16 +4772,32 @@ image (`ui/animal-outlines.js` `bodyMirrors`, `pose/outline-core.js`).
 normal (into the box), quad}`; `mirroredPoint(X, plane)`;
 `reflectionVisible(C, X, Xm, plane)` (camera and point on the box's side, and
 the line from the camera to the image crosses the plane inside its quad).
+`CAMPY_CAGE_PROVENANCE_KEY` (`'campy-cage'`), `CAGE_REBASE_MM` (1),
+`CAGE_REBASE_DEG` (0.1); `cageFromProvenance(provenance, cameras)` → null when
+the provenance has no campy-label-pack cage, else `{cage, reason}`: the cage
+moved from the stored cameras' world into `cameras`' (by name; R = R_c'ᵀ·R_c,
+t = R_c'ᵀ·(t_c − t_c') from the first, every camera within 1 mm and 0.1°;
+campy's `CageNow`), or `cage: null` and why (a camera missing, cameras that did
+not move together, an entry it cannot read); `adoptProvenanceCage(session)`
+puts it on `session.campyCage` from `session.fileProvenance` (the entry decides,
+a refused one leaves none, and its reason on `session.campyCageRefused`, in
+memory only), → the same or null with nothing changed;
+`provenanceCageNote(session, named)` → the load's status line for an ignored
+cage (why, and that the 3D view is not on its floor), or ''.
 
 **The cage lives in its calibration's frame**, so it follows it: Set as New
 Calibration moves it with the cameras (`pose/origin-rebase.js`), and File ▸
 Load Calibration, which replaces the cameras, drops it
 (`handleLoadCalibration`).
 
-**Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`),
-`ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
+**Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`,
+and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
+single-SLP folder loads' status), `import-export/slp-session-build.js`
+(`adoptProvenanceCage`), `import-export/slp-import.js` (`provenanceCageNote`, on
+File ▸ Load SLP's status), `ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
 `pose/view-frame.js` (the 3D view's floor) and moved by `pose/origin-rebase.js`.
-**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box).
+**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box),
+`tests/test-provenance-cage.mjs`, `tests/e2e/slp-provenance-cage.mjs`.
 
 ### pose/view-frame.js
 
@@ -15007,7 +15023,9 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   returns beside the calibration the load read, parsed (`pose/cage-mirrors.js`)
   onto `session.campyCage` (in memory only, never written; null without one or
   when it does not parse). Called by the per-camera and single-SLP loaders,
-  needing no session.json. Animal outlines use its walls and floor as mirrors,
+  needing no session.json. A cage the session's `.slp` carries in its
+  provenance (`adoptProvenanceCage`) wins, and the file is not read.
+  `handleLoadProjectSlpLazy` calls `adoptProvenanceCage` itself. Animal outlines use its walls and floor as mirrors,
   and the 3D view stands on its floor (`ui/view-frame-3d.js`).
   `handleLoadCalibration` drops it when it replaces the session's cameras (it
   was measured in the old calibration's frame).
@@ -18654,7 +18672,8 @@ first whether the camera's skeleton is shown, `loading/folder-skeleton.js`),
 `./visibility-metadata.js`, `./plane-metadata.js`, `./outline-flags-metadata.js`,
 `./frame-identity-metadata.js`, `./slp-provenance.js`, `./detection-labels.js`,
 `./file-edits.js`, `./outside-frames.js`, `./kept-suggestions.js`, `./slp-merge.js`,
-`../pose/placeholder-cameras.js`, `../loading/track-union.js`. **Imported by** `import-export/slp-import.js`,
+`../pose/placeholder-cameras.js`, `../pose/cage-mirrors.js` (`adoptProvenanceCage`: a
+campy-label-pack package's cage, on each built session), `../loading/track-union.js`. **Imported by** `import-export/slp-import.js`,
 `loading/session-loader.js`, `cli/track.mjs`. **Tests.**
 `tests/test-track-triangulate-cores.mjs`, `tests/test-cli-track.mjs`,
 `tests/e2e/cli-parity.mjs` (and every load e2e).

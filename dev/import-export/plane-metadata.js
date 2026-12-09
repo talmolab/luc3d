@@ -56,12 +56,12 @@ import {
     serializePlaneProject, restorePlaneProject,
     serializePlanePlacements, restorePlanePlacements,
     serializeOriginFrame, restoreOriginFrame,
-} from '../pose/plane-serialization.js?v=e6d02a70b8d1';
+} from '../pose/plane-serialization.js?v=09caeaad2c9e';
 // The plane and origin state objects (DOM-free, ui/plane-state.js), so this
 // module loads without the page — the command-line LUCID reads and writes
 // planes through it too.
-import { planeState, originState } from '../ui/plane-state.js?v=e6d02a70b8d1';
-import { state } from '../ui/app-state.js?v=e6d02a70b8d1';
+import { planeState, originState } from '../ui/plane-state.js?v=09caeaad2c9e';
+import { state } from '../ui/app-state.js?v=09caeaad2c9e';
 
 /**
  * Every `metadata.lucid` key this module may write. Exported so the
