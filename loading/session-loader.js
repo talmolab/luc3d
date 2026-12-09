@@ -68,7 +68,7 @@ import {
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
 import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
-import { parseCampyCage } from '../pose/cage-mirrors.js';
+import { parseCampyCage, adoptProvenanceCage, provenanceCageNote } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
@@ -1582,10 +1582,18 @@ export function updateTotalFrames() {
  * load read (`pickCalibrationFile`'s `cage`: `<calibration>.cage.json`, made
  * by campy's `campy-cage`), on `session.campyCage` (pose/cage-mirrors.js):
  * animal outlines use them as mirrors. Read, never written; a file that does
- * not parse leaves none. -> the cage or null
+ * not parse leaves none. A cage the session's `.slp` carries in its provenance
+ * (campy-label-pack, `adoptProvenanceCage`) wins over the file. -> the cage or null
  */
 export async function adoptCampyCage(session, file) {
     if (!session) return null;
+    // A cage the `.slp` carries wins (campy-label-pack's, re-based onto the
+    // session's cameras): the file beside the calibration has no cameras to
+    // check it against.
+    if (adoptProvenanceCage(session)) {
+        if (file) console.log('[campy] ' + session.name + ': ' + file.name + ' not read; the .slp carries its own cage');
+        return session.campyCage;
+    }
     session.campyCage = null;
     if (!file) return null;
     try {
@@ -2820,6 +2828,11 @@ export async function handleLoadSessionFolderSingleSlp() {
             finalMsg += ' — ' + singleOutsideNote;
             if (finalKind === 'success') finalKind = 'warning';
         }
+        var singleCageNote = provenanceCageNote(session);
+        if (singleCageNote) {
+            finalMsg += ' — ' + singleCageNote;
+            if (finalKind === 'success') finalKind = 'warning';
+        }
         var campyFinal = withCampyWarnings(finalMsg, finalKind, session.campyRecording);
         campyFinal = withCompactNote(campyFinal.message, campyFinal.kind, session);
         setStatus(campyFinal.message, campyFinal.kind);
@@ -3247,6 +3260,8 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // The file's provenance (e.g. campy-live-export's records), written back on save.
         session.fileProvenance = fileSessionProvenance(labels.provenance,
             fileSessionNames(labels.rawSessionsJson), 0);
+        // A campy cage the file carries (campy-label-pack), moved onto these cameras.
+        adoptProvenanceCage(session);
         // Identities: LUC3D's per-session list, else the file's `/identity`
         // catalog (as the eager `restoreGroupingAndUnlink` does). A file from
         // another tool (campy-live-export) has only the catalog, with each
@@ -3416,6 +3431,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
                 outsideFramesNote({ cameraPoses: lazyCounts.cameraPoses, cameraSkeletons: lazyCounts.cameraSkeletons, groups: lazyCounts.groups }, 1)]
                 .filter(Boolean).join(' ')
             : outsideFramesNote(lazyCounts, (labels.sessions || []).length);
+        // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
+        var lazyCageNote = provenanceCageNote(session);
+        if (lazyCageNote) lazyOutsideNote = lazyOutsideNote ? lazyOutsideNote + '; ' + lazyCageNote : lazyCageNote;
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')
