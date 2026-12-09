@@ -12,7 +12,7 @@
  * standard escapes and read back with them decoded; a 'literal' string takes
  * none. An ordinary name is written byte for byte as before.
  *
- * Every module but file-io.js and pose/pose-data.js is served as a stub with the
+ * Every module but file-io.js, calibration-parse.js and pose/pose-data.js is served as a stub with the
  * same export names (in-thread `registerHooks`, no loader thread).
  */
 import { registerHooks } from 'node:module';
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 const watchdog = setTimeout(() => { console.log('FAIL watchdog: test did not finish in 60 s'); process.exit(1); }, 60000);
 watchdog.unref();
 
-const REAL = [/\/import-export\/file-io\.js$/, /\/pose\/pose-data\.js$/];
+const REAL = [/\/import-export\/file-io\.js$/, /\/import-export\/calibration-parse\.js$/, /\/pose\/pose-data\.js$/];
 registerHooks({
     resolve(spec, ctx, next) {
         if (!spec.startsWith('.') && !spec.startsWith('/') && !spec.startsWith('file:') && !spec.startsWith('node:'))

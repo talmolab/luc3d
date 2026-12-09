@@ -48,11 +48,11 @@
  * The other sessions themselves (cameras, groups, 3D) are `unopened-sessions.js`.
  */
 
-import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=8ad7d2c0c9ec';
-import { makePooledSioInstances } from './file-io.js?v=8ad7d2c0c9ec';
-import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=8ad7d2c0c9ec';
-import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=8ad7d2c0c9ec';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=8ad7d2c0c9ec';
+import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=dd0e3b48bdf0';
+import { makePooledSioInstances } from './slp-labels-build.js?v=dd0e3b48bdf0';   // DOM-free (was file-io.js)
+import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=dd0e3b48bdf0';
+import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=dd0e3b48bdf0';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=dd0e3b48bdf0';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
@@ -430,7 +430,7 @@ export function noteVideoReaders(readers, session, entry, claimedVideos, videoId
 export function keepOtherSkeletonFrames(slpData, readers, fallback, fallbackEntry) {
     var entries = fileSkeletons(slpData);
     if (entries.length <= 1 && fallbackEntry) return;
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     var trackByName = new Map();
     function trackOf(trackIdx) {
         // `null >= 0` is true in JS.
@@ -636,7 +636,7 @@ function skeletonSignature(skeleton) {
  *   session's are its store's.
  */
 export function outsideFramesForSave(session) {
-    var SIO = window.SleapIO;
+    var SIO = globalThis.SleapIO;   // the page's window.SleapIO (no page: the CLI sets it)
     // A lazy session on this path (a project mixing lazy and eager sessions): its
     // store holds them, and the eager writer would otherwise leave them behind.
     var loader = session.lazyLoader;
