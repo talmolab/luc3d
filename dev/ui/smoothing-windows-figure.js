@@ -67,9 +67,9 @@
 // (`ataSmoothSeriesInto`, `ATA_DEFAULT_K`, `ATA_DEFAULT_HMAX`),
 // ui/figure-try-controls.js. Colours come from `styles.css` (`.smooth-fig`).
 
-import { smoothSignalInto, normalizeWindow, sigmaForWindow, buildSegments } from '../pose/temporal-smoothing.js?v=5eede386d30e';
-import { ataSmoothSeriesInto, ATA_DEFAULT_K, ATA_DEFAULT_HMAX } from '../pose/adaptive-temporal-averaging.js?v=5eede386d30e';
-import { tryStrip, tryControl, wireTryControl, settingRow, wireSettingRow } from './figure-try-controls.js?v=5eede386d30e';
+import { smoothSignalInto, normalizeWindow, sigmaForWindow, buildSegments } from '../pose/temporal-smoothing.js?v=cd02d60f2a89';
+import { ataSmoothSeriesInto, ATA_DEFAULT_K, ATA_DEFAULT_HMAX } from '../pose/adaptive-temporal-averaging.js?v=cd02d60f2a89';
+import { tryStrip, tryControl, wireTryControl, settingRow, wireSettingRow } from './figure-try-controls.js?v=cd02d60f2a89';
 
 var N = 40;                              // frames in the trace
 var SPIKES = [[8, 28]];                 // [frame, mm] one-frame spikes

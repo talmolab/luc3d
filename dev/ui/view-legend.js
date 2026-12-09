@@ -27,8 +27,8 @@
  * drift from the thing it is keying.
  */
 
-import { state } from './app-state.js?v=5eede386d30e';
-import { TRACK_COLORS, REPROJECTION_COLOR } from './overlays.js?v=5eede386d30e';
+import { state } from './app-state.js?v=cd02d60f2a89';
+import { TRACK_COLORS, REPROJECTION_COLOR } from './overlays.js?v=cd02d60f2a89';
 
 const LEGEND_CLASS = 'view-legend';
 
