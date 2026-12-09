@@ -74,6 +74,7 @@ import {
     triangulateGroupStep as _triangulateGroupStep, prepareGroupStep as _prepareGroupStep,
     applyGroupStep as _applyGroupStep, framesToTriangulate, dropGroupsDerivedReprojections,
     triangulateFramesEager, findEquivalentPriorGroup, adoptPrior3d, sweepResidentFrames,
+    resolveGroupCameraKeys,
 } from './triangulate-all-core.js';
 export { triangulationSettingsKey, ensureGroupsFromIdentities, findEquivalentPriorGroup, adoptPrior3d };
 
@@ -2278,23 +2279,10 @@ export function triangulateCurrentFrame(method) {
     for (const group of frameGroupsList) {
             // Resolve any camera name mismatches in this group
             // (e.g., instances keyed by video name "CamA" but camera named "A")
-            const groupKeys = group.cameraNames;
-            for (const gk of groupKeys) {
-                if (!cameras.some(c => c.name === gk)) {
-                    // This key doesn't match any camera - try to resolve
-                    const gkLower = gk.toLowerCase();
-                    for (const cam of cameras) {
-                        const camLower = cam.name.toLowerCase();
-                        if (gkLower === camLower || gkLower.indexOf(camLower) >= 0 || camLower.indexOf(gkLower) >= 0) {
-                            if (!group.getInstance(cam.name)) {
-                                const inst = group.getInstance(gk);
-                                group.instances.delete(gk);
-                                group.instances.set(cam.name, inst);
-                                console.log('[triangulate] Resolved instance key "' + gk + '" -> "' + cam.name + '"');
-                                break;
-                            }
-                        }
-                    }
+            const keyMoves = resolveGroupCameraKeys(group, cameras);
+            if (keyMoves) {
+                for (const [gk, camName] of keyMoves) {
+                    console.log('[triangulate] Resolved instance key "' + gk + '" -> "' + camName + '"');
                 }
             }
 

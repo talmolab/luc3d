@@ -345,6 +345,10 @@ campy writes `<recording>/session.json` (`campy-session/1`); campy-live writes `
 - **A campy cage beside the calibration** (`<calibration>.cage.json`, campy's `campy-cage`: the floor's corners, up, height) is never a calibration: `pickCalibrationFile` leaves it out (it matches `*calib*.json` and sorts first, so it used to load AS the calibration) and returns the picked file's own as `cage`; a re-based calibration takes none (another frame). `adoptCampyCage` reads it onto `session.campyCage` (`pose/cage-mirrors.js`), needing no session.json. Read, never written. Animal outlines use it (below).
 Tests: `tests/test-campy-session.mjs`, `tests/test-calibration-file-pick.mjs` §6, `tests/test-cage-mirrors.mjs`, `tests/e2e/campy-session-folder.mjs`.
 
+## Matching a name to a camera
+
+Camera names sit inside each other (`back`, `backL`; `cam1`, `cam10`), so never test a camera name with `indexOf` against a video's or an instance key's name: `back` is inside `backL-….mp4`, and a real 8-camera cage loaded 4 views that way. Go through `pose/camera-name-match.js` (import-free): same name, whole token, touching a letter or digit, inside a word, then the longer name; one camera per name, strongest pair first, and a name only to a camera it names best (`assignCameraNames`). Videos: `assignVideosToCameras` / `assignFolderVideos` (`loading/video-file-pick.js`). Tests: `tests/test-camera-name-match.mjs`, e2e `camera-prefix-video-match`.
+
 ## UI conventions
 
 - **One scroller per panel/modal.** No inner `max-height` + `overflow-y: auto`; make a section collapsible (`<details>`) instead.

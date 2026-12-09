@@ -57,6 +57,7 @@ import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-f
 import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js';
 import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js';
 import { buildSaveProvenance } from './slp-provenance.js';
+import { assignCameraNames } from '../pose/camera-name-match.js';
 import { withUnopenedSessions } from './unopened-sessions.js';
 import { buildProjectSlpLabels } from './slp-labels-build.js';
 import { withCompactSave } from './compact-save.js';
@@ -2060,26 +2061,25 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
             }
         }
 
-        // Resolve stale manifest camera names (active session only for V3)
-        for (var ri = 0; ri < state.videoFiles.length; ri++) {
-            var rvf = state.videoFiles[ri];
-            if (data.version === 3 && rvf.sessionIdx != null && rvf.sessionIdx !== state.activeSessionIdx) continue;
-            if (rvf.assignedCamera && cameraNames.indexOf(rvf.assignedCamera) < 0) {
-                var rvfLower = rvf.assignedCamera.toLowerCase();
-                for (var rci = 0; rci < cameraNames.length; rci++) {
-                    var rcamLower = cameraNames[rci].toLowerCase();
-                    var rUsed = state.videoFiles.some(function (other) {
-                        return other !== rvf && other.assignedCamera === cameraNames[rci];
-                    });
-                    if (rUsed) continue;
-                    if (rvfLower === rcamLower || rvfLower.indexOf(rcamLower) >= 0 || rcamLower.indexOf(rvfLower) >= 0) {
-                        console.log('[load-project] Resolved manifest camera "' + rvf.assignedCamera + '" -> "' + cameraNames[rci] + '"');
-                        rvf.assignedCamera = cameraNames[rci];
-                        break;
-                    }
-                }
-            }
-        }
+        // Resolve stale manifest camera names (active session only for V3): one
+        // camera per video among those no other video has, best match first
+        // (`pose/camera-name-match.js`), so `backL-1` never takes back.
+        var staleVfs = state.videoFiles.filter(function (rvf) {
+            if (data.version === 3 && rvf.sessionIdx != null && rvf.sessionIdx !== state.activeSessionIdx) return false;
+            return rvf.assignedCamera && cameraNames.indexOf(rvf.assignedCamera) < 0;
+        });
+        var heldManifestCams = cameraNames.filter(function (name) {
+            return state.videoFiles.some(function (other) {
+                return staleVfs.indexOf(other) < 0 && other.assignedCamera === name;
+            });
+        });
+        var staleTo = assignCameraNames(staleVfs.map(function (rvf) { return rvf.assignedCamera; }), cameraNames,
+            { taken: heldManifestCams });
+        staleVfs.forEach(function (rvf, si) {
+            if (!staleTo[si]) return;
+            console.log('[load-project] Resolved manifest camera "' + rvf.assignedCamera + '" -> "' + staleTo[si] + '"');
+            rvf.assignedCamera = staleTo[si];
+        });
 
         autoAssignVideosToCameras();
 
@@ -2466,47 +2466,33 @@ function _resolveInstanceCameraNames(session, cameras, videoManifest) {
 
     console.log('[project] Instance keys', Array.from(usedKeys), 'do not match camera names', cameraNames);
 
-    // Build mapping from old names to new names
+    // Build mapping from old names to new names: one camera per name, best
+    // match first (`pose/camera-name-match.js`), so `backL-1` goes to backL
+    // and not to back, whichever is listed first.
     // Strategy 1: Use videoManifest (filename → assignedCamera → camera name)
     var renameMap = {};
+    var manifestKeys = [];
     for (var mi = 0; mi < videoManifest.length; mi++) {
         var entry = videoManifest[mi];
         var oldKey = entry.assignedCamera || entry.filename;
         if (!oldKey || cameraNames.indexOf(oldKey) >= 0) continue; // Already matches
-        // Try to match this old key to a camera by substring
-        var oldLower = oldKey.toLowerCase();
-        for (var ci = 0; ci < cameraNames.length; ci++) {
-            var camLower = cameraNames[ci].toLowerCase();
-            var alreadyMapped = false;
-            for (var mk in renameMap) {
-                if (renameMap[mk] === cameraNames[ci]) { alreadyMapped = true; break; }
-            }
-            if (alreadyMapped) continue;
-            if (oldLower === camLower || oldLower.indexOf(camLower) >= 0 || camLower.indexOf(oldLower) >= 0) {
-                renameMap[oldKey] = cameraNames[ci];
-                break;
-            }
-        }
+        if (manifestKeys.indexOf(oldKey) < 0) manifestKeys.push(oldKey);
     }
+    assignCameraNames(manifestKeys, cameraNames).forEach(function (camName, ki) {
+        if (camName) renameMap[manifestKeys[ki]] = camName;
+    });
 
-    // Strategy 2: For any used key not in renameMap, try direct substring match
+    // Strategy 2: For any used key not in renameMap, a camera not mapped yet
+    var mappedCams = Object.keys(renameMap).map(function (mk) { return renameMap[mk]; });
+    var unmappedKeys = [];
     for (var usedKey2 of usedKeys) {
         if (cameraNames.indexOf(usedKey2) >= 0) continue; // Already matches
         if (renameMap[usedKey2]) continue; // Already mapped
-        var usedLower = usedKey2.toLowerCase();
-        for (var ci2 = 0; ci2 < cameraNames.length; ci2++) {
-            var camLower2 = cameraNames[ci2].toLowerCase();
-            var alreadyMapped2 = false;
-            for (var mk2 in renameMap) {
-                if (renameMap[mk2] === cameraNames[ci2]) { alreadyMapped2 = true; break; }
-            }
-            if (alreadyMapped2) continue;
-            if (usedLower === camLower2 || usedLower.indexOf(camLower2) >= 0 || camLower2.indexOf(usedLower) >= 0) {
-                renameMap[usedKey2] = cameraNames[ci2];
-                break;
-            }
-        }
+        unmappedKeys.push(usedKey2);
     }
+    assignCameraNames(unmappedKeys, cameraNames, { taken: mappedCams }).forEach(function (camName, ki) {
+        if (camName) renameMap[unmappedKeys[ki]] = camName;
+    });
 
     // Apply renames
     for (var oldName in renameMap) {

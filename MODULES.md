@@ -1065,6 +1065,52 @@ and its reopen).
 
 ---
 
+### pose/camera-name-match.js
+
+**Purpose.** How strongly a name (a video's stem, an instance key, a stale
+manifest name) names a camera, and one camera per name when several compete.
+Camera names sit inside each other (`back`, `backL`; `cam1`, `cam10`) and a
+video is named after its camera plus more (`backL-10072022145413-0000.mp4`), so
+"the camera's name is in the video's" is no answer alone: every matcher that
+took the first camera whose name it found gave camera `back` the `backL` video,
+and a real 8-camera cage (back, backL, mid, midL, side, sideL, top, topL) loaded
+4 views, `side` and `top` showing `sideL`'s and `topL`'s videos.
+
+**The order** (`cameraNameScore`, case ignored): the same name; one inside the
+other as a whole token (no letter or digit, of any script, touching it); touching
+one on one side (`back` in `backL-1`); inside a word; then the LONGER name found;
+then the camera's name in the text before the text in the camera's name
+(`reverse: false` turns the latter off, for a video's stem). Scores only order.
+
+**One camera per name** (`assignCameraNames`, `takeStrongestPairs`): every
+matching (name, camera) pair, strongest first, then the order given; each name
+gets one camera and each camera one name, and a name goes only to a camera it
+names as strongly as its strongest, so `backL-take2` is left out when backL took
+`backL-take1`, never given to back. Cameras already held (`opts.taken`: a video
+loaded before, a group's own instance) still count as a name's best but are never
+given, so the fallbacks pass every camera and say which are held, rather than
+offering only the free ones. A camera with none of its own still takes a name
+that merely touches its name (`back20221007.mp4`), as before.
+
+**Key exports.** `containmentTier(outer, inner)`, `cameraNameScore(text, camera,
+{reverse})`, `isExactNameScore(score)`, `bestCameraName(text, cameras, opts)`,
+`takeStrongestPairs(pairs, compare, sameStrength?, takenCams?)`,
+`assignCameraNames(texts, cameras, {reverse, taken})` → camera name or null per text.
+
+**Imports.** None (import-free, DOM-free: Node tests and the command line load it).
+**Imported by.** `loading/video-file-pick.js` (`assignVideosToCameras`,
+`assignFolderVideos`), `loading/session-loader.js` (Load Calibration's 2D rename,
+`autoAssignVideosToCameras`, the single-SLP folder loader's filename fallback),
+`import-export/save-load.js` (the JSON project's stale manifest names and
+`_resolveInstanceCameraNames`), `import-export/slp-import.js` (Add SLP's
+leftover videos), `pose/triangulate-all-core.js` (`resolveGroupCameraKeys`).
+
+**Tests.** `tests/test-camera-name-match.mjs`, `tests/test-video-file-pick.mjs` §9,
+`tests/e2e/camera-prefix-video-match.mjs` (back/backL/backR through every loader,
+in both orders).
+
+---
+
 ### pose/plane-angle.js
 
 **Purpose.** Set the ANGLE BETWEEN two annotated planes. Independently fitted
@@ -3226,7 +3272,8 @@ On the windowed path `points3d` is deliberately *not* wiped up front but replace
 per group as the sweep reaches it, so an interrupted sweep never leaves groups
 with no 3D. `_prepareGroupStep` / `_applyGroupStep` (and `_triangulateGroupStep`)
 hold the camera-name fixup + `>=2`-usable-view gate + store shared by both paths
-so they cannot drift; `_fgHasUserInstances` and `_encourageGC` are
+so they cannot drift (This frame, `triangulateCurrentFrame`, runs the same fixup,
+`resolveGroupCameraKeys`); `_fgHasUserInstances` and `_encourageGC` are
 module-private helpers of `sweepLazyFrameWindows`.
 
 **Triangulation methods.** `'dlt'` (default) is the fast linear DLT.
@@ -3704,7 +3751,11 @@ loading, "Triangulation needed" badge.
 ### pose/triangulate-all-core.js
 
 **Purpose.** Triangulate All without the page. The per-group step
-(`prepareGroupStep`: camera-name fix-ups and the >=2-usable-views gate;
+(`prepareGroupStep`: camera-name fix-ups and the >=2-usable-views gate; the
+fix-up is `resolveGroupCameraKeys(group, cameras)`, which moves an instance keyed
+by a name no camera has onto the camera it names best, if the group has no
+instance there, one key per camera (`pose/camera-name-match.js`), and returns the
+moves; `pose/triangulation.js`'s This frame uses it too;
 `applyGroupStep`, which also sets `volumeFused` / `skeletonRepaired`;
 `triangulateGroupStep(group, cameras, method, volume?, skeletonCheck?)`), the solve-settings key
 (`triangulationSettingsKey`), identity grouping after Track All
@@ -3725,12 +3776,13 @@ and the command-line LUCID (`cli/track.mjs`) run the same code. Importing it
 registers the solver core's settings hooks (as `pose/triangulation.js` did).
 DOM-free.
 
-**Imports.** `./pose-data.js`, `./triangulation-core.js`, `../ui/settings.js`.
+**Imports.** `./pose-data.js`, `./triangulation-core.js`, `../ui/settings.js`,
+`./camera-name-match.js`.
 **Imported by** `pose/triangulation.js` (re-exports `triangulationSettingsKey`,
 `ensureGroupsFromIdentities`, `findEquivalentPriorGroup`, `adoptPrior3d`),
 `ui/export-modals.js`, `ui/ui-wiring.js` (`triangulateAllRoute`),
 `cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
-`tests/e2e/cli-parity.mjs`.
+`tests/e2e/cli-parity.mjs`, `tests/test-camera-name-match.mjs` §4.
 
 
 ### pose/lazy-residency.js
@@ -14626,8 +14678,9 @@ behaves exactly as before.
 Two rules about calibration-named files that four load paths need and that must
 not disagree.
 
-**No imports, deliberately** — same reason as `loading/calibration-pick.js`:
-this decision is pure and worth pinning in Node.
+**One import, deliberately import-free** (`pose/camera-name-match.js`) — same
+reason as `loading/calibration-pick.js`: this decision is pure and worth pinning
+in Node.
 
 **Key exports.**
 - `isCalibrationImagesVideo(file)` — the HARD exclusion. True for a clip under a
@@ -14640,22 +14693,31 @@ this decision is pure and worth pinning in Node.
   calibration-STEMMED video that has a non-calibration sibling under the same
   group key. Order-preserving, non-mutating, and a file whose key is null is
   never dropped.
-- `matchVideoToCamera(file, cameraNames, refBaseByCam)` — the camera a video
-  belongs to, by parent directory, then the camera name as the whole stem, then
-  ANYWHERE in the stem (cameras named after videos can sit inside each other:
-  `clip10.mp4` is camera `clip10`, not `clip1`), then the filename the project
-  references for that camera. Case-insensitive;
-  null when nothing matches. Used both to assign a camera and, in the same load,
-  as the group key above — matching twice with two rules is how a video gets
-  dropped for one camera and bound to another.
+- `assignVideosToCameras(files, cameraNames, refBaseByCam)` →
+  `{cameraOf, assigned, unused, lost}` — one video per camera from videos picked
+  one by one or from one flat folder. Signals, strongest first: folder = camera
+  name; stem = camera name (`clip10.mp4` is camera `clip10`, not `clip1`); stem =
+  the referenced stem when only one given video has it; the camera name in the
+  stem, scored by `pose/camera-name-match.js` (`backL-0001.mp4` is backL's, not
+  back's); the referenced stem in the stem or the stem in it, scored alike.
+  Case-insensitive; pairs taken strongest first, a `-calibration` stem losing a
+  tie, then the order given. A video goes only to a camera it names most
+  strongly: one whose camera took a better video is `lost` (also in `unused`),
+  never bound to a camera whose name it only touches. The answer does not depend
+  on the order of the videos or the cameras.
+- `matchVideoToCamera(file, cameraNames, refBaseByCam)` — the camera
+  `assignVideosToCameras` gives the video alone; null when nothing matches. The
+  group key of `preferNonCalibrationVideos` in the same loads; several videos are
+  placed by `assignVideosToCameras`.
 - `assignFolderVideos(files, cameraNames, refPathByCam)` →
-  `{cameraOf, assigned, unused}` — one video per camera from a picked FOLDER,
-  which can hold cameras the project does not name and videos that all share a
-  name (campy's `<camera>/0.mp4`). Signals, strongest first: folder = camera
-  name; folder + name = the referenced path's; stem = camera name; the
+  `{cameraOf, assigned, unused, lost}` — one video per camera from a picked
+  FOLDER, which can hold cameras the project does not name and videos that all
+  share a name (campy's `<camera>/0.mp4`). Signals, strongest first: folder =
+  camera name; folder + name = the referenced path's; stem = camera name; the
   referenced file name when only one picked video has it; camera name in the
-  stem; the referenced stem in only one video's stem. A `-calibration` stem
-  loses a tie. A video with no signal is `unused` — never bound by elimination.
+  stem (scored as above); the referenced stem in only one video's stem. A
+  `-calibration` stem loses a tie, and a video goes only to a camera it names
+  most strongly. A video with no signal is `unused` — never bound by elimination.
 - `isFolderPick(files)` (a relative path with a folder in it),
   `isVideoFileName(name)`, `FOLDER_VIDEO_EXTENSIONS`.
 
@@ -14668,12 +14730,14 @@ one camera's plain video suppress another camera's only video.
 
 **Imported by.** `loading/session-loader.js` (the per-camera folder loader, the
 single-SLP folder loader, `attachVideosForLazyReopen`, and
-`sessionFolderVideos`), `import-export/slp-import.js`.
+`sessionFolderVideos`), `import-export/slp-import.js` (Load SLP and Add SLP:
+`assignFolderVideos` for a folder, `assignVideosToCameras` for videos picked one
+by one).
 
-**Tests.** `tests/test-video-file-pick.mjs`,
+**Tests.** `tests/test-video-file-pick.mjs` (§9: back/backL/backR in every order),
 `tests/e2e/calibration-named-videos-load.mjs` (both real loaders),
 `tests/e2e/load-slp-session-folder.mjs` (`assignFolderVideos` in both Load SLP
-paths).
+paths), `tests/e2e/camera-prefix-video-match.mjs` (every loader, both orders).
 
 ### loading/folder-skeleton.js
 
@@ -14811,7 +14875,14 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   per-camera load's Instance builder from the SLP worker's columnar result;
   exported for `tests/e2e/slp-import-fast-compound.mjs`).
   `handleLoadSessionFolderSingleSlp()` loads a folder holding a project `.slp`
-  plus `videos/` + calibration. More than one root `.slp` (a project and a Save As
+  plus `videos/` + calibration. Its videos go one per camera
+  (`assignVideosToCameras`, with the file's referenced names), in camera order,
+  then the videos on no camera by their stems; a video whose camera took a better
+  match is not loaded (logged). A file video with no camera in the session map
+  gets one by its stem the same way (`assignCameraNames`). Before, each video
+  took the first camera whose name was in its stem, and a real 8-camera cage
+  (back, backL, …) loaded 4 views. Load Calibration's rename of a plain file's
+  2D onto the new cameras is one camera per name likewise. More than one root `.slp` (a project and a Save As
   beside it) is refused with a status naming them and pointing at Load Project:
   picking by folder cannot say which is meant. A LARGE root `.slp` (`shouldUseLazySlp`, not a campy
   recording) goes to `handleLoadProjectSlpLazy(slpFile, {folderFiles})` instead,
@@ -14848,7 +14919,10 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   skeleton** via `buildRememberedSkeleton()` (one skeleton per project); only
   the very first session mints a fresh `Skeleton` and registers it with
   `setProjectSkeleton`.
-- Video assignment: `autoAssignVideosToCameras`, `forceVideoSelection`,
+- Video assignment: `autoAssignVideosToCameras` (exact and case-insensitive
+  names first, then a name inside the other among the cameras no video has, one
+  camera per video, best match first: `assignCameraNames`,
+  `pose/camera-name-match.js`), `forceVideoSelection`,
   `forceVideoSelectionWithFolder`, `matchSessionFolder`,
   `pickParentDirectoryForSessions`, `showParentDirMatchSummary`,
   `sessionFolderVideos`, `pickSessionFolderVideos`.
@@ -15138,8 +15212,10 @@ would reset to 0, so `#totalFrames` and `timeline.setTotalFrames` are written
 directly from `loader.nFrames` (`timeline.setData` alone would clamp to 1). Then
 `attachVideosForLazyReopen(session, loader, pickedFilesOverride)` prompts
 (`forceVideoSelectionWithFolder` with `allowSkip`; a project `.slp` references
-videos by path only), matches each video to a camera (parent-directory name,
-camera-name-in-stem, or the referenced filename from `loader.videos`), opens
+videos by path only), places one video per camera (`assignVideosToCameras`:
+parent-directory name, the referenced filename from `loader.videos`, then the
+camera name in the stem, best match first, so `back` never takes `backL-….mp4`;
+a video whose camera took a better one is not loaded), opens
 decoders in parallel, creates views/panes, rebuilds the video controller and
 refines the frame counter via `updateTotalFrames`. Skippable — the session then
 stays video-less and File → Load Videos still works. `pickedFilesOverride`
@@ -18303,7 +18379,11 @@ a file when images in the opened file are in no session (`imagesLeftOutNote`).
   large `.slp` — over 200 MB, `LARGE_SLP_BYTES` — to the memory-bounded
   `handleLoadProjectSlpLazy` in `loading/session-loader.js` instead of the
   eager parse, freeing any previously loaded project first). Resolves `false` when
-  a `.slp` did not open and the project is as it was (see `handleLoadSlpFile`). A `.json` loaded
+  a `.slp` did not open and the project is as it was (see `handleLoadSlpFile`). A `.json`
+  whose manifest or instance keys name cameras the calibration lacks renames them one
+  camera per name, best match first (`assignCameraNames`, `pose/camera-name-match.js`;
+  the stale manifest names and `_resolveInstanceCameraNames`), so `backL-…` never lands on
+  `back` and merges into its poses. A `.json` loaded
   WITHOUT video (Continue Without Video / `Esc` on `forceVideoSelection`) has no
   decoder to size it, so `state.totalFrames` comes from the last labeled frame
   (`adoptLabeledFrameCount`), the view opens on the first, and the status line
@@ -18633,8 +18713,14 @@ rate is session.json's, and the final status gains each session's warnings
 came from the `.slp`.
 
 **Picked videos that match no camera.** `handleLoadSlpFile` binds each picked
-video by name only (`slpMatchCam`: parent directory, exact stem, the file name
-the SLP references; then `autoAssignVideosToCameras`). After all of those, a
+video by name only: videos picked one by one go one per camera before any is
+decoded (`assignVideosToCameras`: parent directory, exact stem, the file name the
+SLP references, the camera name in the stem, best match first, so `back` never
+takes `backL-….mp4`; one whose camera took a better video is not decoded), a
+folder's by `assignFolderVideos`; then `autoAssignVideosToCameras`. File ▸ Add
+SLP does the same before decoding, then gives a video still on no camera the
+camera its name is inside, or the other way round (`assignCameraNames`), then the
+first camera with no video. After all of those, a
 session with exactly ONE camera and exactly ONE picked video (after the
 extension, calibration-clip and `preferNonCalibrationVideos` filters) that none
 matched binds it to that camera (logged), since a renamed copy or export of a

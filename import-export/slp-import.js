@@ -30,8 +30,10 @@ import {
 } from '../loading/session-loader.js';
 import { setPageProject } from '../ui/page-title.js';
 import {
-    preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
+    preferNonCalibrationVideos, assignFolderVideos, assignVideosToCameras, matchVideoToCamera,
+    isFolderPick, isVideoFileName,
 } from '../loading/video-file-pick.js';
+import { assignCameraNames } from '../pose/camera-name-match.js';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
 } from '../loading/campy-session.js';
@@ -554,40 +556,33 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
                 // The camera a picked video belongs to: parent directory, then
                 // exact stem, then the filename the SLP references for that
-                // camera. Hoisted out of the post-load assignment loop so the
-                // de-prioritization below can group by the SAME answer the
-                // assignment will give — matching twice with two different
-                // rules is how a video gets dropped for one camera and bound to
-                // another.
-                var slpMatchCam = function (vFile) {
-                    var mStem = vFile.name.replace(/\.[^.]+$/, '');
-                    var mRel = vFile.webkitRelativePath || vFile.name;
-                    var mParts = mRel.split('/');
-                    var mParentDir = mParts.length >= 2 ? mParts[mParts.length - 2] : null;
-
-                    if (mParentDir && cameraNames.indexOf(mParentDir) >= 0) return mParentDir;
-                    if (cameraNames.indexOf(mStem) >= 0) return mStem;
-                    for (var cmi in videoIdxToCameraName) {
-                        var camN = videoIdxToCameraName[cmi];
-                        var vMeta = slpData.videos[cmi];
-                        if (!vMeta) continue;
-                        var refPath = vMeta.sourceFilename || vMeta.filename || '';
-                        if (refPath === '.') continue;
-                        var refBase = refPath.replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase();
-                        if (mStem.toLowerCase() === refBase || mStem.toLowerCase().indexOf(refBase) >= 0) return camN;
-                    }
-                    return null;
-                };
+                // camera, then a camera name in the stem; one video per
+                // camera, best match first (`assignVideosToCameras`), so
+                // `backL-….mp4` is never camera back's. Decided before the
+                // decoders open, so the de-prioritization below groups by the
+                // SAME answer the assignment gives — matching twice with two
+                // different rules is how a video gets dropped for one camera
+                // and bound to another.
+                var slpRefBaseByCam = new Map();
+                for (var cmi in videoIdxToCameraName) {
+                    var camN = videoIdxToCameraName[cmi];
+                    var vMeta = slpData.videos[cmi];
+                    if (!camN || !vMeta || slpRefBaseByCam.has(camN)) continue;
+                    var refPath = vMeta.sourceFilename || vMeta.filename || '';
+                    if (refPath === '.') continue;
+                    var refBase = refPath.replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase();
+                    if (refBase) slpRefBaseByCam.set(camN, refBase);
+                }
+                var slpMatchCam = null;
 
                 // A picked folder holds more than this session's videos (the
                 // side cameras of the same recording), and campy names every
-                // camera's video 0.mp4, which the referenced-name rule above
-                // would bind to the first camera. So a folder's videos are
-                // placed by `assignFolderVideos` instead: one per camera, by
-                // folder or a name that tells the cameras apart; any other
-                // video is left out before it is decoded. A folder with ONE
-                // video keeps the rules above (and the one-camera fallback
-                // below): nothing shares its name.
+                // camera's video 0.mp4. So a folder's videos are placed by
+                // `assignFolderVideos` instead: one per camera, by folder or a
+                // name that tells the cameras apart; any other video is left
+                // out before it is decoded. A folder with ONE video keeps the
+                // rules above (and the one-camera fallback below): nothing
+                // shares its name.
                 if (isFolderPick(vidFiles) && vidFiles.length > 1) {
                     var slpRefPathByCam = new Map();
                     for (var srpi in videoIdxToCameraName) {
@@ -603,6 +598,27 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                     }
                     vidFiles = slpFolder.assigned;
                     slpMatchCam = function (vFile) { return slpFolder.cameraOf.get(vFile) || null; };
+                } else {
+                    // Videos picked one by one. A `-calibration` stem loses to
+                    // a plainly-named video of its camera first (below), then
+                    // each camera takes its best match; a video whose camera
+                    // took a better one is not decoded.
+                    var _slpByFile = preferNonCalibrationVideos(vidFiles, function (f) {
+                        return matchVideoToCamera(f, cameraNames, slpRefBaseByCam);
+                    });
+                    if (_slpByFile.dropped.length) {
+                        console.log('[load-slp] preferring plainly-named videos over calibration-named ' +
+                            _slpByFile.dropped.map(function (f) { return '"' + f.name + '"'; }).join(', '));
+                        vidFiles = _slpByFile.kept;
+                    }
+                    var slpPicked = assignVideosToCameras(vidFiles, cameraNames, slpRefBaseByCam);
+                    if (slpPicked.lost.length) {
+                        console.log('[load-slp] not loading ' + slpPicked.lost.map(function (f) {
+                            return '"' + f.name + '"';
+                        }).join(', ') + ': each camera it names has a better-matching video');
+                        vidFiles = vidFiles.filter(function (f) { return slpPicked.lost.indexOf(f) < 0; });
+                    }
+                    slpMatchCam = function (vFile) { return slpPicked.cameraOf.get(vFile) || null; };
                 }
 
                 // A `-calibration` stem loses to a plainly-named video of the
@@ -1332,7 +1348,33 @@ export async function handleAddSlp() {
                 addVideoFiles = addFolder.assigned;
             }
 
+            // Videos picked one by one: each camera takes the video that names
+            // it best — its exact name, the file name the SLP references for
+            // it, then the camera name in the stem (`assignVideosToCameras`) —
+            // so `backL-….mp4` is never camera back's. A video whose camera
+            // took a better one is not loaded.
+            var addCamNames = cameras.map(function (c) { return c.name; });
+            var addPickedCam = addFolderCam;
+            if (!addPickedCam && addVideoFiles.length > 0) {
+                var addRefBaseByCam = new Map();
+                for (var arb = 0; arb < slpData.videos.length; arb++) {
+                    var arbCam = videoIdxToCameraName[arb];
+                    if (!arbCam || !addSlpVideoRefs[arb] || addRefBaseByCam.has(arbCam)) continue;
+                    addRefBaseByCam.set(arbCam, addSlpVideoRefs[arb].replace(/\.[^.]+$/, '').toLowerCase());
+                    addRefPathByCam.set(arbCam, slpData.videos[arb].sourceFilename || slpData.videos[arb].filename || '');
+                }
+                var addPicked = assignVideosToCameras(addVideoFiles, addCamNames, addRefBaseByCam);
+                if (addPicked.lost.length) {
+                    console.log('[add-slp] not loading ' + addPicked.lost.map(function (f) {
+                        return '"' + f.name + '"';
+                    }).join(', ') + ': each camera it names has a better-matching video');
+                    addVideoFiles = addVideoFiles.filter(function (f) { return addPicked.lost.indexOf(f) < 0; });
+                }
+                addPickedCam = addPicked.cameraOf;
+            }
+
             if (addVideoFiles.length > 0) {
+                var addedEntries = [];
                 for (var amvi = 0; amvi < addVideoFiles.length; amvi++) {
                     var amvFile = addVideoFiles[amvi];
                     var amvStem = amvFile.name.replace(/\.[^.]+$/, '');
@@ -1341,14 +1383,16 @@ export async function handleAddSlp() {
                         var amvDec = new OnDemandVideoDecoder({ cacheSize: 60, lookahead: 10 });
                         await amvDec.init(amvFile);
 
-                        // Match to SLP video reference by filename (a folder
-                        // pick's videos are already placed, above)
-                        var amvCam = addFolderCam ? addFolderCam.get(amvFile) : null;
+                        // The camera placed above, and the video path the SLP
+                        // references for it.
+                        var amvCam = addPickedCam ? (addPickedCam.get(amvFile) || null) : null;
                         var amvMatchedVideoPath = null;
                         if (amvCam) {
                             var amvRefPath = addRefPathByCam.get(amvCam);
                             if (amvRefPath && amvRefPath !== '.') amvMatchedVideoPath = amvRefPath;
                         }
+                        // A video on no camera keeps the path of a referenced
+                        // video it is named like (one the SLP gives no camera).
                         var amvStemLower = amvStem.toLowerCase();
                         for (var arvi = 0; !amvCam && arvi < addSlpVideoRefs.length; arvi++) {
                             var aRefName = addSlpVideoRefs[arvi];
@@ -1358,48 +1402,12 @@ export async function handleAddSlp() {
                                 amvStemLower === aRefStem ||
                                 amvStemLower.indexOf(aRefStem) >= 0 ||
                                 aRefStem.indexOf(amvStemLower) >= 0) {
-                                if (videoIdxToCameraName[arvi]) {
-                                    amvCam = videoIdxToCameraName[arvi];
-                                }
                                 var amvMeta = slpData.videos[arvi];
                                 if (amvMeta) {
                                     var amvOrigPath = amvMeta.sourceFilename || amvMeta.filename || null;
                                     if (amvOrigPath && amvOrigPath !== '.') amvMatchedVideoPath = amvOrigPath;
                                 }
                                 break;
-                            }
-                        }
-                        // Fallback: match by camera name (exact)
-                        if (!amvCam) {
-                            for (var aci3 = 0; aci3 < cameras.length; aci3++) {
-                                if (cameras[aci3].name.toLowerCase() === amvStemLower) {
-                                    amvCam = cameras[aci3].name;
-                                    break;
-                                }
-                            }
-                        }
-                        // Fallback: substring match between video name and camera name
-                        if (!amvCam) {
-                            for (var aci4 = 0; aci4 < cameras.length; aci4++) {
-                                var aci4Lower = cameras[aci4].name.toLowerCase();
-                                var aci4Used = state.videoFiles.some(function (o) { return o.assignedCamera === cameras[aci4].name; });
-                                if (aci4Used) continue;
-                                if (amvStemLower.indexOf(aci4Lower) >= 0 || aci4Lower.indexOf(amvStemLower) >= 0) {
-                                    amvCam = cameras[aci4].name;
-                                    console.log('[add-slp] Substring-matched video "' + amvStem + '" to camera "' + amvCam + '"');
-                                    break;
-                                }
-                            }
-                        }
-                        // Fallback: assign to first newly-added camera that has no video yet
-                        if (!amvCam) {
-                            for (var aci5 = 0; aci5 < cameras.length; aci5++) {
-                                var aci5Used = state.videoFiles.some(function (o) { return o.assignedCamera === cameras[aci5].name; });
-                                if (!aci5Used) {
-                                    amvCam = cameras[aci5].name;
-                                    console.log('[add-slp] Index-fallback assigned video "' + amvStem + '" to camera "' + amvCam + '"');
-                                    break;
-                                }
                             }
                         }
 
@@ -1412,11 +1420,37 @@ export async function handleAddSlp() {
                             videoPath: amvMatchedVideoPath || amvFile.webkitRelativePath || amvFile.name,
                         };
                         state.videoFiles.push(amvEntry);
-                        if (amvCam) createViewForVideoFile(amvEntry);
+                        addedEntries.push(amvEntry);
                     } catch (amvErr) {
                         console.error('[add-slp] Failed to load ' + amvFile.name + ':', amvErr);
                     }
                 }
+
+                // A loaded video still on no camera (not a folder pick's):
+                // the camera its name is inside, or the other way round, among
+                // the cameras no video has, best match first; then the first
+                // camera with no video yet.
+                var addCamFree = function (name) {
+                    return !state.videoFiles.some(function (o) { return o.assignedCamera === name; });
+                };
+                var addLeft = addFolderCam ? [] : addedEntries.filter(function (e) { return !e.assignedCamera; });
+                var addByName = assignCameraNames(addLeft.map(function (e) { return e.name; }), addCamNames,
+                    { taken: addCamNames.filter(function (n) { return !addCamFree(n); }) });
+                addLeft.forEach(function (e, li) {
+                    if (!addByName[li]) return;
+                    e.assignedCamera = addByName[li];
+                    console.log('[add-slp] Substring-matched video "' + e.name + '" to camera "' + e.assignedCamera + '"');
+                });
+                addLeft.forEach(function (e) {
+                    if (e.assignedCamera) return;
+                    var freeCam = addCamNames.find(addCamFree);
+                    if (!freeCam) return;
+                    e.assignedCamera = freeCam;
+                    console.log('[add-slp] Index-fallback assigned video "' + e.name + '" to camera "' + freeCam + '"');
+                });
+                addedEntries.forEach(function (e) {
+                    if (e.assignedCamera) createViewForVideoFile(e);
+                });
                 populateViewStrip();
                 populateSessionStrip();
                 updateTotalFrames();

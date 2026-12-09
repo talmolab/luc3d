@@ -17,13 +17,18 @@
  * Grouping per CAMERA rather than per folder is load-bearing: a folder-wide
  * rule would let one camera's plain video suppress another camera's only one.
  *
- * `loading/video-file-pick.js` has NO imports precisely so this test can exist
- * — `session-loader.js` reaches Three.js through a CDN specifier and cannot be
- * loaded by Node at all. ESM, so `tests/run-mjs-tests.mjs` picks it up.
+ * Section 9 pins the other thing this file decides: which camera a video is
+ * when one camera's name is inside another's (`back`, `backL`). A real
+ * 8-camera cage loaded 4 views because `back` took `backL-….mp4`.
+ *
+ * `loading/video-file-pick.js` imports only `pose/camera-name-match.js`, which
+ * imports nothing, precisely so this test can exist — `session-loader.js`
+ * reaches Three.js through a CDN specifier and cannot be loaded by Node at
+ * all. ESM, so `tests/run-mjs-tests.mjs` picks it up.
  */
 import {
     isCalibrationImagesVideo, hasCalibrationStem, preferNonCalibrationVideos,
-    matchVideoToCamera, assignFolderVideos, isFolderPick, isVideoFileName,
+    matchVideoToCamera, assignVideosToCameras, assignFolderVideos, isFolderPick, isVideoFileName,
 } from '../loading/video-file-pick.js';
 
 let passed = 0, failed = 0;
@@ -213,6 +218,55 @@ console.log('\n3. A picked recording folder: one video per camera, extras left o
         'isFolderPick: a relative path with a folder in it');
     check(isVideoFileName('X.MOV') && !isVideoFileName('session.json') && !isVideoFileName('mp4'),
         'isVideoFileName');
+}
+
+console.log('\n9. A camera whose name is inside another\'s takes its own video');
+{
+    const cams = ['back', 'backL', 'backR'];
+    const file = (cam) => cam + '-10072022145417-0000_h265_CRF12_denoised.mp4';
+    const perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let single = true, picked = true, folder = true;
+    for (const p of perms) {
+        const camOrder = p.map((i) => cams[i]);
+        for (const q of perms) {
+            const files = q.map((i) => bare(file(cams[i])));
+            files.forEach((x) => { if (matchVideoToCamera(x, camOrder) + '-' !== x.name.slice(0, x.name.indexOf('-') + 1)) single = false; });
+            const r = assignVideosToCameras(files, camOrder);
+            files.forEach((x) => { if (!x.name.startsWith(r.cameraOf.get(x) + '-')) picked = false; });
+            if (r.assigned.length !== 3 || r.unused.length !== 0) picked = false;
+            const inFolder = q.map((i) => f('sess/videos/' + file(cams[i])));
+            const rf = assignFolderVideos(inFolder, camOrder);
+            inFolder.forEach((x) => { if (!x.name.startsWith(rf.cameraOf.get(x) + '-')) folder = false; });
+        }
+    }
+    check(single, 'matchVideoToCamera: backL-….mp4 is backL\'s, in every camera order');
+    check(picked, 'assignVideosToCameras: each its own camera, every order of videos and cameras');
+    check(folder, 'assignFolderVideos: likewise for one flat folder');
+
+    const r = assignVideosToCameras([bare(file('backL')), bare(file('back'))], cams);
+    check(r.assigned.map((x) => r.cameraOf.get(x)).join() === 'back,backL', 'assigned comes back in camera order');
+
+    // One video per camera: a second take of backL is left out, never given
+    // to back, whose name it only touches.
+    const takes = [bare('backL-take1.mp4'), bare('backL-take2.mp4'), bare('backR-take1.mp4')];
+    const rt = assignVideosToCameras(takes, cams);
+    check(rt.cameraOf.get(takes[0]) === 'backL' && !rt.cameraOf.has(takes[1]) && rt.cameraOf.get(takes[2]) === 'backR',
+        'a second take is not bound to another camera');
+    check(rt.lost.length === 1 && rt.lost[0] === takes[1] && rt.unused.length === 1, 'and comes back as lost');
+    const none = assignVideosToCameras([bare('elsewhere.mp4')], cams);
+    check(none.unused.length === 1 && none.lost.length === 0, 'a video naming no camera is unused, not lost');
+
+    // The project's referenced name is a match too, and an exact one beats a
+    // camera name inside the stem.
+    const refs = new Map([['back', 'recording_a'], ['backL', 'recording_b']]);
+    const rr = assignVideosToCameras([bare('recording_b.mp4'), bare('recording_a.mp4')], cams, refs);
+    check(rr.cameraOf.get(rr.assigned[0]) === 'back' && rr.assigned[0].name === 'recording_a.mp4'
+        && rr.assigned[1].name === 'recording_b.mp4', 'referenced names place renamed videos');
+    const dup = assignVideosToCameras([f('a/recording_a.mp4'), f('b/recording_a.mp4')], ['back'], refs);
+    check(dup.assigned.length === 0, 'a referenced name two picked videos share binds neither');
+    const cal = assignVideosToCameras([bare('back-calibration.mp4'), bare('back-x.mp4')], ['back']);
+    check(cal.assigned[0].name === 'back-x.mp4' && cal.lost[0].name === 'back-calibration.mp4',
+        'a -calibration stem loses an equal match');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
