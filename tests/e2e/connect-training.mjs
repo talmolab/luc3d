@@ -4,10 +4,11 @@
  *
  *  Every setting lives in the Models modal (Edit models…, `#trnModelsModal`, edits a copy until Apply); the panel
  *  shows a summary, the Backend, Start and the progress.
- *  1. Web build: the Training panel sits between Inference and Connect (sleap-app's order); its one
- *     model ("All views") defaults to Top-Down with the Medium RF presets; Start waits for a session.
- *  2. A session (2 views, user labels on 6 frames of each, a prediction elsewhere): the Run settings
- *     views list shows 6 labelled frames each; Start asks for a worker.
+ *  1. Web build: the Training panel sits between Inference and Connect (sleap-app's order); it has no
+ *     model; + New model's model defaults to Top-Down with the Medium RF presets; Start waits for a session.
+ *  2. A session (2 views, user labels on 6 frames of each, a prediction elsewhere); One model, all views
+ *     ("All views") added in the Models modal: the Run settings views list shows 6 labelled frames each;
+ *     Start asks for a worker.
  *  3. Pair, pick the worker in the panel's Backend: both views are "not located on the worker yet";
  *     ONE Locate on worker… places both; the output folder is the session's folder on the worker.
  *  4. Start (Max Epochs 3): one `train` job per model, centroid first: inline `labels_content` (a
@@ -33,6 +34,13 @@
  *  8. Post-training inference after a finished Inference run: results not loaded yet → it waits for
  *     Fetch & Load (nothing submitted); once they are loaded, the finished run is dismissed and the
  *     trained models run.
+ *  9. Pending models on a worker (four Top-Down models A, B, C, D; the first job held): each head is sent only when the
+ *     previous one ends, so a pending one is never on the worker; only pending rows have a ✕, models none of whose
+ *     heads started have a handle; the ✕ asks (Esc / Keep / outside keep), Remove marks the head "removed" and
+ *     nothing is sent for it (no job, no jobs.cancel); removing D's two heads one by one takes D out of the list
+ *     (the log names model D); a REAL mouse drag and ↑ / ↓ reorder the models; the jobs then
+ *     come in the NEW order (A, C, then B's centroid only), each with the `run` the store's split gives (a model's
+ *     heads share its id; index = the head's place, count = its heads).
  *  The Inference panel's Backend keeps its own ids (two pickers on one page).
  *
  * Usage: node tests/e2e/connect-training.mjs   (PORT= to move its server)
@@ -40,7 +48,7 @@
 import { FakeWorker } from '../connect/fake-worker.mjs';
 import { runConnectE2E, check, fail, watchPage, pair } from './fixtures/connect-e2e.mjs';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels, setModelType, setModelNumber } from './fixtures/training-models.js';
+import { openModels, applyModels, addAllViewsModel, setModelType, setModelNumber } from './fixtures/training-models.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,6 +78,9 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     await page.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
     await page.waitForFunction(() => /Open a session/.test(document.getElementById('trnWhy').textContent));
     await openModels(page);
+    check(await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().work.models.length === 0 &&
+        !!document.getElementById('trnMmNoModels')), 'no default model: the modal opens empty');
+    await page.click('#trnMmAddModel');
     const t1 = await page.evaluate(async () => {
         const s = (await import('./ui/training-panel.js'))._trainingState();
         return {
@@ -78,8 +89,10 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
             start: document.getElementById('trnStart').textContent.trim(),
         };
     });
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    // Every way out keeps the edits: Delete the new model first, then close.
+    await page.click('#trnMmDelete');
+    await applyModels(page);
+    check(await page.evaluate(async () => (await import('./ui/training-panel.js'))._trainingState().models.length === 0), 'deleted, then Continue: still no model');
     check(t1.type === 'top_down' && t1.slots.join() === 'Preset: Centroid (Medium RF),Preset: Centered Instance (Medium RF)', 'Top-Down with the Medium RF presets', t1);
     check(t1.options.filter((o) => /\[off\]/.test(o)).length === 2 && t1.options.some((o) => /Box Detector \(needs box labels\) \[off\]/.test(o)),
         'box-detector types are disabled with "(needs box labels)"', t1.options);
@@ -88,12 +101,12 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     console.log('\n2. A session with user labels');
     const sess = await loadTrainingSession(page);
     check(sess.views.join() === 'cam1,cam2', 'session loaded', sess);
+    await addAllViewsModel(page);
     await openModels(page, { run: true });
     const rows2 = await page.evaluate(() => Array.from(document.querySelectorAll('#trnViews .trn-vrow')).map((r) => r.dataset.view + ':' + r.querySelector('.trn-vcount').textContent));
     check(rows2.join() === 'cam1:6 frames,cam2:6 frames', 'each view lists its 6 labelled frames (predictions do not count)', rows2);
     check(await page.evaluate(() => /^12 labelled frames · 12 user instances · 2 videos$/.test(document.getElementById('trnDataSummary').textContent)), 'summary: 12 frames, 12 instances, 2 videos');
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await applyModels(page);
     check(await page.evaluate(() => document.getElementById('trnWhy').textContent === 'Select a worker' && document.getElementById('trnStart').disabled), 'Start asks for a worker');
     await openModels(page);
     const rec = await page.evaluate(() => ({ type: document.getElementById('trnModelType').value, rec: document.getElementById('trnRecommendation').textContent,
@@ -107,8 +120,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     const picked = await page.evaluate(() => ({ type: document.getElementById('trnModelType').value, rec: document.getElementById('trnRecommendation').textContent }));
     check(picked.type === 'top_down' && /^\s*Recommended: Single Animal — Only one animal per frame$/.test(picked.rec),
         'picking Top-Down sticks; the line says what is recommended instead', picked);
-    await page.click('#trnMmCancel');
-    await page.waitForFunction(() => !document.getElementById('trnModelsModal'));
+    await applyModels(page);
 
     console.log('\n3. Pair, pick the worker, Locate once');
     await pair(page, worker, WS);
@@ -139,7 +151,7 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     console.log('\n4. Start: one train job per model');
     await openModels(page);
     await setModelNumber(page, '#trnMaxEpochs', 3);
-    await page.click('.trn-tabs .trn-seg-btn[data-slot="centered_instance"]');
+    await page.click('.trn-tabs .trn-headtab[data-slot="centered_instance"]');
     await setModelNumber(page, '#trnMaxEpochs', 3);
     await applyModels(page);
     await page.waitForFunction(() => !document.getElementById('trnStart').disabled, null, { timeout: 20000 });
@@ -167,6 +179,17 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     }, null, { timeout: 20000 });
     check(true, 'telemetry fills the row: Training: Centroid (1/2), 1 / 3 epochs, loss 0.0200');
     check(await page.evaluate(() => /Centered Instance \(pending\)/.test(document.querySelectorAll('#trnRows .trn-row')[1].textContent)), 'the second model is pending');
+    // The expanded log follows the run while it is open.
+    await page.click('#trnLog');
+    await page.waitForSelector('#trnLogDialog .inf-log-full', { timeout: 5000 });
+    check(await page.evaluate(() => /Epoch 0: 100%/.test(document.querySelector('#trnLogDialog .inf-log-full').textContent)), 'the log tail opens the full log');
+    worker.log(j1.job_id, 'A line logged while the full log is open');
+    await page.waitForFunction(() => /A line logged while the full log is open/.test(document.querySelector('#trnLogDialog .inf-log-full').textContent), null, { timeout: 10000 })
+        .then(() => check(true, 'the open full log shows a line logged after it opened'),
+            () => check(false, 'the open full log shows a line logged after it opened'));
+    check(await page.evaluate(() => { const p = document.querySelector('#trnLogDialog .inf-log-full'); return p.scrollHeight - p.scrollTop - p.clientHeight <= 24; }), 'and stays scrolled to the bottom');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => !document.getElementById('trnLogDialog')), 'Esc closes the full log');
 
     console.log('\n5. Stop Early, then the next model');
     await page.click('#trnStopEarly');
@@ -315,6 +338,100 @@ await runConnectE2E(9395, async ({ browser, BASE }) => {
     const h2 = await handoff();
     await waitFor(() => [...worker.jobs.values()].filter((j) => j.spec.type === 'track').length === tracks0 + 2);
     check(h2.ok && h2.jobs === 2, 'results loaded: the finished run is dismissed and the trained models run (one track job per view)', h2);
+
+    console.log('\n9. Pending models on a worker: remove and reorder');
+    await page.click('#trnRetry');
+    const ids9 = await page.evaluate(async () => (await import('./ui/training-panel.js'))._setTrainingModels([
+        { name: 'A', views: ['cam1'] }, { name: 'B', views: ['cam2'] }, { name: 'C', views: ['cam1', 'cam2'] }, { name: 'D', views: ['cam2'] }]));
+    const [mA, mB, mC, mD] = ids9;
+    for (const id of ids9) {
+        await page.evaluate(async (i) => (await import('./ui/training-panel.js')).openTrainingModels({ modelId: i }), id);
+        await page.waitForSelector('#trnModelsModal');
+        await page.selectOption('#trnModelType', 'top_down');
+        await applyModels(page);
+    }
+    await openModels(page, { run: true });
+    await page.selectOption('#trnPostTarget', 'nothing');
+    await applyModels(page);
+    await page.waitForFunction(() => !document.getElementById('trnStart').disabled, null, { timeout: 20000 });
+    const trainJobs = () => [...worker.jobs.values()].filter((j) => j.spec.type === 'train');
+    const n9 = trainJobs().length;
+    const cancels9 = () => worker.calls.filter((c) => c.method === 'jobs.cancel').length;
+    const nc9 = cancels9();
+    await page.click('#trnStart');
+    await waitFor(() => trainJobs().length === n9 + 1, 20000);
+    const row9 = (id) => '#trnRows .trn-row[data-row="' + id + '"]';
+    await page.waitForSelector(row9(mC + '#1') + ' .pq-remove');
+    const c9 = await page.evaluate((ms) => ({
+        removable: Array.from(document.querySelectorAll('#trnRows .trn-row')).filter((r) => r.querySelector('.pq-remove')).map((r) => r.dataset.row),
+        grips: ms.map((m) => !!document.querySelector('#trnRows .trn-group-head[data-model="' + m + '"] .pq-grip')),
+    }), ids9);
+    check(c9.removable.join() === [mA + '#1', mB + '#0', mB + '#1', mC + '#0', mC + '#1', mD + '#0', mD + '#1'].join() && c9.grips.join() === 'false,true,true,true',
+        'only pending rows have a ✕; the models none of whose heads started have a handle', c9);
+    check(trainJobs().length === n9 + 1, 'one job on the worker: the pending heads are not sent yet');
+    const askOpen9 = async (sel) => { await page.click(sel + ' .pq-remove'); await page.waitForSelector('.ask-modal'); };
+    await askOpen9(row9(mB + '#1'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    await askOpen9(row9(mB + '#1'));
+    await page.click('.ask-modal-cancel');
+    await askOpen9(row9(mB + '#1'));
+    await page.mouse.click(5, 5);
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    check(await page.evaluate((sel) => /\(pending\)$/.test(document.querySelector(sel + ' .trn-row-text').textContent), row9(mB + '#1')), 'Esc, Keep and a click outside keep it');
+    await askOpen9(row9(mB + '#1'));
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction((sel) => document.querySelector(sel + ' .trn-row-text').textContent === 'Centered Instance — removed', row9(mB + '#1'));
+    check(true, 'Remove: "Centered Instance — removed"');
+    // D's heads one by one: after the first, D is listed with it struck through; after the second, D is gone.
+    await askOpen9(row9(mD + '#0'));
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction((sel) => document.querySelector(sel + ' .trn-row-text').textContent === 'Centroid — removed', row9(mD + '#0'));
+    const d1 = await page.evaluate((d) => ({ head: !!document.querySelector('#trnRows .trn-group-head[data-model="' + d + '"]'),
+        headX: !!document.querySelector('#trnRows .trn-group-head[data-model="' + d + '"] .pq-remove') }), mD);
+    check(d1.head && !d1.headX, 'one of D\'s heads removed: D still listed (no header ✕ for its one pending head)', d1);
+    await askOpen9(row9(mD + '#1'));
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction((d) => !document.querySelector('#trnRows .trn-group-head[data-model="' + d + '"], #trnRows .trn-row[data-row^="' + d + '#"]'), mD);
+    const d2 = await page.evaluate(() => ({ heads: Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model),
+        log: document.getElementById('trnLog').textContent }));
+    check(d2.heads.join() === [mA, mB, mC].join() && /Removed from the run: model D/.test(d2.log), 'its last head removed: D leaves the list, the log names model D', d2);
+    // A REAL mouse drag: C's handle above B; then ↓ and ↑ on the focused handle.
+    await page.locator('#trnRows').scrollIntoViewIfNeeded();
+    const g9 = await page.locator('#trnRows .trn-group-head[data-model="' + mC + '"] .pq-grip').boundingBox();
+    const tB = await page.locator('#trnRows .trn-group-head[data-model="' + mB + '"]').boundingBox();
+    await page.mouse.move(g9.x + g9.width / 2, g9.y + g9.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g9.x + g9.width / 2, g9.y - 8, { steps: 3 });
+    await page.mouse.move(g9.x + g9.width / 2, tB.y + 2, { steps: 8 });
+    await page.mouse.up();
+    const heads9 = () => page.evaluate(() => Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model).join());
+    await page.waitForFunction((want) => Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model).join() === want, [mA, mC, mB].join());
+    check(true, 'a mouse drag moved C above B');
+    await page.focus('#trnRows .trn-group-head[data-model="' + mC + '"] .pq-grip');
+    await page.keyboard.press('ArrowDown');
+    const k1 = await heads9();
+    await page.keyboard.press('ArrowUp');
+    check(k1 === [mA, mB, mC].join() && (await heads9()) === [mA, mC, mB].join(), '↓ / ↑ on the focused handle move it one place', k1);
+    check(trainJobs().length === n9 + 1, 'reordering sends nothing either');
+    // Drive the worker: each job ends, the next pending head is sent.
+    const sent9 = [];
+    for (let k = 0; k < 5; k++) {
+        await waitFor(() => trainJobs().length === n9 + 1 + k, 20000);
+        const j = trainJobs()[n9 + k];
+        sent9.push({ run: String(j.spec.run_name || '').replace(/^'|'$/g, '').replace(/^\d{6}_\d{6}\./, '').replace(/\.n=\d+$/, ''), meta: j.spec.run });
+        worker.setJobState(j.job_id, 'running');
+        await worker.completeJob(j.job_id, { extra: { model_dir: '/data/sess/models/run9.' + k } });
+    }
+    await page.waitForFunction(() => /Complete/.test(document.querySelector('#trnProgress .inf-status-text').textContent), null, { timeout: 20000 });
+    await new Promise((r) => setTimeout(r, 600));
+    check(trainJobs().length === n9 + 5, 'five jobs in all: the removed head was never sent', trainJobs().length - n9);
+    check(sent9.map((x) => x.run).join() === 'centroid.A,centered_instance.A,centroid.C,centered_instance.C,centroid.B', 'the jobs came in the NEW order (A, C, then B\'s centroid only)', sent9.map((x) => x.run));
+    const m9 = sent9.map((x) => x.meta);
+    check(m9[0].id === m9[1].id && m9[2].id === m9[3].id && m9[0].id !== m9[2].id && m9[4].id !== m9[0].id && m9[4].id !== m9[2].id &&
+        m9.map((r) => r.index + '/' + r.count).join() === '0/2,1/2,0/2,1/2,0/2', 'each job carries its model\'s run (shared id, its head\'s index, the model\'s head count)', m9);
+    check(await page.evaluate(() => /5 of 8 models trained; 3 removed from the run/.test(document.querySelector('#trnProgress .trn-banner-ok').textContent)), '"5 of 8 models trained; 3 removed from the run."');
+    check(cancels9() === nc9, 'no jobs.cancel was sent', cancels9() - nc9);
 
     async function waitJobs(n) { await waitFor(() => worker.jobs.size >= n, 20000); }
     async function waitFor(pred, ms = 10000) {

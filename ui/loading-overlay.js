@@ -29,8 +29,16 @@
 // ui/load-graph.js like the image check's dialog. In Brave with its
 // fingerprinting protection on, a note under it explains that the core count is
 // a random one and how to stop that (ui/browser-hints.js).
+//
+// An operation that can stop part-way (a session-folder load) offers Cancel:
+// `setLoadingCancel(onCancel)` (or `opts.onCancel` on either show call) shows
+// the card's Cancel button and takes Esc, until `hideLoading` or
+// `setLoadingCancel(null)`. A cancel calls `onCancel` once and the line reads
+// "Cancelling…" until the card hides; the operation stops at its own next
+// checkpoint. A card without it looks exactly as before.
 
 import { noteProgress } from './progress-delta.js';
+import { MODAL_LAYER_SELECTOR } from './keyboard-target.js';
 import { createLoadMeter, createBusyClock, createLoadGraph, formatCpuLoad, setLoadLine, cpuCores } from './load-graph.js';
 import { renderBraveFingerprintingHint } from './browser-hints.js';
 
@@ -160,16 +168,100 @@ function _setTitle(opts) {
  * cannot say how far along it is). `opts.title`: see `_setTitle`.
  * `opts.step` / `opts.steps` / `opts.detail` fill the detail line exactly as
  * `showLoadingProgress` does, for a stage of a multi-step run that cannot
- * count its own work (Save's file-writing steps).
+ * count its own work (Save's file-writing steps). `opts.onCancel`: offer
+ * Cancel (see `setLoadingCancel`).
  */
 export function showLoading(msg, opts) {
     var overlay = _el('loadingOverlay');
     if (overlay) overlay.classList.remove('hidden');
     _setTitle(opts);
-    var status = _el('loadingStatus');
-    if (status) status.textContent = msg || 'Loading...';
+    _setStatusText(msg || 'Loading...');
     _setBarVisible(false);
     _setSubstatus(opts || {});
+    if (opts && opts.onCancel) _armCancel(opts.onCancel);
+}
+
+/** The main line — "Cancelling…" instead once the operation was cancelled. */
+function _setStatusText(text) {
+    var status = _el('loadingStatus');
+    if (status) status.textContent = (_cancel && _cancel.requested) ? CANCELLING_TEXT : text;
+}
+
+/** What the main line says between a cancel and the card hiding. */
+export var CANCELLING_TEXT = 'Cancelling…';
+
+// The armed cancel: { onCancel, requested, fire, onKey } — null when the card offers none.
+var _cancel = null;
+
+/**
+ * Offer Cancel on the card: its Cancel button (#loadingCancel) and Esc call
+ * `onCancel` ONCE, the line then reads "Cancelling…" and the button is
+ * disabled, until `hideLoading()` or `setLoadingCancel(null)` takes it away.
+ * The operation itself stops at its next checkpoint (the loading card cannot
+ * stop it). Esc is taken in the capture phase and stopped there, so no other
+ * Esc handler (a selection clear, Define Planes) also acts on it — unless a
+ * dialog is open over the card (`MODAL_LAYER_SELECTOR`), which keeps its own
+ * Esc. Arming again with the same function keeps a cancel already asked for.
+ * @param {?function(): void} onCancel  null: no Cancel
+ */
+export function setLoadingCancel(onCancel) {
+    if (!onCancel) { _disarmCancel(); return; }
+    _armCancel(onCancel);
+}
+
+function _armCancel(onCancel) {
+    if (_cancel && _cancel.onCancel === onCancel) return;
+    _disarmCancel();
+    var c = { onCancel: onCancel, requested: false, fire: null, onKey: null };
+    c.fire = function () {
+        if (c.requested || _cancel !== c) return;
+        c.requested = true;
+        var status = _el('loadingStatus');
+        if (status) status.textContent = CANCELLING_TEXT;
+        var b = _el('loadingCancel');
+        if (b) b.disabled = true;
+        try { onCancel(); } catch (e) { console.error('[loading-overlay] cancel handler failed:', e); }
+    };
+    c.onKey = function (e) {
+        if (e.key !== 'Escape' || e.defaultPrevented || _cancel !== c) return;
+        var overlay = _el('loadingOverlay');
+        if (!overlay || overlay.classList.contains('hidden')) return;
+        if (_dialogOpen()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        c.fire();
+    };
+    _cancel = c;
+    var btn = _el('loadingCancel');
+    if (btn) {
+        btn.hidden = false;
+        btn.disabled = false;
+        btn.onclick = c.fire;
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('keydown', c.onKey, true);
+}
+
+function _disarmCancel() {
+    var c = _cancel;
+    _cancel = null;
+    if (c && typeof window !== 'undefined' && window.removeEventListener) window.removeEventListener('keydown', c.onKey, true);
+    var btn = _el('loadingCancel');
+    if (btn) {
+        btn.hidden = true;
+        btn.disabled = false;
+        btn.onclick = null;
+    }
+}
+
+/** A dialog on screen (it sits above the card, z-index 20000 vs 1000): it answers Esc, not the card. */
+function _dialogOpen() {
+    try {
+        var layers = document.querySelectorAll(MODAL_LAYER_SELECTOR);
+        for (var i = 0; i < layers.length; i++) {
+            if (layers[i].getClientRects().length > 0) return true;
+        }
+    } catch (e) { /* no DOM: no dialog */ }
+    return false;
 }
 
 /** The detail line under the bar: "Step k of n" (only when n > 1) · detail. */
@@ -186,6 +278,7 @@ function _setSubstatus(opts) {
 export function hideLoading() {
     var overlay = _el('loadingOverlay');
     if (overlay) overlay.classList.add('hidden');
+    _disarmCancel();
     _setTitle({ title: '' });
     _setBarVisible(false);
     _setFill(0, false);
@@ -281,6 +374,7 @@ function _setFill(frac, animate) {
  * @param {string} [opts.unit]   default 'frames'
  * @param {string} [opts.title]  the operation, as the card's title (kept until
  *                               hideLoading — see `_setTitle`)
+ * @param {Function} [opts.onCancel] offer Cancel (see `setLoadingCancel`)
  *
  * The percentage is the large number under the bar (#loadingPct), as in the
  * image ID-switch check's dialog, so the main line does not repeat it.
@@ -294,8 +388,7 @@ export function showLoadingProgress(label, done, total, opts) {
     var overlay = _el('loadingOverlay');
     if (overlay) overlay.classList.remove('hidden');
     _setTitle(opts);
-    var status = _el('loadingStatus');
-    if (status) status.textContent = label + ': ' + _count(done) + '/' + _count(total) + ' ' + (opts.unit || 'frames') + '…';
+    _setStatusText(label + ': ' + _count(done) + '/' + _count(total) + ' ' + (opts.unit || 'frames') + '…');
     var pctEl = _el('loadingPct');
     if (pctEl) pctEl.textContent = pct + '%';
     var wrap = _el('loadingProgress');
@@ -308,6 +401,7 @@ export function showLoadingProgress(label, done, total, opts) {
     _setFill(frac, animate);
     _updateEta(label, done, total, opts);
     _setSubstatus(opts);
+    if (opts.onCancel) _armCancel(opts.onCancel);
 }
 
 function _updateEta(label, done, total, opts) {

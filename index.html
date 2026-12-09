@@ -70,7 +70,8 @@
                 </div>
                 <!-- Brave hiding the real core count: what to do (ui/browser-hints.js) -->
                 <div class="progress-hint" id="loadingBraveHint" hidden></div>
-                <div class="loading-actions"><button class="btn" id="loadingDismiss" data-dismiss="true" style="display:none;">Dismiss</button></div>
+                <!-- Cancel: only for an operation that can stop part-way (setLoadingCancel, a session-folder load) -->
+                <div class="loading-actions"><button class="btn" id="loadingCancel" type="button" hidden>Cancel</button><button class="btn" id="loadingDismiss" data-dismiss="true" style="display:none;">Dismiss</button></div>
             </div>
         </div>
 
