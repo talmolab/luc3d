@@ -6,39 +6,39 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=bcdd8bec4ed3';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=bcdd8bec4ed3';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=bcdd8bec4ed3';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=54db2df825e9';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=54db2df825e9';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=54db2df825e9';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=bcdd8bec4ed3';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=bcdd8bec4ed3';
-import { drawFrameOverlays } from './overlays.js?v=bcdd8bec4ed3';
-import { syncViewLegends } from './view-legend.js?v=bcdd8bec4ed3';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=bcdd8bec4ed3';
+} from '../pose/triangulation.js?v=54db2df825e9';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=54db2df825e9';
+import { drawFrameOverlays } from './overlays.js?v=54db2df825e9';
+import { syncViewLegends } from './view-legend.js?v=54db2df825e9';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=54db2df825e9';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=bcdd8bec4ed3';
-import { drawAnimalOutlines } from './animal-outlines.js?v=bcdd8bec4ed3';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=54db2df825e9';
+import { drawAnimalOutlines } from './animal-outlines.js?v=54db2df825e9';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=bcdd8bec4ed3';
-import { syncTailMarkField } from './tail-mark-field.js?v=bcdd8bec4ed3';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=bcdd8bec4ed3';
-import { syncSmoothingButton } from './smoothing-button.js?v=bcdd8bec4ed3';
-import { syncRunButtons } from './run-buttons.js?v=bcdd8bec4ed3';
+import { syncAnimalCountField } from './animal-count-field.js?v=54db2df825e9';
+import { syncTailMarkField } from './tail-mark-field.js?v=54db2df825e9';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=54db2df825e9';
+import { syncSmoothingButton } from './smoothing-button.js?v=54db2df825e9';
+import { syncRunButtons } from './run-buttons.js?v=54db2df825e9';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=bcdd8bec4ed3';
-import { updateFrameInfo } from './info-panel.js?v=bcdd8bec4ed3';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=54db2df825e9';
+import { updateFrameInfo } from './info-panel.js?v=54db2df825e9';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=bcdd8bec4ed3';
-import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js?v=bcdd8bec4ed3';
+} from './frame-counters.js?v=54db2df825e9';
+import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js?v=54db2df825e9';
 
 // ============================================
 // Reproj/Error visibility
