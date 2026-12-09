@@ -33,7 +33,7 @@ def main(argv=None):
     r.add_argument("study", type=Path)
     r.add_argument("out", type=Path)
     r.add_argument("--engine", default="anipose", help="comma list: anipose, calibrat3")
-    r.add_argument("--calibrat3", type=Path, help="calibrat3 checkout (with tests/e2e npm-installed)")
+    r.add_argument("--calibrat3", type=Path, help="calibrat3 checkout with its command line (cli/calibrate.mjs); needs Node 20+ and ffmpeg")
     r.add_argument("--splits", type=int, default=3, help="disjoint interleaved parts per take (0 = off)")
     r.add_argument("--block-s", type=float, default=5.0, help="block length for the parts, seconds")
     r.add_argument("--prefixes", default="10,20,30,45,60,90,120", help="first-N-seconds calibrations ('' = off)")

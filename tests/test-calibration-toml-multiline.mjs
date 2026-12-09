@@ -9,7 +9,7 @@
  * writers such as Python's tomli_w emit.
  *
  * file-io.js imports browser modules (three.js via CDN specifiers, the DOM UI),
- * so a loader hook serves every module except file-io.js and pose/pose-data.js
+ * so a loader hook serves every module except file-io.js, calibration-parse.js and pose/pose-data.js
  * as a stub exporting the same names; the calibration parser touches none of
  * them. ESM, so `tests/run-mjs-tests.mjs` picks it up.
  */
@@ -18,7 +18,7 @@ import { register } from 'node:module';
 const HOOK = `
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-const REAL = [/\\/import-export\\/file-io\\.js$/, /\\/pose\\/pose-data\\.js$/];
+const REAL = [/\\/import-export\\/file-io\\.js$/, /\\/import-export\\/calibration-parse\\.js$/, /\\/pose\\/pose-data\\.js$/];
 export async function resolve(spec, ctx, next) {
   if (!spec.startsWith('.') && !spec.startsWith('/') && !spec.startsWith('file:') && !spec.startsWith('node:'))
     return { url: 'stub:' + spec, shortCircuit: true };
