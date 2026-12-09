@@ -179,6 +179,13 @@ export async function handleLoadCalibration() {
         // If we have a session, replace its cameras; otherwise create a new session
         if (state.session) {
             state.session.cameras = cameras;
+            // A campy cage is measured in the calibration it was made with; in
+            // another one its floor is somewhere else. Drop it rather than stand
+            // the 3D view (and the outlines' mirrors) on the wrong floor.
+            if (state.session.campyCage) {
+                console.log('[campy] ' + state.session.name + ': cage dropped with the old calibration');
+                state.session.campyCage = null;
+            }
         } else {
             const skeleton = buildRememberedSkeleton() || new Skeleton('skeleton', [], []);
             var sessionName = calibResult.fileName
