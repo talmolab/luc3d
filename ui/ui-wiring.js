@@ -36,6 +36,7 @@ import { updateInfoPanel, updateFrameInfo, updateTriangulationBadge,
          ensureSession, populateSessionAssignTable, populateUnassignedVideos,
          populateTimelineVisibility } from './info-panel.js';
 import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js';
+import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-frame-3d.js';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
 import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js';
@@ -1529,8 +1530,26 @@ export function setupMenus() {
         viewMenuEl.addEventListener('click', function () {
             var check = document.querySelector('#menuNativeResolution .trail-check');
             if (check) check.textContent = (videoController && videoController.nativeResolutionActive()) ? '✓' : '';
+            var cageCheck = document.querySelector('#menuAlignToCage .trail-check');
+            if (cageCheck) cageCheck.textContent = alignToCageEnabled() ? '✓' : '';
         });
     }
+
+    // View ▸ Align 3D View to Cage: stand the 3D view on the session's campy
+    // cage floor (ui/view-frame-3d.js). Browser-local; on by default.
+    document.getElementById('menuAlignToCage').addEventListener('click', function () {
+        closeMenus();
+        var on = !alignToCageEnabled();
+        setAlignToCage(on);
+        if (viewport3d) {
+            viewport3d.setViewFrame(activeViewFrame());
+            viewport3d.fitToScene();
+        }
+        var hasCage = !!(state.session && state.session.campyCage);
+        setStatus(on
+            ? (hasCage ? '3D view stands on the cage floor' : 'Align 3D View to Cage is on: this session has no cage, so the 3D view keeps the calibration\'s frame')
+            : '3D view shows the calibration\'s own frame', 'info');
+    });
 
     document.getElementById('menuResetView').addEventListener('click', function () {
         closeMenus();
