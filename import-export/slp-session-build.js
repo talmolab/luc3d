@@ -39,6 +39,7 @@ import { sessionSkeletonEntry, fileSkeletons, noteVideoReaders, keepOutsideFrame
 import { videosClaimedBy } from './slp-merge.js';
 import { keepSuggestions } from './kept-suggestions.js';
 import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js';
+import { adoptProvenanceCage } from '../pose/cage-mirrors.js';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through
@@ -1120,6 +1121,8 @@ export async function buildSessionFromSlpData(slpData, slpSessIdx, skeleton, opt
     // The file's provenance (e.g. campy-live-export's records), written back on save.
     session.fileProvenance = fileSessionProvenance(slpData.provenance,
         fileSessionNames(slpData.sessions), slpSessIdx);
+    // A campy cage the file carries (campy-label-pack), moved onto these cameras.
+    adoptProvenanceCage(session);
     // What the file says about each camera's video, for a save with none loaded.
     session.fileVideos = new Map();
     for (var fvk in videoIdxToCameraName) {

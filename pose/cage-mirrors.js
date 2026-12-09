@@ -111,3 +111,155 @@ export function reflectionVisible(C, X, Xm, plane) {
     var P = add(C, mul(sub(Xm, C), t));
     return inQuad(P, plane.quad, n);
 }
+
+// ---- A cage carried in an .slp's provenance (campy-label-pack) ----
+//
+// campy's `campy-label-pack` (olinesn/campy `campy/labelpack.py`, "The cage";
+// its `CageNow` is the reference for the rule below) puts the cage in the
+// package's file-level provenance under "campy-cage": {format: 1, cage (the
+// campy cage object, `parseCampyCage` reads it as it is), cameras: [{name (the
+// session camera's), calibrationName, rotation (Rodrigues), translation}],
+// calibration: {file, sha256}, source: {file, sha256}}. A LUC3D save keeps
+// provenance as it is (import-export/slp-provenance.js), so after Set as New
+// Calibration the stored cage and cameras are still in the old world while the
+// file's cameras have moved. The stored cameras say how: the cage follows them
+// only when every one moved with the same rigid motion.
+
+/** The `.slp` provenance key campy-label-pack keeps its cage under. */
+export const CAMPY_CAGE_PROVENANCE_KEY = 'campy-cage';
+/** How close every camera must stay to the first camera's motion (campy's CAGE_REBASE_MM / _DEG). */
+export const CAGE_REBASE_MM = 1;
+export const CAGE_REBASE_DEG = 0.1;
+
+function isVec3(v) {
+    return Array.isArray(v) && v.length === 3 && v.every(function (x) { return typeof x === 'number' && isFinite(x); });
+}
+
+function isMat3(m) {
+    return Array.isArray(m) && m.length === 3 && m.every(isVec3);
+}
+
+/** Rodrigues vector -> 3x3 rotation matrix (rows). */
+function rodrigues(r) {
+    var a = Math.hypot(r[0], r[1], r[2]);
+    if (a < 1e-12) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    var k = [r[0] / a, r[1] / a, r[2] / a], s = Math.sin(a), c1 = 1 - Math.cos(a);
+    var K = [[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]];
+    var KK = matMul(K, K);
+    var out = [];
+    for (var i = 0; i < 3; i++) {
+        out.push([]);
+        for (var j = 0; j < 3; j++) out[i].push((i === j ? 1 : 0) + s * K[i][j] + c1 * KK[i][j]);
+    }
+    return out;
+}
+
+function matMul(A, B) {
+    var out = [];
+    for (var i = 0; i < 3; i++) {
+        out.push([]);
+        for (var j = 0; j < 3; j++) out[i].push(A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j]);
+    }
+    return out;
+}
+
+function transpose(A) {
+    return [[A[0][0], A[1][0], A[2][0]], [A[0][1], A[1][1], A[2][1]], [A[0][2], A[1][2], A[2][2]]];
+}
+
+function matVec(A, v) {
+    return [dot(A[0], v), dot(A[1], v), dot(A[2], v)];
+}
+
+// A camera's world-to-camera pose {R, t}: a LUC3D `Camera` (rvec a Rodrigues
+// vector or a 3x3, as calibrations arrive) or a stored entry ({rotation,
+// translation}). Null when it has none.
+function cameraPose(cam) {
+    if (!cam) return null;
+    var r = cam.rvec !== undefined ? cam.rvec : cam.rotation;
+    var t = cam.tvec !== undefined ? cam.tvec : cam.translation;
+    if (t && !Array.isArray(t) && typeof t.length === 'number') t = Array.from(t);
+    if (r && !Array.isArray(r) && typeof r.length === 'number') r = Array.from(r);
+    if (!isVec3(t)) return null;
+    if (isMat3(r)) return { R: r, t: t };
+    if (isVec3(r)) return { R: rodrigues(r), t: t };
+    return null;
+}
+
+/**
+ * The cage a provenance carries (campy-label-pack's "campy-cage" entry),
+ * moved into the world of `cameras` (the session's cameras now, by name):
+ * R = R_c'ᵀ·R_c and t = R_c'ᵀ·(t_c − t_c') from the first stored camera; every
+ * stored camera's centre moved must land within `CAGE_REBASE_MM` of its centre
+ * now and its rotation within `CAGE_REBASE_DEG`; then corners' = R·corners + t,
+ * up' = R·up. Unmoved cameras give the cage as stored.
+ *
+ * -> null when the provenance has no entry; else {cage, reason}: `cage` as
+ * `parseCampyCage` returns it, or null with `reason` saying why it is ignored
+ * (a camera missing, cameras that did not move together, an entry it cannot
+ * read). A move that also scales disagrees, so drops the cage (campy's rule).
+ */
+export function cageFromProvenance(provenance, cameras) {
+    if (!provenance || typeof provenance !== 'object') return null;
+    var entry = provenance[CAMPY_CAGE_PROVENANCE_KEY];
+    if (entry === undefined) return null;
+    var refuse = function (reason) { return { cage: null, reason: reason }; };
+    if (!entry || typeof entry !== 'object') return refuse('its entry is not an object');
+    if (entry.format !== 1) return refuse('format ' + JSON.stringify(entry.format) + ', this reader knows 1');
+    var cage = parseCampyCage(entry.cage);
+    if (!cage) return refuse('it is not a campy cage');
+    var stored = entry.cameras;
+    if (!Array.isArray(stored) || !stored.length) return refuse('it names no cameras');
+    var byName = new Map();
+    (cameras || []).forEach(function (c) { if (c && c.name != null && !byName.has(String(c.name))) byName.set(String(c.name), c); });
+    var was = [], now = [];
+    for (var i = 0; i < stored.length; i++) {
+        var s = stored[i];
+        var w = cameraPose(s);
+        if (!w || !s || s.name == null) return refuse('stored camera ' + (i + 1) + ' has no pose');
+        var cur = byName.get(String(s.name));
+        if (!cur) return refuse('camera ' + s.name + ' is not in the session');
+        var n = cameraPose(cur);
+        if (!n) return refuse('camera ' + s.name + ' has no pose');
+        was.push(w); now.push(n);
+    }
+    var R = matMul(transpose(now[0].R), was[0].R);
+    var t = matVec(transpose(now[0].R), sub(was[0].t, now[0].t));
+    for (var j = 0; j < was.length; j++) {
+        var Cw = mul(matVec(transpose(was[j].R), was[j].t), -1);
+        var Cn = mul(matVec(transpose(now[j].R), now[j].t), -1);
+        var off = sub(add(matVec(R, Cw), t), Cn);
+        var mm = Math.hypot(off[0], off[1], off[2]);
+        if (!(mm <= CAGE_REBASE_MM)) return refuse('camera ' + stored[j].name + ' moved apart from the others (' + mm.toFixed(2) + ' mm)');
+        // The angle between R_c·Rᵀ (where the stored camera's rotation went) and R_c'.
+        var M = matMul(transpose(matMul(was[j].R, transpose(R))), now[j].R);
+        var cos = Math.max(-1, Math.min(1, (M[0][0] + M[1][1] + M[2][2] - 1) / 2));
+        var deg = Math.acos(cos) * 180 / Math.PI;
+        if (!(deg <= CAGE_REBASE_DEG)) return refuse('camera ' + stored[j].name + ' turned apart from the others (' + deg.toFixed(3) + '°)');
+    }
+    return { cage: {
+        corners: cage.corners.map(function (p) { return add(matVec(R, p), t); }),
+        up: unit(matVec(R, cage.up)),
+        height: cage.height,
+        units: cage.units,
+    }, reason: null };
+}
+
+/**
+ * Put the cage a session's `.slp` carries (`session.fileProvenance`) on
+ * `session.campyCage`, re-based onto its cameras (`cageFromProvenance`).
+ * When the file has the entry it decides: the cage, or none when it no longer
+ * fits (a cage beside the calibration is then not read either: it has no
+ * cameras to check against). -> null when the file has no entry (nothing is
+ * changed), else {cage, reason}. Read, never written: the provenance goes back
+ * as it came.
+ */
+export function adoptProvenanceCage(session) {
+    if (!session) return null;
+    var got = cageFromProvenance(session.fileProvenance, session.cameras);
+    if (!got) return null;
+    session.campyCage = got.cage;
+    if (got.cage) console.log('[campy] ' + session.name + ': cage from the .slp (floor and 4 walls, ' + got.cage.height + ' high)');
+    else console.warn('[campy] ' + session.name + ': the .slp\'s cage is ignored: ' + got.reason);
+    return got;
+}
