@@ -279,7 +279,9 @@ function recordUserPoints(viewName, points) {
 
 export function addNewInstanceSmart() {
     if (!interactionManager || !state.session) return;
-    markDirty();
+    // No markDirty() here: the instance is added by `_addNewInstance`, whose
+    // `onUserInstanceCreated` marks the project at the mutation point, so a
+    // press that adds nothing does not leave it unsaved.
     var viewName = interactionManager.lastInteractedView || (state.views.length > 0 ? state.views[0].name : null);
     if (!viewName) return;
     var frameIdx = state.currentFrame;
@@ -490,7 +492,16 @@ export function setupInteraction() {
             setStatus('Node moved in ' + viewName, 'success');
         },
 
+        // Every callback below that changes annotations calls markDirty() at
+        // the change: `state.isDirty` is what the beforeunload check (and the
+        // desktop app's close / update guard, `pageHasUnsavedWork`) reads, and
+        // the per-session flag it also sets is what makes switching sessions
+        // ask before evicting the session's lazy data. An edit that skips it
+        // is lost silently on close, reload or a session switch.
         onInstanceConverted: function (instanceGroup) {
+            // Predicted → user (a click, drag or Alt+wheel on a predicted
+            // grouped instance): the instance is saved as a user instance now.
+            markDirty();
             const trackName = groupDisplayName(state.session, instanceGroup, state.currentFrame);
             setStatus('Converted ' + trackName + ' to user instance', 'success');
             // Record all view points from the converted group
@@ -506,7 +517,10 @@ export function setupInteraction() {
             update3DViewport(state.currentFrame);
         },
 
+        // A new user instance: Add Instance (`n`, Mod+I, the toolbar and Edit
+        // menu), Paste, and a double-click on an ungrouped prediction.
         onUserInstanceCreated: function (viewName, points) {
+            markDirty();
             recordUserPoints(viewName, points);
             // Refresh timeline track bars so the new user instance is
             // visible immediately (Prompt 66: update bars in real time).
@@ -551,6 +565,8 @@ export function setupInteraction() {
                 '| identityId:', identityId, '| viewName:', viewName,
                 '| reprojInstances:', group.reprojectedInstances ? group.reprojectedInstances.size : 0);
 
+            // Cases 2 and 3 add a user instance.
+            markDirty();
             if (existingGroup) {
                 // Case 2: Group exists but not in this view — add user instance to it
                 // Use the prediction's trackIdx so colors stay consistent
@@ -628,6 +644,7 @@ export function setupInteraction() {
         },
 
         onClonePredictedGroup: function (predGroup) {
+            markDirty();
             var frameIdx = state.currentFrame;
             var trackName = groupDisplayName(state.session, predGroup, frameIdx);
 
@@ -682,13 +699,27 @@ export function setupInteraction() {
             update3DViewport(frameIdx);
         },
 
-        onNodeSetNull: function (viewName, instanceGroup, nodeIdx) {
+        onNodeSetNull: function (viewName, instanceGroup, nodeIdx, onReprojected) {
+            // A member's occluded node is saved. A reprojected instance is
+            // derived (rebuilt from the 3D, never written), so toggling one of
+            // its nodes changes nothing a save would keep.
+            if (!onReprojected) markDirty();
             const inst = instanceGroup.getInstance(viewName);
             const isNulled = inst && inst.nulledNodes && inst.nulledNodes.has(nodeIdx);
             const nodeName = state.session.skeleton.nodes[nodeIdx] || 'node ' + nodeIdx;
             setStatus((isNulled ? 'Nulled ' : 'Restored ') + nodeName + ' in ' + viewName);
             instanceGroup.markDirty();
 
+            if (timeline) {
+                timeline.setFrameModified(state.currentFrame, true);
+            }
+        },
+
+        onUnlinkedNodeSetNull: function (viewName, instance, nodeIdx) {
+            markDirty();
+            const isNulled = instance && instance.nulledNodes && instance.nulledNodes.has(nodeIdx);
+            const nodeName = state.session.skeleton.nodes[nodeIdx] || 'node ' + nodeIdx;
+            setStatus((isNulled ? 'Nulled ' : 'Restored ') + nodeName + ' in ' + viewName);
             if (timeline) {
                 timeline.setFrameModified(state.currentFrame, true);
             }
@@ -758,6 +789,7 @@ export function setupInteraction() {
         },
 
         onAssignmentGroupCreated: function (group) {
+            markDirty();
             cleanupManualAssignment();
             var trackName = groupDisplayName(state.session, group, state.currentFrame);
 
@@ -787,6 +819,9 @@ export function setupInteraction() {
             var fg = state.session.getFrameGroup(frameIdx);
             var inst = group.getInstance(viewName);
             if (!inst) return;
+            // Edit Group changes the group as it goes (Continue keeps it,
+            // Cancel puts the members back), so mark here, at the change.
+            markDirty();
 
             // Mixed group → promote a removed predicted to user.
             // Detection happens BEFORE the removal so the removed
@@ -835,6 +870,7 @@ export function setupInteraction() {
             var frameIdx = state.currentFrame;
             var fg = state.session.getFrameGroup(frameIdx);
             var inst = unlinkedInstance.instance;
+            markDirty();
 
             // Add to group (keep instance's original trackIdx for color consistency)
             group.addInstance(viewName, inst);

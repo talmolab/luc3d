@@ -2041,6 +2041,8 @@ export async function triangulateMultiFrameInstances(startFrame, endFrame, onPro
         onProgress: function () { if (onProgress) onProgress(completed, totalFrames); },
     });
 
+    // The re-solved 3D is saved in the .slp (as Triangulate / Triangulate All).
+    if (frames.length > 0) markDirty();
     noteTriangulateRun(state.session, frames);   // Triangulate turns blue (ui/run-buttons.js)
     return { triangulated: frames.length, totalGroups: totalGroups, errSum: errSum, errN: errN, frames: frames };
 }
