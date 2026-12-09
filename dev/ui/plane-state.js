@@ -12,7 +12,7 @@
  *
  * Depends on: pose/plane-data.js
  */
-import { PlaneModel } from '../pose/plane-data.js?v=fb33772e8192';
+import { PlaneModel } from '../pose/plane-data.js?v=e6d02a70b8d1';
 
 export const planeState = {
     /** @type {boolean} True while Defining Plane Mode is active. */
