@@ -251,15 +251,31 @@ export function cageFromProvenance(provenance, cameras) {
  * When the file has the entry it decides: the cage, or none when it no longer
  * fits (a cage beside the calibration is then not read either: it has no
  * cameras to check against). -> null when the file has no entry (nothing is
- * changed), else {cage, reason}. Read, never written: the provenance goes back
- * as it came.
+ * changed), else {cage, reason}. A refusal's reason stays on
+ * `session.campyCageRefused` (in memory only) for the load's status
+ * (`provenanceCageNote`). Read, never written: the provenance goes back as it
+ * came.
  */
 export function adoptProvenanceCage(session) {
     if (!session) return null;
+    session.campyCageRefused = null;
     var got = cageFromProvenance(session.fileProvenance, session.cameras);
     if (!got) return null;
     session.campyCage = got.cage;
+    session.campyCageRefused = got.cage ? null : got.reason;
     if (got.cage) console.log('[campy] ' + session.name + ': cage from the .slp (floor and 4 walls, ' + got.cage.height + ' high)');
     else console.warn('[campy] ' + session.name + ': the .slp\'s cage is ignored: ' + got.reason);
     return got;
+}
+
+/**
+ * The load's status line for a session whose `.slp` cage was ignored
+ * (`adoptProvenanceCage`), or ''. Without it a labeller reopening a package
+ * after a recalibration sees the view tipped again with nothing saying why.
+ * `named`: start with the session's name (a load of several sessions).
+ */
+export function provenanceCageNote(session, named) {
+    if (!session || !session.campyCageRefused) return '';
+    return (named ? session.name + ': ' : '') + 'the campy cage stored in the file no longer fits its cameras ('
+        + session.campyCageRefused + '), so the 3D view is not on its floor';
 }

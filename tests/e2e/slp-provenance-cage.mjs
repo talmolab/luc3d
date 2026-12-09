@@ -18,8 +18,9 @@
  *     provenance unchanged; reopening the saved file finds the same floor in
  *     the new world, eager and lazy.
  *  5. A calibration replaced (one camera moved on its own) and saved: the
- *     reopened file's cage no longer fits and is ignored; the provenance
- *     still goes back as it came.
+ *     reopened file's cage no longer fits and is ignored, and the load's
+ *     status says so (eager and lazy); the provenance still goes back as it
+ *     came.
  *  6. The package's folder (single-.slp folder loader) with a different
  *     `calibration.cage.json` beside the calibration: the .slp's cage wins.
  *
@@ -137,6 +138,7 @@ try {
             cams: s ? Object.fromEntries(s.cameras.map(c => [c.name, { rvec: Array.from(c.rvec), tvec: Array.from(c.tvec) }])) : null,
             frame: f ? { source: f.source, origin: f.origin, zAxis: f.zAxis, xAxis: f.xAxis } : null,
             shown: shown === undefined ? 'no viewport' : (shown ? (shown.source || 'origin') : null),
+            status: (document.getElementById('statusText') || {}).textContent || '',
         };
     });
 
@@ -157,6 +159,7 @@ try {
         check(v.shown === 'cage' || v.shown === 'no viewport', 'the live viewport shows the cage\'s frame (' + v.shown + ')');
         check(ENTRY.cameras.every(c => near3(v.cams[c.name].tvec, c.translation, 1e-9) && near3(v.cams[c.name].rvec, c.rotation, 1e-9)),
             'the cameras keep the file\'s numbers');
+        check(!/campy cage/.test(v.status), 'the status says nothing about the cage', v.status);
     }
     const FLOOR_ORIGIN = v.frame && v.frame.origin;
 
@@ -246,9 +249,13 @@ try {
             return (await window.__readFile(window.__replaced)).prov;
         });
         check(eq(prov['campy-cage'], ENTRY), 'saved: the entry goes back as it came');
-        check(await load('eager', '__replaced', 'round1.labels.slp') === true, 'the saved file reopens');
-        v = await look();
-        check(v.cage === null && v.frame === null, 'no cage: it no longer fits the cameras');
+        for (const how of ['eager', 'lazy']) {
+            check(await load(how, '__replaced', 'round1.labels.slp') === true, how + ': the saved file reopens');
+            v = await look();
+            check(v.cage === null && v.frame === null, how + ': no cage, it no longer fits the cameras');
+            check(/campy cage stored in the file no longer fits its cameras \(camera Camera2 moved apart/.test(v.status)
+                && /not on its floor/.test(v.status), how + ': the load\'s status says why', v.status);
+        }
     }
 
     // =================================================================

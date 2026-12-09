@@ -68,7 +68,7 @@ import {
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
 import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
-import { parseCampyCage, adoptProvenanceCage } from '../pose/cage-mirrors.js';
+import { parseCampyCage, adoptProvenanceCage, provenanceCageNote } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
@@ -2828,6 +2828,11 @@ export async function handleLoadSessionFolderSingleSlp() {
             finalMsg += ' — ' + singleOutsideNote;
             if (finalKind === 'success') finalKind = 'warning';
         }
+        var singleCageNote = provenanceCageNote(session);
+        if (singleCageNote) {
+            finalMsg += ' — ' + singleCageNote;
+            if (finalKind === 'success') finalKind = 'warning';
+        }
         var campyFinal = withCampyWarnings(finalMsg, finalKind, session.campyRecording);
         campyFinal = withCompactNote(campyFinal.message, campyFinal.kind, session);
         setStatus(campyFinal.message, campyFinal.kind);
@@ -3426,6 +3431,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
                 outsideFramesNote({ cameraPoses: lazyCounts.cameraPoses, cameraSkeletons: lazyCounts.cameraSkeletons, groups: lazyCounts.groups }, 1)]
                 .filter(Boolean).join(' ')
             : outsideFramesNote(lazyCounts, (labels.sessions || []).length);
+        // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
+        var lazyCageNote = provenanceCageNote(session);
+        if (lazyCageNote) lazyOutsideNote = lazyOutsideNote ? lazyOutsideNote + '; ' + lazyCageNote : lazyCageNote;
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')

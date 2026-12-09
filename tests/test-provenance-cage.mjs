@@ -13,7 +13,7 @@
  * ESM, so `tests/run-mjs-tests.mjs` picks it up automatically.
  */
 
-import { cageFromProvenance, adoptProvenanceCage, parseCampyCage, CAMPY_CAGE_PROVENANCE_KEY,
+import { cageFromProvenance, adoptProvenanceCage, provenanceCageNote, parseCampyCage, CAMPY_CAGE_PROVENANCE_KEY,
     CAGE_REBASE_MM, CAGE_REBASE_DEG } from '../pose/cage-mirrors.js';
 import { buildOriginFrame, rebaseExtrinsics, applyOriginFrame, mulMat3Vec3, rotationAboutAxis,
     rotationMatrixToAxisAngle } from '../pose/origin-frame.js';
@@ -155,6 +155,18 @@ console.log('\n4. Not a rigid move of the same cameras: the cage is ignored');
     const s = { name: 's', cameras: scaled, fileProvenance: e, campyCage: { from: 'folder' } };
     const r = adoptProvenanceCage(s);
     check(r && r.cage === null && s.campyCage === null, 'adoptProvenanceCage: the entry decides, no cage');
+    // ... and the load's status says why the view is not on the floor
+    const note = provenanceCageNote(s);
+    check(s.campyCageRefused === r.reason && note.includes(r.reason) && /no longer fits its cameras/.test(note),
+        'provenanceCageNote: ' + note);
+    check(provenanceCageNote(s, true).startsWith('s: '), 'named, for a load of several sessions');
+    // A session whose cage fits, or whose file has none, gets no note
+    const fits = { name: 'f', cameras: moved, fileProvenance: e, campyCage: null, campyCageRefused: 'stale' };
+    adoptProvenanceCage(fits);
+    check(fits.campyCage && provenanceCageNote(fits) === '', 'a cage that fits: no note');
+    const none = { name: 'n', cameras: moved, fileProvenance: { other: 1 }, campyCage: null, campyCageRefused: 'stale' };
+    adoptProvenanceCage(none);
+    check(provenanceCageNote(none) === '', 'a file without the entry: no note');
 }
 
 console.log('\n5. Entries it cannot read: ignored, with a reason');
