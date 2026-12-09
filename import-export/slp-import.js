@@ -5,6 +5,7 @@
 // - handleLoadPoints3dH5: overlay reprojected 3D points from an H5 file
 
 import { withCompactNote, compactRoundingOf } from './compact-save.js';
+import { provenanceCageNote } from '../pose/cage-mirrors.js';
 import { Skeleton, Camera, InstanceGroup, Session, pooledPoints3d, markPoints3dFromFile } from '../pose/pose-data.js';
 import {
     getInstanceGroupsForFrame, ensureLazyFrameData,
@@ -922,6 +923,11 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         });
         var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
         if (outsideNote) loadWarn.push(outsideNote);
+        // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
+        state.sessions.forEach(function (cs) {
+            var cageNote = provenanceCageNote(cs, state.sessions.length > 1);
+            if (cageNote) loadWarn.push(cageNote);
+        });
         if (planeConflictSessions.length) {
             loadWarn.push('the planes of ' + planeConflictSessions.join(', ') + ' are not this project\'s, so they are not open and a save replaces them');
         }
