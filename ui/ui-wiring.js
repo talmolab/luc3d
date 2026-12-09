@@ -7,6 +7,7 @@
 // playback-rate helper. Extracted from app.js per the consolidated
 // Pass 3 plan, Module 9.
 
+import { triangulateAllRoute } from '../pose/triangulate-all-core.js';
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline, VIEW_NAMES,
          getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js';
@@ -35,6 +36,7 @@ import { updateInfoPanel, updateFrameInfo, updateTriangulationBadge,
          ensureSession, populateSessionAssignTable, populateUnassignedVideos,
          populateTimelineVisibility } from './info-panel.js';
 import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js';
+import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-frame-3d.js';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
 import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js';
@@ -1528,8 +1530,26 @@ export function setupMenus() {
         viewMenuEl.addEventListener('click', function () {
             var check = document.querySelector('#menuNativeResolution .trail-check');
             if (check) check.textContent = (videoController && videoController.nativeResolutionActive()) ? '✓' : '';
+            var cageCheck = document.querySelector('#menuAlignToCage .trail-check');
+            if (cageCheck) cageCheck.textContent = alignToCageEnabled() ? '✓' : '';
         });
     }
+
+    // View ▸ Align 3D View to Cage: stand the 3D view on the session's campy
+    // cage floor (ui/view-frame-3d.js). Browser-local; on by default.
+    document.getElementById('menuAlignToCage').addEventListener('click', function () {
+        closeMenus();
+        var on = !alignToCageEnabled();
+        setAlignToCage(on);
+        if (viewport3d) {
+            viewport3d.setViewFrame(activeViewFrame());
+            viewport3d.fitToScene();
+        }
+        var hasCage = !!(state.session && state.session.campyCage);
+        setStatus(on
+            ? (hasCage ? '3D view stands on the cage floor' : 'Align 3D View to Cage is on: this session has no cage, so the 3D view keeps the calibration\'s frame')
+            : '3D view shows the calibration\'s own frame', 'info');
+    });
 
     document.getElementById('menuResetView').addEventListener('click', function () {
         closeMenus();
@@ -3201,10 +3221,11 @@ export function setupUI() {
     // (or the default when given none).
     wireActionMenu('triangulateDropdown', {
         all: function () {
-            var method = getDefaultTriangulationMethod();
-            if (method === 'ba') {
+            // pose/triangulate-all-core.js `triangulateAllRoute` (the CLI reads it too).
+            var route = triangulateAllRoute(getDefaultTriangulationMethod(), state.session);
+            if (route === 'ba') {
                 triangulateAllFrames('ba');
-            } else if (state.session && state.session.identities.length > 0) {
+            } else if (route === 'identity') {
                 groupByIdentityAndTriangulateAll('dlt');
             } else {
                 triangulateAllFrames('dlt');
