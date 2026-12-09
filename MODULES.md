@@ -4784,14 +4784,19 @@ a refused one leaves none, and its reason on `session.campyCageRefused`, in
 memory only), → the same or null with nothing changed;
 `provenanceCageNote(session, named)` → the load's status line for an ignored
 cage (why, and that the 3D view is not on its floor), or ''.
+`moveCageWithCameras(cage, wasCameras, nowCameras)` → `{cage, reason}`: the
+same rigid move between any two sets of cameras (LUC3D `Camera`s or stored
+`{name, rotation, translation}`), which `cageFromProvenance` uses after reading
+its entry; extra cameras in `nowCameras` do not count.
 
 **The cage lives in its calibration's frame**, so it follows it: Set as New
 Calibration moves it with the cameras (`pose/origin-rebase.js`), and File ▸
-Load Calibration, which replaces the cameras, drops it
-(`handleLoadCalibration`).
+Load Calibration, which replaces the cameras, keeps it when the new cameras
+are the old ones or the old ones moved together (`moveCageWithCameras`), and
+drops it otherwise, saying why on the status (`handleLoadCalibration`).
 
 **Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`,
-and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
+`moveCageWithCameras` in `handleLoadCalibration`, and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
 single-SLP folder loads' status), `import-export/slp-session-build.js`
 (`adoptProvenanceCage`), `import-export/slp-import.js` (`provenanceCageNote`, on
 File ▸ Load SLP's status), `ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
@@ -5611,9 +5616,9 @@ SLP all-sessions, JSON labels, points3d H5, reproj H5).
   wired to a File-menu item; retained for reference.
 - `showExport3DVideoModal()` — File ▸ "Export 3D Video". Mounts a second
   `Viewport3D` (reusing the panel code) in a modal so the user can orbit/zoom to
-  pick the camera angle. It is handed the session's view frame
-  (`setViewFrame(viewFrameFor(session))`, `ui/view-frame-3d.js`), so the video
-  stands on the cage floor as the panel does. Controls: a preview transport; **draggable start/end
+  pick the camera angle. It is handed the main view's two frames
+  (`applyShownFrames(vp, session)`, `ui/view-frame-3d.js`), so the video shows
+  what the panel does: the user's origin when set, else the cage floor. Controls: a preview transport; **draggable start/end
   nodes** backed by **validated Start/End fields** (non-integer, out of
   `[0, lastFrame]`, or crossing the other bound is rejected and reverted); an
   editable FPS; a **`Quality` picker** — the four shared tiers 480p / 720p /
@@ -7017,7 +7022,8 @@ stacked tab) is skipped. `addTile` with no position splits right rather than
 stacking, since a stacked tab would be invisible.
 
 **3D tile.** A second `Viewport3D` (`preserveDrawingBuffer: true`), as in
-`showExport3DVideoModal`. For export its renderer is `setSize(w, h, false)`'d to
+`showExport3DVideoModal`, given the main view's frames (`applyShownFrames`,
+`ui/view-frame-3d.js`: the user's origin, else the cage floor). For export its renderer is `setSize(w, h, false)`'d to
 the output tile box (CSS size untouched) with the container `ResizeObserver`
 **disconnected**, then restored afterwards.
 
@@ -8986,7 +8992,8 @@ differ as soon as a node is shared.
 `../pose/origin-frame.js` (`buildOriginFrame`, `rebaseExtrinsics`),
 `../pose/pose-data.js` (`getPoint3d`, `hasPoint3d`, `Camera`),
 `../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`),
-`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`), and
+`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`),
+`./view-frame-3d.js` (`activeViewFrame`), and
 **circularly** `./plane-definition.js` (`planeState`, `planeModel`, `getPlane`,
 `planePoints3d`, `planeNodeNameAt`, `syncPlanes3D`, `showPlaneDialog`) and
 `./origin-rebase.js` (`showSetCalibrationModal` — this module owns the button,
@@ -9039,7 +9046,10 @@ Zone", **collapsed** by default). Both appear and disappear with
   `calibration-rebased.toml` (never over `calibration.toml`) AND re-bases every
   3D number in the project so the world becomes the defined origin. See that
   module's entry for the ordering that makes a cancel safe.
-- **`Reset to Calibration Origin`** goes through `confirmClearOrigin`, which raises `showPlaneDialog` first. `clearOrigin`
+- **`Reset to Calibration Origin`** goes through `confirmClearOrigin`, which raises `showPlaneDialog` first.
+  When the session has a campy cage and the view is aligned to it, the dialog
+  and `clearOrigin`'s status say the view goes back to the cage floor, which it
+  does (`activeViewFrame`). `clearOrigin`
   itself stays unguarded — the load path (`plane-metadata.js`) and the tests must
   reach it without a dialog; the confirmation is about an unrecoverable CLICK
   (nothing records which node and arrow were picked).
@@ -9508,7 +9518,9 @@ existing changes" checkable — `plane-definition.js` gains one import, one
 
 **Key exports.** `meshObjectState` (`{selectedObjectId}` — panel-local, NOT
 persisted), `getSelectedMeshObject()`, `meshObjectGeometry(obj)` (builds in the
-applied origin frame at scale 1, so reported numbers match the viewport),
+frame the 3D view shows, `activeShownFrame()`: the user's origin, else the
+session's cage floor, at scale 1, so reported numbers match the viewport and an
+open object's faces point up into the box; the export's status names the frame),
 `refreshMeshObjectsPanel()`, `createMeshObject(name)`, `deleteObject(obj)`,
 `setupMeshObjects()`.
 
@@ -9557,7 +9569,8 @@ conversion are `import-export/mesh-export.js`.
 **Imports from project modules.** `./plane-definition.js` — `planeModel`,
 `refreshPlanePanel`, `syncPlanes3D` (circular, and safe for the same reason the
 rest of this feature's cycles are: every use is inside a function body);
-`./origin-definition.js` — `originState`; `../pose/mesh-object-geometry.js`;
+`./view-frame-3d.js` — `activeShownFrame`, `shownFrameWords`; `./app-state.js` —
+`state`; `../pose/mesh-object-geometry.js`;
 `../import-export/save-load.js` — `setStatus`, `markDirty`;
 `../import-export/mesh-export.js` — `meshObjectToSTL`, `meshObjectToGLB`,
 `isExportable`, `meshFilenameStem`; `../import-export/file-io.js` —
@@ -12545,14 +12558,25 @@ chord); every other view is rotated to match, from the calibration
 (`pose/view-frame.js`) when it has a campy cage and View ▸ Align 3D View to
 Cage is on, else none (the calibration's own frame). The toggle is
 browser-local display taste (`localStorage.view3dAlignToCage`: `'off'` when
-turned off, absent when on; on when storage fails), never the `.slp`.
+turned off, absent when on; on when storage fails), never the `.slp`. Also the
+one rule for what is SHOWN (`shownFrameFor`): the user's origin (Set Origin,
+`originState.frame`) over the cage floor over the calibration's frame, as
+`Viewport3D.shownFrame` decides for the panel; every other place that draws
+or measures in 3D takes it from here.
 
 **Exports.** `alignToCageEnabled()`, `setAlignToCage(on)`,
-`viewFrameFor(session)`, `activeViewFrame()` (for `state.session`).
+`viewFrameFor(session)`, `activeViewFrame()` (for `state.session`);
+`shownFrameFor(session)`, `activeShownFrame()`; `applyShownFrames(vp,
+session)` (a second `Viewport3D` gets both frames); `shownFrameWords(session)`
+(status wording: on the cage floor / in the origin at "node" / in the
+calibration's frame).
 
-**Imports.** `./app-state.js`, `../pose/view-frame.js`. **Imported by.**
-`pose/initialization.js` (the panel's `getViewFrame`), `ui/ui-wiring.js` (the
-menu item), `ui/export-modals.js` (the 3D video's viewport). **Tests.**
+**Imports.** `./app-state.js`, `./plane-state.js` (`originState`),
+`../pose/view-frame.js`. **Imported by.** `pose/initialization.js` (the
+panel's `getViewFrame`), `ui/ui-wiring.js` (the menu item),
+`ui/export-modals.js` (the 3D video's viewport), `ui/overlay-export-modal.js`
+(its 3D pane), `ui/mesh-objects.js` (the frame objects are measured and
+exported in), `ui/origin-definition.js` (Reset's wording). **Tests.**
 `tests/e2e/view-align-cage.mjs`.
 
 ### ui/view-legend.js
@@ -15027,8 +15051,10 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   provenance (`adoptProvenanceCage`) wins, and the file is not read.
   `handleLoadProjectSlpLazy` calls `adoptProvenanceCage` itself. Animal outlines use its walls and floor as mirrors,
   and the 3D view stands on its floor (`ui/view-frame-3d.js`).
-  `handleLoadCalibration` drops it when it replaces the session's cameras (it
-  was measured in the old calibration's frame).
+  `handleLoadCalibration` keeps it when the new cameras are the old ones, moves
+  it when they are the old ones moved together, and otherwise drops it (it was
+  measured in the old calibration's frame) and says why on the status
+  (`moveCageWithCameras`).
 - **campy recordings** (`loading/campy-session.js`):
   `adoptCampyRecording(session, files, {record, calibFile, calibrationNames})`
   reads a picked folder's session.json (+ campy-live's manifests) onto

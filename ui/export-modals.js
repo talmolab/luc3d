@@ -10,7 +10,7 @@
 
 import { noteProgress } from './progress-delta.js';
 import { state, viewport3d, timeline, getActiveSession } from './app-state.js';
-import { viewFrameFor } from './view-frame-3d.js';
+import { applyShownFrames } from './view-frame-3d.js';
 import { InstanceGroup, pooledPoints3d } from '../pose/pose-data.js';
 import {
     triangulateAndReproject,
@@ -3105,8 +3105,8 @@ export function showExport3DVideoModal() {
         setStatus('3D viewport unavailable (WebGL required) — cannot export 3D video', 'error');
         return;
     }
-    // The same upright floor as the main 3D view when the session has a cage.
-    vp.setViewFrame(viewFrameFor(session));
+    // The frame the main 3D view shows: the user's origin, else the cage floor.
+    applyShownFrames(vp, session);
     var startFrame = Math.min(state.currentFrame || 0, frameCount - 1);
     vp.setFrame(getInstanceGroupsForFrame(startFrame));
     setTimeout(function () { try { vp.fitToScene(); } catch (e) {} }, 150);
