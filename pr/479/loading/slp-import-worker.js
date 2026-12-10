@@ -6,21 +6,28 @@
  *
  * Messages IN:
  *   { type: 'parse', file: File }              — Full eager parse (existing)
+ *   { type: 'parse', file: File, formatOnly: true } — Only refuse a file too new to read
  *   { type: 'open', file: File }               — Lazy mode: open H5, read metadata only
  *   { type: 'getFrame', frameIdx, requestId }  — Lazy mode: read single frame
  *   { type: 'getFrames', startIdx, endIdx, requestId } — Lazy mode: read frame range
  *   { type: 'close' }                          — Lazy mode: close file, free resources
+ *   { type: 'readProvenance', files: File[] }  — Each file's `provenance` dict only
+ *   { type: 'analysisToSlp', file: File }      — A SLEAP analysis .h5 rewritten as .slp bytes
  *
  * Messages OUT:
  *   { type: 'progress', message: string }
- *   { type: 'result', data: { skeleton, tracks, frames, videos, embeddedVideos, sessions, provenance } }
+ *   { type: 'result', data: { skeleton, tracks, frames, videos, embeddedVideos, sessions, suggestions, provenance } }
  *   { type: 'metadata', data: { skeleton, trackNames, nodeNames, nFrames, nTracks, nNodes, videos } }
  *   { type: 'frameData', frameIdx, requestId, instances }
  *   { type: 'framesData', startIdx, endIdx, requestId, frames }
- *   { type: 'error', message: string }
+ *   { type: 'provenance', provenances: Array<Object|null> }  — parallel to `files`
+ *   { type: 'slpBytes', bytes: ArrayBuffer, name: string }   — answer to `analysisToSlp`
+ *   { type: 'error', message: string, name?: string }
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=01fbda1a1d65';   // local vendored 0.10.3 ESM
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=983b6428b7cf';   // local vendored 0.10.3 ESM
+import { checkSlpFormatAttrs, isNewerSlpFormatError } from './slp-format-check.js?v=983b6428b7cf';
+import { guardH5Status } from './h5-status-guard.js?v=983b6428b7cf';
 
 var h5wasmReady = false;
 var FS = null;
@@ -32,6 +39,14 @@ var slowCompound = false;
 // typed arrays (`result.data.columnar`) instead of the nested `frames` objects —
 // see `buildColumnarFrames`. Opt-in per call; every other caller keeps `frames`.
 var wantColumnar = false;
+// `{ type: 'parse', formatOnly: true }` stops after the format check and posts an
+// empty result, for a loader that must know before it changes anything
+// (`checkSlpFileFormat` in import-export/file-io.js).
+var formatOnly = false;
+// `{ type: 'parse', poseDetail: true }` also gives each pose on the file's first
+// skeleton what a save writes back besides the pose, for a caller keeping them aside
+// (import-export/outside-frames.js). The poses on its other skeletons always have it.
+var wantPoseDetail = false;
 var pendingMessages = [];
 
 // --- Lazy H5 data service state ---
@@ -44,12 +59,35 @@ var lazyNFrames = 0;
 var lazyTransposed = false;
 var lazyTrackOccupancy = null; // optional, full array (small: nFrames * nTracks bytes)
 var lazyTracksVal = null;      // full decompressed tracks TypedArray (loaded once, fast indexing)
+var failedRead = null;         // the first read of the file that failed (see the init below)
 
 // Initialize h5wasm, then drain any queued messages
 (async function () {
     try {
         await h5wasm.ready;
         FS = h5wasm.FS;
+        // Every read of the file passes through here. The reads below are each
+        // try/caught, to treat something the file doesn't have as absent, and a
+        // failed read lands in the same catches: without this, a file that goes
+        // away part-way through parses to a result with whatever came after it
+        // missing, for the next save to make permanent. After one, HDF5 is stopped
+        // mid-call and nothing it returns can be trusted, so `throwIfFailedRead`
+        // turns the whole parse into that error (the same rule as the `LUCID local
+        // patch (failed read)` in lib/sleap-io's worker).
+        var fsRead = FS.read;
+        FS.read = function () {
+            try {
+                return fsRead.apply(this, arguments);
+            } catch (e) {
+                failedRead = failedRead || e;
+                throw e;
+            }
+        };
+        // The same for a read HDF5 says it gave up on (a damaged compressed chunk):
+        // nothing else reports that, and the try/catches below would take the error
+        // for a table the file doesn't have. HDF5 isn't stopped by this one, but the
+        // parse would still be missing what it couldn't read.
+        guardH5Status(h5wasm, function (e) { failedRead = failedRead || e; });
         h5wasmReady = true;
         progress('h5wasm initialized');
 
@@ -67,6 +105,8 @@ async function handleMessage(data) {
     if (data.type === 'parse' && data.file) {
         slowCompound = !!data.slowCompound;
         wantColumnar = !!data.columnar;
+        formatOnly = !!data.formatOnly;
+        wantPoseDetail = !!data.poseDetail;
         await parseSlp(data.file);
     } else if (data.type === 'open' && data.file) {
         openH5Lazy(data.file);
@@ -76,7 +116,245 @@ async function handleMessage(data) {
         readFramesLazy(data.startIdx, data.endIdx, data.requestId);
     } else if (data.type === 'close') {
         closeLazy();
+    } else if (data.type === 'readProvenance' && data.files) {
+        readProvenances(data.files);
+    } else if (data.type === 'analysisToSlp' && data.file) {
+        analysisToSlp(data.file);
     }
+}
+
+/** A fixed-length string attribute, as sleap-io.js writes them (`setStringAttr`). */
+function setStringAttr(target, name, value) {
+    var n = new TextEncoder().encode(value).length;
+    target.create_attribute(name, value, null, 'S' + Math.max(1, n));
+}
+
+/**
+ * Rewrite a SLEAP analysis `.h5` as an `.slp`, in memory, and post its bytes
+ * (#414). A per-camera folder that goes lazy reads every camera through ONE
+ * reader; when its cameras mix `.slp` and analysis `.h5`, that reader is
+ * `SioLazyLoader`, which reads `.slp` only — so each `.h5` is handed to it in
+ * this form. Same poses as `parseAnalysisH5` builds: one predicted instance per
+ * (frame, track) with at least one finite node, skipped where
+ * `track_occupancy` says the track is absent; the instance score from
+ * `instance_scores`, `tracking_score` from `tracking_scores`. Per-node scores
+ * are NOT carried, the same as every other analysis-`.h5` path (luc3d #322,
+ * see the NOTE in `parseAnalysisH5`): each node's score column is NaN, so the
+ * node tooltip shows no score and a writer falls back to the instance score.
+ *
+ * The tables use LUC3D's own layout (2-D matrices + `field_names`, the
+ * `instances` table as float64 — sleap-io.js#231), built in typed arrays, so
+ * no per-instance object is ever made, and the file lives in this worker's
+ * memory filesystem only until its bytes are posted.
+ */
+function analysisToSlp(file) {
+    var src = null, out = null;
+    var outPath = '/convert/' + String(file.name).replace(/[^A-Za-z0-9._-]/g, '_') + '.slp';
+    try {
+        try { FS.mkdir('/work'); } catch (e) { /* exists */ }
+        try { FS.unmount('/work'); } catch (e) { /* not mounted */ }
+        FS.mount(FS.filesystems.WORKERFS, { files: [file] }, '/work');
+        src = new h5wasm.File('/work/' + file.name, 'r');
+        var keys = [];
+        try { keys = src.keys() || []; } catch (e) { keys = []; }
+        if (keys.indexOf('tracks') < 0) throw new Error('Not a SLEAP analysis .h5 (no tracks dataset): ' + file.name);
+
+        var strings = function (name) {
+            var ds = keys.indexOf(name) >= 0 ? src.get(name) : null;
+            if (!ds) return [];
+            var v = ds.value;
+            if (typeof v === 'string') return [v];
+            var outS = [];
+            for (var i = 0; i < v.length; i++) outS.push(String(v[i]));
+            return outS;
+        };
+        var nodeNames = strings('node_names');
+        var nNodes = nodeNames.length;
+        var trackNames = strings('track_names');
+
+        var edges = [];
+        if (keys.indexOf('edge_inds') >= 0) {
+            var eiDs = src.get('edge_inds');
+            var ei = eiDs.value, es = eiDs.shape;
+            if (es && es.length === 2) {
+                if (es[0] === 2 && es[1] !== 2) {
+                    for (var e1 = 0; e1 < es[1]; e1++) edges.push([Number(ei[e1]), Number(ei[es[1] + e1])]);
+                } else {
+                    for (var e2 = 0; e2 < es[0]; e2++) edges.push([Number(ei[e2 * 2]), Number(ei[e2 * 2 + 1])]);
+                }
+            }
+        }
+
+        var tracksDs = src.get('tracks');
+        var tv = tracksDs.value, ts = tracksDs.shape;
+        if (!ts || ts.length !== 4) throw new Error('Unexpected tracks shape in ' + file.name);
+        var transposed, nTracks, nFrames;
+        if (ts[2] === 2 && ts[1] === nNodes && !(ts[1] === 2 && ts[2] === nNodes)) {
+            transposed = false; nTracks = ts[3]; nFrames = ts[0];        // [frames, nodes, 2, tracks]
+        } else {
+            transposed = true; nTracks = ts[0]; nFrames = ts[3];         // [tracks, 2, nodes, frames]
+        }
+        if (nNodes === 0) nNodes = transposed ? ts[2] : ts[1];
+        while (nodeNames.length < nNodes) nodeNames.push('node_' + nodeNames.length);
+        while (trackNames.length < nTracks) trackNames.push(nTracks === 1 ? 'track' : 'track_' + trackNames.length);
+        var X = function (t, n, f, c) {
+            return transposed
+                ? tv[t * (2 * nNodes * nFrames) + c * (nNodes * nFrames) + n * nFrames + f]
+                : tv[f * (nNodes * 2 * nTracks) + n * (2 * nTracks) + c * nTracks + t];
+        };
+        var occ = keys.indexOf('track_occupancy') >= 0 ? src.get('track_occupancy').value : null;   // [frames, tracks]
+        var instScores = keys.indexOf('instance_scores') >= 0 ? src.get('instance_scores').value : null;   // [tracks, frames]
+        var trkScores = keys.indexOf('tracking_scores') >= 0 ? src.get('tracking_scores').value : null;
+        var videoPath = strings('video_path')[0] || String(file.name).replace(/\.analysis\.h5$/i, '').replace(/\.h5$/i, '');
+
+        // Pass 1: count, so every table is one pre-sized typed array.
+        var present = new Uint8Array(nFrames * nTracks);
+        var nInst = 0, nFr = 0;
+        for (var f = 0; f < nFrames; f++) {
+            var any = false;
+            for (var t = 0; t < nTracks; t++) {
+                if (occ && occ.length >= nFrames * nTracks && !Number(occ[f * nTracks + t])) continue;
+                for (var n = 0; n < nNodes; n++) {
+                    var x0 = X(t, n, f, 0), y0 = X(t, n, f, 1);
+                    if (x0 === x0 && y0 === y0) { present[f * nTracks + t] = 1; break; }
+                }
+                if (present[f * nTracks + t]) { nInst++; any = true; }
+            }
+            if (any) nFr++;
+        }
+
+        // Pass 2: fill.
+        var frames = new Int32Array(nFr * 5);
+        var insts = new Float64Array(nInst * 10);
+        var pts = new Float32Array(nInst * nNodes * 5);
+        var fr = 0, ii = 0, pp = 0;
+        for (var f2 = 0; f2 < nFrames; f2++) {
+            var start = ii;
+            for (var t2 = 0; t2 < nTracks; t2++) {
+                if (!present[f2 * nTracks + t2]) continue;
+                var sc = instScores ? Number(instScores[t2 * nFrames + f2]) : 0;
+                var tsc = trkScores ? Number(trkScores[t2 * nFrames + f2]) : 0;
+                var o = ii * 10;
+                insts[o] = ii; insts[o + 1] = 1; insts[o + 2] = fr; insts[o + 3] = 0; insts[o + 4] = t2;
+                insts[o + 5] = -1; insts[o + 6] = sc === sc ? sc : 0;
+                insts[o + 7] = pp; insts[o + 8] = pp + nNodes; insts[o + 9] = tsc === tsc ? tsc : 0;
+                for (var n2 = 0; n2 < nNodes; n2++) {
+                    var x = X(t2, n2, f2, 0), y = X(t2, n2, f2, 1);
+                    var ok = x === x && y === y;
+                    var q = (pp + n2) * 5;
+                    pts[q] = ok ? x : NaN; pts[q + 1] = ok ? y : NaN;
+                    pts[q + 2] = ok ? 1 : 0; pts[q + 3] = ok ? 1 : 0; pts[q + 4] = NaN;
+                }
+                pp += nNodes;
+                ii++;
+            }
+            if (ii > start) {
+                var fo = fr * 5;
+                frames[fo] = fr; frames[fo + 1] = 0; frames[fo + 2] = f2; frames[fo + 3] = start; frames[fo + 4] = ii;
+                fr++;
+            }
+        }
+        tv = null; occ = null;
+        // A read that failed part-way (file moved, cloud page lost) would leave a
+        // shorter file here for a later save to keep: end in that error instead.
+        throwIfFailedRead();
+        try { src.close(); } catch (e) { /* closed */ }
+        src = null;
+        try { FS.unmount('/work'); } catch (e) { /* not mounted */ }
+
+        var links = edges.map(function (ed, k) {
+            return { edge_insert_idx: k, key: 0, source: ed[0], target: ed[1],
+                     type: k === 0 ? { 'py/reduce': [{ 'py/type': 'sleap.skeleton.EdgeType' }, { 'py/tuple': [1] }] }
+                                   : { 'py/id': 1 } };
+        });
+        var metadata = {
+            version: '2.0.0',
+            skeletons: [{ directed: true, graph: { name: 'skeleton', num_edges_inserted: edges.length },
+                          links: links, multigraph: true,
+                          nodes: nodeNames.map(function (_, k) { return { id: k }; }) }],
+            nodes: nodeNames.map(function (nm) { return { name: nm }; }),
+            videos: [], tracks: [], suggestions: [], negative_anchors: {},
+            provenance: { converted_from: String(file.name) },
+        };
+
+        try { FS.mkdir('/convert'); } catch (e) { /* exists */ }
+        out = new h5wasm.File(outPath, 'w');
+        out.create_group('metadata');
+        var mg = out.get('metadata');
+        mg.create_attribute('format_id', 1.4);
+        setStringAttr(mg, 'json', JSON.stringify(metadata));
+        var table = function (name, data, cols, dtype, fields) {
+            out.create_dataset({ name: name, data: data, shape: [data.length / cols, cols], dtype: dtype });
+            setStringAttr(out.get(name), 'field_names', JSON.stringify(fields));
+        };
+        table('frames', frames, 5, '<i', ['frame_id', 'video', 'frame_idx', 'instance_id_start', 'instance_id_end']);
+        table('instances', insts, 10, '<d', ['instance_id', 'instance_type', 'frame_id', 'skeleton', 'track',
+            'from_predicted', 'score', 'point_id_start', 'point_id_end', 'tracking_score']);
+        table('points', new Float32Array(0), 4, '<f', ['x', 'y', 'visible', 'complete']);
+        table('pred_points', pts, 5, '<f', ['x', 'y', 'visible', 'complete', 'score']);
+        out.create_dataset({ name: 'videos_json', data: [JSON.stringify({
+            filename: videoPath,
+            backend: { type: 'MediaVideo', shape: [nFrames, 0, 0, 1], filename: videoPath, grayscale: false, bgr: false },
+        })] });
+        out.create_dataset({ name: 'tracks_json', data: trackNames.map(function (tn) { return JSON.stringify([0, tn]); }) });
+        out.flush();
+        out.close();
+        out = null;
+        var bytes = FS.readFile(outPath);
+        try { FS.unlink(outPath); } catch (e) { /* gone */ }
+        // FS.readFile returns its own exact buffer: transfer it, no copy.
+        var buf = (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength)
+            ? bytes.buffer
+            : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        postMessage({ type: 'slpBytes', bytes: buf, name: String(file.name) + '.slp' }, [buf]);
+    } catch (err) {
+        if (src) { try { src.close(); } catch (e) { /* closed */ } }
+        if (out) { try { out.close(); } catch (e) { /* closed */ } }
+        try { FS.unmount('/work'); } catch (e) { /* not mounted */ }
+        try { FS.unlink(outPath); } catch (e) { /* none */ }
+        postMessage({ type: 'error', message: (err && err.message) || String(err) });
+    }
+}
+
+/**
+ * Each file's `provenance` dict (from the `metadata` group's `json` attribute),
+ * and nothing else: no table is read, so this costs a file open and one small
+ * attribute however large the file is. The per-camera folder loader uses it to
+ * tell which of a camera directory's `.slp` files LUC3D wrote last
+ * (`chooseCameraSlp`). A file that cannot be opened, is not an SLP, or carries
+ * no provenance gives `null` — never an error: the loader then falls back to
+ * the version suffix for it, which is what it did before it asked.
+ */
+function readProvenances(files) {
+    var out = [];
+    for (var i = 0; i < files.length; i++) {
+        var file = files[i];
+        var f = null;
+        var prov = null;
+        try {
+            try { FS.mkdir('/work'); } catch (e) { /* exists */ }
+            try { FS.unmount('/work'); } catch (e) { /* not mounted */ }
+            FS.mount(FS.filesystems.WORKERFS, { files: [file] }, '/work');
+            f = new h5wasm.File('/work/' + file.name, 'r');
+            var keys = null;
+            try { keys = f.keys(); } catch (e) { keys = null; }
+            if (keys && keys.indexOf('metadata') >= 0) {
+                var attr = f.get('metadata').attrs['json'];
+                if (attr) {
+                    var str = typeof attr.value === 'string' ? attr.value : new TextDecoder().decode(attr.value);
+                    var meta = JSON.parse(str);
+                    if (meta && meta.provenance && typeof meta.provenance === 'object') prov = meta.provenance;
+                }
+            }
+        } catch (e) {
+            prov = null;
+        } finally {
+            if (f) { try { f.close(); } catch (e) { /* invalid id */ } }
+            try { FS.unmount('/work'); } catch (e) { /* not mounted */ }
+        }
+        out.push(prov);
+    }
+    postMessage({ type: 'provenance', provenances: out });
 }
 
 onmessage = async function (e) {
@@ -89,6 +367,17 @@ onmessage = async function (e) {
 
 function progress(msg) {
     postMessage({ type: 'progress', message: msg });
+}
+
+function throwIfFailedRead() {
+    if (failedRead) throw failedRead;
+}
+
+/** What to tell the user about a failed parse, as it stands or with where it came from. */
+function parseErrorText(err) {
+    var errMsg = (err.message || String(err));
+    if (err.stack && !err.failedRead) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
+    return errMsg;
 }
 
 async function parseSlp(file) {
@@ -122,6 +411,17 @@ async function parseSlp(file) {
 
         progress('Reading metadata...');
 
+        // FAIL LOUDLY on a file too new to read, before reading anything else: its
+        // tables are not where this code looks, each `f.get()` below turns that
+        // into null, and the result would be an ordinary one with 0 frames.
+        var metadataAttrs = null;
+        try { metadataAttrs = f.get('metadata').attrs; } catch (e) { /* none: see below */ }
+        checkSlpFormatAttrs(metadataAttrs, file.name);
+        if (formatOnly) {
+            postMessage({ type: 'result', data: {} });
+            return;
+        }
+
         // --- Detect analysis H5 format ---
         // Analysis H5 files have a top-level 'tracks' dataset but no 'metadata' group.
         var hasTracksDs = false;
@@ -154,10 +454,6 @@ async function parseSlp(file) {
         }
 
         // --- Skeleton ---
-        // IMPORTANT: metadataJson.nodes is the GLOBAL node list (arbitrary order).
-        // skeletons[0].nodes defines the SKELETON ordering via id fields.
-        // Points in the HDF5 dataset are stored in skeleton order.
-        // We must reorder node names and remap edge indices to skeleton order.
         var nodes = [];
         var edges = [];
         var skelName = 'skeleton';
@@ -168,60 +464,24 @@ async function parseSlp(file) {
             globalNodes = metadataJson.nodes.map(function (n) { return n.name || n; });
         }
 
+        // A pose goes with the skeleton it is on. A duplicate (same nodes in the same
+        // order, same edges and symmetries) shares its twin's entry: its points line up.
+        var skelEntries = [];
+        var entryOfSkeletonId = [];
         if (metadataJson.skeletons && metadataJson.skeletons.length > 0) {
-            var skel = metadataJson.skeletons[0];
-            skelName = (skel.graph && skel.graph.name) || skel.name || 'skeleton';
-
-            // Build global-ID → skeleton-position map from skeleton's node ordering
-            // skel.nodes[i].id = global node ID at skeleton position i
-            var idToPos = {};
-            var hasIdMapping = skel.nodes && skel.nodes.length > 0
-                && skel.nodes[0] && typeof skel.nodes[0].id === 'number';
-
-            if (hasIdMapping) {
-                for (var ni = 0; ni < skel.nodes.length; ni++) {
-                    idToPos[skel.nodes[ni].id] = ni;
-                }
-                // Reorder node names to match skeleton ordering
-                nodes = [];
-                for (var ni2 = 0; ni2 < skel.nodes.length; ni2++) {
-                    var gid = skel.nodes[ni2].id;
-                    nodes.push(gid < globalNodes.length ? globalNodes[gid] : 'node_' + ni2);
-                }
-            } else {
-                // No id mapping, use global order directly
-                nodes = globalNodes;
+            for (var ski = 0; ski < metadataJson.skeletons.length; ski++) {
+                var skelRecord = readSkeletonRecord(metadataJson.skeletons[ski], globalNodes);
+                var skelEntry = skelEntries.find(function (e) { return sameSkeleton(e, skelRecord); });
+                if (!skelEntry) { skelEntry = skelRecord; skelEntries.push(skelEntry); }
+                entryOfSkeletonId[ski] = skelEntry;
             }
-
-            // Extract edges, remapping from global IDs to skeleton positions
-            if (skel.links) {
-                for (var li = 0; li < skel.links.length; li++) {
-                    var link = skel.links[li];
-                    if (typeof link.source === 'number' && typeof link.target === 'number') {
-                        // Skip symmetry edges (type 2), keep regular edges (type 1)
-                        var isSymmetry = false;
-                        if (link.type) {
-                            var typeVal = link.type['py/tuple'];
-                            if (!typeVal && link.type['py/reduce']) {
-                                var ra = link.type['py/reduce'];
-                                if (Array.isArray(ra) && ra.length >= 2) typeVal = ra[1]['py/tuple'];
-                            }
-                            if (typeVal && typeVal[0] === 2) isSymmetry = true;
-                        }
-                        if (!isSymmetry) {
-                            // Remap from global node IDs to skeleton positions
-                            var srcPos = hasIdMapping ? idToPos[link.source] : link.source;
-                            var dstPos = hasIdMapping ? idToPos[link.target] : link.target;
-                            if (srcPos !== undefined && dstPos !== undefined) {
-                                edges.push([srcPos, dstPos]);
-                            }
-                        }
-                    }
-                }
-            }
+            nodes = skelEntries[0].nodes;
+            edges = skelEntries[0].edges;
+            skelName = skelEntries[0].name;
         } else {
             nodes = globalNodes;
         }
+        var manySkeletons = skelEntries.length > 1;
 
         progress('Skeleton: ' + nodes.length + ' nodes, ' + edges.length + ' edges');
 
@@ -269,10 +529,13 @@ async function parseSlp(file) {
                         if (isEmbedded && vj.source_video) {
                             sourceFilename = vj.source_video.filename ||
                                 (vj.source_video.backend && vj.source_video.backend.filename) || null;
+                            // An image sequence's name is a list of its images.
+                            if (Array.isArray(sourceFilename)) sourceFilename = sourceFilename[0];
                         }
+                        var videoFilename = backend.filename || vj.filename || null;
                         videos.push({
                             index: vi,
-                            filename: backend.filename || vj.filename || null,
+                            filename: Array.isArray(videoFilename) ? videoFilename[0] : videoFilename,
                             sourceFilename: sourceFilename,
                             backendType: isEmbedded ? 'HDF5Video' : 'MediaVideo',
                             shape: backend.shape || null,
@@ -286,6 +549,29 @@ async function parseSlp(file) {
 
         progress('Videos: ' + videos.length);
 
+        // --- Suggestions (SLEAP's frames to label next) ---
+        // Not shown; a save keeps them (import-export/kept-suggestions.js). As the
+        // typed reader: `parseSuggestions`, and a row on no listed video is dropped.
+        var suggestions = [];
+        try {
+            var suggestionsDs = f.get('suggestions_json');
+            if (suggestionsDs && suggestionsDs.shape[0] > 0) {
+                var suggestionsVal = suggestionsDs.value;
+                for (var sgi = 0; sgi < suggestionsDs.shape[0]; sgi++) {
+                    try {
+                        var sg = JSON.parse(suggestionsVal[sgi]);
+                        var sgVideo = Number(sg.video != null ? sg.video : 0);
+                        if (!videos[sgVideo]) continue;
+                        suggestions.push({
+                            videoIdx: sgVideo,
+                            frameIdx: sg.frame_idx != null ? sg.frame_idx : (sg.frameIdx != null ? sg.frameIdx : 0),
+                            group: sg.group,
+                        });
+                    } catch (e2) { /* skip bad entry */ }
+                }
+            }
+        } catch (e) { /* no suggestions */ }
+
         // --- Frames dataset ---
         progress('Reading frames & instances...');
         var framesData = readColumnar(f, 'frames',
@@ -297,6 +583,10 @@ async function parseSlp(file) {
 
         progress('framesData: ' + (framesData ? 'OK (' + framesData.frame_id.length + ' rows)' : 'NULL'));
         progress('instancesData: ' + (instancesData ? 'OK (' + (instancesData.instance_type ? instancesData.instance_type.length : '?') + ' rows)' : 'NULL'));
+
+        // This reader leaves out what only the typed reader keeps; the caller reads such
+        // a file again with that one (import-export/detection-labels.js).
+        var hasDetectionLabels = !!(f.get('identity/links') || f.get('categories/links') || f.get('embeddings'));
 
         var pointsData = readPoints(f, 'points', ['x', 'y', 'visible', 'complete']);
         var predPointsData = readPoints(f, 'pred_points', ['x', 'y', 'visible', 'complete', 'score']);
@@ -356,12 +646,32 @@ async function parseSlp(file) {
         }
 
         // --- Build frame array ---
+        // The entry a row's pose is on, the first skeleton's for a file with one.
+        var entryOfRow = manySkeletons && instancesData ? function (row) {
+            return entryOfSkeletonId[Number(instancesData.skeleton[row])] || skelEntries[0];
+        } : null;
+        if (entryOfRow) {
+            // An unused skeleton left at the head of the list must not hide every pose.
+            var firstUsedRank = skelEntries.length;
+            for (var ufr = 0; ufr < instancesData.instance_type.length && firstUsedRank > 0; ufr++) {
+                firstUsedRank = Math.min(firstUsedRank, skelEntries.indexOf(entryOfRow(ufr)));
+            }
+            if (firstUsedRank > 0 && firstUsedRank < skelEntries.length) {
+                skelEntries.unshift(skelEntries.splice(firstUsedRank, 1)[0]);
+                nodes = skelEntries[0].nodes;
+                edges = skelEntries[0].edges;
+                skelName = skelEntries[0].name;
+            }
+        }
         var numNodes = nodes.length;
         var frames = [];
         var columnar = null;
         if (wantColumnar) {
-            columnar = buildColumnarFrames(framesData, instancesData, pointsData, predPointsData, numNodes);
-        } else if (framesData && instancesData) {
+            columnar = buildColumnarFrames(framesData, instancesData, pointsData, predPointsData, numNodes,
+                entryOfRow ? function (row) { return entryOfRow(row) !== skelEntries[0]; } : null);
+        }
+        // With columnar on, this only collects the poses on other skeletons.
+        if ((!wantColumnar || entryOfRow) && framesData && instancesData) {
             for (var fi = 0; fi < framesData.frame_id.length; fi++) {
                 var frameIdx = Number(framesData.frame_idx[fi]);
                 var videoIdx = Number(framesData.video[fi]);
@@ -369,8 +679,13 @@ async function parseSlp(file) {
                 var instEnd = Number(framesData.instance_id_end[fi]);
 
                 var instances = [];
+                var otherInstances = null;   // Map: skeleton entry -> its poses on this frame
                 for (var ji = instStart; ji < instEnd; ji++) {
                     if (ji >= instancesData.instance_type.length) break;
+                    var rowEntry = entryOfRow ? entryOfRow(ji) : skelEntries[0];
+                    var onFirst = !entryOfRow || rowEntry === skelEntries[0];
+                    if (wantColumnar && onFirst) continue;
+                    var rowNodes = onFirst ? numNodes : rowEntry.nodes.length;
                     var instType = Number(instancesData.instance_type[ji]);
                     var trackIdx = Number(instancesData.track[ji]);
                     var score = Number(instancesData.score[ji]);
@@ -383,8 +698,8 @@ async function parseSlp(file) {
                     var points = [];
                     var occludedFlags = [];
                     // The model's per-node scores (a prediction's only).
-                    var ptScores = (instType === 1 && pts.score) ? new Float64Array(numNodes).fill(NaN) : null;
-                    for (var ki = ptStart; ki < ptEnd && ki < ptStart + numNodes; ki++) {
+                    var ptScores = (instType === 1 && pts.score) ? new Float64Array(rowNodes).fill(NaN) : null;
+                    for (var ki = ptStart; ki < ptEnd && ki < ptStart + rowNodes; ki++) {
                         if (ki >= pts.x.length) { points.push(null); occludedFlags.push(false); continue; }
                         var px = Number(pts.x[ki]);
                         var py = Number(pts.y[ki]);
@@ -398,20 +713,41 @@ async function parseSlp(file) {
                         }
                         if (ptScores) ptScores[ki - ptStart] = Number(pts.score[ki]);
                     }
-                    while (points.length < numNodes) { points.push(null); occludedFlags.push(false); }
+                    while (points.length < rowNodes) { points.push(null); occludedFlags.push(false); }
 
-                    instances.push({
+                    var instRecord = {
                         trackIdx: trackIdx,
                         score: score,
                         type: instType === 1 ? 'predicted' : 'user',
                         points: points,
                         occluded: occludedFlags,
                         pointScores: ptScores,
-                    });
+                    };
+                    if (!onFirst || wantPoseDetail) {
+                        // What a save writes back besides the pose (outside-frames.js).
+                        var rowFrom = instancesData.from_predicted ? Number(instancesData.from_predicted[ji]) : -1;
+                        var rowTracking = instancesData.tracking_score ? Number(instancesData.tracking_score[ji]) : 0;
+                        instRecord.row = ji;
+                        instRecord.fromPredicted = rowFrom === rowFrom ? rowFrom : -1;
+                        instRecord.trackingScore = rowTracking === rowTracking ? rowTracking : 0;
+                        if (pts.complete) instRecord.complete = Array.prototype.slice.call(pts.complete, ptStart, ptStart + rowNodes).map(Boolean);
+                    }
+                    if (onFirst) {
+                        instances.push(instRecord);
+                    } else {
+                        if (!otherInstances) otherInstances = new Map();
+                        if (!otherInstances.has(rowEntry)) otherInstances.set(rowEntry, []);
+                        otherInstances.get(rowEntry).push(instRecord);
+                    }
                 }
 
                 if (instances.length > 0) {
                     frames.push({ frameIdx: frameIdx, videoIdx: videoIdx, instances: instances });
+                }
+                if (otherInstances) {
+                    otherInstances.forEach(function (list, entry) {
+                        (entry.frames || (entry.frames = [])).push({ frameIdx: frameIdx, videoIdx: videoIdx, instances: list });
+                    });
                 }
             }
         }
@@ -458,6 +794,7 @@ async function parseSlp(file) {
         // A separate frame-worker.js handles on-demand frame extraction
         // using SLPPackageReader, which avoids loading all frames into memory.
 
+        throwIfFailedRead();
         f.close();
         try { FS.unmount('/work'); } catch (e) { /* ignore */ }
 
@@ -485,9 +822,18 @@ async function parseSlp(file) {
             videos: videos,
             sessions: sessionsArr,
             identities: identitiesArr,
+            suggestions: suggestions,
             // The file's provenance dict, kept through a save (import-export/slp-provenance.js).
             provenance: metadataJson.provenance || null,
+            hasDetectionLabels: hasDetectionLabels,
         };
+        if (manySkeletons) {
+            // Every skeleton's poses; `skeletons[0]` is `skeleton` + `frames`
+            // (import-export/outside-frames.js says who reads the rest).
+            skelEntries.forEach(function (e) { if (!e.frames) e.frames = []; });
+            skelEntries[0].frames = frames;
+            resultData.skeletons = skelEntries;
+        }
         if (columnar) {
             resultData.columnar = columnar;
             // Transfer, don't clone: the buffers move to the main thread for free.
@@ -495,6 +841,7 @@ async function parseSlp(file) {
                 columnar.frameIdx.buffer, columnar.videoIdx.buffer, columnar.instOffsets.buffer,
                 columnar.trackIdx.buffer, columnar.score.buffer, columnar.type.buffer,
                 columnar.xy.buffer, columnar.occluded.buffer, columnar.pointScore.buffer,
+                columnar.trackingScore.buffer,
             ]);
         } else {
             postMessage({ type: 'result', data: resultData });
@@ -502,10 +849,101 @@ async function parseSlp(file) {
 
     } catch (err) {
         try { FS.unmount('/work'); } catch (e) { }
-        var errMsg = (err.message || String(err));
-        if (err.stack) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
-        postMessage({ type: 'error', message: errMsg });
+        // A refusal is for the user to read as it stands, so no stack on it, and
+        // the name goes along so the caller can tell it from a failed read.
+        if (isNewerSlpFormatError(err)) {
+            postMessage({ type: 'error', message: err.message, name: err.name });
+            return;
+        }
+        postMessage({ type: 'error', message: parseErrorText(err) });
     }
+}
+
+// --- Skeletons ---
+
+/**
+ * One entry of `metadata.skeletons`, in skeleton order.
+ *
+ * IMPORTANT: metadata's `nodes` is the GLOBAL node list (arbitrary order);
+ * `skel.nodes[i].id` is the global ID of the node at skeleton position i, and points
+ * in the HDF5 dataset are stored in skeleton order. So node names are reordered and
+ * edge indices remapped to skeleton order.
+ *
+ * @returns {{name: string, nodes: string[], edges: number[][], symmetries: number[][]}}
+ */
+function readSkeletonRecord(skel, globalNodes) {
+    var nodes;
+    var edges = [];
+    var symmetries = [];
+    var seenSymmetries = new Set();
+
+    // Build global-ID → skeleton-position map from skeleton's node ordering
+    var idToPos = {};
+    var hasIdMapping = skel.nodes && skel.nodes.length > 0
+        && skel.nodes[0] && typeof skel.nodes[0].id === 'number';
+
+    if (hasIdMapping) {
+        for (var ni = 0; ni < skel.nodes.length; ni++) {
+            idToPos[skel.nodes[ni].id] = ni;
+        }
+        // Reorder node names to match skeleton ordering
+        nodes = [];
+        for (var ni2 = 0; ni2 < skel.nodes.length; ni2++) {
+            var gid = skel.nodes[ni2].id;
+            nodes.push(gid < globalNodes.length ? globalNodes[gid] : 'node_' + ni2);
+        }
+    } else {
+        // No id mapping, use global order directly
+        nodes = globalNodes;
+    }
+
+    // Extract edges, remapping from global IDs to skeleton positions
+    if (skel.links) {
+        for (var li = 0; li < skel.links.length; li++) {
+            var link = skel.links[li];
+            if (typeof link.source === 'number' && typeof link.target === 'number') {
+                // Symmetry edges are type 2, regular edges type 1
+                var isSymmetry = false;
+                if (link.type) {
+                    var typeVal = link.type['py/tuple'];
+                    if (!typeVal && link.type['py/reduce']) {
+                        var ra = link.type['py/reduce'];
+                        if (Array.isArray(ra) && ra.length >= 2) typeVal = ra[1]['py/tuple'];
+                    }
+                    if (typeVal && typeVal[0] === 2) isSymmetry = true;
+                }
+                // Remap from global node IDs to skeleton positions
+                var srcPos = hasIdMapping ? idToPos[link.source] : link.source;
+                var dstPos = hasIdMapping ? idToPos[link.target] : link.target;
+                if (srcPos !== undefined && dstPos !== undefined) {
+                    if (!isSymmetry) {
+                        edges.push([srcPos, dstPos]);
+                    } else {
+                        // Listed once per direction.
+                        var symKey = Math.min(srcPos, dstPos) + '-' + Math.max(srcPos, dstPos);
+                        if (!seenSymmetries.has(symKey)) {
+                            seenSymmetries.add(symKey);
+                            symmetries.push([srcPos, dstPos]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return { name: (skel.graph && skel.graph.name) || skel.name || 'skeleton', nodes: nodes, edges: edges, symmetries: symmetries };
+}
+
+/** Same nodes in the same order, same edges and symmetries; the name does not count. */
+function sameSkeleton(a, b) {
+    if (a.nodes.length !== b.nodes.length) return false;
+    for (var i = 0; i < a.nodes.length; i++) if (a.nodes[i] !== b.nodes[i]) return false;
+    function pairKeys(pairs, unordered) {
+        return pairs.map(function (p) {
+            return unordered ? Math.min(p[0], p[1]) + '-' + Math.max(p[0], p[1]) : p[0] + '-' + p[1];
+        }).sort().join(',');
+    }
+    return pairKeys(a.edges, false) === pairKeys(b.edges, false)
+        && pairKeys(a.symmetries, true) === pairKeys(b.symmetries, true);
 }
 
 // --- Analysis H5 parsing ---
@@ -744,6 +1182,7 @@ function parseAnalysisH5(f, filename) {
         var skelName = 'skeleton';
         var skeleton = { name: skelName, nodes: nodeNames, edges: edges };
 
+        throwIfFailedRead();
         f.close();
         try { FS.unmount('/work'); } catch (e) { /* ignore */ }
 
@@ -763,9 +1202,7 @@ function parseAnalysisH5(f, filename) {
     } catch (err) {
         try { f.close(); } catch (e) { }
         try { FS.unmount('/work'); } catch (e) { }
-        var errMsg = (err.message || String(err));
-        if (err.stack) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
-        postMessage({ type: 'error', message: errMsg });
+        postMessage({ type: 'error', message: parseErrorText(err) });
     }
 }
 
@@ -894,6 +1331,7 @@ function openH5Lazy(file) {
             dataset: null,
         }];
 
+        throwIfFailedRead();
         progress('Lazy H5 ready: ' + lazyNFrames.toLocaleString('en-US') + ' frames, ' + lazyNTracks + ' tracks, ' + lazyNNodes + ' nodes');
 
         postMessage({
@@ -912,9 +1350,7 @@ function openH5Lazy(file) {
 
     } catch (err) {
         closeLazy();
-        var errMsg = (err.message || String(err));
-        if (err.stack) errMsg += '\n' + err.stack.split('\n').slice(0, 5).join('\n');
-        postMessage({ type: 'error', message: errMsg });
+        postMessage({ type: 'error', message: parseErrorText(err) });
     }
 }
 
@@ -1025,10 +1461,12 @@ function closeLazy() {
  * WHY: the nested form is ~1.6M boxed `[x, y]` arrays + ~200k objects per
  * 36k-frame camera, and structured-cloning eight of those to the main thread was
  * most of what remained of a "Load Single Session Folder" once the compound
- * reads were fixed (~2 s of ~5 s on HardFight_1kModels). These buffers are
+ * reads were fixed (~2 s of ~5 s on an 8-camera fight recording). These buffers are
  * TRANSFERRED (zero-copy) instead.
+ *
+ * `skipRow(row)`, when given, leaves out a row (a pose on another skeleton).
  */
-function buildColumnarFrames(framesData, instancesData, pointsData, predPointsData, numNodes) {
+function buildColumnarFrames(framesData, instancesData, pointsData, predPointsData, numNodes, skipRow) {
     var nRows = (framesData && instancesData) ? framesData.frame_id.length : 0;
     var nInstRows = instancesData ? instancesData.instance_type.length : 0;
     // Upper bounds; trimmed (copied) to the real counts at the end.
@@ -1043,6 +1481,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
     var xy = new Float64Array(nInstRows * numNodes * 2);
     var occluded = new Uint8Array(nInstRows * numNodes);
     var pointScore = new Float64Array(nInstRows * numNodes);
+    var trackingScore = new Float64Array(nInstRows);
     xy.fill(NaN);
     pointScore.fill(NaN);
     var nF = 0, nI = 0;
@@ -1052,6 +1491,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
         var first = nI;
         for (var ji = instStart; ji < instEnd; ji++) {
             if (ji >= nInstRows) break;
+            if (skipRow && skipRow(ji)) continue;
             var instType = Number(instancesData.instance_type[ji]);
             var pts = instType === 1 ? (predPointsData || pointsData) : pointsData;
             if (!pts) continue;
@@ -1073,6 +1513,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
             trackIdx[nI] = Number(instancesData.track[ji]);
             score[nI] = Number(instancesData.score[ji]);
             type[nI] = instType === 1 ? 1 : 0;
+            if (instancesData.tracking_score) trackingScore[nI] = Number(instancesData.tracking_score[ji]) || 0;
             nI++;
         }
         if (nI > first) {
@@ -1090,6 +1531,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
         trackIdx: trackIdx.slice(0, nI), score: score.slice(0, nI), type: type.slice(0, nI),
         xy: xy.slice(0, nI * numNodes * 2), occluded: occluded.slice(0, nI * numNodes),
         pointScore: pointScore.slice(0, nI * numNodes),
+        trackingScore: trackingScore.slice(0, nI),
     };
 }
 
@@ -1101,7 +1543,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
  * not a plain-numeric compound or lacks one of `fields`.
  *
  * WHY: `Dataset.value` on a compound dataset builds one JS array of small
- * TypedArrays PER ROW — measured ~7 µs per cell. On the HardFight_1kModels set
+ * TypedArrays PER ROW — measured ~7 µs per cell. On an 8-camera fight recording
  * (8 cameras × 36,000 frames, ~1.6M `pred_points` rows per camera) that was
  * ~52–58 s of a 72 s "Load Single Session Folder", every worker in parallel,
  * plus ~7 s for `instances`. This is a port of sleap-io.js's

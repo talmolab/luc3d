@@ -36,7 +36,7 @@
  * `apartSwapCost` elsewhere (in units of a typical sample's evidence).
  */
 
-import { buildGrid, contactEpisodes, SIZE_CHECK_DEFAULTS } from './id-switch-check.js?v=01fbda1a1d65';
+import { buildGrid, contactEpisodes, SIZE_CHECK_DEFAULTS } from './id-switch-check.js?v=983b6428b7cf';
 
 export const IDENTITY_CUE_DEFAULTS = {
     /** Swaps across a contact, and across a gap with no contact, in typical-sample units. */
@@ -53,7 +53,7 @@ export const IDENTITY_CUE_DEFAULTS = {
     /**
      * Around a sample that reads against the decision by more than `suspectCost` (typical-sample
      * units), read every this many seconds between its neighbours, then decide again (0: never).
-     * On 05mice_flippers (keyframes 4.2 s apart) 0.25-0.5 gave the labels of reading every second
+     * On a 5-mouse, 8-camera recording (keyframes 4.2 s apart) 0.25-0.5 gave the labels of reading every second
      * throughout, from a third of the frames; below 0.15 the extra reads in a long contact tipped a
      * 3 s relabel that the cameras contradict; at 1 a 6 s swap was missed.
      */

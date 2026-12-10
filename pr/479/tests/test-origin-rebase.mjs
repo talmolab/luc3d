@@ -20,10 +20,10 @@
 
 import { countRebaseTargets, subsetRebaseTally, planOriginRebase,
     applyOriginRebase } from '../pose/origin-rebase.js';
-import { buildOriginFrame, rotationAboutAxis, applyOriginFrame } from '../pose/origin-frame.js';
+import { buildOriginFrame, rotationAboutAxis, applyOriginFrame, mulMat3Vec3 } from '../pose/origin-frame.js';
 import { Camera, FrameGroup, Instance, InstanceGroup, UnlinkedInstance,
     makePoints3d, setPoint3d, getPoint3d, markPoints3dSmoothed, isPoints3dSmoothed,
-    unsmoothedPoints3d } from '../pose/pose-data.js';
+    unsmoothedPoints3d, markPoints3dFromFile, isPoints3dFromFile } from '../pose/pose-data.js';
 import { PlaneModel } from '../pose/plane-data.js';
 
 let passed = 0, failed = 0;
@@ -382,6 +382,9 @@ console.log('\n6. A plane fit is a point AND a direction, transformed differentl
     check(c.every((v, i) => near(v, applyOriginFrame(FRAME, fitBefore.c)[i], 1e-9)),
         'the centroid takes the full affine map');
     const len = Math.hypot(nrm[0], nrm[1], nrm[2]);
+    const rotated = mulMat3Vec3(FRAME.R, fitBefore.n);
+    check(nrm.every((v, i) => near(v, rotated[i], 1e-12)),
+        'the normal IS the old normal rotated by R: written back, not left in the old frame');
     check(near(len, Math.hypot(...fitBefore.n), 1e-12),
         `the normal keeps its length — it is a direction (got ${len.toFixed(12)})`);
     // The mistake this split exists to prevent.
@@ -608,6 +611,75 @@ console.log('\n11d. Smoothed 3D keeps its pre-smoothing copy, re-based the same 
     }
     check(worst < 1e-9, `the copy moved with the points (distance change ${worst.toExponential(2)})`);
     check(!near(after[2], unsmoothed[2], 1e-6), 'and really moved (not left in the old frame)');
+}
+
+console.log('\n12. A kept group (on a skeleton the session does not show) moves with the world');
+{
+    // `session.outsideGroups` holds groups LUC3D carries through a save but
+    // does not show. Their 3D is in the same world as everything else, so it
+    // takes the same map, and so does their pre-smoothing copy: left behind,
+    // the next save writes them in the old frame beside moved cameras.
+    const p = buildProject();
+    const pts = Float64Array.from([5, -6, 230, NaN, NaN, NaN, -20, 14, 190]);
+    const unsm = Float64Array.from([6, -5, 231, NaN, NaN, NaN, -19, 15, 191]);
+    const kept = { instance3d: { points: pts, lucidUnsmoothed: unsm } };
+    p.sessions[1].outsideGroups = new Map([[3, [kept]]]);
+    applyOriginRebase(await planOriginRebase(p.sessions, p.model, FRAME));
+    const want = (src, k) => applyOriginFrame(FRAME, [src[k], src[k + 1], src[k + 2]]);
+    const moved = (got, src) => [0, 6].every(k => want(src, k).every((v, j) => near(got[k + j], v, 1e-9)))
+        && [3, 4, 5].every(k => Number.isNaN(got[k]));
+    check(moved(kept.instance3d.points, pts),
+        'its 3D takes p\' = R·p + t, and its missing node stays missing');
+    check(!!kept.instance3d.lucidUnsmoothed && moved(kept.instance3d.lucidUnsmoothed, unsm),
+        'and so does its pre-smoothing copy');
+}
+
+console.log('\n13. The plan moves exactly the plane nodes the dialog counted');
+{
+    // A node with any non-finite coordinate is not a 3D point: the tally does
+    // not count it, so the plan must not move it either, or the dialog's
+    // numbers are not what Continue does.
+    const p = buildProject();
+    p.pool[3].xyz[0] = 1; p.pool[3].xyz[2] = 2;   // y stays NaN
+    const plan = await planOriginRebase(p.sessions, p.model, FRAME);
+    check(plan.nodes.length === plan.tally.planeNodes && plan.tally.planeNodes === 3,
+        `plan nodes = tallied nodes (${plan.nodes.length} vs ${plan.tally.planeNodes})`);
+}
+
+console.log('\n14. 3D read from a file is still marked as from a file');
+{
+    // The mark is keyed by the array, and the re-base assigns a new one. The
+    // re-based values are the file's 3D in another frame, so the reprojection
+    // fill must keep reprojecting them rather than re-solving from the 2D.
+    const p = buildProject();
+    markPoints3dFromFile(p.groups.gBare.points3d);
+    applyOriginRebase(await planOriginRebase(p.sessions, p.model, FRAME));
+    check(isPoints3dFromFile(p.groups.gBare.points3d), 'the file\'s group keeps the mark on its new array');
+    check(!isPoints3dFromFile(p.groups.gUser.points3d), 'and a group that was not from a file does not gain it');
+}
+
+console.log('\n15. A campy cage moves with its cameras');
+{
+    // `session.campyCage` (the arena floor, pose/cage-mirrors.js) is in the
+    // calibration's world: the 3D view stands on it and the outlines mirror
+    // across it. Corners take p' = R·p + t, up only R, so every corner keeps
+    // its place in front of each camera. A session left out keeps its cage.
+    const p = buildProject();
+    const cage = { corners: [[-50, -40, 230], [50, -40, 228], [50, 40, 226], [-50, 40, 228]], up: [0, 0.02, -0.9998], height: 100, units: 'mm' };
+    p.sessions[0].campyCage = cage;
+    p.sessions[1].campyCage = JSON.parse(JSON.stringify(cage));
+    const camA = p.sessions[0].cameras[0];
+    const before = cage.corners.map(c => toCamera(camA, c));
+    const plan = await planOriginRebase([p.sessions[0]], p.model, FRAME);
+    check(p.sessions[0].campyCage === cage && cage.corners[0][2] === 230, 'planning leaves the cage alone');
+    applyOriginRebase(plan);
+    const moved = p.sessions[0].campyCage;
+    check(moved !== cage && moved.height === 100 && moved.units === 'mm', 'the session gets a new cage, its height and units kept');
+    check(moved.corners.every((c, i) => toCamera(camA, c).every((v, j) => near(v, before[i][j], 1e-6))),
+        'each corner is where it was in front of the camera');
+    const wantUp = mulMat3Vec3(FRAME.R, cage.up);
+    check(moved.up.every((v, j) => near(v, wantUp[j], 1e-12)), 'up is rotated, not translated');
+    check(p.sessions[1].campyCage.corners[0][2] === 230, 'a session left out keeps its cage where it was');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

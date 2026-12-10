@@ -8,9 +8,9 @@
  * ES module. Exports `Timeline`.
  */
 
-import { getTrackColor, NULL_ID_COLOR } from './overlays.js?v=01fbda1a1d65';
-import { someValidPoint3d, points3dNodeCount, hasPoint3d } from '../pose/pose-data.js?v=01fbda1a1d65';
-import { isCameraTracked } from './settings.js?v=01fbda1a1d65';
+import { getTrackColor, NULL_ID_COLOR } from './overlays.js?v=983b6428b7cf';
+import { someValidPoint3d, points3dNodeCount, hasPoint3d } from '../pose/pose-data.js?v=983b6428b7cf';
+import { isCameraTracked } from './settings.js?v=983b6428b7cf';
 
 /**
  * Parse a `session.frameIdentityMap` key ("frameIdx:camName:trackIdx") into
@@ -2143,15 +2143,24 @@ export class Timeline {
     }
 
     /**
-     * Set the timeline display mode and refresh.
+     * Set the timeline display mode and refresh. The Tracks / IDs / Both
+     * buttons are not touched here: go through `setTimelineDisplayMode`
+     * (`ui/timeline-controller.js`), which keeps them in step.
      * @param {'tracks'|'identities'|'both'} mode
+     * @param {{refresh?: boolean}} [opts]  `refresh: false` leaves the rows for
+     *   the caller's own `refreshTracks` to rebuild (once, not twice)
      */
-    setDisplayMode(mode) {
+    setDisplayMode(mode, opts) {
         this._displayMode = mode;
-        if (this._session) {
+        if (this._session && !(opts && opts.refresh === false)) {
             this._rebuildSegments(this._session);
             this.resize();  // resize recalculates canvas height for new row count + redraws
         }
+    }
+
+    /** @returns {'tracks'|'identities'|'both'} the display mode */
+    getDisplayMode() {
+        return this._displayMode;
     }
 
     /**

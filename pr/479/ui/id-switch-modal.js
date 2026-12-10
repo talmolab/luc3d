@@ -30,30 +30,31 @@
  * import-export/save-load.js (setStatus).
  */
 
-import { noteProgress } from './progress-delta.js?v=01fbda1a1d65';
-import { state, getActiveSession } from './app-state.js?v=01fbda1a1d65';
-import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=01fbda1a1d65';
-import { showPanelTab } from './panel-rail.js?v=01fbda1a1d65';
-import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=01fbda1a1d65';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=01fbda1a1d65';
-import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=01fbda1a1d65';
-import { getTrackingThreshold } from './settings.js?v=01fbda1a1d65';
-import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js?v=01fbda1a1d65';
-import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=01fbda1a1d65';
-import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js?v=01fbda1a1d65';
-import { pairEncounters3d } from '../pose/multi-camera-review.js?v=01fbda1a1d65';
-import { formatFrameNumber } from './frame-readout.js?v=01fbda1a1d65';
+import { noteProgress } from './progress-delta.js?v=983b6428b7cf';
+import { state, getActiveSession } from './app-state.js?v=983b6428b7cf';
+import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=983b6428b7cf';
+import { showPanelTab } from './panel-rail.js?v=983b6428b7cf';
+import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=983b6428b7cf';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=983b6428b7cf';
+import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=983b6428b7cf';
+import { getTrackingThreshold } from './settings.js?v=983b6428b7cf';
+import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js?v=983b6428b7cf';
+import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=983b6428b7cf';
+import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js?v=983b6428b7cf';
+import { pairEncounters3d } from '../pose/multi-camera-review.js?v=983b6428b7cf';
+import { formatFrameNumber } from './frame-readout.js?v=983b6428b7cf';
 import { createImageEmbedder, IMAGE_MODEL_MB, formatEmbedTiming, formatEmbedDevice, formatEmbedCpu,
-         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=01fbda1a1d65';
-import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine, wireTrainingPrompt } from './image-model-dialog.js?v=01fbda1a1d65';
-import { prejudgeFor, prejudgeSettings, PREJUDGE_DEFAULTS, PREJUDGE_BUILTIN } from '../pose/image-prejudge.js?v=01fbda1a1d65';
-import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores } from './load-graph.js?v=01fbda1a1d65';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=01fbda1a1d65';
-import { createBrightnessSampler } from './brightness-sampler.js?v=01fbda1a1d65';
-import { idSwitchRowKey as rowKey, idSwitchPrimary as primaryOf, idSwitchMarkers as markersOf, idSwitchOnsets as countOnsets,
+         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=983b6428b7cf';
+import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine, wireTrainingPrompt } from './image-model-dialog.js?v=983b6428b7cf';
+import { prejudgeFor, prejudgeSettings, PREJUDGE_DEFAULTS, PREJUDGE_BUILTIN } from '../pose/image-prejudge.js?v=983b6428b7cf';
+import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=983b6428b7cf';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=983b6428b7cf';
+import { createBrightnessSampler } from './brightness-sampler.js?v=983b6428b7cf';
+import { idSwitchRowKey as rowKey, idSwitchMarkers as markersOf, idSwitchOnsets as countOnsets,
          idSwitchEncounterCount as encounterCount, linkIdSwitchResults as tagAndLink,
          idSwitchFixPlan, idSwitchFixFor, idSwitchRenameForFix, ID_SWITCH_CUES, idSwitchIsSecondary,
-         idSwitchPlaceOf, idSwitchPrevPlaceEnd } from './id-switch-review.js?v=01fbda1a1d65';
+         idSwitchPlaceOf, idSwitchPrevPlaceEnd, hasTrackedIdentities, idSwitchRows as listRows,
+         recordIdSwitchResults } from './id-switch-review.js?v=983b6428b7cf';
 
 const CUE_LABEL = { size: 'body size', image: 'images', brightness: 'coat brightness', review: 'review list' };
 
@@ -112,19 +113,6 @@ function fmtDuration(sec) {
     if (sec < 90) return Math.max(1, Math.round(sec)) + ' s';
     var min = Math.round(sec / 60);
     return min < 90 ? min + ' min' : Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
-}
-
-/**
- * True when there is something to check: a tracked frame with a 3D skeleton and an identity, or — on a
- * single-camera session, which has no 3D — any detection with an identity (they live in the map).
- */
-function hasTrackedIdentities(session) {
-    if (!session || !session.instanceGroups || !(session.identities || []).length) return false;
-    if (singleCameraName(session)) return session.frameIdentityMap.size > 0;
-    for (var groups of session.instanceGroups.values()) {
-        for (var i = 0; i < groups.length; i++) if (groups[i].points3d && groups[i].identityId >= 0) return true;
-    }
-    return false;
 }
 
 // The viewer's frame navigation, registered once by ui-wiring (setIdSwitchNavigator) so that a
@@ -358,7 +346,7 @@ async function runImage(session, rate, inject, reviewRows) {
     var threshold = pkg ? pkg.threshold : getTrackingThreshold('imageChangeThreshold');
     // No GPU is not a reason to skip: the embedder then runs on the CPU, slowly, and the dialog says so
     var prog = openProgressDialog(pkg ? 'Checking ID switches (images, ' + pkg.name + ')' : 'Checking ID switches (images)');
-    var t0 = 0, ticker = null, cropTicker = null, embedder = null;
+    var t0 = 0, ticker = null, cropTicker = null, embedder = null, pressure = null;
     try {
         embedder = await (inject.createEmbedder || createImageEmbedder)(session, { onStatus: function (t) { prog.update(t, 0); }, imageModel: pkg,
             maxViewsPerAnimal: getTrackingThreshold('imageCheckMaxViews'),
@@ -367,17 +355,20 @@ async function runImage(session, rate, inject, reviewRows) {
             webnn: getTrackingThreshold('imageCheckWebNN') > 0 });
         // What runs the model, and — once embedding starts, every second — how busy the check keeps the CPU and
         // the GPU, as two lines and a graph. The CPU's busy time is the embedder's threads plus the fit, which runs
-        // on the main thread between progress calls (fitMs, timed below); it is shared by all the cores.
+        // on the main thread between progress calls (fitMs, timed below); it is shared by all the cores. It counts
+        // computing only, never a wait on the decoder or the GPU. The whole machine's CPU pressure (Compute Pressure
+        // API, where the browser has it) goes beside it, other apps included.
         var meter = createLoadMeter(), cpuMeter = createLoadMeter(), fitMs = 0, fitFrom = 0;
         var cores = cpuCores();
         var hasCpu = typeof embedder.cpuBusyMs === 'function';
         if (hasCpu) prog.braveHint(cores);
+        if (hasCpu) pressure = (inject.createPressureWatch || createPressureWatch)();
         var showDevice = function () {
             if (typeof embedder.device !== 'function' && !hasCpu) return;
             var now = performance.now();
             var load = ticker && typeof embedder.busyMs === 'function' ? meter(now, embedder.busyMs()) : null;
             var cpuLoad = ticker && hasCpu ? cpuMeter(now, (embedder.cpuBusyMs() + fitMs) / Math.max(1, cores)) : null;
-            var cpu = hasCpu ? formatEmbedCpu(cores, cpuLoad) : null;
+            var cpu = hasCpu ? formatEmbedCpu(cores, cpuLoad, pressure && pressure.state()) : null;
             var gpu = formatEmbedDevice(typeof embedder.device === 'function' ? embedder.device() : null, load);
             prog.hardware(cpu, gpu);
             if (ticker) prog.sample(cpu && cpu.load, gpu.load);
@@ -451,6 +442,7 @@ async function runImage(session, rate, inject, reviewRows) {
         throw e;
     } finally {
         clearInterval(ticker); clearInterval(cropTicker);
+        if (pressure) pressure.stop();
         // checkImageSwitches releases it too, but not when it fails before its first frame — and the CPU
         // workers hold ~600 MB each. Releasing twice is harmless.
         if (embedder && typeof embedder.releaseFrames === 'function') { try { embedder.releaseFrames(); } catch (e) { /* ignore */ } }
@@ -585,20 +577,10 @@ export async function runIdSwitchChecks(opts) {
             : 'nothing flagged in ' + res.encounters.length + ' close encounters'));
         if (n) level = 'warning';
     }
-    var ran = cues.filter(function (c) { return results[c] && results[c].ok; });
-    if (ran.length) {
-        // A cue that ran replaces its own earlier results; a cue that didn't run (or failed) keeps them.
-        var st = session._idSwitch || (session._idSwitch = { results: {}, reviewed: new Set(), fixes: [], showRepeats: false, current: null });
-        ran.forEach(function (c) { st.results[c] = results[c]; });
-        // Fixes are now part of the identities this run analysed, so they cannot be undone from its rows
-        // (an undo would also rename rows that were scored on the fixed labels). The swaps themselves stay.
-        st.fixes = [];
-        if (deps.navigateToFrame) st.navigate = deps.navigateToFrame;
-        tagAndLink(st.results);
-        var live = new Set(listRows(st, true).map(rowKey));
-        st.reviewed.forEach(function (k) { if (!live.has(k)) st.reviewed.delete(k); });   // keep ticks that still apply
-        markDirty();                                       // new results: the .slp's checklist is out of date
-    }
+    // A cue that ran replaces its own earlier results; a cue that didn't run (or failed) keeps them
+    // (recordIdSwitchResults, shared with the command line).
+    var ran = recordIdSwitchResults(session, results, deps.navigateToFrame);
+    if (ran.length) markDirty();                           // new results: the .slp's checklist is out of date
     refreshIdSwitchPanel(session);      // also when nothing ran: the tab and markers always show this session's results
     var anyFound = ran.some(function (c) { return countOnsets(results[c]) > 0; });
     setStatus((auto && opts.statusPrefix ? opts.statusPrefix + ' · ' : '') + parts.join('; ') +
@@ -620,17 +602,6 @@ export function runSizeSwitchCheck(opts) {
 // ---------------------------------------------------------------------------
 
 function isReviewed(st, m) { return st.reviewed.has(rowKey(m)) || (m.agree ? st.reviewed.has(rowKey(m.agree)) : false); }
-
-/** The rows to list: change points (plus repeats when shown); a "Both" pair appears once, on the earlier check's row. */
-function listRows(st, withRepeats) {
-    var rows = [];
-    ID_SWITCH_CUES.forEach(function (c) {
-        var r = st.results[c];
-        if (!(r && r.ok)) return;
-        (withRepeats ? markersOf(r) : primaryOf(r)).forEach(function (m) { if (!idSwitchIsSecondary(m)) rows.push(m); });
-    });
-    return rows.sort(function (a, b) { return a.frame - b.frame; });
-}
 
 /** Put the session's markers on the seekbar (ui/seekbar-markers.js), reviewed ones dimmed (`reviewed`). */
 function syncMarkers(session) {
