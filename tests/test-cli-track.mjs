@@ -111,6 +111,8 @@ try {
     const sizeCams = sizeScene.cameras.map(c => path.join(sizeDir, c, c + '.predictions.slp'));
     const sizeArgs = (...more) => ['--slp', ...sizeCams, '--calibration', path.join(sizeDir, 'calibration.toml'), '--num-animals', '3', ...more];
     const reviewOf = (d) => { const m = d.text.match(/^idSwitchReview (.*)$/m); return m ? JSON.parse(m[1]) : null; };
+    // Track All's review list (pose/multi-camera-review.js) is saved in the same checklist with or without the size check
+    const sizeOf = (d) => { const v = reviewOf(d); return v && v.checks ? v.checks.size || null : null; };
     const noReview = (d) => d.text.replace(/^(idSwitchReview|lucidKeys) .*\n/mg, '');
     r = run(sizeArgs('--fps', '30', '--out', path.join(tmp, 's1.slp')));
     const s1 = await digestSlp(path.join(tmp, 's1.slp')), rv = reviewOf(s1);
@@ -121,14 +123,14 @@ try {
         'its checklist is saved (metadata.lucid.idSwitchReview): ' + (rv ? rv.checks.size.encounters + ' encounters, ' + rv.checks.size.points.length + ' points' : 'none'));
     r = run(sizeArgs('--fps', '30', '--no-size-check', '--out', path.join(tmp, 's2.slp')));
     const s2 = await digestSlp(path.join(tmp, 's2.slp'));
-    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !reviewOf(s2), '--no-size-check: no check, no checklist');
+    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !sizeOf(s2), '--no-size-check: no check, no size result saved');
     check(!firstDifference(noReview(s1), noReview(s2)) && compare3d(s1, s2, 0).ok, 'the check changes nothing else in the file');
     fs.writeFileSync(path.join(tmp, 'nocheck.json'), JSON.stringify({ trackingThresholds: { autoSwitchCheck: 0 } }));
     r = run(sizeArgs('--fps', '30', '--settings', path.join(tmp, 'nocheck.json'), '--out', path.join(tmp, 's3.slp')));
-    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !reviewOf(await digestSlp(path.join(tmp, 's3.slp'))),
+    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !sizeOf(await digestSlp(path.join(tmp, 's3.slp'))),
         'settings autoSwitchCheck 0 (the Tracking Wizard\'s box unticked): no check');
     r = run(sizeArgs('--out', path.join(tmp, 's4.slp')));
-    check(r.status === 0 && /body size\): skipped .*--fps/.test(r.stderr) && !reviewOf(await digestSlp(path.join(tmp, 's4.slp'))),
+    check(r.status === 0 && /body size\): skipped .*--fps/.test(r.stderr) && !sizeOf(await digestSlp(path.join(tmp, 's4.slp'))),
         'without --fps: skipped, and it says why');
     const shortDir = path.join(tmp, 'rec-short');
     const shortScene = await writeCliScene(shortDir, { frames: 900, sizeSkeleton: true, seed: 11 });
