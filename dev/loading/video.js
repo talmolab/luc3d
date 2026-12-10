@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=69faf1d032a5';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=69faf1d032a5';
-import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=69faf1d032a5';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=6f60c3a7c1a1';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=6f60c3a7c1a1';
+import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=6f60c3a7c1a1';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -175,7 +175,7 @@ function trackStepDecoder(dec, owner) {
         if (released) return;
         released = true;
         stepDecoders.delete(dec);
-        recentCloses.push(nowMs());
+        if (!dec._lucidKept) recentCloses.push(nowMs());
         if (recentCloses.length > 256) recentCloses.splice(0, recentCloses.length - 256);
         var waiting = slotWaiters;
         slotWaiters = [];
@@ -184,8 +184,9 @@ function trackStepDecoder(dec, owner) {
     dec.close = function () {
         if (closed) return;
         closed = true;
-        dec._lucidReleaseSlot();
-        return close.apply(dec, arguments);
+        // close first: a pooled decoder's real one is parked during it (`_lucidKept`), and
+        // then its slot is still taken, so no close is noted for `stepDecodersFreed`
+        try { return close.apply(dec, arguments); } finally { dec._lucidReleaseSlot(); }
     };
     stepDecoders.add(dec);
     return dec;
@@ -266,6 +267,7 @@ function stepBudgetFull() {
  * whether it closed anything (its decoder closes a moment later).
  */
 function freeStepDecoderSlot() {
+    if (closeOldestParked()) return true;
     var owners = new Set();
     stepDecoders.forEach(function (d) { if (d._lucidOwner) owners.add(d._lucidOwner); });
     var idle = null;
@@ -275,9 +277,69 @@ function freeStepDecoderSlot() {
     });
     if (idle) { idle._closeStepStream(); return true; }
     var fetching = null;
-    owners.forEach(function (o) { if (!fetching && o._backPrefetch) fetching = o; });
+    // only a prefetch that holds a decoder: cancelling one still waiting for its
+    // decoder frees nothing (it just gives up its place)
+    stepDecoders.forEach(function (d) {
+        var j = d._lucidJob, o = d._lucidOwner;
+        if (!fetching && j && j.kind === 'prefetch' && o && o._backPrefetch === j) fetching = o;
+    });
     if (fetching) { fetching._cancelBackPrefetch(); return true; }
     return false;
+}
+
+/*
+ * Which job a stepping decoder is made for. mediabunny's sample sink asks for
+ * its decoder (`_createDecoder`, gated by `_gateStepDecoders`) synchronously
+ * inside `samples()` / `getSample()`, so `openStepStream` sets this around that
+ * call and the gate takes it before its first await. A job whose `cancelled`
+ * is set while its request waits for a slot makes no decoder; an `optional`
+ * job, one no step waits on (`peekFrame`'s previews), waits for a slot however
+ * long it takes, never opening past the budget. Not the back-step prefetch:
+ * held back-steps need it, and made optional they took 16.4 s for 30 instead
+ * of 13.9 s with decoding slowed (playback-resume-keeps-hw-decoders.mjs).
+ *
+ * Without this (measured, tests/e2e/_diag-step-decoder-count.mjs): a step
+ * stream closed, or a prefetch cancelled, while its request waited still made
+ * its decoder once a slot came free, or after STEP_BUDGET_WAIT_MS past the
+ * budget, and that decoder was closed at once, unread.
+ */
+var openingJob = null;
+var gateStats = { made: 0, dropped: 0, openedAnyway: 0, openedAnywayCancelled: 0 };
+
+/**
+ * Open a mediabunny stream (`open()` calls `sink.samples(...)` or `sink.getSample(...)`)
+ * for `job` (see above). A stream that fails closes its decoder (`job.dec`): mediabunny
+ * 1.30 closes a stream's decoder only when the stream ends, and a failed packet read
+ * (a file gone, a share dropped) left it open, counted against the budget until Play.
+ * Measured (tests/e2e/video-file-gone.mjs, one camera's file gone): 16 stepping
+ * decoders open with a budget of 14, so every request waited STEP_BUDGET_WAIT_MS.
+ */
+function openStepStream(job, open) {
+    openingJob = job;
+    var r;
+    try { r = open(); } finally { openingJob = null; }
+    var failed = function (e) {
+        var d = job.dec;
+        job.dec = null;
+        if (d) { try { d.close(); } catch (_) { /* closed by its error */ } }
+        throw e;
+    };
+    if (r && typeof r.then === 'function') return r.then(null, failed);
+    if (r && typeof r.next === 'function') {
+        var next = r.next;
+        r.next = function () { return next.apply(r, arguments).then(null, failed); };
+    }
+    return r;
+}
+
+/**
+ * Counts since load (tests, benches): stepping decoders `made`, requests
+ * `dropped` because their job was cancelled while they waited, and requests
+ * that `openedAnyway` past the budget after STEP_BUDGET_WAIT_MS
+ * (`openedAnywayCancelled`: of those, ones whose job was already cancelled).
+ */
+export function stepGateStats() {
+    return Object.assign({}, gateStats);
 }
 
 function nowMs() {
@@ -314,6 +376,124 @@ function stepDecoderSlotChange(ms) {
 /** Stepping decoders open on the page right now (tests, benches). */
 export function openStepDecoderCount() {
     return stepDecoders.size;
+}
+
+/*
+ * Stepping decoders are reused, not closed and opened again. Every jump, drag
+ * position and back-step chunk opens a new mediabunny stream, and each stream
+ * asked for a new WebCodecs VideoDecoder and closed its old one: ~11 a second
+ * per user while dragging. Chrome counts a closed decoder's hardware slot as
+ * taken until its GPU process has torn it down, later the busier it is, so
+ * with the budget respected a new decoder was still refused (H.264, HEVC:
+ * "too many decoders in use") or, for AV1 on Linux, silently given software
+ * dav1d. Measured on an EVO-X2 (3 users x 8 AV1 cameras, random seeking,
+ * tests/e2e/_diag-step-decoder-count.mjs): a decoder made while this page's
+ * open plus recently closed (500 ms) stepping decoders were 0-7 was never in
+ * software; at 16 or more, 38 % were.
+ * With reuse, same runs: 0 in software per user instead of 24-330 (EVO-X2,
+ * AV1), and 5-8 "too many decoders" refusals per user instead of 29-679
+ * (Arc B50 VM, HEVC).
+ *
+ * So a stepping stream's VideoDecoder, when its stream closes, is reset() and
+ * parked (`parkedDecoders`) for STEP_DECODER_PARK_MS, and the next stream that
+ * needs one configures a parked one (any camera's: configure() takes any
+ * config) instead of making one. Chrome re-initializes the same platform
+ * decoder, so no slot is freed or taken. A parked decoder is still an open
+ * stepping decoder: it counts against the budget, room-making closes it first,
+ * and Play's claim closes it.
+ */
+/** How long a stepping decoder is kept for reuse after its stream closed. */
+export const STEP_DECODER_PARK_MS = 3000;
+var parkedDecoders = [];          // { real, entry } newest last; each `entry` is tracked in stepDecoders
+var pooledMakes = { made: 0, reused: 0 };
+
+function reuseOff() {
+    var w = typeof window !== 'undefined' ? window : {};
+    return w.LUCID_STEP_DECODER_REUSE === false;
+}
+
+/** Take a parked real decoder (preferring `owner`'s), or null. */
+function takeParkedDecoder(owner) {
+    for (var pass = 0; pass < 2; pass++) {
+        for (var i = parkedDecoders.length - 1; i >= 0; i--) {
+            var p = parkedDecoders[i];
+            if (pass === 0 && p.owner !== owner) continue;
+            parkedDecoders.splice(i, 1);
+            clearTimeout(p.timer);
+            p.entry._lucidKept = true;          // handed on, not closed: no close to note
+            p.entry._lucidReleaseSlot();
+            if (p.real.state === 'closed') continue;
+            return p.real;
+        }
+    }
+    return null;
+}
+
+function hasParkedDecoder() {
+    return parkedDecoders.some(function (p) { return p.real.state !== 'closed'; });
+}
+
+/** Close the oldest parked decoder (room-making). Whether there was one. */
+function closeOldestParked() {
+    var p = parkedDecoders[0];
+    if (!p) return false;
+    p.entry.close();
+    return true;
+}
+
+/**
+ * A VideoDecoder stand-in for mediabunny's wrapper: the real decoder is a
+ * parked one (`takeParkedDecoder`) or a new one, and close() parks it (reset)
+ * unless it failed. Only what mediabunny 1.30's VideoDecoderWrapper uses:
+ * configure, decode, flush, decodeQueueSize, close.
+ */
+function makePooledDecoderClass(RealDecoder, owner) {
+    return function PooledVideoDecoder(init) {
+        var self = this, real = takeParkedDecoder(owner), holder;
+        if (real) {
+            pooledMakes.reused++;
+            holder = real._lucidHolder;
+        } else {
+            pooledMakes.made++;
+            holder = { cur: null };
+            real = new RealDecoder({
+                output: function (f) { if (holder.cur) holder.cur.output(f); else f.close(); },
+                error: function (e) { if (holder.cur) holder.cur.error(e); },
+            });
+            real._lucidHolder = holder;
+        }
+        holder.cur = init;
+        var mine = true;
+        this.configure = function (c) { return real.configure(c); };
+        this.decode = function (chunk) { return real.decode(chunk); };
+        this.flush = function () { return real.flush(); };
+        Object.defineProperty(this, 'decodeQueueSize', { get: function () { return real.decodeQueueSize; } });
+        Object.defineProperty(this, 'state', { get: function () { return mine ? real.state : 'closed'; } });
+        this.close = function () {
+            if (!mine) return;
+            mine = false;
+            holder.cur = null;
+            if (real.state !== 'configured' || claimsDone) { try { real.close(); } catch (_) { /* failed */ } return; }
+            try { real.reset(); } catch (_) { try { real.close(); } catch (_) { /* ignore */ } return; }
+            if (self._lucidWrapper) self._lucidWrapper._lucidKept = true;   // its slot passes to the parked entry
+            var p = { real: real, owner: owner, timer: null, entry: null };
+            p.entry = trackStepDecoder({
+                close: function () {
+                    clearTimeout(p.timer);
+                    var i = parkedDecoders.indexOf(p);
+                    if (i >= 0) parkedDecoders.splice(i, 1);
+                    try { real.close(); } catch (_) { /* already closed */ }
+                },
+            }, null);
+            p.timer = setTimeout(function () { p.entry.close(); }, STEP_DECODER_PARK_MS);
+            parkedDecoders.push(p);
+        };
+    };
+}
+
+/** Stepping VideoDecoders made and reused since load (tests, benches). */
+export function stepDecoderReuseStats() {
+    return { made: pooledMakes.made, reused: pooledMakes.reused, parked: parkedDecoders.length };
 }
 
 /** Whether a playback claim is open right now (tests, benches). */
@@ -1041,17 +1221,32 @@ export class OnDemandVideoDecoder {
         }
         var create = sink._createDecoder, owner = this, Wrapper = null;
         sink._createDecoder = async function (onSample, onError) {
+            // The job this stream was opened for (`openStepStream`): mediabunny calls this
+            // synchronously from samples() / getSample(), so it is read before any await.
+            var job = openingJob;
+            openingJob = null;
             var t0 = Date.now(), freedAt = -Infinity;
-            // Under the budget (stepDecoderBudget), or waited STEP_BUDGET_WAIT_MS for it.
-            // One room-making per 250 ms: a closed stream's decoder closes a moment later.
+            var gone = function () { return job && job.cancelled; };
+            // Under the budget (stepDecoderBudget), or waited STEP_BUDGET_WAIT_MS for it (not an
+            // optional job: a preview, which no step waits on). One room-making per
+            // 250 ms: a closed stream's decoder closes a moment later.
             var budgetOk = function () {
-                if (!stepBudgetFull() || Date.now() - t0 >= STEP_BUDGET_WAIT_MS) return true;
+                if (!stepBudgetFull()) return true;
+                if (Wrapper && !reuseOff() && hasParkedDecoder()) return true;   // reuses a parked one: no new slot
+                if (Date.now() - t0 >= STEP_BUDGET_WAIT_MS && !(job && job.optional)) {
+                    gateStats.openedAnyway++;
+                    if (job && job.cancelled) gateStats.openedAnywayCancelled++;
+                    return true;
+                }
                 if (Date.now() - freedAt > 250 && freeStepDecoderSlot()) freedAt = Date.now();
                 return false;
             };
             for (;;) {
+                // A stream closed while it waited (the step stream moved on, a prefetch was
+                // cancelled, a claim closed it) makes no decoder: nothing would read it.
+                if (gone()) { gateStats.dropped++; throw new Error('stepping decoder no longer wanted'); }
                 var wait = waitForPlaybackClaims();
-                if (wait) await wait;
+                if (wait) { await wait; t0 = Date.now(); continue; }
                 if (!budgetOk()) { await stepDecoderSlotChange(50); continue; }
                 var dec;
                 // A decoder that fails gives its slot back at once: the browser has closed it
@@ -1069,16 +1264,30 @@ export class OnDemandVideoDecoder {
                 })(failed);
                 if (Wrapper) {
                     var config = await track.getDecoderConfig();
-                    if (claimsDone || !budgetOk()) continue;
-                    dec = new Wrapper(onSample, onErr, track.codec, config, track.rotation, track.timeResolution);
+                    if (claimsDone || gone() || !budgetOk()) continue;
+                    if (reuseOff() || typeof globalThis.VideoDecoder !== 'function') {
+                        dec = new Wrapper(onSample, onErr, track.codec, config, track.rotation, track.timeResolution);
+                    } else {
+                        // the wrapper's `new VideoDecoder` gets a pooled one (see STEP_DECODER_PARK_MS)
+                        var RealVD = globalThis.VideoDecoder, made = null;
+                        var Pooled = makePooledDecoderClass(RealVD, owner);
+                        globalThis.VideoDecoder = function (init) { made = new Pooled(init); return made; };
+                        try {
+                            dec = new Wrapper(onSample, onErr, track.codec, config, track.rotation, track.timeResolution);
+                        } finally { globalThis.VideoDecoder = RealVD; }
+                        if (made) made._lucidWrapper = dec;
+                    }
                 } else {
                     reservedStepDecoders++;
                     try { dec = await create.call(this, onSample, onErr); } finally { reservedStepDecoders--; }
                     var C = dec && dec.constructor;
                     if (typeof C === 'function' && C.length === 6 && track) Wrapper = C;
                 }
-                if (!claimsDone) {
+                if (!claimsDone && !gone()) {
+                    gateStats.made++;
                     failed.dec = trackStepDecoder(dec, owner);
+                    failed.dec._lucidJob = job;
+                    if (job) job.dec = failed.dec;
                     if (failed.yes) failed.dec._lucidReleaseSlot();
                     return failed.dec;
                 }
@@ -1446,7 +1655,8 @@ export class OnDemandVideoDecoder {
             var c = this._stepCursor;
             if (!(c && c.backend === be && frameIndex >= c.next && await this._sameKeyframeRun(c, ts))) {
                 this._closeStepStream();
-                c = this._stepCursor = { backend: be, it: be.sink.samples(ts)[Symbol.asyncIterator](), next: frameIndex, nextTs: ts, timer: null };
+                c = this._stepCursor = { kind: 'stream', backend: be, it: null, next: frameIndex, nextTs: ts, timer: null, cancelled: false };
+                c.it = openStepStream(c, function () { return be.sink.samples(ts)[Symbol.asyncIterator](); });
             }
             if (c.timer) { clearTimeout(c.timer); c.timer = null; }
             var times = be._frameTimes, half = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) / 2 : Infinity;
@@ -1529,7 +1739,7 @@ export class OnDemandVideoDecoder {
         var half = times.length > 1 ? (times[times.length - 1] - times[0]) / (times.length - 1) / 2 : 0;
         var out = null;
         if (job && job.cancelled) return null;
-        var it = be.sink.samples(times[start], times[end] + half)[Symbol.asyncIterator]();
+        var it = openStepStream(job || { kind: 'chunk' }, function () { return be.sink.samples(times[start], times[end] + half)[Symbol.asyncIterator](); });
         if (job) job.it = it;   // so a cancel can close it at once (`_cancelBackPrefetch`)
         for await (var sample of { [Symbol.asyncIterator]: function () { return it; } }) {
             if (this._mbBackend !== be || (job && job.cancelled)) { sample.close(); break; }   // closed / switched / moved on
@@ -1588,7 +1798,7 @@ export class OnDemandVideoDecoder {
         var low = f;
         while (low > 0 && be.cache.has(low - 1) && f - low < n) low--;
         if (low <= 0 || f - low >= n) return;
-        var self = this, job = { end: low - 1, promise: null };
+        var self = this, job = { kind: 'prefetch', end: low - 1, promise: null };
         job.promise = (async function () {
             var start = await self._backChunkStart(be, job.end, n);
             await self._decodeIntoCache(be, start, job.end, job);
@@ -1697,6 +1907,7 @@ export class OnDemandVideoDecoder {
         var c = this._stepCursor;
         this._stepCursor = null;
         if (!c) return;
+        c.cancelled = true;   // a decoder still being made for it is not made (openStepStream)
         if (c.timer) clearTimeout(c.timer);
         try { if (c.it && c.it.return) c.it.return(); } catch (_) { /* ignore */ }
     }
@@ -1796,7 +2007,7 @@ export class OnDemandVideoDecoder {
             try {
                 var hit = be.cache && be.cache.get(frameIndex);
                 if (hit) return await scaledBitmap(hit, width);
-                var sample = await be.sink.getSample(be._frameTimes[frameIndex]);
+                var sample = await openStepStream({ kind: 'peek', optional: true }, function () { return be.sink.getSample(be._frameTimes[frameIndex]); });
                 if (!sample) return null;
                 var vf = sample.toVideoFrame();
                 try { return await scaledBitmap(vf, width); }

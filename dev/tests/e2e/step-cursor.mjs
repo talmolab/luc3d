@@ -67,6 +67,9 @@ try {
         window.__decoders = new Set();   // every decoder that decoded anything, with its own count
         const orig = VideoDecoder.prototype.decode;
         VideoDecoder.prototype.decode = function (c) { window.__decoded++; this.__n = (this.__n || 0) + 1; window.__decoders.add(this); return orig.call(this, c); };
+        // a stepping decoder is reused through reset(): its count at each reset ends a stream's run
+        const origReset = VideoDecoder.prototype.reset;
+        VideoDecoder.prototype.reset = function () { (this.__resets = this.__resets || []).push(this.__n || 0); return origReset.call(this); };
     });
     await page.setInputFiles('#__vid', vid);
     const r = await page.evaluate(async () => {
@@ -139,14 +142,18 @@ try {
         // chunk, so a cancel checked per yielded frame used to let the decoder run the whole way)
         window.LUCID_STEP_CURSOR = undefined;
         clear(); dec._lastStepFrame = 899;
-        const known = new Set(window.__decoders);
+        // packets each decoder had decoded before: stepping decoders are reused (reset and
+        // configured again), so the warm-up's may be one seen before
+        const before = new Map([...window.__decoders].map(d => [d, d.__n || 0]));
+        const since = (d) => (d.__n || 0) - (before.get(d) || 0);
         dec._prefetchBack(899);
         const job = dec._backPrefetch;
         // jump as soon as the warm-up's own decoder is under way (this small video decodes its
         // whole run in a few tens of ms, so a fixed wait can miss it)
         let warm = null;
-        for (let i = 0; i < 5000 && !warm; i++) { await new Promise(z => setTimeout(z, 0)); warm = [...window.__decoders].find(d => !known.has(d) && d.__n >= 5) || null; }
-        const atJumpN = warm ? warm.__n : 0;
+        for (let i = 0; i < 5000 && !warm; i++) { await new Promise(z => setTimeout(z, 0)); warm = [...window.__decoders].find(d => since(d) >= 5) || null; }
+        const atJumpN = warm ? since(warm) : 0;
+        const resetsAtJump = warm && warm.__resets ? warm.__resets.length : 0;
         res.warmStarted = !!job && !!warm;
         res.warmAtJump = atJumpN;
         await dec.getFrame(100);                                   // jump away
@@ -154,7 +161,10 @@ try {
         const atJump = cnt(); await sleep(400);
         res.cancelled = !!job && job.cancelled === true && dec._backPrefetch !== job;
         res.grewAfterCancel = cnt() - atJump;
-        res.decodedAfterCancel = warm ? warm.__n - atJumpN : -1;
+        // up to the warm-up's end: the decoder's next reset() (it then serves another stream), or now
+        const warmEnd = warm && warm.__resets && warm.__resets.length > resetsAtJump
+            ? warm.__resets[resetsAtJump] - (before.get(warm) || 0) : (warm ? since(warm) : 0);
+        res.decodedAfterCancel = warm ? warmEnd - atJumpN : -1;
         res.warmRunLeft = 899 - 600 + 1 - atJumpN;
         be.cacheSize = savedSize;
         // release: idle, explicit, close()
