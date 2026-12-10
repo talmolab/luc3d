@@ -13,7 +13,8 @@
  *  5. CAMERA=path names a camera; usage errors exit 2 with a message;
  *  6. --fps runs Track All's ID-switch check by body size and saves its
  *     checklist, without changing the tracking; --no-size-check, the settings'
- *     autoSwitchCheck 0 and a missing --fps skip it; a bad --fps is refused.
+ *     autoSwitchCheck 0 and a missing --fps skip it; a bad --fps is refused;
+ *     Track All's multi-camera review list is saved in the same checklist.
  *  7. Temporal Smoothing runs after Triangulate All by default (the toolbar's
  *     Smooth, all frames): the smoothed 3D is saved with its source and the
  *     run's settings; --no-smooth saves exactly that source; smoothing off in
@@ -111,6 +112,8 @@ try {
     const sizeCams = sizeScene.cameras.map(c => path.join(sizeDir, c, c + '.predictions.slp'));
     const sizeArgs = (...more) => ['--slp', ...sizeCams, '--calibration', path.join(sizeDir, 'calibration.toml'), '--num-animals', '3', ...more];
     const reviewOf = (d) => { const m = d.text.match(/^idSwitchReview (.*)$/m); return m ? JSON.parse(m[1]) : null; };
+    // Track All's review list (pose/multi-camera-review.js) is saved in the same checklist with or without the size check
+    const sizeOf = (d) => { const v = reviewOf(d); return v && v.checks ? v.checks.size || null : null; };
     const noReview = (d) => d.text.replace(/^(idSwitchReview|lucidKeys) .*\n/mg, '');
     r = run(sizeArgs('--fps', '30', '--out', path.join(tmp, 's1.slp')));
     const s1 = await digestSlp(path.join(tmp, 's1.slp')), rv = reviewOf(s1);
@@ -119,16 +122,20 @@ try {
     check(rv && rv.v === 1 && rv.checks.size && rv.checks.size.fps === 30 && rv.checks.size.fpsFromVideo === false &&
         rv.checks.size.encounters > 0 && /lucidKeys .*idSwitchReview/.test(s1.text),
         'its checklist is saved (metadata.lucid.idSwitchReview): ' + (rv ? rv.checks.size.encounters + ' encounters, ' + rv.checks.size.points.length + ' points' : 'none'));
+    const rows = rv && rv.checks.review ? rv.checks.review.points : [];
+    check(/Review list: \d+ place/.test(r.stderr) && rows.some(p => (p[9] || []).indexOf('videoStart') >= 0) &&
+        rows.some(p => (p[9] || []).indexOf('videoEnd') >= 0),
+        'Track All\'s review list is saved with it, as the app leaves it (' + rows.length + ' rows, incl. the start and end check rows)');
     r = run(sizeArgs('--fps', '30', '--no-size-check', '--out', path.join(tmp, 's2.slp')));
     const s2 = await digestSlp(path.join(tmp, 's2.slp'));
-    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !reviewOf(s2), '--no-size-check: no check, no checklist');
+    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !sizeOf(s2), '--no-size-check: no check, no size result saved');
     check(!firstDifference(noReview(s1), noReview(s2)) && compare3d(s1, s2, 0).ok, 'the check changes nothing else in the file');
     fs.writeFileSync(path.join(tmp, 'nocheck.json'), JSON.stringify({ trackingThresholds: { autoSwitchCheck: 0 } }));
     r = run(sizeArgs('--fps', '30', '--settings', path.join(tmp, 'nocheck.json'), '--out', path.join(tmp, 's3.slp')));
-    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !reviewOf(await digestSlp(path.join(tmp, 's3.slp'))),
+    check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !sizeOf(await digestSlp(path.join(tmp, 's3.slp'))),
         'settings autoSwitchCheck 0 (the Tracking Wizard\'s box unticked): no check');
     r = run(sizeArgs('--out', path.join(tmp, 's4.slp')));
-    check(r.status === 0 && /body size\): skipped .*--fps/.test(r.stderr) && !reviewOf(await digestSlp(path.join(tmp, 's4.slp'))),
+    check(r.status === 0 && /body size\): skipped .*--fps/.test(r.stderr) && !sizeOf(await digestSlp(path.join(tmp, 's4.slp'))),
         'without --fps: skipped, and it says why');
     const shortDir = path.join(tmp, 'rec-short');
     const shortScene = await writeCliScene(shortDir, { frames: 900, sizeSkeleton: true, seed: 11 });

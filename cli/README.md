@@ -104,6 +104,11 @@ every group with the Refined method.
   output and the flagged contacts are in the ID Switches tab. It needs 60 s or
   more of tracking and a skeleton with the size nodes; otherwise, without `--fps`,
   or with `--no-size-check` or the setting off, it is skipped, and the CLI says why.
+- **Review list:** Track All (not `--frames`) leaves the app's review list of places to
+  look at in the ID Switches tab: where two animals' 3D paths nearly cross, plus a
+  check of who is who where every animal is first in view and at the end. It is
+  saved with the ID Switches checklist, at `--fps` (or 30). The app makes it after
+  its tail-mark pass, which the CLI skips, so with tail marks the two lists can differ.
 - **Not run:** the ID-switch check by images. It needs the videos.
 - **Memory:** the CLI loads everything at once (the app switches to its lazy,
   windowed mode above 150 MB of `.slp`; Node has no 4 GB tab limit). An
