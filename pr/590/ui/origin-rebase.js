@@ -73,18 +73,18 @@
 //
 // The handle is remembered for the page session, so the picker appears once.
 
-import { noteProgress } from './progress-delta.js?v=cd7f81e6cebd';
-import { state, viewport3d } from './app-state.js?v=cd7f81e6cebd';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=cd7f81e6cebd';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=cd7f81e6cebd';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=cd7f81e6cebd';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=cd7f81e6cebd';
+import { noteProgress } from './progress-delta.js?v=caabcd1b87bb';
+import { state, viewport3d } from './app-state.js?v=caabcd1b87bb';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=caabcd1b87bb';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=caabcd1b87bb';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=caabcd1b87bb';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=caabcd1b87bb';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=cd7f81e6cebd';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=cd7f81e6cebd';
-import { drawAllOverlays } from './rendering.js?v=cd7f81e6cebd';
-import { update3DViewport } from '../pose/initialization.js?v=cd7f81e6cebd';
+import { originState, renderOriginResult } from './origin-definition.js?v=caabcd1b87bb';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=caabcd1b87bb';
+import { drawAllOverlays } from './rendering.js?v=caabcd1b87bb';
+import { update3DViewport } from '../pose/initialization.js?v=caabcd1b87bb';
 
 /**
  * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based

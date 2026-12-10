@@ -17,7 +17,8 @@
  * requires the shared accessors rather than array indexing.
  */
 
-import { points3dNodeCount, getPoint3d } from '../pose/pose-data.js?v=cd7f81e6cebd';
+import { points3dNodeCount, getPoint3d } from '../pose/pose-data.js?v=caabcd1b87bb';
+import { sameViewFrame } from '../pose/view-frame.js?v=caabcd1b87bb';
 
 // ============================================
 // Deferred work (hidden viewport)
@@ -260,6 +261,16 @@ export class Viewport3D {
          * calibration's own. Also what the camera pivots on and spins about —
          * see `originPivot` / `originUp` / `_rebaseControls`. */
         this._originFrame = null;
+        /** @type {Object|null} The frame the view stands in when the user has
+         * set no origin: the arena's floor, from a campy cage
+         * (`pose/view-frame.js` `cageViewFrame`). Display only, like
+         * `_originFrame`, which wins over it. See `setViewFrame`. */
+        this._viewFrame = null;
+        /** @type {function(): Object|null} Asked for the view frame whenever the
+         * cameras are (re)drawn, so every path that changes the cameras or the
+         * session (load, switch, Load Calibration, Set as New Calibration)
+         * picks the right one up. Null: keep whatever `setViewFrame` set. */
+        this.getViewFrame = options.getViewFrame || null;
         /** @type {function(number, number, number[]): void|null} */
         this.onOriginNodePicked = options.onOriginNodePicked || null;
         /** @type {function(string): void|null} `'positive'` or `'negative'`. */
@@ -628,6 +639,10 @@ export class Viewport3D {
             this._deferred.set('cameras', () => this.addCameraPyramids());
             return;
         }
+
+        // The cameras (or the session) changed: ask again which frame the view
+        // stands in (a campy cage's floor, or none).
+        if (this.getViewFrame) this.setViewFrame(this.getViewFrame());
 
         // Clear any existing camera visualizations
         this._clearGroup(this._cameraGroup);
@@ -2145,14 +2160,44 @@ export class Viewport3D {
      * That moves the camera, never the data.
      *
      * @param {{origin:number[], xAxis:number[], yAxis:number[], zAxis:number[]}|null}
-     *   frame - from `buildOriginFrame`; null restores the calibration frame.
+     *   frame - from `buildOriginFrame`; null drops the user's origin, which
+     *   brings back the view frame (`setViewFrame`) or the calibration's own.
      */
     setOriginFrame(frame) {
         if (!this._framePivot) return;
+        this._originFrame = frame || null;
+        this._applyShownFrame();
+    }
+
+    /**
+     * The frame the view stands in when the user has set no origin: the
+     * arena's floor, from a campy cage (`pose/view-frame.js`). Moves only what
+     * `setOriginFrame` moves (grid, axes, orbit); no data. A user origin wins,
+     * and clearing it brings this one back. Null: the calibration's own frame.
+     * Re-applying the same frame does nothing, so the view does not jump when
+     * the cameras are redrawn.
+     *
+     * @param {Object|null} frame - from `cageViewFrame`
+     */
+    setViewFrame(frame) {
+        frame = frame || null;
+        if (sameViewFrame(frame, this._viewFrame)) return;
+        this._viewFrame = frame;
+        if (!this._framePivot || this._originFrame) return;
+        this._applyShownFrame();
+    }
+
+    /** The frame on screen: the user's origin, else the view frame, else null. */
+    shownFrame() {
+        return this._originFrame || this._viewFrame || null;
+    }
+
+    /** @private Put the grid, the axes and the orbit on `shownFrame()`. */
+    _applyShownFrame() {
+        const frame = this.shownFrame();
         if (!frame) {
             this._framePivot.position.set(0, 0, 0);
             this._framePivot.quaternion.identity();
-            this._originFrame = null;
             // Symmetric with applying one: the orbit goes back to the
             // calibration origin and world +Z, or Reset would leave the user
             // pivoting on an origin the display no longer shows.
@@ -2168,7 +2213,6 @@ export class Viewport3D {
             new THREE.Vector3(z[0], z[1], z[2]));
         this._framePivot.quaternion.setFromRotationMatrix(m);
         this._framePivot.position.set(o[0], o[1], o[2]);
-        this._originFrame = frame;
         this._rebaseControls();
     }
 
@@ -2182,14 +2226,14 @@ export class Viewport3D {
      * is applied, the calibration's until then.
      */
     originPivot() {
-        const f = this._originFrame;
+        const f = this.shownFrame();
         return f ? new THREE.Vector3(f.origin[0], f.origin[1], f.origin[2])
                  : new THREE.Vector3(0, 0, 0);
     }
 
     /** The axis orbiting spins about: the frame's +Z, else the world's. */
     originUp() {
-        const f = this._originFrame;
+        const f = this.shownFrame();
         return f ? new THREE.Vector3(f.zAxis[0], f.zAxis[1], f.zAxis[2]).normalize()
                  : new THREE.Vector3(0, 0, 1);
     }
@@ -2958,13 +3002,14 @@ export class Viewport3D {
         cy /= points.length;
         cz /= points.length;
 
-        // With a user origin applied, fit AROUND that origin rather than around
+        // With a frame shown (the user's origin, or a cage's floor from
+        // `setViewFrame`), fit AROUND its origin rather than around
         // the point cloud's centroid. The two are different points, and framing
         // one while orbiting the other is what makes the first drag after a fit
         // swing the scene about something off-centre. The radius below is
         // measured from the same point, so nothing leaves the frame — the view
         // just sits a little further back when the origin is off to one side.
-        if (this._originFrame) {
+        if (this.shownFrame()) {
             cx = pivot.x;
             cy = pivot.y;
             cz = pivot.z;
@@ -3013,7 +3058,7 @@ export class Viewport3D {
         // Only when the fit is already centred on the frame's origin: fitting on
         // a centroid deliberately keeps that centroid as the pivot, and moving
         // the target away from what was just framed would undo the fit.
-        if (this._originFrame) this._rebaseControls();
+        if (this.shownFrame()) this._rebaseControls();
         else this.controls.update();
     }
 
