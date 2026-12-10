@@ -3005,7 +3005,9 @@ current labels, so after a Fix too). Reads flat (3N) and boxed `points3d`.
 **Imports from project modules.** `pose/single-camera-tracking.js` (`candidateMoments`,
 `videoStartRow`, `videoEndRow`, `PAIR_ENCOUNTER_DEFAULTS`).
 
-**Imported by.** `pose/tracker.js` (after multi-camera Track All), `ui/id-switch-modal.js`
+**Imported by.** `pose/tracker.js` (after multi-camera Track All), `cli/track.mjs` (the same
+list after its Track All, recorded with `recordIdSwitchResults`, so the saved checklist is the
+app's; `tests/e2e/cli-parity.mjs`), `ui/id-switch-modal.js`
 (`pairEncounters3d` for Earlier encounter).
 
 **Coverage.** `tests/test-multi-camera-review.mjs` (a crossing's row and its span, none
@@ -11072,7 +11074,8 @@ and an identity, or on one camera any detection with an identity);
 `recordIdSwitchResults(session, results, navigate?)` -> the cues kept (each check
 that ran replaces its own results, one that did not keeps them; fixes are dropped;
 ticks on rows still listed are kept; the caller marks the project dirty) — used by
-`ui/id-switch-modal.js` and `cli/track.mjs`, so the CLI's checklist is the app's;
+`ui/id-switch-modal.js` and `cli/track.mjs` (its size check and its multi-camera review
+list), so the CLI's checklist is the app's;
 `serializeIdSwitchReview(session)` -> payload or `null` (no check results -> no
 key, so untouched projects keep their bytes); `ingestIdSwitchReview(session,
 payload)` (rebuilds `session._idSwitch`, re-links "Both"; ignores anything

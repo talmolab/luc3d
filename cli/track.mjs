@@ -186,6 +186,8 @@ export async function main(argv) {
     const trackCore = await import('../pose/track-all-core.js');
     const { checkSizeSwitches } = await import('../pose/id-switch-check.js');
     const switchReview = await import('../ui/id-switch-review.js');
+    const { multiCameraReview } = await import('../pose/multi-camera-review.js');
+    const { reviewResult } = await import('../pose/single-camera-tracking.js');
     const triCore = await import('../pose/triangulate-all-core.js');
     const smoothing = await import('../pose/temporal-smoothing.js');
     const { noteSmoothingRun } = await import('../import-export/smoothing-metadata.js');
@@ -335,6 +337,20 @@ export async function main(argv) {
         log(label + 'Track All: ' + res.numIdentities + ' identities (' + effectiveNumAnimals + ' animals' +
             (userNumAnimals ? '' : ', auto-detected') + ') across ' + frameIndices.length.toLocaleString('en-US') + ' frames' +
             (opts.frames ? ' (' + lo + '-' + hi + ', 0-based)' : '') + ' in ' + ((performance.now() - tt) / 1000).toFixed(1) + ' s');
+        // The review list, as the app's Track All leaves it (pose/tracker.js, pose/multi-camera-review.js): where two
+        // animals' 3D paths nearly cross, plus the check rows where every animal is first in view and at the end,
+        // saved with the ID Switches checklist. Track All only, never a range; at the app's frame rate fallback (30).
+        // The app runs it after the tail-mark pass, which the CLI skips (below), so with tail marks the lists differ.
+        if (!opts.frames && res.numIdentities > 1) {
+            const reviewFps = opts.fps || (session.fps > 0 ? session.fps : 30);
+            const review = multiCameraReview(session, reviewFps);
+            if (review.length) {
+                switchReview.recordIdSwitchResults(session, { review: reviewResult(review, session, reviewFps) });
+                const nCross = review.filter(r => r.cues.indexOf('crossing') >= 0).length;
+                log(label + 'Review list: ' + review.length.toLocaleString('en-US') + ' place' + (review.length === 1 ? '' : 's') +
+                    ' (' + nCross.toLocaleString('en-US') + ' where two animals\' 3D paths nearly cross), listed in the app\'s ID Switches tab');
+            }
+        }
         // Then the ID-switch check by body size, as Track All runs it (pose/tracker.js, Tracking Wizard
         // `autoSwitchCheck`, on by default), on the tracker's 3D, before Triangulate All. After a range it
         // covers the whole session, as in the app. The image check needs the videos and is not run.
