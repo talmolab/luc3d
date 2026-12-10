@@ -13,7 +13,8 @@
  *  5. CAMERA=path names a camera; usage errors exit 2 with a message;
  *  6. --fps runs Track All's ID-switch check by body size and saves its
  *     checklist, without changing the tracking; --no-size-check, the settings'
- *     autoSwitchCheck 0 and a missing --fps skip it; a bad --fps is refused.
+ *     autoSwitchCheck 0 and a missing --fps skip it; a bad --fps is refused;
+ *     Track All's multi-camera review list is saved in the same checklist.
  *  7. Temporal Smoothing runs after Triangulate All by default (the toolbar's
  *     Smooth, all frames): the smoothed 3D is saved with its source and the
  *     run's settings; --no-smooth saves exactly that source; smoothing off in
@@ -121,6 +122,10 @@ try {
     check(rv && rv.v === 1 && rv.checks.size && rv.checks.size.fps === 30 && rv.checks.size.fpsFromVideo === false &&
         rv.checks.size.encounters > 0 && /lucidKeys .*idSwitchReview/.test(s1.text),
         'its checklist is saved (metadata.lucid.idSwitchReview): ' + (rv ? rv.checks.size.encounters + ' encounters, ' + rv.checks.size.points.length + ' points' : 'none'));
+    const rows = rv && rv.checks.review ? rv.checks.review.points : [];
+    check(/Review list: \d+ place/.test(r.stderr) && rows.some(p => (p[9] || []).indexOf('videoStart') >= 0) &&
+        rows.some(p => (p[9] || []).indexOf('videoEnd') >= 0),
+        'Track All\'s review list is saved with it, as the app leaves it (' + rows.length + ' rows, incl. the start and end check rows)');
     r = run(sizeArgs('--fps', '30', '--no-size-check', '--out', path.join(tmp, 's2.slp')));
     const s2 = await digestSlp(path.join(tmp, 's2.slp'));
     check(r.status === 0 && !/ID-switch check/.test(r.stderr) && !sizeOf(s2), '--no-size-check: no check, no size result saved');
