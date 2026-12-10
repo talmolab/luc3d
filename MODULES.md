@@ -12817,6 +12817,10 @@ drive a private timer-based stepper (`startNoVideoPlayback` /
 `stopNoVideoPlayback` / `toggleNoVideoPlayback`) that advances frames at
 `state.fps` over `[0, totalFrames-1]`, rendering each via `navigateToFrame` and
 stopping at the last frame; the step transport buttons/keys stop it first.
+Space toggles play/pause once per press: its auto-repeated keydowns
+(`e.repeat`) are ignored, with or without video, or a press held past the
+system's repeat delay plays and pauses at once (test:
+`tests/e2e/space-ignores-key-repeat.mjs`).
 
 The toolbar's Triangulate All picks its pass with `triangulateAllRoute` (`pose/triangulate-all-core.js`), which the command-line LUCID reads too.
 

@@ -2278,7 +2278,7 @@ export function setupUI() {
                 case 'ArrowLeft': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(state.currentFrame - 1); break;
                 case 'Home': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(0); break;
                 case 'End': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(state.totalFrames - 1); break;
-                case ' ': e.preventDefault(); toggleNoVideoPlayback(); break;
+                case ' ': e.preventDefault(); if (!e.repeat) toggleNoVideoPlayback(); break;
             }
             return;
         }
@@ -2307,6 +2307,12 @@ export function setupUI() {
                 break;
             case ' ':
                 e.preventDefault();
+                // One press, one toggle. A key held past the system's repeat
+                // delay sends repeated keydowns, and each used to toggle again,
+                // so a slightly long press started Play and stopped it at once.
+                // A remote desktop (sway's repeat starts at 125 ms there) made
+                // an ordinary tap long enough.
+                if (e.repeat) break;
                 if (state.isPlaying) { videoController.pausePlayback(); }
                 else if (state.session && state.session.lazyLoader) {
                     batchLoadLazyFrames(state.currentFrame, LAZY_PLAYBACK_AHEAD).then(function () {
