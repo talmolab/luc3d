@@ -16775,6 +16775,49 @@ as with no fix; held back-steps showed no clear difference:
   back-steps, up to 500 ms. Paused stepping itself never waits on it.
 Test: `tests/e2e/playback-resume-keeps-hw-decoders.mjs`.
 
+**Stepping decoders are reused (`STEP_DECODER_PARK_MS`, `stepDecoderReuseStats`).**
+Every jump, drag position and back-step chunk opens a new mediabunny stream,
+and each one used to make a new WebCodecs `VideoDecoder` and close its old one
+(~11 a second per user while dragging). Chrome counts a closed decoder's
+hardware slot as taken until its GPU process tears it down, the later the
+busier, so with the budget kept a new decoder was still refused ("too many
+decoders in use": H.264, HEVC) or, for AV1 on Linux, given software dav1d
+with no error. Measured on an EVO-X2 (3 users x 8 AV1 cameras, random seeking,
+`tests/e2e/_diag-step-decoder-count.mjs`): LUC3D's count always equalled the
+open decoders, yet a decoder made while the page's open plus recently closed
+(500 ms) stepping decoders were 0-7 was never in software; at 16 or more, 38 %
+were (21-366 per user). Now the gate builds mediabunny's wrapper around a
+stand-in (`makePooledDecoderClass`): when its stream closes, the real decoder
+is `reset()` and parked for `STEP_DECODER_PARK_MS` (3 s), and the next stream
+configures a parked one (its camera's first, else any: `configure()` takes any
+config) instead of making one. A parked decoder is still an open stepping
+decoder (a `trackStepDecoder` entry): it counts against the budget, room-making
+closes it first (`freeStepDecoderSlot`), and Play's claim closes it (under a
+claim nothing is parked). A failed decoder is never parked. Handing a decoder
+on notes no close for `stepDecodersFreed` (`_lucidKept`). Same EVO-X2 run:
+0 stepping decoders in software for every user (24-330 with reuse off), 43-163
+decoders made per user instead of 223-1,042. Arc B50 VM, HEVC, same run: 5-8
+"too many decoders" refusals per user instead of 29-679.
+`window.LUCID_STEP_DECODER_REUSE = false` turns it off. Test: `tests/e2e/step-decoder-reuse.mjs`.
+
+**A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
+asks for its decoder synchronously inside `samples()` / `getSample()`, so the
+gate reads the job it is for (step stream, back-step chunk, prefetch, preview)
+before its first await. A job cancelled while its request waits for a slot (the
+step stream moved on, a prefetch was cancelled) makes no decoder. An optional
+job (`peekFrame`'s previews), which no step waits on, waits for a slot however
+long it takes and never opens past the budget after `STEP_BUDGET_WAIT_MS`:
+before, with slow decoding, previews opened past the budget behind 8 jump
+streams (9 open, budget 8). The back-step prefetch is not optional: made
+optional, 30 held back-steps with decoding slowed took 16.4 s instead of 13.9 s
+(`playback-resume-keeps-hw-decoders.mjs`, cycle 1). Room-making cancels only a
+prefetch that holds a decoder.
+A stream that fails closes its decoder (`openStepStream`, through `job.dec`):
+mediabunny 1.30 closes a stream's decoder only when the stream ends, so a failed
+packet read (a file gone, a share dropped) left it open, counted against the
+budget until Play. Test: `tests/e2e/video-file-gone.mjs` part 1 (11 left counted on
+main once stepping stops, 0 now).
+
 **Callers must coalesce rapid single-frame steps via `scrubToFrame`, never
 call `seekToFrame` directly for repeatable user input.** With backend calls
 serialized (`_mbSeekLock`), uncoalesced rapid presses queue FULLY IN ORDER, so
@@ -16989,7 +17032,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
-- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500).
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500); `STEP_DECODER_PARK_MS` (3000); `stepDecoderReuseStats()` → `{ made, reused, parked }` and `stepGateStats()` → `{ made, dropped, openedAnyway, openedAnywayCancelled }` — for tests and benches (above).
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
