@@ -27,8 +27,10 @@ import { setupMemoryPanel } from '../ui/memory-panel.js';
 import { setupDemoEntry } from '../ui/demo-entry.js';
 import { installInfoTips } from '../ui/info-tip.js';
 import { installNodeTooltip } from '../ui/node-tooltip.js';
+import { activeViewFrame } from '../ui/view-frame-3d.js';
+import { installVideoReadStatus } from '../ui/video-read-status.js';
 import { refreshReadoutTotals } from '../ui/frame-readout.js';
-import { installTimelineShortcuts } from '../ui/timeline-controller.js';
+import { installTimelineShortcuts, setTimelineDisplayMode } from '../ui/timeline-controller.js';
 import { setupSkeletonEditing, setupVideosTab, updateInfoPanel } from '../ui/info-panel.js';
 import { setupRecordingInfo } from '../ui/recording-info.js';
 import {
@@ -70,6 +72,7 @@ async function init() {
         // re-wire them (and cannot forget to).
         installInfoTips();
         installNodeTooltip();
+        installVideoReadStatus();
         setupEmptyVideoController();
         setupUI();
         setupPanelRail({ toggleInfoPanel });
@@ -670,8 +673,24 @@ export function setupInteraction() {
             const isNulled = inst && inst.nulledNodes && inst.nulledNodes.has(nodeIdx);
             const nodeName = state.session.skeleton.nodes[nodeIdx] || 'node ' + nodeIdx;
             setStatus((isNulled ? 'Nulled ' : 'Restored ') + nodeName + ' in ' + viewName);
+            // A null toggle is saved, so it is an unsaved change. The group's
+            // own markDirty() only flags it for re-triangulation; without the
+            // project-level one, right-click left a fresh project clean.
+            markDirty();
             instanceGroup.markDirty();
 
+            if (timeline) {
+                timeline.setFrameModified(state.currentFrame, true);
+            }
+        },
+
+        onUnlinkedNodeSetNull: function (viewName, instance, nodeIdx) {
+            // Same as onNodeSetNull for an ungrouped instance: no group to
+            // re-triangulate, but the toggle is saved all the same.
+            markDirty();
+            const isNulled = instance && instance.nulledNodes && instance.nulledNodes.has(nodeIdx);
+            const nodeName = state.session.skeleton.nodes[nodeIdx] || 'node ' + nodeIdx;
+            setStatus((isNulled ? 'Nulled ' : 'Restored ') + nodeName + ' in ' + viewName);
             if (timeline) {
                 timeline.setFrameModified(state.currentFrame, true);
             }
@@ -945,6 +964,9 @@ export function setup3DViewport() {
             skeletonNodeShape: (function() { var e = document.getElementById('vis3dNodeStyle'); return e ? (e.getAttribute('data-value') || 'circle') : 'circle'; })(),
             showSkeletonNodes: (function() { var e = document.getElementById('vis3dNodeShow'); return e ? e.checked : true; })(),
             showSkeletonEdges: (function() { var e = document.getElementById('vis3dEdgeShow'); return e ? e.checked : true; })(),
+            // Stand the view on the session's arena floor when it has a campy
+            // cage (ui/view-frame-3d.js); asked again on every camera redraw.
+            getViewFrame: activeViewFrame,
         }));
 
         // Wire up "Show Camera View" button
@@ -1111,14 +1133,12 @@ export function setupTimeline() {
         fitTimelineToData();
     }
 
-    // Timeline display mode toggles
+    // Timeline display mode toggles (Track All also switches it: pose/tracker.js)
     var modeToggle = document.getElementById('timelineModeToggle');
     if (modeToggle) {
         modeToggle.querySelectorAll('.timeline-mode-btn').forEach(function (btn) {
             btn.addEventListener('click', function () {
-                modeToggle.querySelectorAll('.timeline-mode-btn').forEach(function (b) { b.classList.remove('active'); });
-                btn.classList.add('active');
-                if (timeline) timeline.setDisplayMode(btn.getAttribute('data-mode'));
+                setTimelineDisplayMode(btn.getAttribute('data-mode'));
             });
         });
     }

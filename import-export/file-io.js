@@ -16,13 +16,18 @@ import { Camera, Skeleton, Instance, Identity,
 import { validateSkeletonCompatibility } from './slp-merge.js';
 import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js';
 import { createProgressPacer } from '../ui/loading-overlay.js';
-// Only pulls in the two dependency-free `ui/` leaf modules — safe for this
-// module's graph.
-import { writeVisibilityMetadata } from './visibility-metadata.js';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js';
-import { writePlaneMetadata } from './plane-metadata.js';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js';
+import { guardH5Status } from '../loading/h5-status-guard.js';
+
+// Moved to DOM-free modules (shared with the command-line LUCID), re-exported
+// here for existing callers: the `.slp` readers and point matchers
+// (./slp-read.js), the calibration parsers (./calibration-parse.js), and the
+// save's Labels builders (./slp-labels-build.js).
+export { parseSlpH5, parseSlpWithRawFallback, parseSlpViaSleapIO, instancePointsMatch, instanceMatchesPoints } from './slp-read.js';
+import { parseSlpH5 } from './slp-read.js';
+export { parseCalibrationTOML, parseCalibrationJSON } from './calibration-parse.js';
+import { parseCalibrationTOML, parseCalibrationJSON, quoteTOMLString } from './calibration-parse.js';
+export { makePooledSioInstances, buildSlpLabelsAllViews } from './slp-labels-build.js';
 
 // ============================================
 // Generic file picker
@@ -119,147 +124,9 @@ export function pickFolder() {
 // TOML calibration parser
 // ============================================
 
-/**
- * Parse a sleap-io format TOML calibration string into Camera objects.
- *
- * TOML format (per camera section):
- *   [cam_N]
- *   name = "back"
- *   size = [ 1280, 1024,]
- *   matrix = [ [ fx, 0.0, cx,], [ 0.0, fy, cy,], [ 0.0, 0.0, 1.0,],]
- *   distortions = [ k1, k2, p1, p2, k3,]
- *   rotation = [ rx, ry, rz,]
- *   translation = [ tx, ty, tz,]
- *
- * @param {string} text - TOML file content
- * @returns {Camera[]} Array of Camera objects
- */
-export function parseCalibrationTOML(text) {
-    const cameras = [];
-
-    // Split into sections by [section_name] headers
-    // Match lines like [cam_0], [cam_1], [metadata], etc.
-    const sectionRegex = /^\[([^\]]+)\]\s*$/gm;
-    const sections = [];
-    let match;
-    while ((match = sectionRegex.exec(text)) !== null) {
-        sections.push({ name: match[1], start: match.index + match[0].length });
-    }
-
-    for (let i = 0; i < sections.length; i++) {
-        const section = sections[i];
-        // Skip non-camera sections (e.g. [metadata])
-        if (!section.name.startsWith('cam_')) continue;
-
-        const end = i + 1 < sections.length ? sections[i + 1].start : text.length;
-        const body = text.substring(section.start, end);
-
-        // Parse key-value pairs from the section body
-        const props = parseTOMLSection(body);
-
-        const name = props.name || section.name;
-        const size = props.size || [640, 480];
-        const matrix = props.matrix || [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-        const dist = props.distortions || [0, 0, 0, 0, 0];
-        const rvec = props.rotation || [0, 0, 0];
-        const tvec = props.translation || [0, 0, 0];
-
-        cameras.push(new Camera(name, matrix, dist, rvec, tvec, size));
-    }
-
-    return cameras;
-}
-
-/**
- * Parse key-value pairs from a TOML section body.
- * Handles strings, arrays, and nested arrays with trailing commas.
- *
- * @param {string} body - Section text (lines after [section_name])
- * @returns {Object} Key-value map
- */
-function parseTOMLSection(body) {
-    const result = {};
-    const lines = body.split('\n');
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#') || line.startsWith('[')) continue;
-
-        const eqIdx = line.indexOf('=');
-        if (eqIdx === -1) continue;
-
-        const key = line.substring(0, eqIdx).trim();
-        let value = line.substring(eqIdx + 1).trim();
-
-        // Remove quotes for string values
-        if (value.startsWith('"') && value.endsWith('"')) {
-            result[key] = value.slice(1, -1);
-            continue;
-        }
-
-        // Clean trailing commas inside arrays (TOML allows them, JSON doesn't)
-        // Replace ",]" with "]" and ", ]" with "]"
-        value = value.replace(/,\s*\]/g, ']');
-
-        // Try to parse as JSON (arrays, numbers, booleans)
-        try {
-            result[key] = JSON.parse(value);
-        } catch (e) {
-            // Store as string if can't parse
-            result[key] = value;
-        }
-    }
-
-    return result;
-}
-
 // ============================================
 // JSON calibration parser
 // ============================================
-
-/**
- * Parse a JSON calibration object into Camera objects.
- *
- * Expected format:
- *   { "cameras": [
- *       { "name": "back", "size": [w,h], "matrix": [[...]], "dist": [...],
- *         "rvec": [...], "tvec": [...] },
- *       ...
- *   ]}
- *
- * Or the export format from mv-gui:
- *   { "cameras": [
- *       { "name": "...", "matrix": [[...]], "dist": [...],
- *         "rvec": [...], "tvec": [...], "size": [...] },
- *       ...
- *   ]}
- *
- * @param {string} text - JSON file content
- * @returns {Camera[]} Array of Camera objects
- */
-export function parseCalibrationJSON(text) {
-    const data = JSON.parse(text);
-    const cameras = [];
-
-    const camArray = data.cameras || data;
-    if (!Array.isArray(camArray)) {
-        throw new Error('JSON calibration must contain a "cameras" array or be an array');
-    }
-
-    for (let i = 0; i < camArray.length; i++) {
-        const c = camArray[i];
-        const name = c.name || ('cam_' + i);
-        const matrix = c.matrix || [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-        const dist = c.dist || c.distortions || [0, 0, 0, 0, 0];
-        const rvec = c.rvec || c.rotation || [0, 0, 0];
-        const tvec = c.tvec || c.translation || [0, 0, 0];
-        const size = c.size || [640, 480];
-
-        cameras.push(new Camera(name, matrix, dist, rvec, tvec, size));
-    }
-
-    return cameras;
-}
 
 // ============================================
 // High-level file loading flows
@@ -416,7 +283,7 @@ export function exportCalibrationTOML(cameras) {
     for (let i = 0; i < cameras.length; i++) {
         const c = cameras[i];
         toml += '[cam_' + i + ']\n';
-        toml += 'name = "' + c.name + '"\n';
+        toml += 'name = ' + quoteTOMLString(c.name) + '\n';
         toml += 'size = ' + JSON.stringify(c.size) + '\n';
         toml += 'matrix = ' + JSON.stringify(c.matrix) + '\n';
         toml += 'distortions = ' + JSON.stringify(c.dist) + '\n';
@@ -886,7 +753,8 @@ export function downloadTOML(tomlContent, filename) {
 let _h5wasmReady = null;
 
 /**
- * Initialize h5wasm (loads WASM binary once).
+ * Initialize h5wasm (loads WASM binary once). The one way to `window.h5wasm`, because
+ * it is what guards it (`loading/h5-status-guard.js`).
  * @returns {Promise<Object>} The h5wasm module
  */
 async function initH5wasm() {
@@ -900,7 +768,7 @@ async function initH5wasm() {
             new Promise(function(_, reject) {
                 setTimeout(function() { reject(new Error('h5wasm init timed out (15s)')); }, 15000);
             })
-        ]);
+        ]).then(function() { guardH5Status(h5wasm); });
     }
     await _h5wasmReady;
     return h5wasm;
@@ -3130,433 +2998,6 @@ function assertExportCoversProject(selections) {
     );
 }
 
-/** Keypoints per pooled column chunk in `makePooledSioInstances`. */
-var SIO_POOL_CHUNK_POINTS = 65536;
-
-/**
- * Make the sleap-io.js instances of one `buildSlpLabelsAllViews` build with
- * their keypoints in SHARED column chunks — one object per instance and
- * nothing else in V8's heap.
- *
- * A plain `new SIO.Instance({ points })` costs ~0.93 KB of V8 heap per 2D
- * instance (1,289 MB for the 1,390,390 of a 17-camera recording, held for the
- * whole save): an object with 17 fields, four typed arrays each with its own
- * ArrayBuffer, and a `_names` array of `undefined`s, because the points
- * `_buildSioPoints` hands it carry no `name`. Building those points first
- * allocated another ~3.7 KB of garbage per instance. Here the values go
- * straight into pooled `Float64Array`/`Uint8Array` chunks, and the instance is
- * an object holding its track, its score, its chunk and its offset; `_xy`,
- * `_visible`, `_complete` and `_score` are getters on the prototype that return
- * a view of its slice — what the vendored writer reads (`emitInstancePointsInto`,
- * LUCID local patch luc3d eager-save), and what `points`' PointViews read and
- * write through.
- *
- * The VALUES are exactly `_buildSioPoints`' followed by `Instance._ingest`, so
- * the written file is unchanged: a missing node is NaN/invisible/incomplete, a
- * nulled one keeps its position and is invisible but complete, and a
- * prediction's node carries its own score, else the instance score (1 when it
- * has none). A user instance has no score column, as before.
- *
- * The prototypes inherit from the real `SIO.Instance` / `SIO.PredictedInstance`
- * (so `instanceof` and every method work), and take every field default from a
- * real instance built with `new` — so a field a future sleap-io.js adds still
- * starts at its own default rather than `undefined`. Assigning one of the four
- * columns (a `points =` setter) gives that instance its own array, as usual.
- *
- * @returns {(inst: Instance, track: Object|null) => Object}
- */
-export function makePooledSioInstances(SIO, skeleton, numNodes) {
-    function viewProp(proto, name, get) {
-        Object.defineProperty(proto, name, {
-            configurable: true,
-            get: get,
-            set: function (v) {
-                Object.defineProperty(this, name, { value: v, writable: true, enumerable: true, configurable: true });
-            },
-        });
-    }
-    function makeProto(Base, predicted) {
-        var proto = Object.create(Base.prototype);
-        var template = new Base({ points: [], skeleton: skeleton });
-        var keys = Object.keys(template);
-        for (var k = 0; k < keys.length; k++) proto[keys[k]] = template[keys[k]];
-        proto.skeleton = skeleton;
-        proto._n = numNodes;
-        proto._names = null;
-        viewProp(proto, '_xy', function () { var o = this._o; return this._c.xy.subarray(o << 1, (o + numNodes) << 1); });
-        viewProp(proto, '_visible', function () { var o = this._o; return this._c.visible.subarray(o, o + numNodes); });
-        viewProp(proto, '_complete', function () { var o = this._o; return this._c.complete.subarray(o, o + numNodes); });
-        if (predicted) {
-            viewProp(proto, '_score', function () { var o = this._o; return numNodes > 0 ? this._c.score.subarray(o, o + numNodes) : null; });
-        } else {
-            proto._score = null;
-        }
-        return proto;
-    }
-    var userProto = makeProto(SIO.Instance, false);
-    var predProto = makeProto(SIO.PredictedInstance, true);
-
-    var chunk = null;
-    return function (inst, track) {
-        var predicted = inst.type !== 'user';
-        if (!chunk || chunk.used + numNodes > chunk.cap) {
-            var cap = Math.max(SIO_POOL_CHUNK_POINTS, numNodes);
-            chunk = {
-                xy: new Float64Array(2 * cap), visible: new Uint8Array(cap),
-                complete: new Uint8Array(cap), score: null, cap: cap, used: 0,
-            };
-        }
-        if (predicted && !chunk.score) chunk.score = new Float64Array(chunk.cap);
-        var off = chunk.used;
-        chunk.used += numNodes;
-        var xy = chunk.xy, vis = chunk.visible, comp = chunk.complete;
-        var sc = predicted ? chunk.score : null;
-        var nulled = inst.nulledNodes || null;
-        var perPointScore = inst.score != null ? inst.score : 1.0;
-        var ownScores = typeof inst.pointScore === 'function';
-        for (var n = 0; n < numNodes; n++) {
-            var p = off + n, j = p << 1;
-            if (!inst.hasPoint(n)) {
-                xy[j] = NaN; xy[j + 1] = NaN; vis[p] = 0; comp[p] = 0;
-            } else {
-                xy[j] = inst.getX(n); xy[j + 1] = inst.getY(n);
-                vis[p] = (nulled && nulled.has(n)) || inst.isOccluded(n) ? 0 : 1;
-                comp[p] = 1;
-            }
-            if (sc) {
-                var own = ownScores ? inst.pointScore(n) : NaN;
-                sc[p] = Number.isFinite(own) ? own : perPointScore;
-            }
-        }
-        var out = Object.create(predicted ? predProto : userProto);
-        out.track = track;
-        if (predicted) out.score = inst.score || 0;
-        out._c = chunk;
-        out._o = off;
-        return out;
-    };
-}
-
-/**
- * Build a sleap-io.js Labels object for all camera views.
- *
- * @param {Session} session
- * @param {Array} views - Array of view objects with .name, .videoWidth, .videoHeight, .frameCount
- * @param {Array} videoFiles - Array of videoFile objects
- * @returns {Object} sleap-io.js Labels instance
- */
-export function buildSlpLabelsAllViews(session, views, videoFiles) {
-    var SIO = window.SleapIO;
-    if (!SIO) throw new Error('sleap-io.js not loaded');
-
-    // 1. Build skeleton
-    var nodeNames = session.skeleton.nodes.map(function (n) {
-        return typeof n === 'string' ? n : (n.name || '');
-    });
-    var sioNodes = nodeNames.map(function (name) { return new SIO.Node(name); });
-    var sioEdges = (session.skeleton.edges || []).map(function (e) {
-        return new SIO.Edge(sioNodes[e[0]], sioNodes[e[1]]);
-    });
-    var skeleton = new SIO.Skeleton({
-        nodes: sioNodes,
-        edges: sioEdges,
-        name: session.skeleton.name || 'skeleton',
-    });
-
-    // 2. Build tracks
-    var tracks = session.tracks.map(function (name) { return new SIO.Track(name); });
-
-    // 3. Build sleap-io Identity objects
-    var sioIdentities = [];
-    var lucidIdToSioId = new Map(); // lucid identity.id → SIO.Identity
-    if (session.identities && session.identities.length > 0) {
-        for (var iid = 0; iid < session.identities.length; iid++) {
-            var lucidId = session.identities[iid];
-            var sioId = new SIO.Identity({ name: lucidId.name, color: lucidId.color });
-            sioIdentities.push(sioId);
-            lucidIdToSioId.set(lucidId.id, sioId);
-        }
-    }
-
-    // 4. Build sleap-io Cameras and Videos — one per camera
-    var sioCameras = [];
-    var sioVideos = [];
-    var lucidCamToSioCam = new Map(); // camName → SIO.Camera
-    session.cameras.forEach(function (cam, i) {
-        var sioCam = new SIO.Camera({
-            name: cam.name,
-            rvec: cam.rvec || [0, 0, 0],
-            tvec: cam.tvec || [0, 0, 0],
-            matrix: cam.matrix,
-            distortions: cam.dist,
-            size: cam.size,
-        });
-        sioCameras.push(sioCam);
-        lucidCamToSioCam.set(cam.name, sioCam);
-
-        var videoPath = cam.name + '.mp4';
-        var vw = 0, vh = 0, fc = 0;
-        for (var vi = 0; vi < (views || []).length; vi++) {
-            var v = views[vi];
-            if (v.name === cam.name) {
-                vw = v.videoWidth || 0;
-                vh = v.videoHeight || 0;
-                fc = v.frameCount || 0;
-                break;
-            }
-        }
-        if (videoFiles) {
-            for (var vfi = 0; vfi < videoFiles.length; vfi++) {
-                var vf = videoFiles[vfi];
-                if ((vf.name === cam.name || vf.assignedCamera === cam.name) && vf.videoPath) {
-                    videoPath = vf.videoPath;
-                    break;
-                }
-            }
-        }
-        var video = new SIO.Video({
-            filename: videoPath,
-            backendMetadata: {
-                type: 'MediaVideo',
-                shape: [fc, vh, vw, 1],
-                filename: videoPath,
-            },
-            openBackend: false,
-        });
-        video.shape = [fc, vh, vw, 1];
-        sioVideos.push(video);
-    });
-
-    // 5. Build RecordingSession with CameraGroup
-    var cameraGroup = new SIO.CameraGroup({ cameras: sioCameras });
-    var sioSession = new SIO.RecordingSession({ cameraGroup: cameraGroup });
-
-    // Attach lucid-specific session metadata
-    sioSession.metadata = sioSession.metadata || {};
-    console.log('[buildSlpLabelsAllViews] Saving session name:', session.name);
-    // Per-session identities — see buildSlpBytes in save-load.js. The
-    // file-level identities_json is a cross-session concatenation, so the
-    // per-session list must be persisted here and preferred on import to keep
-    // IDs scoped per session.
-    var sessIdentitiesJson = [];
-    if (session.identities && session.identities.length > 0) {
-        for (var sidi = 0; sidi < session.identities.length; sidi++) {
-            var sIdent = session.identities[sidi];
-            var sIdentObj = { name: sIdent.name };
-            if (sIdent.color) sIdentObj.color = sIdent.color;
-            sessIdentitiesJson.push(sIdentObj);
-        }
-    }
-    sioSession.metadata.lucid = {
-        sessionName: session.name || null,
-        trustTracks: session.trustTracks || false,
-        frameIdentityMap: [],   // filled by writeFrameIdentityMetadata below
-        identities: sessIdentitiesJson,
-        skeleton: {
-            name: session.skeleton.name || 'skeleton',
-            nodes: session.skeleton.nodes,
-            edges: session.skeleton.edges,
-        },
-        tracks: session.tracks,
-    };
-    // `frameIdentityMap`, minus what the instance groups already imply.
-    writeFrameIdentityMetadata(sioSession.metadata.lucid, session);
-    // Session-scoped Visibility-panel state. Every one of these is written ONLY
-    // when it holds a non-default value, so an untouched project's bytes are
-    // unchanged (tests/e2e/save-golden-digest.mjs).
-    writeVisibilityMetadata(sioSession.metadata.lucid, session);
-    // Flags on bad animal outlines (Outlines tab), only when there are some.
-    writeOutlineFlagsMetadata(sioSession.metadata.lucid, session);
-    // Define Planes state: the project-scoped pool/planes/origin (identical in
-    // every session's dict) plus THIS session's per-view 2D. Same omit-the-
-    // defaults rule, so a project that never opened the feature is unchanged.
-    writePlaneMetadata(sioSession.metadata.lucid, session);
-    // Temporal Smoothing's last run, only while something is smoothed.
-    writeSmoothingMetadata(sioSession.metadata.lucid, session);
-    session.cameras.forEach(function (cam, i) {
-        sioSession.addVideo(sioVideos[i], sioCameras[i]);
-    });
-
-    // 6. Build labeled frames and session FrameGroups
-    //    Key optimization: create each SIO.Instance once and share between
-    //    LabeledFrames and InstanceGroups to avoid doubling memory usage.
-    var labeledFrames = [];
-    var numNodes = session.skeleton.nodes.length;
-    var allFrameIndices = Array.from(session.frameGroups.keys()).sort(function (a, b) { return a - b; });
-    var newSioInstance = makePooledSioInstances(SIO, skeleton, numNodes);
-
-    for (var fi = 0; fi < allFrameIndices.length; fi++) {
-        var frameIdx = allFrameIndices[fi];
-        var fg = session.frameGroups.get(frameIdx);
-
-        // Build SIO instances once per lucid instance, keyed by object identity
-        // so we can reuse them in both LabeledFrames and InstanceGroups
-        var lucidToSio = new Map(); // lucid Instance → SIO Instance
-
-        function _getOrCreateSioInst(inst) {
-            var existing = lucidToSio.get(inst);
-            if (existing) return existing;
-            // A prediction's points carry a score — each node's own, else the
-            // instance score, as the other two writers do. Without one the
-            // file stored 0 for every node, so a reopened project's node
-            // tooltip said `(score: 0.00)` for every prediction.
-            // `null >= 0` is true in JS; explicit guard prevents tracks[null]
-            // = undefined leaking into SIO.Instance for trackless instances.
-            var track = (inst.trackIdx != null && inst.trackIdx >= 0 && inst.trackIdx < tracks.length) ? tracks[inst.trackIdx] : null;
-            var sioInst = newSioInstance(inst, track);
-            lucidToSio.set(inst, sioInst);
-            return sioInst;
-        }
-
-        // Create per-camera LabeledFrames from grouped + ungrouped instances
-        var lfByCamera = new Map();
-        for (var [camName3, camInstances] of fg.instances) {
-            var sioCam = lucidCamToSioCam.get(camName3);
-            var camIdx = session.cameras.findIndex(function (c) { return c.name === camName3; });
-            var video = sioVideos[camIdx];
-            if (!video || !sioCam) continue;
-
-            var frameInstances = [];
-            for (var ii = 0; ii < camInstances.length; ii++) {
-                frameInstances.push(_getOrCreateSioInst(camInstances[ii]));
-            }
-
-            // Also add ungrouped instances for this camera
-            var ulList = fg.getUnlinkedInstances(camName3);
-            for (var ui = 0; ui < ulList.length; ui++) {
-                frameInstances.push(_getOrCreateSioInst(ulList[ui].instance));
-            }
-
-            if (frameInstances.length > 0) {
-                var lf = new SIO.LabeledFrame({ video: video, frameIdx: frameIdx, instances: frameInstances });
-                labeledFrames.push(lf);
-                lfByCamera.set(sioCam, lf);
-            }
-        }
-        // Handle ungrouped instances for cameras that had no grouped instances
-        for (var [ulCam, ulInstList] of fg.unlinkedInstances) {
-            if (fg.instances.has(ulCam)) continue; // already handled above
-            var ulSioCam = lucidCamToSioCam.get(ulCam);
-            var ulCamIdx = session.cameras.findIndex(function (c) { return c.name === ulCam; });
-            var ulVideo = sioVideos[ulCamIdx];
-            if (!ulVideo || !ulSioCam) continue;
-            var ulFrameInsts = [];
-            for (var ui2 = 0; ui2 < ulInstList.length; ui2++) {
-                ulFrameInsts.push(_getOrCreateSioInst(ulInstList[ui2].instance));
-            }
-            if (ulFrameInsts.length > 0) {
-                var ulLf = new SIO.LabeledFrame({ video: ulVideo, frameIdx: frameIdx, instances: ulFrameInsts });
-                labeledFrames.push(ulLf);
-                lfByCamera.set(ulSioCam, ulLf);
-            }
-        }
-
-        // Build sleap-io InstanceGroups — reuse SIO instances from above
-        var sioInstanceGroups = [];
-        var lucidGroups = session.instanceGroups.get(frameIdx) || [];
-        for (var gi = 0; gi < lucidGroups.length; gi++) {
-            var group = lucidGroups[gi];
-            var instanceByCamera = new Map();
-            for (var [gCamName, gInst] of group.instances) {
-                var gSioCam = lucidCamToSioCam.get(gCamName);
-                if (!gSioCam) continue;
-                // Reuse the SIO instance already created for the LabeledFrame
-                instanceByCamera.set(gSioCam, _getOrCreateSioInst(gInst));
-            }
-
-            // Build Instance3D from group.points3d
-            var instance3d = undefined;
-            // Shape-agnostic on purpose: LUCID always produces a flat
-            // Float64Array now, and the vendored writer consumes that directly
-            // (LUCID local patch, luc3d #189) with no boxing — but it still
-            // accepts boxed rows, so don't reject them here.
-            if (group.points3d && group.points3d.length > 0) {
-                instance3d = new SIO.Instance3D({ points: group.points3d, skeleton: skeleton });
-                // Temporal Smoothing's source (smoothing-metadata.js): the vendored
-                // writer stores it row-parallel to `points_3d`.
-                var unsmoothed = smoothingSourceFor(group);
-                if (unsmoothed) instance3d.lucidUnsmoothed = unsmoothed;
-            }
-
-            // Resolve identity
-            var identity = undefined;
-            if (group.identityId != null && group.identityId >= 0) {
-                identity = lucidIdToSioId.get(group.identityId);
-            }
-
-            // Collect per-instance lucid metadata for precise round-trip.
-            // `identityId` is the PER-SESSION identity index (LUCID scopes
-            // identities per session). It is persisted here — not relied upon
-            // from the canonical `identity_idx`/`ig.identity`, which resolve
-            // against the file-level (cross-session concat) identity list and so
-            // mis-scope for multi-session files. The typed importer reads this
-            // back (see reconstructInstanceGroupsFromSession).
-            //
-            // SLIM METADATA (#134): only NON-reconstructable per-instance fields
-            // are written, and only when set. `trackIdx` (from the instance's
-            // track ref), `type` (Instance vs PredictedInstance), `score`
-            // (PredictedInstance.score), and `occluded` (from point visibility)
-            // are ALL derivable from the standard SLP instance on load, so
-            // writing them per instance per frame just bloated `sessions_json`
-            // (the "invalid string length" cap). `modified` (LUCID edit flag,
-            // absent from standard SLP) and `nulledNodes` are the only fields
-            // kept — sparse, so most grouped instances now emit NO metadata.
-            var igLucidMeta = {
-                instanceMeta: {},
-                identityId: (group.identityId != null && group.identityId >= 0) ? group.identityId : -1,
-            };
-            // Which solver produced this group's 3D. NOT reconstructable from the
-            // file — `points_3d` is just numbers — so it must be persisted or a
-            // reopened project has BA 3D with an unknown method. That breaks two
-            // things: `ui/rendering.js`'s lazy fill re-derives reprojections with
-            // DLT and then displays DLT's error for BA 3D, and `adoptPrior3d` can
-            // never match, so every regroup needlessly re-solves. Written only when
-            // 'ba'; absent means DLT, which keeps `sessions_json` slim (#134).
-            if (group.triangulationMethod === 'ba') igLucidMeta.triangulationMethod = 'ba';
-            for (var [metaCam, metaInst] of group.instances) {
-                var instMeta = {};
-                var hasMeta = false;
-                if (metaInst.modified) { instMeta.modified = true; hasMeta = true; }
-                if (metaInst.nulledNodes && metaInst.nulledNodes.size > 0) {
-                    instMeta.nulledNodes = Array.from(metaInst.nulledNodes);
-                    hasMeta = true;
-                }
-                if (hasMeta) igLucidMeta.instanceMeta[metaCam] = instMeta;
-            }
-
-            var igMetadata = { lucid: igLucidMeta };
-
-            sioInstanceGroups.push(new SIO.InstanceGroup({
-                instanceByCamera: instanceByCamera,
-                instance3d: instance3d,
-                identity: identity,
-                metadata: igMetadata,
-            }));
-        }
-
-        // Release per-frame map to free memory as we go
-        lucidToSio = null;
-
-        if (sioInstanceGroups.length > 0 || lfByCamera.size > 0) {
-            sioSession.frameGroups.set(frameIdx, new SIO.FrameGroup({
-                frameIdx: frameIdx,
-                instanceGroups: sioInstanceGroups,
-                labeledFrameByCamera: lfByCamera,
-            }));
-        }
-    }
-
-    return new SIO.Labels({
-        labeledFrames: labeledFrames,
-        videos: sioVideos,
-        skeletons: [skeleton],
-        tracks: tracks,
-        identities: sioIdentities,
-        sessions: [sioSession],
-        provenance: { source: 'lucid', exported_at: new Date().toISOString() },
-    });
-}
-
 // ============================================
 // Points3d HDF5 export (in-browser)
 // ============================================
@@ -3897,253 +3338,111 @@ function _readColumnar(obj, fieldNames) {
 }
 
 /**
- * Parse a SLEAP .slp HDF5 file using a Web Worker.
- * The worker uses h5wasm with WORKERFS (zero-copy file mounting)
- * so the main thread stays responsive during parsing.
+ * Read each file's `provenance` dict and nothing else — one worker
+ * (`loading/slp-import-worker.js`, `readProvenance`) opens the files in turn and
+ * reads only the `metadata` attribute, so the cost does not grow with a file's
+ * size. Used by the per-camera folder loader to order a camera directory's
+ * `.slp` candidates by when LUC3D wrote them (`lucidExportedAt`).
  *
- * @param {File} file - The .slp file
- * @param {Function} [onProgress] - Optional progress callback
- * @param {{columnar?: boolean}} [opts] - `columnar: true` asks the worker for
- *   the pose data as flat TRANSFERRED typed arrays (`data.columnar`, see
- *   `buildColumnarFrames` in loading/slp-import-worker.js) instead of the nested
- *   `data.frames` objects, which are expensive to structured-clone. Only callers
- *   that read `data.columnar` should ask for it; `data.frames` is then empty.
- * @returns {Promise<Object>} Raw parsed data from worker
+ * Never rejects: a worker that fails or does not answer within `timeoutMs`
+ * resolves to all-null, the same as files with no provenance, so the caller
+ * falls back to the rule it used before it asked.
+ *
+ * @param {File[]} files
+ * @param {{timeoutMs?: number}} [opts] - default 30 s
+ * @returns {Promise<Array<Object|null>>} parallel to `files`
  */
-export function parseSlpH5(file, onProgress, opts) {
-    return new Promise(function (resolve, reject) {
-        // Resolve worker URL relative to the document base so this works on
-        // sub-path deployments (e.g. GitHub Pages /luc3d/, /luc3d/pr/N/) as well
-        // as localhost. We use document.baseURI rather than `new URL(..., import.meta.url)`
-        // (first because a since-retired vm test runner could not parse `import.meta`).
-        // See ISSUES.md I-8.
-        var workerUrl = new URL('loading/slp-import-worker.js?v=' + Date.now(), document.baseURI);
-        var worker = new Worker(workerUrl, { type: 'module' });
-
+export function readSlpProvenances(files, opts) {
+    var none = files.map(function () { return null; });
+    if (!files.length) return Promise.resolve(none);
+    var timeoutMs = (opts && opts.timeoutMs) || 30000;
+    return new Promise(function (resolve) {
+        var worker;
+        var timer = null;
+        var done = false;
+        function finish(result, why) {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            try { worker.terminate(); } catch (e) { /* already gone */ }
+            if (why) console.warn('[slp-provenance] ' + why + ' — choosing by file name instead');
+            resolve(result);
+        }
+        try {
+            var workerUrl = new URL('loading/slp-import-worker.js?v=' + Date.now(), document.baseURI);
+            worker = new Worker(workerUrl, { type: 'module' });
+        } catch (e) {
+            resolve(none);
+            return;
+        }
         worker.onmessage = function (e) {
             var msg = e.data;
-            if (msg.type === 'progress') {
-                console.log('[slp-import]', msg.message);
-                if (onProgress) onProgress(msg.message);
-            } else if (msg.type === 'result') {
+            if (msg.type === 'provenance') {
+                var got = Array.isArray(msg.provenances) && msg.provenances.length === files.length
+                    ? msg.provenances : none;
+                finish(got, null);
+            } else if (msg.type === 'error') {
+                finish(none, 'worker error: ' + msg.message);
+            }
+        };
+        worker.onerror = function (err) { finish(none, 'worker error: ' + (err.message || 'unknown')); };
+        timer = setTimeout(function () { finish(none, 'no answer in ' + timeoutMs + ' ms'); }, timeoutMs);
+        worker.postMessage({ type: 'readProvenance', files: files });
+    });
+}
+
+/**
+ * A SLEAP analysis `.h5` rewritten as an `.slp`, in memory (#414): the
+ * `analysisToSlp` message of `loading/slp-import-worker.js`, which builds the
+ * tables as typed arrays — no per-instance objects — and posts the file's
+ * bytes. The per-camera folder loader uses it when a lazy session mixes `.slp`
+ * and analysis `.h5` cameras, so `SioLazyLoader` can read every camera.
+ *
+ * @param {File} file - a SLEAP analysis `.h5`
+ * @returns {Promise<File>} `<name>.slp`, same `lastModified`; rejects when the
+ *   file is not an analysis `.h5` or the worker fails
+ */
+export function convertAnalysisH5ToSlp(file) {
+    return new Promise(function (resolve, reject) {
+        var workerUrl = new URL('loading/slp-import-worker.js?v=' + Date.now(), document.baseURI);
+        var worker = new Worker(workerUrl, { type: 'module' });
+        worker.onmessage = function (e) {
+            var msg = e.data;
+            if (msg.type === 'slpBytes') {
                 worker.terminate();
-                resolve(msg.data);
+                resolve(new File([msg.bytes], msg.name, { type: 'application/x-hdf5', lastModified: file.lastModified }));
             } else if (msg.type === 'error') {
                 worker.terminate();
                 reject(new Error(msg.message));
             }
         };
-
         worker.onerror = function (err) {
             worker.terminate();
-            reject(new Error('SLP worker error: ' + (err.message || 'unknown')));
+            reject(new Error('Analysis .h5 conversion worker error: ' + (err.message || 'unknown')));
         };
-
-        worker.postMessage({ type: 'parse', file: file, columnar: !!(opts && opts.columnar) });
+        worker.postMessage({ type: 'analysisToSlp', file: file });
     });
 }
 
 /**
- * Parse a SLEAP .slp file through sleap-io.js's streaming reader
- * (`readSlpStreaming`, PR #196) and adapt the typed `Labels` into the SAME
- * `slpData` shape that `parseSlpH5` (the raw-h5wasm worker) resolves to, so the
- * downstream importers (`slp-import.js`, `slp-merge.js`) are unchanged.
+ * Refuse a `.slp` file too new to read WITHOUT reading the rest of it, for a
+ * loader that clears the open project before its read: the readers refuse such a
+ * file themselves, but by then that project would be gone for nothing. Costs one
+ * worker start and a metadata read, so the loaders that change nothing before
+ * they read don't use it.
  *
- * This is the read-path half of the sleap-io.js migration (PR 5.1). The heavy
- * pose datasets (`points`/`pred_points`/`instances`/`frames`) are read by the
- * reader's own worker (off-thread) and materialized here via a single transform
- * (typed `Instance._xy`/`_visible` → LUCID `points[]` + parallel `occluded[]`,
- * NOT `numpy()` which zeroes invisible points to NaN — see
- * scratch/.../12-import-consumer-spec.md §3).
- *
- * Each `sessions[]` entry is the verbatim on-disk `sessions_json` dict (for the
- * direct calibration / video-map / `metadata.lucid` reads in handleLoadSlpFile)
- * PLUS a `_typedSession` ref (the typed `RecordingSession`). Grouping is rebuilt
- * from that typed session by `reconstructInstanceGroupsFromSession`, which reads
- * both LUCID's legacy and the new canonical `sessions_json` (the raw dict is kept
- * for the legacy per-group `identity_idx` fallback — see 13-pr51-probe-findings.md)
- * and a `_typedIdentities` ref (the file's typed `/identity` catalog, which the
- * typed groups' `identity` resolves into — the `identity_idx` fallback for files
- * written by other tools, e.g. campy-live-export).
- *
- * The reader's own HDF5 I/O worker loads `h5wasm` via `importScripts`, so it
- * needs an **IIFE** build — pointed at LUCID's LOCAL vendored `h5wasm.iife.js`
- * (0.10.3) via `h5wasmUrl`, so no h5wasm is fetched from a CDN (PR 5.2b h5wasm
- * consolidation). Passing the `File` directly lets the reader stream (range
- * reads) instead of buffering the whole file. Runs on the calling (main) thread —
- * the reader spins its OWN worker for HDF5 I/O, so this must NOT be called from
- * inside another worker (nested workers are unsupported on older Safari).
- *
- * NOTE: `loadAnalysisH5` (SLEAP `.analysis.h5`) and embedded-frame extraction
- * are NOT covered by `readSlpStreaming`; callers keep `parseSlpH5` for those
- * (this adapter is SLP-only, additive).
+ * Any other failure resolves: it belongs to the real read, in that read's words.
  *
  * @param {File} file - The .slp file
- * @param {Function} [onProgress] - Optional progress callback `(msg) => void`
- * @returns {Promise<Object>} `slpData` matching parseSlpH5's result shape
+ * @returns {Promise<void>}
+ * @throws {Error} Named `UnsupportedSlpFormatError` (see loading/slp-format-check.js).
  */
-export async function parseSlpViaSleapIO(file, onProgress) {
-    var SIO = window.SleapIO;
-    if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
-        throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
+export async function checkSlpFileFormat(file) {
+    try {
+        await parseSlpH5(file, null, { formatOnly: true });
+    } catch (err) {
+        if (isNewerSlpFormatError(err)) throw err;
     }
-    var PredictedInstance = SIO.PredictedInstance;
-
-    var report = function (msg) { if (onProgress) onProgress(msg); };
-    report('Reading SLP (streaming)...');
-
-    var labels = await SIO.readSlpStreaming(file, {
-        openVideos: false,
-        rawSessions: true, // capture verbatim sessions_json (legacy-identity fallback)
-        // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
-        // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI keeps
-        // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href,
-        onProgress: function (n, total, message) {
-            report((message || ('Reading SLP ' + n + '/' + total)) + '...');
-        },
-    });
-
-    // --- skeleton ---
-    var skel = (labels.skeletons && labels.skeletons[0]) || null;
-    var skeleton = skel
-        ? { name: skel.name || 'skeleton', nodes: skel.nodeNames, edges: skel.edgeIndices }
-        : { name: 'skeleton', nodes: [], edges: [] };
-    var numNodes = skeleton.nodes.length;
-
-    // --- tracks ---
-    var typedTracks = labels.tracks || [];
-    var tracks = typedTracks.map(function (t) { return t.name; });
-
-    // --- frames[] (pose transform) ---
-    // Only frames that carry at least one pose instance, matching the worker
-    // (SI-worker only emits frames with >=1 instance).
-    var frames = [];
-    var lfs = labels.labeledFrames || [];
-    for (var li = 0; li < lfs.length; li++) {
-        var lf = lfs[li];
-        var lfInsts = lf.instances || [];
-        if (lfInsts.length === 0) continue;
-        var videoIdx = labels.videos.indexOf(lf.video);
-        var instances = [];
-        for (var ii = 0; ii < lfInsts.length; ii++) {
-            instances.push(_typedInstanceToSlpData(lfInsts[ii], typedTracks, numNodes, PredictedInstance));
-        }
-        frames.push({ frameIdx: lf.frameIdx, videoIdx: videoIdx, instances: instances });
-    }
-
-    // --- videos[] ---
-    var videos = (labels.videos || []).map(function (v, i) {
-        var srcName = null;
-        if (v.sourceVideo && v.sourceVideo.filename) srcName = v.sourceVideo.filename;
-        else if (v.backendMetadata && v.backendMetadata.source_filename) srcName = v.backendMetadata.source_filename;
-        var embedded = !!v.hasEmbeddedImages;
-        return {
-            index: i,
-            filename: v.filename != null ? v.filename : null,
-            sourceFilename: srcName,
-            backendType: embedded ? 'HDF5Video' : 'MediaVideo',
-            shape: v.shape != null ? v.shape : null,
-            embedded: embedded,
-            dataset: (v.backendMetadata && v.backendMetadata.dataset) != null ? v.backendMetadata.dataset : null,
-        };
-    });
-
-    // --- sessions[] ---
-    // Each entry is the verbatim on-disk `sessions_json` dict (calibration +
-    // camcorder_to_video_idx_map + metadata.lucid), which handleLoadSlpFile reads
-    // directly for cameras / video map / session metadata — this works for both
-    // LUCID's legacy shape and the new canonical shape. Grouping, however, is
-    // reconstructed from the TYPED RecordingSession (attached as `_typedSession`)
-    // via reconstructInstanceGroupsFromSession, because the canonical inline
-    // `instances` dict (calibration keyed `cam_N`, 4-element points) is NOT
-    // readable by the dict reconstructor. The raw dict is still carried for the
-    // legacy per-group `identity_idx` fallback. The worker also flattens any
-    // entry that is itself an array into separate sessions; mirror that (such
-    // legacy array entries fall back to the dict reconstruction — no typed ref).
-    var rawSessions = labels.rawSessionsJson || [];
-    var typedSessions = labels.sessions || [];
-    var sessions = [];
-    for (var si = 0; si < rawSessions.length; si++) {
-        var rs = rawSessions[si];
-        if (rs == null) continue;
-        if (Array.isArray(rs)) {
-            for (var ri = 0; ri < rs.length; ri++) {
-                if (rs[ri] != null) sessions.push(rs[ri]);
-            }
-        } else {
-            sessions.push(Object.assign({}, rs, {
-                _typedSession: typedSessions[si] || null,
-                _typedIdentities: labels.identities || [],
-            }));
-        }
-    }
-
-    // --- identities[] (file-level fallback; per-session lives in
-    // sessions[].metadata.lucid.identities, which the importer prefers) ---
-    var identities = (labels.identities || []).map(function (id) {
-        return { name: id.name, color: id.color != null ? id.color : undefined };
-    });
-
-    return {
-        skeleton: skeleton,
-        tracks: tracks,
-        frames: frames,
-        videos: videos,
-        sessions: sessions,
-        identities: identities,
-        // The file's whole provenance dict (slp-provenance.js picks each
-        // session's part).
-        provenance: labels.provenance || null,
-    };
-}
-
-/**
- * Adapt one typed sleap-io.js `Instance`/`PredictedInstance` into the flat
- * instance dict shape the importer expects. Reads columnar `_xy`/`_visible`
- * directly (NOT `numpy()`, which zeroes invisible points to NaN and would drop
- * occluded-but-placed keypoints LUCID must keep). Occlusion = coords present but
- * visible flag false — matching the raw worker's `!visible && finite`.
- *
- * @param {Object} inst - typed Instance or PredictedInstance
- * @param {Array} typedTracks - labels.tracks (typed Track objects) for indexOf
- * @param {number} numNodes - skeleton node count (output point-array length)
- * @param {Function} PredictedInstance - the class, for the instanceof type test
- * @returns {{trackIdx:number, score:number, type:string, points:Array, occluded:boolean[],
- *   pointScores:(Float64Array|null)}} `pointScores` is the prediction's per-node
- *   score column (the typed instance's own `_score`, by reference — the importer
- *   copies it into `Instance.setPointScores`), null for a user instance.
- */
-function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance) {
-    var isPred = PredictedInstance && (inst instanceof PredictedInstance);
-    // inst.track === null → indexOf returns -1, the worker's trackless sentinel
-    // (do NOT coerce to null here; downstream treats a number <0 as trackless).
-    var trackIdx = inst.track ? typedTracks.indexOf(inst.track) : -1;
-    var score = isPred ? (inst.score || 0) : 0;
-
-    var xy = inst._xy;
-    var vis = inst._visible;
-    var points = new Array(numNodes);
-    var occluded = new Array(numNodes);
-    for (var k = 0; k < numNodes; k++) {
-        var x = (xy && 2 * k + 1 < xy.length) ? xy[2 * k] : NaN;
-        var y = (xy && 2 * k + 1 < xy.length) ? xy[2 * k + 1] : NaN;
-        if (isFinite(x) && isFinite(y)) {
-            points[k] = [x, y];
-            occluded[k] = !(vis && vis[k]);
-        } else {
-            points[k] = null;
-            occluded[k] = false;
-        }
-    }
-    return {
-        trackIdx: trackIdx,
-        score: score,
-        type: isPred ? 'predicted' : 'user',
-        points: points,
-        occluded: occluded,
-        pointScores: isPred && inst._score ? inst._score : null,
-    };
 }
 
 // ============================================
@@ -4239,68 +3538,6 @@ export async function parsePoints3dH5(arrayBuffer) {
         try { mod.FS.unlink(fname); } catch(e) {}
         throw err;
     }
-}
-
-/**
- * Approximate points-array comparison used during SLP load to detect
- * pass-1 / pass-2 duplicate Instance objects. The loader first creates
- * raw Instance objects from `slpData.frames[*].instances` (pass 1) and
- * later, when lucid session metadata is present, creates a second
- * Instance for each grouped entry. Before adding the metadata-driven
- * one to `fg.instances`, the caller uses this helper to find and drop
- * the pass-1 duplicate — otherwise the pass-1 instance keeps its
- * original `trackIdx` (raw SLP value) and ends up drawn in the old
- * track's color AND contributing a phantom track bar on the timeline.
- *
- * Two instances match if their points arrays have the same length and
- * the first non-null point pair agrees within 0.5 pixels. That's tight
- * enough to avoid collisions between different instances and loose
- * enough to tolerate round-trip float noise.
- *
- * @param {Array<number[]|null>} ptsA
- * @param {Array<number[]|null>} ptsB
- * @returns {boolean}
- */
-export function instancePointsMatch(ptsA, ptsB) {
-    if (!ptsA || !ptsB) return false;
-    if (ptsA.length !== ptsB.length) return false;
-    // Compare every node position where both sides are non-null. Any
-    // disagreement beyond the tolerance rules out a match. If at least
-    // one node pair lines up (and no pair mismatches), the two arrays
-    // are considered the same instance — this tolerates pass-1 /
-    // pass-2 divergence on which nodes happen to be nulled.
-    var haveMatch = false;
-    for (var i = 0; i < ptsA.length; i++) {
-        var a = ptsA[i], b = ptsB[i];
-        if (a == null || b == null) continue;
-        if (Math.abs(a[0] - b[0]) > 0.5 || Math.abs(a[1] - b[1]) > 0.5) return false;
-        haveMatch = true;
-    }
-    return haveMatch;
-}
-
-/**
- * `instancePointsMatch` with a LUCID `Instance` on the left-hand side, without
- * materializing its boxed points array. `Instance` stores 2D keypoints in a flat
- * `Float64Array`, so `inst.toPointsArray()` allocates one array per node on every
- * comparison — and these comparisons run once per grouped instance per frame on
- * the SLP load dedup passes. Semantics are identical to `instancePointsMatch`.
- *
- * @param {Instance} inst - LUCID Instance (left side)
- * @param {Array<number[]|null>} pts - boxed points array (right side)
- * @returns {boolean}
- */
-export function instanceMatchesPoints(inst, pts) {
-    if (!inst || !pts) return false;
-    if (inst.numNodes !== pts.length) return false;
-    var haveMatch = false;
-    for (var i = 0; i < pts.length; i++) {
-        var b = pts[i];
-        if (b == null || !inst.hasPoint(i)) continue;
-        if (Math.abs(inst.getX(i) - b[0]) > 0.5 || Math.abs(inst.getY(i) - b[1]) > 0.5) return false;
-        haveMatch = true;
-    }
-    return haveMatch;
 }
 
 if (typeof window !== 'undefined') {

@@ -895,6 +895,14 @@ body {
   justify-content: center;
 }
 
+/* A zoomed pane shows the zoom badge, and Tab can land on an item of its menu that
+   a short pane has clipped. With `overflow: hidden` the browser would scroll the
+   pane to show that item, and the picture stayed shifted after the menu closed.
+   `clip` clips the same but cannot scroll. */
+.video-cell.zoomed {
+  overflow: clip;
+}
+
 .video-cell .canvas-wrapper {
   position: relative;
   display: inline-block;
@@ -1361,6 +1369,26 @@ body {
   transition-delay: 0s;
 }
 
+/* Hover and focus can hold two menus open at once, and they overlap. The one on
+   top is the one in use, not the later one in the page: the keyboard's while it
+   is what moves (.keyboard-nav, ui/toolbar-menu-keys.js), otherwise the pointer's. */
+.tri-dropdown:hover .tri-dropdown-menu {
+  z-index: 201;
+}
+
+.toolbar.keyboard-nav .tri-dropdown:focus-within .tri-dropdown-menu {
+  z-index: 202;
+}
+
+/* Esc closed this menu (ui/toolbar-menu-keys.js): at once, without the hover grace
+   period, so the next Tab skips its items, and even with the pointer resting on it. */
+.tri-dropdown.menu-dismissed .tri-dropdown-menu {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition-delay: 0s;
+}
+
 /* The toolbar's Trails menu (ui/ui-wiring.js): narrower, with a checkmark
    column like Tracks ▸ Node Trails. Hung from the button's RIGHT edge: Trails
    is the last control before the panel toggles, and a menu opening rightwards
@@ -1437,6 +1465,14 @@ button.tri-dropdown-item:disabled {
   opacity: 0.4;
   cursor: default;
   background: transparent;
+}
+
+/* A click on a menu button's label, caret or hint must land on the <button> itself:
+   that is what installFocusRelease (ui/keyboard-target.js) gives focus back from.
+   Otherwise the button keeps focus, and focus holds its menu open. */
+button.tri-dropdown-item > *,
+.tri-dropdown > .toolbar-btn > * {
+  pointer-events: none;
 }
 
 /* An item that is ON: a pressed Group item, or Temporal Smoothing's scope
@@ -2082,6 +2118,98 @@ button.tri-dropdown-item:disabled {
 /* SLP Export Modal */
 .slp-export-modal {
   min-width: 680px;
+}
+
+/* Data-file chooser (ui/data-file-chooser.js, #413/#414): one row per camera,
+   a drop-down of that camera folder's data files. ONE scroller: the dialog
+   itself, capped at the viewport; the table never scrolls on its own. */
+.data-file-chooser {
+  width: min(920px, 94vw);
+  max-width: 94vw;
+  max-height: 86vh;
+  overflow-y: auto;
+}
+.data-file-chooser .dfc-note {
+  margin-bottom: 12px;
+}
+.data-file-chooser .dfc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-color);
+  user-select: none;
+}
+.data-file-chooser .dfc-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+.data-file-chooser .dfc-tab.active {
+  background: var(--bg-tertiary);
+  border-color: var(--border-color);
+  color: var(--text-primary);
+}
+.data-file-chooser .dfc-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.data-file-chooser .dfc-table {
+  width: 100%;
+  table-layout: fixed;
+}
+/* Fixed columns: the data file gets the room, the video name is context. */
+.data-file-chooser .dfc-table th:nth-child(1) { width: 76px; }
+.data-file-chooser .dfc-table th:nth-child(2) { width: 30%; }
+.data-file-chooser .dfc-table th,
+.data-file-chooser .dfc-table td {
+  text-align: left;
+  vertical-align: top;
+}
+.data-file-chooser .dfc-cam,
+.data-file-chooser .dfc-video {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.data-file-chooser .dfc-cam {
+  font-weight: 600;
+}
+.data-file-chooser .dfc-video {
+  color: var(--text-secondary);
+}
+.data-file-chooser .dfc-select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 3px 4px;
+  font-size: 12px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  border-radius: 3px;
+}
+.data-file-chooser tr.dfc-attention .dfc-cam {
+  color: var(--accent);
+}
+.data-file-chooser tr.dfc-missing .dfc-cam,
+.data-file-chooser .dfc-missing-note {
+  color: var(--error-color);
+}
+.data-file-chooser .dfc-missing-note {
+  font-size: 12px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 
 /* Multi-session (two-panel) SLP export layout */

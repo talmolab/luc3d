@@ -320,6 +320,115 @@ console.log('\n9. An even split keeps a stable reference');
         'and both odd sessions are described together, once');
 }
 
+console.log('\n10. Small differences are still differences, and spelling is not one');
+{
+    // Each check below names a slip in the comparison that the sections above
+    // would not notice (found by mutation testing).
+    const nudged = (name, field, value) => compareSessionCalibrations([
+        session('A', rig()), session('B', rig({ [name]: { [field]: value } })),
+    ]);
+
+    // Half a millimetre on one camera is a rig that moved, not a re-base: far
+    // above the 1e-6 mm "same number" tolerance and the 1e-3 mm rigid spread.
+    const half = nudged('side', 'tvec', [260.9 + 0.5, -1027.1, 279.4]);
+    check(half.ok === false && half.diffs[0].kind === 'extrinsics',
+        `a 0.5 mm nudge of one camera is inconsistent extrinsics (got ${half.ok}/'${half.diffs[0] && half.diffs[0].kind}')`);
+
+    // Every axis counts, z as much as x.
+    const z = nudged('side', 'tvec', [260.9, -1027.1, 279.4 + 5]);
+    check(z.ok === false && z.diffs[0].kind === 'extrinsics',
+        `a 5 mm nudge along z alone is reported (got ${z.ok}/'${z.diffs[0] && z.diffs[0].kind}')`);
+
+    // The LAST camera in name order is checked against the frame too, not only
+    // the ones between the first and the last.
+    const last = nudged('top', 'tvec', [320.6 + 20, -113.3, -298.2]);
+    check(last.diffs[0] && last.diffs[0].kind === 'extrinsics' && last.diffs[0].frame.rigid === false,
+        `a nudge of the last camera ('top') is not taken for an origin change (got '${last.diffs[0] && last.diffs[0].kind}')`);
+
+    // A rotation off by 1e-5 rad on one camera is a different calibration.
+    const rv = RIG.find((c) => c.name === 'mid').rvec;
+    const rot = nudged('mid', 'rvec', [rv[0] + 1e-5, rv[1], rv[2]]);
+    check(rot.ok === false && rot.diffs[0].kind === 'extrinsics',
+        `a 1e-5 rad rotation of one camera is reported (got ${rot.ok}/'${rot.diffs[0] && rot.diffs[0].kind}')`);
+
+    // A camera whose rotation is small but real is not the identity: 0.3° here.
+    const small = compareSessionCalibrations([
+        session('A', rig({ back: { rvec: [0, 0, 0] } })),
+        session('B', rig({ back: { rvec: [5e-3, 0, 0] } })),
+    ]);
+    check(small.ok === false,
+        'a camera rotated 5e-3 rad differs from one with no rotation');
+
+    // Lens numbers are compared RELATIVELY: a focal length of ~760 that moved
+    // in its tenth significant digit (a TOML re-export) is the same lens.
+    const f = 762.5 * (1 + 1e-10);
+    const fr = nudged('back', 'matrix', [[f, 0, 639.5], [0, f, 511.5], [0, 0, 1]]);
+    check(fr.ok === true, 'a focal length equal to 1e-10 relative is the same lens');
+
+    // A camera with distortion and one with none are different lenses.
+    const noDist = rig();
+    delete noDist[3].dist;
+    const nd = compareSessionCalibrations([session('A', rig()), session('B', noDist)]);
+    check(nd.ok === false && nd.diffs[0].kind === 'lens' && nd.diffs[0].lensCameras.join(',') === 'top',
+        `a camera with no distortion is a lens difference (got ${nd.ok}/'${nd.diffs[0] && nd.diffs[0].kind}')`);
+
+    // The same cameras listed in another order are the same calibration.
+    const reordered = compareSessionCalibrations([
+        session('A', rig()), session('B', rig().reverse()),
+    ]);
+    check(reordered.ok === true && reordered.groups.length === 1,
+        'the same cameras in another order are one calibration');
+
+    // A camera that keeps its translation as `translation`, not `tvec`, is read.
+    const asTranslation = () => rig().map((c) => {
+        const out = Object.assign({}, c, { translation: c.tvec });
+        delete out.tvec;
+        return out;
+    });
+    const tr = compareSessionCalibrations([
+        session('A', asTranslation()), session('B', asTranslation()),
+    ]);
+    check(tr.comparedCount === 2 && tr.ok === true,
+        `cameras with \`translation\` instead of \`tvec\` are compared (compared ${tr.comparedCount})`);
+    const trMixed = compareSessionCalibrations([session('A', rig()), session('B', asTranslation())]);
+    check(trMixed.ok === true, 'and agree with the same rig spelled with `tvec`');
+
+    // A duplicate camera name: the first entry is the camera, the second is ignored.
+    const dup = rig().concat([Object.assign({}, rig()[0], { tvec: [0, 0, 999] })]);
+    const dr = compareSessionCalibrations([session('A', rig()), session('B', dup)]);
+    check(dr.ok === true, 'a second camera under an existing name does not replace the first');
+
+    // A session whose every camera is unreadable has no calibration to compare.
+    const unreadable = rig().map((c) => Object.assign({}, c, { tvec: [NaN, 0, 0] }));
+    const ur = compareSessionCalibrations([
+        session('A', rig()), session('B', rig()), session('bad', unreadable),
+    ]);
+    check(ur.ok === true && ur.withoutCalibration.join(',') === 'bad' && ur.comparedCount === 2,
+        `a session with no readable camera is uncalibrated, not a third calibration (got ok=${ur.ok}, without='${ur.withoutCalibration.join(',')}')`);
+
+    // A re-focused camera says nothing about the origin, so it must not vote in
+    // the frame solve: here 'mid' was re-focused AND re-calibrated, and the
+    // other three still agree on the re-base.
+    const { cams, frame } = rebasedRig([40, -30, 900], [0.1, 0.2, 0.97]);
+    const midIdx = cams.findIndex((c) => c.name === 'mid');
+    cams[midIdx] = Object.assign({}, cams[midIdx], { matrix: K(900), tvec: [0, 0, 0] });
+    const lr = compareSessionCalibrations([session('A', rig()), session('B', cams)]);
+    const ld = lr.diffs[0];
+    check(ld && ld.kind === 'lens' && ld.frame && ld.frame.cameras === 3 && ld.frame.rigid === true,
+        `the frame is solved from the 3 unchanged lenses only (got ${ld && ld.frame && ld.frame.cameras} cameras, rigid ${ld && ld.frame && ld.frame.rigid})`);
+    check(ld && near(ld.frame.origin[0], frame.origin[0], 1e-6) && near(ld.frame.origin[2], frame.origin[2], 1e-6),
+        'and still recovers the re-base origin');
+
+    // A different camera SET outranks a lens change in the classification.
+    const extraAndLens = rig({ mid: { matrix: K(900) } }).concat([{
+        name: 'backL', matrix: K(817.6), dist: [-0.331, 0, 0, 0, 0], size: [1280, 1024],
+        rvec: [-0.026, -0.010, -0.027], tvec: [9.9, -26.8, -434.1],
+    }]);
+    const el = compareSessionCalibrations([session('A', rig()), session('B', extraAndLens)]);
+    check(el.diffs[0].kind === 'cameras',
+        `an extra camera plus a re-focused one is a camera-set difference (got '${el.diffs[0].kind}')`);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 console.log(failed === 0 ? 'PASS' : 'FAIL');
 process.exit(failed === 0 ? 0 : 1);

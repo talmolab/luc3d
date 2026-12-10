@@ -6,7 +6,7 @@
  * The line is named "JS object limit", not "heap limit": `jsHeapSizeLimit`
  * caps JavaScript objects only, while `usedJSHeapSize` also counts typed-array
  * memory, which sits outside that cap. A big project reads well above the line
- * and is fine (05mice after Track All: 5.6 GB used, objects under 1.9 GB).
+ * and is fine (a 5-mouse, 8-camera project after Track All: 5.6 GB used, objects under 1.9 GB).
  *
  * It reads the heap once a second from the moment the app starts, panel open
  * or not, so opening it shows the last five minutes, a run done with it
