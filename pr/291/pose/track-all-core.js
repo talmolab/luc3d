@@ -20,10 +20,10 @@
  *             pose/detection-filter-stats.js, ui/settings.js
  */
 
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=73ddd8ae136c';
-import { InstanceGroup, pooledPoints3d } from './pose-data.js?v=73ddd8ae136c';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=73ddd8ae136c';
-import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js?v=73ddd8ae136c';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=aef8ccdfc1a4';
+import { InstanceGroup, pooledPoints3d } from './pose-data.js?v=aef8ccdfc1a4';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=aef8ccdfc1a4';
+import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js?v=aef8ccdfc1a4';
 
 // User-editable tracking thresholds for the current run (Tracking Wizard),
 // snapshotted at the start of a run. null ⇒ read live defaults.
