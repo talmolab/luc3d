@@ -324,6 +324,18 @@ try {
             });
             check(uncaught.failure && uncaught.seen[0] === true, 'a failed read nobody is waiting for is not an uncaught error', uncaught);
             check(uncaught.seen[1] === false, 'any other uncaught error still is', uncaught);
+            // a stepping stream whose read failed closes its decoder: mediabunny closes one only
+            // when its stream ends, and each failed read left one counted against the budget
+            // until Play (16 open, budget 14, by here). Idle streams close after
+            // STEP_CURSOR_IDLE_MS; healthy decoders are then parked for reuse, never failed ones.
+            const leftOpen = await page.evaluate(async () => {
+                const V = await import('/loading/video.js');
+                await new Promise(r => setTimeout(r, V.STEP_CURSOR_IDLE_MS + 500));
+                const parked = V.stepDecoderReuseStats ? V.stepDecoderReuseStats().parked : 0;
+                return { open: V.openStepDecoderCount(), parked, budget: V.stepDecoderBudget() };
+            });
+            check(leftOpen.open - leftOpen.parked === 0,
+                `once stepping stops, no stepping decoder of a failed read is still counted (${leftOpen.open - leftOpen.parked} besides ${leftOpen.parked} parked for reuse; budget ${leftOpen.budget})`, leftOpen);
         }
 
     });

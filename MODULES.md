@@ -16450,7 +16450,7 @@ on notes no close for `stepDecodersFreed` (`_lucidKept`). Same EVO-X2 run:
 0 stepping decoders in software for every user (24-330 with reuse off), 43-163
 decoders made per user instead of 223-1,042. Arc B50 VM, HEVC, same run: 5-8
 "too many decoders" refusals per user instead of 29-679.
-`window.LUCID_STEP_DECODER_REUSE = false` turns it off.
+`window.LUCID_STEP_DECODER_REUSE = false` turns it off. Test: `tests/e2e/step-decoder-reuse.mjs`.
 
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
@@ -16467,7 +16467,8 @@ prefetch that holds a decoder.
 A stream that fails closes its decoder (`openStepStream`, through `job.dec`):
 mediabunny 1.30 closes a stream's decoder only when the stream ends, so a failed
 packet read (a file gone, a share dropped) left it open, counted against the
-budget until Play (`video-file-gone.mjs`: 16 open, budget 14).
+budget until Play. Test: `tests/e2e/video-file-gone.mjs` part 1 (11 left counted on
+main once stepping stops, 0 now).
 
 **Callers must coalesce rapid single-frame steps via `scrubToFrame`, never
 call `seekToFrame` directly for repeatable user input.** With backend calls
