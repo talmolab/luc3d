@@ -44,10 +44,10 @@
 // naively comes back as `[null, null, null]` and every `isFinite` check
 // downstream has to defend against it. A node with no 3D omits the key.
 
-import { PlaneNode, PlaneNodePool } from './plane-nodes.js?v=caabcd1b87bb';
-import { PlaneSkeleton, PlaneInstance } from './plane-data.js?v=caabcd1b87bb';
-import { MeshObject3D } from './mesh-object-3d.js?v=caabcd1b87bb';
-import { buildOriginFrame } from './origin-frame.js?v=caabcd1b87bb';
+import { PlaneNode, PlaneNodePool } from './plane-nodes.js?v=065678d66435';
+import { PlaneSkeleton, PlaneInstance } from './plane-data.js?v=065678d66435';
+import { MeshObject3D } from './mesh-object-3d.js?v=065678d66435';
+import { buildOriginFrame } from './origin-frame.js?v=065678d66435';
 
 /** Finite number, or `null`. @private */
 function num(v) {
@@ -412,7 +412,7 @@ export function restoreOriginFrame(data) {
  * forever. `restoreMeshObjects` drops unresolvable IDs instead, at the point
  * where the live plane set is actually known.
  *
- * @param {import('./mesh-object-3d.js?v=caabcd1b87bb').MeshObjectSet} set
+ * @param {import('./mesh-object-3d.js?v=065678d66435').MeshObjectSet} set
  * @returns {Object[]|null} null when there are no objects.
  */
 export function serializeMeshObjects(set) {
@@ -488,7 +488,7 @@ export function restoreMeshObjects(data, planeIds) {
  * so the bundle survives an empty pool; only a model with neither nodes nor
  * planes writes nothing.
  *
- * @param {import('./plane-data.js?v=caabcd1b87bb').PlaneModel} model
+ * @param {import('./plane-data.js?v=065678d66435').PlaneModel} model
  * @returns {{planeNodes:Object[]|undefined, planes:Object[]|undefined,
  *            meshObjects:Object[]|undefined}|null}
  *   null when there is no plane state at all.
@@ -519,7 +519,7 @@ export function serializePlaneProject(model) {
  * `PlaneModel.attachPlacements`, which re-seats them onto whatever pool is
  * live at the time.
  *
- * @param {import('./plane-data.js?v=caabcd1b87bb').PlaneModel} model
+ * @param {import('./plane-data.js?v=065678d66435').PlaneModel} model
  * @param {*} data - `{planeNodes, planes, meshObjects}`, or anything at all
  * @returns {{nodes:number, planes:number, objects:number}} how much was restored
  */

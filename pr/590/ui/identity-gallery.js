@@ -26,9 +26,9 @@
 // Depends on: ui/app-state.js (state), pose/lazy-residency.js
 // (hydrateFrameMembers2d, releaseFrameMembers2d).
 
-import { state } from './app-state.js?v=caabcd1b87bb';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=caabcd1b87bb';
-import { keyframeIndices } from './image-embedder.js?v=caabcd1b87bb';
+import { state } from './app-state.js?v=065678d66435';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=065678d66435';
+import { keyframeIndices } from './image-embedder.js?v=065678d66435';
 
 /**
  * Frame `frame` of `view` for drawing, and whether the caller must close it:
