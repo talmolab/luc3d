@@ -19,12 +19,12 @@
  */
 import {
     describeCampyStatus, calibrationMismatchText,
-} from '../loading/campy-session.js?v=cd02d60f2a89';
-import { persistSectionState } from './section-state.js?v=cd02d60f2a89';
-import { setInfoTip } from './info-tip.js?v=cd02d60f2a89';
+} from '../loading/campy-session.js?v=69faf1d032a5';
+import { persistSectionState } from './section-state.js?v=69faf1d032a5';
+import { setInfoTip } from './info-tip.js?v=69faf1d032a5';
 // Only read inside a function body, so the import cycle through the info
 // panel is hoist-safe.
-import { ICON_INFO } from './plane-definition.js?v=cd02d60f2a89';
+import { ICON_INFO } from './plane-definition.js?v=69faf1d032a5';
 
 export const RECORDING_SECTION_ID = 'recordingInfoSection';
 const RECORDING_SECTIONS_KEY = 'recordingSectionOpen';

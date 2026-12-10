@@ -7208,10 +7208,15 @@ reintroduce a second muxer.
   fullCodecString, keyFrameEveryFrames, fileHandle})` → `{addFrame(outIdx),
   finish(), cancel(), streaming, codec, fastStart, framesAdded}`. The writer is
   bound to ONE canvas, sampled at each `addFrame`.
-- `resolveH264Config(width, height, bitrate, preferredCodecString)` — probes with
-  `canEncodeVideo` and degrades to mediabunny's own level pick if the caller's
-  exact H.264 level string isn't encodable here. Returns `null` when H.264 is
-  unavailable at that size, which is what turns into the user-facing error.
+- `resolveH264Config(width, height, bitrate, preferredCodecString, acceleration)` —
+  probes with `canEncodeVideo` and degrades to mediabunny's own level pick if the
+  caller's exact H.264 level string isn't encodable here. It first asks for
+  `acceleration` (omitted = `encoderAcceleration()`: the software encoder on
+  Windows), then, if nothing encodes that way, for the browser's own choice, so the
+  preference never fails an export. Returns `null` when H.264 is unavailable at
+  that size, which is what turns into the user-facing error. The writer passes the
+  result's `hardwareAcceleration` to `CanvasSource` and exposes it as
+  `writer.hardwareAcceleration` (null = the browser's choice).
 - `videoEncodingAvailable()`, `MP4_MIME`, `KEYFRAME_INTERVAL_FRAMES` (60).
 
 **What it provides.**
@@ -7240,7 +7245,15 @@ cancelled streamed export commits a partial file.
 60-frame keyframe cadence. VP9/AV1 fallback is a one-line
 change here but is a separate decision.
 
-**Imports from project modules.** None. Imports `mediabunny` (importmap).
+**Which encoder.** On Windows, Chrome's hardware H.264 encoder loses ~3 MB of GPU
+memory per frame encoded from a canvas holding decoded video, kept until the
+browser quits (not freed by `close()`, GC or closing the tab): one 600-frame
+8-camera overlay export left ~1.9 GB. The software encoder leaves nothing, so on
+Windows the exports ask for it (`ui/encoder-acceleration.js`); a WebGL-only canvas
+(Export 3D Video) did not leak, but goes the same way for simplicity.
+
+**Imports from project modules.** `./encoder-acceleration.js`
+(`encoderAcceleration`). Imports `mediabunny` (importmap).
 
 **Imported by.** `ui/overlay-export-modal.js`, `ui/export-modals.js`.
 
@@ -7248,7 +7261,33 @@ change here but is a separate decision.
 stand-in file handle (headless Chromium rejects `showSaveFilePicker()`, so the
 streaming path is unreachable through either modal under automation). The
 modals' e2e exports (`tests/e2e/overlay-export-modal.mjs`,
-`tests/e2e/export-3d-video.mjs`) cover the buffered path.
+`tests/e2e/export-3d-video.mjs`) cover the buffered path. The same file checks the
+encoder choice (forced software writes a real file; `'auto'` leaves it to the
+browser; an unusable preference falls back).
+
+---
+
+### ui/encoder-acceleration.js
+
+**Purpose.** Which H.264 encoder the video exports ask for. Import-free, so Node
+tests load it. On Windows: the software encoder (`'prefer-software'`), because
+Chrome's hardware encoder there leaks GPU memory per frame when the canvas holds
+decoded video (see `ui/video-encode.js` ▸ Which encoder). Elsewhere: null, the
+browser's choice.
+
+**Key exports.**
+- `encoderAccelerationFor({userAgent, platform, override})` → `'prefer-software'`
+  | `'prefer-hardware'` | null. `platform` (userAgentData or `navigator.platform`)
+  wins over the user agent; `override` is `'software'` | `'hardware'` | `'auto'`
+  (any case); anything else keeps the platform default.
+- `encoderAcceleration()` — the same for this page, reading `navigator` and
+  `window.LUCID_VIDEO_ENCODER`.
+
+**Imports from project modules.** None.
+
+**Imported by.** `ui/video-encode.js`.
+
+**Tests.** `tests/test-encoder-acceleration.mjs`; `tests/e2e/video-encode-streaming.mjs`.
 
 ---
 
