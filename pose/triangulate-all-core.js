@@ -15,12 +15,14 @@
  * reprojection error threshold and the views included in tracking), as
  * pose/triangulation.js did before.
  *
- * Depends on: pose/pose-data.js, pose/triangulation-core.js, ui/settings.js
+ * Depends on: pose/pose-data.js, pose/triangulation-core.js, ui/settings.js,
+ * pose/camera-name-match.js
  */
 
 import { InstanceGroup, UnlinkedInstance, pooledPoints3d, someValidPoint3d, isPoints3dSmoothed } from './pose-data.js';
 import { triangulateAndReproject, setTriangulationSettingsHooks } from './triangulation-core.js';
 import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js';
+import { assignCameraNames } from './camera-name-match.js';
 
 // The core reads these two settings through hooks (it cannot import ui/settings.js
 // and stay worker-loadable).
@@ -180,25 +182,7 @@ export function triangulateGroupStep(group, cameras, method, skeletonCheck) {
  * @returns {{groupCameras: Array, usedCameras: Set<string>, settingsKey: string}|null}
  */
 export function prepareGroupStep(group, cameras) {
-    // Resolve camera name mismatches
-    var groupKeys = group.cameraNames;
-    for (var ki = 0; ki < groupKeys.length; ki++) {
-        var gk = groupKeys[ki];
-        if (!cameras.some(function (c) { return c.name === gk; })) {
-            var gkLower = gk.toLowerCase();
-            for (var ci = 0; ci < cameras.length; ci++) {
-                var camLower = cameras[ci].name.toLowerCase();
-                if (gkLower === camLower || gkLower.indexOf(camLower) >= 0 || camLower.indexOf(gkLower) >= 0) {
-                    if (!group.getInstance(cameras[ci].name)) {
-                        var mvInst = group.getInstance(gk);
-                        group.instances.delete(gk);
-                        group.instances.set(cameras[ci].name, mvInst);
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    resolveGroupCameraKeys(group, cameras);
 
     var viewsWithLabels = 0;
     for (var cj = 0; cj < cameras.length; cj++) {
@@ -215,6 +199,45 @@ export function prepareGroupStep(group, cameras) {
         if (camInst && camInst.hasAnyPoint()) usedCameras.add(groupCameras[ck].name);
     }
     return { groupCameras: groupCameras, usedCameras: usedCameras, settingsKey: triangulationSettingsKey(cameras) };
+}
+
+/**
+ * Camera-name fix-up before a solve: an instance keyed by a name no camera has
+ * (a video's name `CamA` for camera `A`) moves to the camera that name names
+ * best, if the group has no instance on it, one key per camera
+ * (`assignCameraNames`, `pose/camera-name-match.js`). So keys `back-1` and
+ * `backL-1` go to back and backL whichever the group lists first, and
+ * `backL-1` stays where it is while the group has a backL instance.
+ *
+ * @param {InstanceGroup} group
+ * @param {Array<{name: string}>} cameras
+ * @returns {Array<[string, string]>|null} the [key, camera] moves, or null
+ *   when every key already names a camera
+ */
+export function resolveGroupCameraKeys(group, cameras) {
+    var keys = group.cameraNames;
+    var unknown = null;
+    for (var ki = 0; ki < keys.length; ki++) {
+        var gk = keys[ki];
+        if (!cameras.some(function (c) { return c.name === gk; })) (unknown || (unknown = [])).push(gk);
+    }
+    if (!unknown) return null;
+    var names = [];
+    var held = [];
+    for (var ci = 0; ci < cameras.length; ci++) {
+        names.push(cameras[ci].name);
+        if (group.getInstance(cameras[ci].name)) held.push(cameras[ci].name);
+    }
+    var target = assignCameraNames(unknown, names, { taken: held });
+    var moves = [];
+    for (var ui = 0; ui < unknown.length; ui++) {
+        if (!target[ui]) continue;
+        var mvInst = group.getInstance(unknown[ui]);
+        group.instances.delete(unknown[ui]);
+        group.instances.set(target[ui], mvInst);
+        moves.push([unknown[ui], target[ui]]);
+    }
+    return moves;
 }
 
 /** Store a solve's result on the group (the tail of `triangulateGroupStep`). */

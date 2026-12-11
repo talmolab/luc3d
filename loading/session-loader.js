@@ -74,8 +74,9 @@ import { parseCampyCage, adoptProvenanceCage, provenanceCageNote } from '../pose
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
-    isVideoFileName,
+    assignVideosToCameras, isVideoFileName,
 } from './video-file-pick.js';
+import { assignCameraNames } from '../pose/camera-name-match.js';
 
 import {
     LazyFrameLoader, shouldUseLazyH5, shouldUseLazySlp, shouldUseLazySlpFolder, getInstanceGroupsForFrame,
@@ -253,17 +254,20 @@ export async function handleLoadCalibration() {
         // 2D still under a name this calibration does not have, with no view to
         // rename it through: a plain SLEAP file's cameras are named after their
         // videos, attached or not. A save writes a camera's poses only under its name.
+        // One calibration camera per name, best match first, so `back-1` and
+        // `backL-1` find back and backL whichever the session lists first.
         if (state.session) {
             var camsWith2d = cameraNamesInUse(state.session);
-            var freeCameras = cameraNames.filter(function (n) { return camsWith2d.indexOf(n) < 0; });
-            camsWith2d.forEach(function (oldCam) {
-                if (cameraNames.indexOf(oldCam) >= 0) return;
-                if (state.views.some(function (v) { return v.name === oldCam; })) return;
-                var newCam = matchVideoToCamera({ name: oldCam + '.mp4' }, freeCameras);
+            var staleCams = camsWith2d.filter(function (oldCam) {
+                return cameraNames.indexOf(oldCam) < 0
+                    && !state.views.some(function (v) { return v.name === oldCam; });
+            });
+            var renamedTo = assignCameraNames(staleCams, cameraNames, { reverse: false, taken: camsWith2d });
+            staleCams.forEach(function (oldCam, si) {
+                var newCam = renamedTo[si];
                 if (!newCam) return;
                 console.log('[calibration] Renaming 2D camera "' + oldCam + '" -> "' + newCam + '"');
                 state.session.renameCameraInAllData(oldCam, newCam);
-                freeCameras.splice(freeCameras.indexOf(newCam), 1);
             });
         }
 
@@ -549,24 +553,21 @@ export function autoAssignVideosToCameras() {
                 break;
             }
         }
-        if (vf.assignedCamera) continue;
-
-        // Try substring match: video name contains camera name or vice versa
-        for (var j2 = 0; j2 < cameraNames.length; j2++) {
-            var camLower = cameraNames[j2].toLowerCase();
-            // Check if already assigned to another video
-            var alreadyUsed = state.videoFiles.some(function (other) {
-                return other !== vf && other.assignedCamera === cameraNames[j2];
-            });
-            if (alreadyUsed) continue;
-
-            if (lower.indexOf(camLower) >= 0 || camLower.indexOf(lower) >= 0) {
-                vf.assignedCamera = cameraNames[j2];
-                console.log('[auto-assign] Matched video "' + vf.name + '" to camera "' + cameraNames[j2] + '" (substring)');
-                break;
-            }
-        }
     }
+
+    // Then a camera name inside a video's name or the other way round, for the
+    // cameras no video has: one camera per video, best match first
+    // (`pose/camera-name-match.js`), so `backL-1007` finds backL and not back,
+    // whichever is listed first, and gets none while backL has a video.
+    var unassigned = state.videoFiles.filter(function (vf) { return !vf.assignedCamera; });
+    var heldCameras = state.videoFiles.map(function (vf) { return vf.assignedCamera; }).filter(Boolean);
+    var matched = assignCameraNames(unassigned.map(function (vf) { return vf.name; }), cameraNames,
+        { taken: heldCameras });
+    unassigned.forEach(function (vf, ui) {
+        if (!matched[ui]) return;
+        vf.assignedCamera = matched[ui];
+        console.log('[auto-assign] Matched video "' + vf.name + '" to camera "' + matched[ui] + '" (name inside name)');
+    });
 }
 
 /**
@@ -2542,21 +2543,21 @@ export async function handleLoadSessionFolderSingleSlp() {
                 }
             }
             // Fallback: match by video filename. Only to a camera no video has:
-            // a second video would merge its poses into that camera's.
+            // a second video would merge its poses into that camera's. One
+            // camera per video, best match first (`pose/camera-name-match.js`),
+            // so `backL-….mp4` is camera backL's even when listed before back's.
             var camsWithVideo = new Set(Object.values(videoIdxToCameraName));
+            var unnamedVideos = [];
             for (var vi = 0; vi < slpData.videos.length; vi++) {
                 if (videoIdxToCameraName[vi]) continue;
                 var vfn = slpData.videos[vi] ? (slpData.videos[vi].sourceFilename || slpData.videos[vi].filename || '') : '';
-                var vStem = vfn.replace(/\.[^.]+$/, '').split('/').pop().split('\\').pop().toLowerCase();
-                for (var ci = 0; ci < cameras.length; ci++) {
-                    if (camsWithVideo.has(cameras[ci].name)) continue;
-                    if (vStem.indexOf(cameras[ci].name.toLowerCase()) >= 0) {
-                        videoIdxToCameraName[vi] = cameras[ci].name;
-                        camsWithVideo.add(cameras[ci].name);
-                        break;
-                    }
-                }
+                unnamedVideos.push({ idx: vi, stem: vfn.replace(/\.[^.]+$/, '').split('/').pop().split('\\').pop() });
             }
+            var byStem = assignCameraNames(unnamedVideos.map(function (u) { return u.stem; }),
+                cameras.map(function (c) { return c.name; }), { reverse: false, taken: camsWithVideo });
+            unnamedVideos.forEach(function (u, ui) {
+                if (byStem[ui]) videoIdxToCameraName[u.idx] = byStem[ui];
+            });
         }
 
         var tracks = slpData.tracks.length > 0 ? slpData.tracks : ['track_0'];
@@ -2708,10 +2709,18 @@ export async function handleLoadSessionFolderSingleSlp() {
 
         // Within each camera, a `-calibration` stem loses to a plainly-named
         // sibling but is loaded when it is that camera's only candidate (#199).
+        // The video the project names for a camera is a match too.
+        var _camNames = cameras.map(function (c) { return c.name; });
+        var _refBaseByCam = new Map();
+        Object.keys(videoIdxToCameraName).forEach(function (rvi) {
+            var rv = slpData.videos[rvi];
+            var rfn = rv ? (rv.sourceFilename || rv.filename || '') : '';
+            var rBase = String(rfn).replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase();
+            if (rBase && !_refBaseByCam.has(videoIdxToCameraName[rvi])) _refBaseByCam.set(videoIdxToCameraName[rvi], rBase);
+        });
         if (cameras.length > 0) {
-            var _camNames = cameras.map(function (c) { return c.name; });
             var _vPref = preferNonCalibrationVideos(videoFiles, function (f) {
-                return matchVideoToCamera(f, _camNames);
+                return matchVideoToCamera(f, _camNames, _refBaseByCam);
             });
             if (_vPref.dropped.length) {
                 console.log('[single-slp] preferring plainly-named videos over calibration-named ' +
@@ -2720,23 +2729,25 @@ export async function handleLoadSessionFolderSingleSlp() {
             }
         }
 
-        // Order videos by calibration camera index so the 2D viewers appear in
+        // One video per camera, best match first (`loading/video-file-pick.js`):
+        // a camera whose name is inside another's (`back`, `backL`) takes its
+        // own video, not the first one its name is in. The 2D viewers appear in
         // the project's camera order, not the folder's file-enumeration order
         // (pickFolder returns files in an OS-dependent order, which made the
         // 2D panes reshuffle on reload). Videos that match no camera keep their
-        // relative order, placed after the matched ones.
+        // relative order, placed after the matched ones; a video whose camera
+        // took a better one is not loaded.
+        var _videoCam = new Map();
         if (cameras.length > 0 && campyVideoCam.size === 0) {
-            var camOrderIndex = function (vf) {
-                var stem = vf.name.replace(/\.[^.]+$/, '').toLowerCase();
-                for (var ci = 0; ci < cameras.length; ci++) {
-                    if (stem.indexOf(cameras[ci].name.toLowerCase()) >= 0) return ci;
-                }
-                return cameras.length;
-            };
-            videoFiles = videoFiles
-                .map(function (vf, i) { return { vf: vf, key: camOrderIndex(vf), i: i }; })
-                .sort(function (a, b) { return (a.key - b.key) || (a.i - b.i); })
-                .map(function (o) { return o.vf; });
+            var _vAssign = assignVideosToCameras(videoFiles, _camNames, _refBaseByCam);
+            if (_vAssign.lost.length) {
+                console.log('[single-slp] not loading ' + _vAssign.lost.map(function (f) {
+                    return '"' + f.name + '"';
+                }).join(', ') + ': each camera it names has a better-matching video');
+            }
+            _videoCam = _vAssign.cameraOf;
+            var _lostSet = new Set(_vAssign.lost);
+            videoFiles = _vAssign.assigned.concat(_vAssign.unused.filter(function (f) { return !_lostSet.has(f); }));
         }
 
         var failedVideos = [];
@@ -2745,12 +2756,10 @@ export async function handleLoadSessionFolderSingleSlp() {
             var vFile = videoFiles[vfi];
             var vStemName = vFile.name.replace(/\.[^.]+$/, '');
             // Match to a camera only if calibration provides cameras
-            var matchedCam = null;
+            var matchedCam = _videoCam.get(vFile) || null;
             var campyCamName = campyVideoCam.get(vFile) || null;
-            for (var mci = 0; mci < cameras.length; mci++) {
-                if (campyCamName
-                    ? cameras[mci].name.toLowerCase() === campyCamName.toLowerCase()
-                    : vStemName.toLowerCase().indexOf(cameras[mci].name.toLowerCase()) >= 0) {
+            for (var mci = 0; campyCamName && mci < cameras.length; mci++) {
+                if (cameras[mci].name.toLowerCase() === campyCamName.toLowerCase()) {
                     matchedCam = cameras[mci].name;
                     break;
                 }
@@ -2955,9 +2964,8 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
     }
 
     // De-prioritize a `-calibration` stem WITHIN its camera, so a plainly-named
-    // sibling wins the first-wins pick below whatever the enumeration order is,
-    // while a camera whose only candidate is calibration-named still loads it
-    // (#199).
+    // sibling wins the pick below whatever the enumeration order is, while a
+    // camera whose only candidate is calibration-named still loads it (#199).
     var _lrPref = preferNonCalibrationVideos(candidates, function (f) {
         return matchVideoToCamera(f, camNames, refBaseByCam);
     });
@@ -2967,7 +2975,7 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
         candidates = _lrPref.kept;
     }
 
-    // campy's own video for each camera wins the first-wins pick below.
+    // campy's own video for each camera wins a tie in the pick below.
     if (campyRec) {
         var campyOwn = new Set();
         campyRec.cameras.forEach(function (c) {
@@ -2978,17 +2986,23 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
             .concat(candidates.filter(function (f) { return !campyOwn.has(f); }));
     }
 
-    var toLoad = [];
-    var unmatched = 0;
-    for (var pfi = 0; pfi < candidates.length; pfi++) {
-        var pFile = candidates[pfi];
-        var pStem = pFile.name.replace(/\.[^.]+$/, '');
-        var pRel = pFile.webkitRelativePath || pFile.name;
-        var assignedCam = matchVideoToCamera(pFile, camNames, refBaseByCam);
-        if (!assignedCam) { unmatched++; continue; }
-        if (toLoad.some(function (e) { return e.assignedCam === assignedCam; })) continue;
-        toLoad.push({ file: pFile, stem: pStem, rel: pRel, assignedCam: assignedCam });
+    // One video per camera, best match first (`loading/video-file-pick.js`):
+    // `back` does not take `backL-….mp4` because its name is in it. Kept in
+    // the order picked.
+    var lrAssign = assignVideosToCameras(candidates, camNames, refBaseByCam);
+    if (lrAssign.lost.length) {
+        console.log('[lazy-reopen] not loading ' + lrAssign.lost.map(function (f) {
+            return '"' + f.name + '"';
+        }).join(', ') + ': each camera it names has a better-matching video');
     }
+    var unmatched = lrAssign.unused.length - lrAssign.lost.length;
+    var toLoad = candidates.filter(function (f) { return lrAssign.cameraOf.has(f); }).map(function (pFile) {
+        return {
+            file: pFile, stem: pFile.name.replace(/\.[^.]+$/, ''),
+            rel: pFile.webkitRelativePath || pFile.name,
+            assignedCam: lrAssign.cameraOf.get(pFile),
+        };
+    });
     if (toLoad.length === 0) {
         if (unmatched > 0) {
             setStatus(unmatched + ' video(s) matched no camera (' + camNames.join(', ') + ') — use File → Load Videos', 'warning');
