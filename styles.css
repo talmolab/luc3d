@@ -7517,6 +7517,17 @@ kbd {
   background: var(--accent-dim);
 }
 
+/* Click corners (ui/plane-click-corners.js): each corner's state, as campy says it. */
+.plane-corner-status {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.plane-corner-line { padding: 1px 0; }
+.plane-corner-line.fine { color: var(--success-color); }
+.plane-corner-line.warn { color: var(--error-color); }
+.plane-corner-line.need { color: var(--warning-color); }
+
 /* "this plane has 3D" marker in the table row. */
 
 .plane-fit-summary {

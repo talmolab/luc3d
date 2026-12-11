@@ -6329,6 +6329,10 @@ feature is inert. Inside the mode, planes are checked FIRST on mousedown/hover
 so a plane node on top of a pose instance is still grabbable, and a MISS falls
 through to the normal handling so pose editing keeps working.
 `tests/e2e/define-plane-mode.mjs` pins both directions of that gate.
+While Define Planes' Click corners is on (`isPlaneClickMode` callback,
+`_planeClickMode()`), a press that misses the plane nodes returns there
+instead, left or right button, unconsumed: no pose is edited, and the view
+still pans (`ui/plane-click-corners.js` makes the corner on release).
 **Deselecting an unlinked instance clears the Delete target too.**
 `assignmentSelection` (the amber ring / Ungrouped Instances highlight) and
 `selectedUnlinked` (what `_deleteSelected` acts on) both track an unlinked
@@ -8245,6 +8249,8 @@ because the binding is read INSIDE the function body. **Imported by**
 Split out of `ui/plane-definition.js`. Pure rendering: it reads the model and
 the interaction state and writes pixels, and nothing in the panel calls back
 into it.
+In Define Planes it ends with `drawClickCornerMarks` (`ui/plane-click-corners.js`):
+Click corners' crosses and red marks.
 
 **Key exports.**
 - `drawPlaneOverlays(view)` — called from `drawAllOverlays` AFTER
@@ -8741,7 +8747,7 @@ the user made and forgot. Pinned by `define-plane-mode.mjs` §1b.
   core. Converts the cursor with `interactionManager.canvasToVideo`, so a drop
   lands under the pointer at any zoom / pan / rotation.
 - `planeInteractionCallbacks()` — the callback bag `ui/interaction.js` needs
-  (`isPlaneEditMode`, `getPlaneInstances`, **`getPlaneNodeIndices`**,
+  (`isPlaneEditMode`, `isPlaneClickMode`, `getPlaneInstances`, **`getPlaneNodeIndices`**,
   `getPlaneEdges`, `getPlaneNodeSize`, **`beginPlaneDrag`**,
   `isPlaneDataLocked`, `onPlaneChanged`, `onPlaneSelectionChanged`). Merged into the InteractionManager's callbacks in
   `pose/initialization.js` so that module keeps no import of the plane feature.
@@ -9668,6 +9674,71 @@ state (§10), and the Triangulate locked-nodes modal (§5b, its only coverage).
 §4/§5 make the hold observable (a Triangulate against perturbed 2D keeps 90°
 when held, walks off when Free) and measure the angle from the CORNERS
 (`__pointAngle`), because a stored fit is not re-derived when a node moves.
+
+---
+
+### ui/plane-click-corners.js
+
+**Purpose.** Define Planes ▸ Planes ▸ Actions ▸ **Click corners** (K):
+campy-live-view's way of drawing a cage (campy/liveview.py, "The cage (k)") for
+the selected plane, or a new one. A left click in a view, released within
+`CLICK_MOVE_PX` (4 screen px) of the press, is the plane's next corner there:
+its first node this view has no click for (a hand-placed point, or turned off),
+else a new node named A, B, C… (`nextLetter`), linked after the last and
+closing the ring. A right click off the nodes is the next corner turned off
+there (not seen). A press on a cross (a `derived` point) released without
+moving makes it this view's corner where clicked; a press within 12 px of a
+red cross moves the corner onto it. Backspace (or Delete) takes back the last
+corner of the view last clicked, restoring what was there and deleting a node
+the click made; Esc or K stops (so does leaving Define Planes).
+
+After every change `resolve()` checks each corner (`checkCorner`, from the
+non-derived, non-nulled points of the views the plane is placed on), drops the
+3D of a corner in under 2 views (pins kept), runs `triangulatePlane`, and
+writes a cross (a `derived` point, the plane placed there) wherever a corner
+has 3D in front of the camera and no click, clearing crosses whose corner lost
+its 3D. A node drag reaches it through `onPlaneChanged` (`clickCornersEdited`).
+Only clicks write: nothing runs while it is off, and Triangulate / Fit work as
+before.
+
+**Key exports.** `toggleClickCorners`, `stopClickCorners`,
+`isClickCornersActive`, `clickCornersPlane`, `clickCornerChecks` (for tests),
+`undoLastCorner`, `clickCornersEdited`, `drawClickCornerMarks(ctx, view, tf)`
+(from `drawPlaneOverlays`: an X over each cross, red when its corner
+disagrees; a red ring on each click of a corner that disagrees; in the view
+that is off, a red cross where the others put it, with a line from its click),
+`renderClickCorners` (from `refreshPlanePanel`: the button's state and the
+summary + per-corner lines, `cornersSummary` / `cornerLine`),
+`setupClickCorners` (the button, a capture-phase `mousedown` on `#videoDock`,
+because the interaction manager stops a press on a node; `mouseup` on the
+document; a capture-phase `keydown` on the window for Backspace and Esc).
+
+**Imports.** `./app-state.js`, `./plane-definition.js` (circular, call-time),
+`../pose/plane-corner-check.js`, `../pose/triangulation.js`,
+`../import-export/save-load.js`, `./keyboard-target.js`. **Imported by**
+`ui/plane-definition.js`, `ui/plane-overlays.js`, `ui/ui-wiring.js` (the `k`
+handler, `planeClickCorners` in `ACTION_CATALOG`).
+
+**Coverage.** `tests/e2e/plane-click-corners.mjs` (real clicks in 3 calibrated
+views: nodes made and linked, crosses, the red corner with its camera named,
+the red cross clicked, Backspace, a right click, a pan, Esc).
+
+---
+
+### pose/plane-corner-check.js
+
+**Purpose.** Do the views that clicked a plane's corner agree, and if not, which
+one is off: campy-live-view's rule (`Draft`, `CageStatus`). `checkCorner(obs,
+tol)` triangulates the clicks (undistorted, DLT), `worst` = the farthest click
+from where the point lands in its camera (own pixels); `agree` within
+`CORNER_AGREE_PX` (12). With 3+ views that disagree, each is left out in turn and
+the one without which the others agree best is named in `off` (its name, the
+others' point `X`, where that lands in it `at`, and `px` from its click) if the
+others then agree. `cornerLine` and `cornersSummary` are the panel's words
+(`fine` / `warn` / `need`). DOM-free.
+
+**Imports.** `./triangulation-core.js`. **Imported by** `ui/plane-click-corners.js`.
+**Coverage.** `tests/test-plane-corner-check.mjs`.
 
 ---
 

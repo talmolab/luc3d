@@ -100,6 +100,8 @@ const ACTION_CATALOG = [
     { id: 'flagOutline', label: 'Flag the Outline Under the Pointer', category: 'View', binding: 'Shift+o', editable: true, dispatched: true },
     { id: 'outlineBrush', label: 'Outline Brush (hold left to draw, right to erase)', category: 'View', binding: 'b', editable: true, dispatched: true },
     { id: 'definePlanes', label: 'Toggle Defining Plane Mode', category: 'View', binding: 'Mod+Shift+P', editable: true, dispatched: true },
+    { id: 'planeClickCorners', label: 'Define Planes: click corners into the views', category: 'Editing', binding: 'k', editable: true, dispatched: true },
+    { id: 'planeClickCornersUndo', label: 'Click corners: take back the last corner', category: 'Editing', binding: 'Backspace', editable: false, dispatched: false },
 
     // --- Help ---
     { id: 'showHotkeys', label: 'Show keyboard shortcuts help', category: 'Help', binding: '?', editable: true, dispatched: true },
