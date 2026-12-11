@@ -19,7 +19,11 @@
  *     D's cross is back in camC.
  *  8. A right click: camC does not see D (turned off there, no cross).
  *  9. A press that moves pans: no corner.
- * 10. Esc stops; K outside Define Planes says where it works.
+ * 10. Esc stops.
+ * 11. A new plane (a wall) clicked onto the first plane's corners shares
+ *     those nodes, then makes new ones, linked in one ring; Backspace takes a
+ *     shared corner out of the wall only.
+ * 12. K outside Define Planes says where it works.
  *
  * Run: node tests/e2e/plane-click-corners.mjs
  */
@@ -225,11 +229,47 @@ try {
     r = await read();
     check(JSON.stringify(r.views) === before && r.nodes.length === 4, 'no corner, no node');
 
-    console.log('\n10. Esc, and K outside Define Planes');
+    console.log('\n10. Esc');
     await page.keyboard.press('Escape');
     r = await read();
     check(!r.on && !r.button.active && r.button.text === 'Click corners', 'Esc stops');
     check(r.xyz.every((x, k) => near(x, TRUTH[k], 5)), 'the corners stay');
+
+    console.log('\n11. A wall clicked onto the floor\'s corners shares them');
+    const floorNow = () => page.evaluate(async () => {
+        const m = (await import('/ui/plane-definition.js')).planeModel();
+        const f = m.planes[0], inst = m.getInstance('camA');
+        return { nodes: f.nodeIds.map(id => m.pool.getNode(id).name), pool: m.pool.size,
+            camA: f.nodeIds.map(id => { const i = m.pool.indexOf(id); return inst.hasPoint(i) ? inst.getPoint(i) : null; }) };
+    });
+    const floor0 = await floorNow();
+    await page.evaluate(async () => { (await import('/ui/plane-definition.js')).createPlane('wall'); });
+    await page.keyboard.press('k');
+    await click('camA', 0);
+    await click('camA', 1);
+    r = await read();
+    let floor1 = await floorNow();
+    check(r.on && r.plane === 'wall' && r.nodes.join() === 'A,B', `its first two corners are the floor's A and B (${r.nodes})`);
+    check(floor1.pool === floor0.pool && floor1.nodes.join() === 'A,B,C,D' && JSON.stringify(floor1.camA) === JSON.stringify(floor0.camA),
+        'no new node; the floor keeps its corners, where they were');
+    const [ux, uy] = await at('camA', tA[1][0], tA[1][1] - 120);
+    await page.mouse.click(ux, uy);
+    const [vx, vy] = await at('camA', tA[0][0], tA[0][1] - 120);
+    await page.mouse.click(vx, vy);
+    r = await read();
+    check(r.nodes.length === 4 && r.nodes.slice(0, 2).join() === 'A,B' && floor0.nodes.indexOf(r.nodes[2]) < 0,
+        `then two new corners (${r.nodes})`);
+    check(r.edges.length === 4 && ['A', 'B', r.nodes[2], r.nodes[3]].every(n => r.edges.join(' ').split(/[ -]/).filter(x => x === n).length === 2),
+        `linked in a ring through the floor's corners (${r.edges.join(' ')})`);
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    r = await read();
+    floor1 = await floorNow();
+    check(r.nodes.join() === 'A' && floor1.nodes.join() === 'A,B,C,D' && JSON.stringify(floor1.camA) === JSON.stringify(floor0.camA),
+        `Backspace takes a shared corner out of the wall only (wall ${r.nodes}, floor ${floor1.nodes})`);
+    await page.keyboard.press('Escape');
+    console.log('\n12. K outside Define Planes');
     await page.evaluate(async () => { (await import('/ui/plane-definition.js')).togglePlaneMode(); });
     await page.keyboard.press('k');
     r = await read();

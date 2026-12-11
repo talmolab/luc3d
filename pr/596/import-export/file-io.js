@@ -12,22 +12,22 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=9c0da6bc29b2';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=9c0da6bc29b2';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=9c0da6bc29b2';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=9c0da6bc29b2';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=9c0da6bc29b2';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=9c0da6bc29b2';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=6573f67c3bc0';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=6573f67c3bc0';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=6573f67c3bc0';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=6573f67c3bc0';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=6573f67c3bc0';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=6573f67c3bc0';
 
 // Moved to DOM-free modules (shared with the command-line LUCID), re-exported
 // here for existing callers: the `.slp` readers and point matchers
 // (./slp-read.js), the calibration parsers (./calibration-parse.js), and the
 // save's Labels builders (./slp-labels-build.js).
-export { parseSlpH5, parseSlpWithRawFallback, parseSlpViaSleapIO, instancePointsMatch, instanceMatchesPoints } from './slp-read.js?v=9c0da6bc29b2';
-import { parseSlpH5 } from './slp-read.js?v=9c0da6bc29b2';
-export { parseCalibrationTOML, parseCalibrationJSON } from './calibration-parse.js?v=9c0da6bc29b2';
-import { parseCalibrationTOML, parseCalibrationJSON, quoteTOMLString } from './calibration-parse.js?v=9c0da6bc29b2';
-export { makePooledSioInstances, buildSlpLabelsAllViews } from './slp-labels-build.js?v=9c0da6bc29b2';
+export { parseSlpH5, parseSlpWithRawFallback, parseSlpViaSleapIO, instancePointsMatch, instanceMatchesPoints } from './slp-read.js?v=6573f67c3bc0';
+import { parseSlpH5 } from './slp-read.js?v=6573f67c3bc0';
+export { parseCalibrationTOML, parseCalibrationJSON } from './calibration-parse.js?v=6573f67c3bc0';
+import { parseCalibrationTOML, parseCalibrationJSON, quoteTOMLString } from './calibration-parse.js?v=6573f67c3bc0';
+export { makePooledSioInstances, buildSlpLabelsAllViews } from './slp-labels-build.js?v=6573f67c3bc0';
 
 // ============================================
 // Generic file picker
@@ -2497,7 +2497,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=9c0da6bc29b2', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=6573f67c3bc0', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });

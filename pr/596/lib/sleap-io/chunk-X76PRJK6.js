@@ -36,7 +36,7 @@ import {
   resolveIdentity,
   resolveVideoFilename,
   sessionsReadError
-} from "./chunk-H7G4PJNA.js?v=9c0da6bc29b2";
+} from "./chunk-H7G4PJNA.js?v=6573f67c3bc0";
 import {
   RemoteIOError,
   fetchRetrying,
@@ -48,7 +48,7 @@ import {
   redactedCauseSummary,
   resolveUrl,
   statusToMessage
-} from "./chunk-YS7Q6CO6.js?v=9c0da6bc29b2";
+} from "./chunk-YS7Q6CO6.js?v=6573f67c3bc0";
 
 // src/model/centroid.ts
 var _centroidSkeleton = null;

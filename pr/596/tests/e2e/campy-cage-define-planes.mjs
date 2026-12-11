@@ -207,6 +207,50 @@ try {
         await old.write('{"kind": "campy cage", "version": 1}\n'); await old.close();
         window.__lucid.state.session._recordingFolder = dir;
     });
+
+    // A floor corner dragged in 2D loses its 3D (onPlaneChanged); Save must
+    // solve it again from its clicks, or refuse naming it: never a shorter floor.
+    const dragCorner = (view, id, dx, dy, clearIn) => page.evaluate(async ([view, id, dx, dy, clearIn]) => {
+        const pd = await import('/ui/plane-definition.js');
+        const m = pd.planeModel(), cb = pd.planeInteractionCallbacks(), i = m.pool.indexOf(id);
+        let cleared = null;
+        if (clearIn) {
+            const other = m.getInstance(clearIn);
+            cleared = other.getPoint(i);
+            other.clearPoint(i);
+            cb.onPlaneChanged(other, [i], { moved: true });
+        }
+        const inst = m.getInstance(view), [x, y] = inst.getPoint(i);
+        inst.setPoint(i, x + dx, y + dy);
+        cb.onPlaneChanged(inst, [i], { moved: true });
+        return { has3d: m.pool.getNode(id).hasPoint3d(), cleared };
+    }, [view, id, dx, dy, clearIn || null]);
+    const xyzOf = (id) => page.evaluate(async (id) => {
+        const pd = await import('/ui/plane-definition.js');
+        const n = pd.planeModel().pool.getNode(id);
+        return n.hasPoint3d() ? Array.from(n.xyz) : null;
+    }, id);
+    const xyzA = await xyzOf(1);
+    // D clicked in one view only: refused, and the folder's file is untouched.
+    const dD = await dragCorner('top', 4, 0.3, 0, 'left');
+    check(!dD.has3d, 'a 2D drag clears that corner\'s 3D');
+    await page.click('#btnSaveCampyCage');
+    const refused = await page.evaluate(async () => {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('cage-a');
+        return { status: document.getElementById('statusText').textContent,
+            text: await (await (await dir.getFileHandle('calibration.cage.json')).getFile()).text() };
+    });
+    check(/^Cage not saved: D has no 3D: click it in a second view$/.test(refused.status) && refused.text.includes('"version": 1'),
+        `a corner clicked in one view: refused, named, nothing written (${refused.status})`);
+    // Its click in left back; then A dragged in top: both solved again at Save.
+    await page.evaluate(async (xy) => {
+        const pd = await import('/ui/plane-definition.js');
+        const m = pd.planeModel(), inst = m.getInstance('left'), i = m.pool.indexOf(4);
+        inst.setPoint(i, xy[0], xy[1]); inst.setNodeDerived(i, false);
+        pd.planeInteractionCallbacks().onPlaneChanged(inst, [i], { moved: true });
+    }, dD.cleared);
+    const dA = await dragCorner('top', 1, 0.3, 0);
+    check(!dA.has3d, 'A dragged in top: no 3D until solved');
     await page.click('#btnSaveCampyCage');
     await page.waitForFunction(() => /Saved calibration\.cage\.json|Not saved/.test(document.getElementById('statusText').textContent), null, { timeout: 10000 });
     const saved = await page.evaluate(async () => {
@@ -218,7 +262,8 @@ try {
     });
     const file = JSON.parse(saved.text);
     check(file.kind === 'campy cage' && file.version === 2 && file.made === 'luc3d', 'a version 2 cage file, made in LUC3D');
-    check(file.corners.length === 4 && file.height === 215, `its box from the floor and walls: 4 corners, ${file.height} high`);
+    // 215 from the walls' tops; A and D, solved again, move the floor a little.
+    check(file.corners.length === 4 && Math.abs(file.height - 215) < 0.5, `its box from the floor and walls: 4 corners, ${file.height} high`);
     check(file.points.length === 9 && file.planes.length === 5 && file.planes[0].role === 'floor' && file.planes[1].role === 'wall',
         'its points and planes as drawn, roles from the names');
     check(file.cameras.map(c => c.name).join() === 'top,left,right', 'the session\'s cameras');
@@ -227,7 +272,12 @@ try {
     check(file.reproj_px !== null && file.reproj_px < 0.5, `its corners land on their clicks (${file.reproj_px} px)`);
     check(saved.old.includes('"version": 1'), 'the earlier file is kept as .old');
     check(/Saved calibration\.cage\.json beside calibration\.toml/.test(saved.status), `status: ${saved.status}`);
-    check(saved.sessionH === 215, 'the session\'s cage is now the saved one');
+    check(saved.sessionH === file.height, 'the session\'s cage is now the saved one');
+    const afterSave = (await planes()).nodes;
+    const xyzA2 = await xyzOf(1);
+    check(xyzA2 && Math.hypot(xyzA2[0] - xyzA[0], xyzA2[1] - xyzA[1], xyzA2[2] - xyzA[2]) < 3,
+        `the dragged corners were solved again from their clicks, not left out (A moved ${xyzA2 ? Math.hypot(xyzA2[0] - xyzA[0], xyzA2[1] - xyzA[1], xyzA2[2] - xyzA[2]).toFixed(2) : '-'} mm)`);
+    check(/9 points, 5 planes/.test(saved.status), `counts in the status: ${saved.status}`);
 
     console.log('\n4. Without the folder, Save downloads it');
     await page.evaluate(() => { window.__lucid.state.session._recordingFolder = null; });
@@ -243,13 +293,20 @@ try {
     check((await planes()).nodes.length === 0, 'a new project starts with no planes');
     await page.click('#btnOpenCampyCage');
     const p2 = await planes();
-    const edited = JSON.parse(JSON.stringify(p1.nodes));
-    edited[5].xyz[2] = 260;
+    const edited = afterSave;
     const round = (ns) => ns.map(n => ({ ...n, xyz: n.xyz && n.xyz.map(v => Math.round(v * 1000) / 1000) }));
     check(JSON.stringify(round(p2.nodes)) === JSON.stringify(round(edited)), 'the same nodes (ids, names, colours, pins, 3D)');
     check(JSON.stringify(p2.planes) === JSON.stringify(p1.planes) && JSON.stringify(p2.objects) === JSON.stringify(p1.objects),
         'the same planes and mesh object');
     check(p2.views.join() === 'left,right,top', 'placed on the same views');
+    // Only the floor left: the status counts one plane as "1 plane".
+    await page.evaluate(async () => {
+        const pd = await import('/ui/plane-definition.js');
+        pd.planeModel().planes.slice(1).map(p => p.id).forEach(id => pd.planeModel().deletePlane(id));
+    });
+    await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#btnSaveCampyCage')]);
+    const one = await page.evaluate(() => document.getElementById('statusText').textContent);
+    check(/, 9 points, 1 plane$/.test(one), `one plane is "1 plane": ${one}`);
 
     console.log('\n6. A cage drawn on other cameras is refused');
     const other = fs.readFileSync(path.join(FIX, 'v2-other-calibration.cage.json'), 'utf8');
