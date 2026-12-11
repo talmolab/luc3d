@@ -8320,7 +8320,9 @@ through the hub's `triangulatePlaneAndReport` / `fitPlaneAndReport`.
 `originState` (Set Origin wizard step, the defined origin `frame`) objects,
 moved unchanged out of `ui/plane-definition.js` and `ui/origin-definition.js`
 (which re-export them) so `import-export/plane-metadata.js` — and through it the
-command-line LUCID — loads without the page. DOM-free.
+command-line LUCID — loads without the page. DOM-free. `planeState.loadRevision`
+counts loads into the model (`resetPlaneState`, `readPlaneMetadata` add one), so
+the Define Planes panel can tell a load happened under it.
 
 **Imports.** `../pose/plane-data.js` (`PlaneModel`). **Imported by**
 `ui/plane-definition.js`, `ui/origin-definition.js`,
@@ -8365,6 +8367,15 @@ nothing about the solve. The data model (`PlaneNodePool`, `PlaneSkeleton`,
 `pose/plane-data.js` and is partly re-exported here.
 
 `planeState` is declared in `ui/plane-state.js` (DOM-free) and re-exported here.
+
+**The panel follows the project while the mode is on.** A load, a session
+switch or New Project replaces the model and the session without drawing the
+panel, so `refreshPlanePanelIfStale()` (exported) redraws it when the session,
+`planeState.loadRevision` or the session's `campyCage` differ from what
+`refreshPlanePanel()` last drew from, selecting the first plane if none is
+selected. `drawAllOverlays` (`ui/rendering.js`) and `populateSessionStrip`
+(`ui/sessions-panes.js`, which New Project calls with no view to draw) call it;
+it does nothing while the mode is off. Test: `tests/e2e/plane-panel-follows-project.mjs`.
 
 The pool, the planes and the origin frame live in app-session memory; the
 per-view 2D lives on the active `Session`. **All of it is persisted** by

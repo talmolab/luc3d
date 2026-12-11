@@ -1701,10 +1701,44 @@ function setPanelPlaneMode(on) {
 // Define Plane panel
 // ============================================
 
+/**
+ * What the panel was last drawn from: the session, the plane model's loads
+ * and the session's campy cage. A load, a session switch or New Project
+ * changes them without drawing the panel.
+ * @private
+ */
+var _panelDrawnFrom = { session: undefined, loadRevision: -1, cage: undefined };
+
+function panelSourceChanged() {
+    var session = state.session || null;
+    var cage = session ? session.campyCage || null : null;
+    return _panelDrawnFrom.session !== session || _panelDrawnFrom.loadRevision !== planeState.loadRevision
+        || _panelDrawnFrom.cage !== cage;
+}
+
+/**
+ * Redraw the Define Plane panel if the mode is on and the project under it
+ * has changed since it was drawn: a project or session loaded, switched or
+ * cleared. Cheap when nothing changed, so `drawAllOverlays` and
+ * `populateSessionStrip` call it on every draw.
+ */
+export function refreshPlanePanelIfStale() {
+    if (!planeState.active || !panelSourceChanged()) return;
+    // As on entering the mode: a load leaves no plane selected.
+    var model = planeModel();
+    if (!model.getPlane(planeState.selectedPlaneId)) {
+        planeState.selectedPlaneId = model.planes.length ? model.planes[0].id : null;
+    }
+    refreshPlanePanel();
+}
+
 /** Rebuild every table + input in the Define Plane panel from `planeState`. */
 export function refreshPlanePanel() {
     var panel = document.getElementById('planePanel');
     if (!panel) return;
+    _panelDrawnFrom.session = state.session || null;
+    _panelDrawnFrom.loadRevision = planeState.loadRevision;
+    _panelDrawnFrom.cage = state.session ? state.session.campyCage || null : null;
     renderEditor();
     renderPlanesTable();
     renderActionRow();

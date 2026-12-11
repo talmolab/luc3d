@@ -58,6 +58,12 @@ export const planeState = {
      * hand back the clutter the collapsed list exists to remove.
      */
     expandedNodes: new Set(),
+    /**
+     * @type {number} Counts loads into the model: `resetPlaneState` and
+     * `readPlaneMetadata` add one. The Define Planes panel compares it to
+     * redraw itself after a load (`refreshPlanePanelIfStale`).
+     */
+    loadRevision: 0,
 };
 
 export const originState = {
