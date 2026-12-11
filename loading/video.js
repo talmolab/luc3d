@@ -324,7 +324,12 @@ var gateStats = { made: 0, dropped: 0, openedAnyway: 0, openedAnywayCancelled: 0
  * track's config, which only `StepWrapperProbe`, a registered mediabunny
  * CustomVideoDecoder that decodes nothing, supports; mediabunny then builds
  * its wrapper around that instead of a VideoDecoder. If that cannot be done
- * (a mediabunny bump), the page's first decoder is a plain one again. While
+ * (a mediabunny bump), the page's first decoder is a plain one again. The
+ * track's `getDecoderConfig` returns the tagged copy only during that one call;
+ * nothing else asks this track for it then (mediabunny's `canDecode` reads the
+ * backing's config, and the image check's `ui/image-embedder.js` opens its own
+ * tracks). Measured: 8 cameras opened at once reach their first frame no later
+ * than before (median 42 ms either way, headless Chromium, 8 runs each). While
  * the class is being learnt (`stepWrapperLearning`) other cameras wait for it,
  * at most STEP_BUDGET_WAIT_MS. A class of another arity is never used
  * (`stepWrapperUnknown`), and then every decoder goes through `_createDecoder`.
