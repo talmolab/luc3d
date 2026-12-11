@@ -17,6 +17,12 @@
  *     a frame of the stream it served before.
  *  3. Parked decoders count as open stepping decoders, and close by
  *     themselves after STEP_DECODER_PARK_MS once the stream is idle.
+ *  4. Four cameras opened at once on a fresh page (as a project opens), then
+ *     jumped together five times (as a drag does): no decoder is really
+ *     closed. mediabunny's wrapper class is learnt once for the page, from a
+ *     probe that makes no WebCodecs decoder (`stepWrapper`). When it was learnt
+ *     from each camera's first decoder, which mediabunny made itself and so was
+ *     never parked, every camera's first decoder closed at the first jump.
  *
  * Needs ffmpeg (libx264); skipped with a note if absent.
  * Run: node tests/e2e/step-decoder-reuse.mjs
@@ -48,20 +54,29 @@ const server = await startServer(repoRoot);
 let browser;
 try {
     browser = await launchBrowser();
-    const page = await browser.newPage();
-    page.on('pageerror', e => { if (!/reading 'error'/.test(String(e))) { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; } });
-    // count the decoders the browser makes (constructor calls), whatever the page wraps around them
-    await page.addInitScript(() => {
-        const W = window.VideoDecoder;
-        window.__made = 0;
-        class Counted extends W { constructor(init) { super(init); window.__made++; } }
-        Counted.isConfigSupported = W.isConfigSupported.bind(W);
-        window.VideoDecoder = Counted;
-    });
-    await page.goto(`http://localhost:${server.port}/index.html`);
-    await page.waitForFunction(() => window.__lucid && window.SleapIO && window.SleapIO.MediaBunnyVideoBackend, null, { timeout: 30000 });
-    await page.evaluate(() => { const inp = document.createElement('input'); inp.type = 'file'; inp.id = '__vid'; document.body.appendChild(inp); });
-    await page.setInputFiles('#__vid', vid);
+    const openPage = async () => {
+        const page = await browser.newPage();
+        page.on('pageerror', e => { if (!/reading 'error'/.test(String(e))) { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; } });
+        // count the decoders the browser makes (constructor calls) and the close() calls on
+        // them, whatever the page wraps around them
+        await page.addInitScript(() => {
+            const W = window.VideoDecoder;
+            window.__made = 0;
+            window.__closed = 0;
+            class Counted extends W {
+                constructor(init) { super(init); window.__made++; }
+                close() { if (this.state !== 'closed') window.__closed++; return super.close(); }
+            }
+            Counted.isConfigSupported = W.isConfigSupported.bind(W);
+            window.VideoDecoder = Counted;
+        });
+        await page.goto(`http://localhost:${server.port}/index.html`);
+        await page.waitForFunction(() => window.__lucid && window.SleapIO && window.SleapIO.MediaBunnyVideoBackend, null, { timeout: 30000 });
+        await page.evaluate(() => { const inp = document.createElement('input'); inp.type = 'file'; inp.id = '__vid'; document.body.appendChild(inp); });
+        await page.setInputFiles('#__vid', vid);
+        return page;
+    };
+    const page = await openPage();
 
     const r = await page.evaluate(async () => {
         const V = await import('./loading/video.js');
@@ -75,7 +90,7 @@ try {
             window.LUCID_STEP_DECODER_REUSE = reuse ? undefined : false;
             const dec = new V.OnDemandVideoDecoder({ cacheSize: 4 });
             await dec.init(new File([file], 'v.mp4', { type: 'video/mp4' }));
-            await dec.getFrame(10);                    // the first stream (mediabunny makes its decoder itself)
+            await dec.getFrame(10);                    // the first stream
             const made0 = window.__made;
             const out = [];
             for (const f of jumps) { const bm = await dec.getFrame(f); out.push(px(bm)); }
@@ -104,6 +119,33 @@ try {
     console.log('\n• parked decoders');
     check(r.on.parkedIdle >= 1 && r.on.openIdle >= r.on.parkedIdle, `once idle, the stream's decoder is parked and counted as open (${r.on.parkedIdle} parked, ${r.on.openIdle} open)`);
     check(r.on.openLater === 0, `parked decoders close by themselves after STEP_DECODER_PARK_MS (${r.on.openLater} open)`);
+
+    // 4. a fresh page (nothing learnt yet): four cameras open at once, then jump together
+    const page4 = await openPage();
+    const m = await page4.evaluate(async () => {
+        const V = await import('./loading/video.js');
+        const file = document.getElementById('__vid').files[0];
+        const cams = [];
+        for (let i = 0; i < 4; i++) {
+            const dec = new V.OnDemandVideoDecoder({ cacheSize: 4 });
+            await dec.init(new File([file], `cam${i}.mp4`, { type: 'video/mp4' }));
+            cams.push(dec);
+        }
+        await Promise.all(cams.map(d => d.getFrame(10)));      // every camera's first stream at once
+        const made0 = window.__made, closed0 = window.__closed;
+        for (const f of [340, 640, 70, 370, 670]) await Promise.all(cams.map(d => d.getFrame(f)));
+        const out = { cams: cams.length, madeFirst: made0, made: window.__made - made0, closed: window.__closed - closed0,
+            reuse: V.stepDecoderReuseStats(), open: V.openStepDecoderCount(),
+            wrapper: V.stepWrapperState ? V.stepWrapperState() : null };
+        cams.forEach(d => d.close());
+        return out;
+    });
+    console.log(`\n• ${m.cams} cameras opened at once, then 5 jumps together`);
+    check(m.closed === 0, `no decoder really closed by the jumps (${m.closed} closed, ${m.made} made after the ${m.madeFirst} first; ${JSON.stringify(m.reuse)})`);
+    check(m.madeFirst === m.cams, `one decoder per camera to open them (${m.madeFirst})`);
+    check(!!(m.wrapper && m.wrapper.learnt && m.wrapper.probes === 1), `the wrapper class learnt once, by the probe (${JSON.stringify(m.wrapper)})`);
+    check(m.open <= m.cams + 1, `stepping decoders open stay within one per camera plus one (${m.open})`);
+    await page4.close();
 } finally {
     if (browser) await browser.close().catch(() => {});
     server.kill();

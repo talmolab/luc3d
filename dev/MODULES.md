@@ -16804,6 +16804,23 @@ decoders made per user instead of 223-1,042. Arc B50 VM, HEVC, same run: 5-8
 "too many decoders" refusals per user instead of 29-679.
 `window.LUCID_STEP_DECODER_REUSE = false` turns it off. Test: `tests/e2e/step-decoder-reuse.mjs`.
 
+**mediabunny's wrapper class is learnt once for the page, with no WebCodecs decoder (`stepWrapper`, `probeStepWrapper`).**
+The gate builds stepping decoders with mediabunny's VideoDecoderWrapper class,
+which is not exported. It used to be learnt from each camera's first decoder,
+which mediabunny's own `_createDecoder` made: a plain decoder, never parked. So
+the first jump or drag after a project opened closed all 8 and made 8 new ones
+within ~300 ms; on the Arc B50 VM (3 users x 8 HEVC cameras) that is where most
+of the refusals per user above came from (decoders the gate made minus pooled
+ones = 8 on every page). Now `_createDecoder` is asked once per page with a
+tagged copy of a track's config, which only `StepWrapperProbe` (a registered
+mediabunny `CustomVideoDecoder` that decodes nothing) supports, so mediabunny
+builds its wrapper around that and no WebCodecs decoder is made. If the probe
+fails (a mediabunny bump), the page's first decoder is a plain one, as before.
+While the class is being learnt (`stepWrapperLearning`) other cameras wait for
+it, at most `STEP_BUDGET_WAIT_MS`. A class of another arity is never used
+(`stepWrapperUnknown`). `stepWrapperState()` → `{ learnt, probes, unknown }`
+(tests). Test: `tests/e2e/step-decoder-reuse.mjs` §4.
+
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
 gate reads the job it is for (step stream, back-step chunk, prefetch, preview)
@@ -17036,7 +17053,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
-- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500); `STEP_DECODER_PARK_MS` (3000); `stepDecoderReuseStats()` → `{ made, reused, parked }` and `stepGateStats()` → `{ made, dropped, openedAnyway, openedAnywayCancelled }` — for tests and benches (above).
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500); `STEP_DECODER_PARK_MS` (3000); `stepDecoderReuseStats()` → `{ made, reused, parked }`, `stepWrapperState()` → `{ learnt, probes, unknown }` and `stepGateStats()` → `{ made, dropped, openedAnyway, openedAnywayCancelled }` — for tests and benches (above).
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
