@@ -1706,8 +1706,12 @@ session graph that holds them.
     instance's `trackIdx` with its identity and rewrites `tracks` to one unique,
     non-empty name per used identity, rewriting `frameIdentityMap` under the new
     keys; instances with no identity (entry-less OR the negative sentinel)
-    become trackless (`trackIdx = null`) — no "No ID" track is created. Returns
-    `{tracks, instances, lazyErrorRows, ambiguousRawKeys}`. Which identities
+    become trackless (`trackIdx = null`) — no "No ID" track is created. With no
+    identity assigned anywhere it changes nothing and returns `tracks: 0` (going
+    on would leave every pose trackless). Returns
+    `{tracks, instances, lazyErrorRows, ambiguousRawKeys}`; `ambiguousRawKeys`
+    (and its console warning) counts only raw keys two identities share that
+    left a lazy store row trackless, so an eager session always reports 0. Which identities
     become which tracks is `identityTrackPlan()` (`{names, idToTrackIdx}`, changes
     nothing), which the `.slp` exporters also read. Its rules:
     - **Whole-project on a lazy session.** The used-identity set and the
@@ -19534,9 +19538,8 @@ tracker's 3D, before Triangulate All: `checkSizeSwitches` + `recordIdSwitchResul
 so the file carries the same `idSwitchReview`; without `--fps` (the app reads the rate
 from the video) it is skipped and says so. Not run (it reads the videos): the image
 check. `--ids-to-tracks` runs Tracks ▸ Propagate IDs → Tracks last, before the
-save (`Session.propagateIdentitiesToTracks`, per session; skipped and said when
-`identityTrackPlan()` names no track, where the step would leave every pose
-trackless). `--settings` takes the app's stored settings JSON
+save (`Session.propagateIdentitiesToTracks`, per session; with no identity
+assigned it changes nothing, and the CLI says so). `--settings` takes the app's stored settings JSON
 (`useSettingsSnapshot`). Exports `parseArgs`, `main`.
 
 **Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app

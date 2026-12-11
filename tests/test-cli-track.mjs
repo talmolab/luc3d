@@ -179,6 +179,15 @@ try {
     const changedM = /Propagate IDs -> Tracks: 3 tracks \(track_0, track_1, track_2\), ([\d,]+) poses changed track/.exec(r.stderr);
     check(changedM && Number(changedM[1].replace(/,/g, '')) > 0, 'reports 3 tracks named after the identities, and poses moved: ' +
         ((r.stderr.match(/Propagate IDs.*$/m) || [''])[0]));
+    // The CLI prints the app's console warnings after the save ("Warning: [tag] ..." or
+    // "N warnings [tag], the first: ..."). The option must add none to what the same run
+    // without it prints (Track All notes, under [commitTrackedFrame], the frames where two
+    // animals share a raw track). Those shared tracks once made Propagate IDs -> Tracks warn
+    // that rows "stay TRACKLESS" although every pose kept its track (an eager session has
+    // no store to lose them).
+    const warningTags = (text) => text.split('\n').map(l => (/^(?:Warning: |[\d,]+ warnings )(\[[^\]]+\])/.exec(l) || [])[1]).filter(Boolean);
+    const addedWarnings = warningTags(r.stderr).filter(tag => !warningTags(a.stderrText).includes(tag));
+    check(addedWarnings.length === 0, 'adds no app warning to the same run without it', addedWarnings);
     const t = await digestSlp(path.join(tmp, 't.slp'));
     check(/^tracks track_0,track_1,track_2$/m.test(t.text), 'the saved track list is one track per identity: ' +
         ((t.text.match(/^tracks .*$/m) || [''])[0]));
@@ -205,7 +214,9 @@ try {
     check(pairs.length === 3 && [...idTrack.values()].every(s => s.size === 1) && new Set(pairs.map(p => p.split('->')[1])).size === 3,
         'each identity has its own track in every frame: ' + pairs.join(', '));
     check(ungroupedWithTrack === 0, 'poses in no group are left with no track (' + ungrouped + ' of them)');
-    // Apart from the tracks, the same file as without the option.
+    // Apart from the tracks, the same file as without the option. The identity map's keys
+    // name tracks, so its line is left out; the identities themselves are compared through
+    // each group's line (read back by the app's own reader).
     const noTracks = (d) => noKeys(d).replace(/^(tracks|frameIdentityMap) .*\n/mg, '').replace(/(:[a-z])(null|-?\d+)@/g, '$1@');
     check(!firstDifference(noTracks(a), noTracks(t)) && compare3d(a, t, 0).ok && compare3d(a, t, 0, 'unsmoothed3d').ok,
         'nothing but the tracks changes: same identities, groups, poses and 3D', firstDifference(noTracks(a), noTracks(t)) || undefined);

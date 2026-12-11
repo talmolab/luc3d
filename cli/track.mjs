@@ -431,20 +431,19 @@ export async function main(argv) {
     if (opts.idsToTracks) {
         for (const session of sessions) {
             const label = sessions.length > 1 ? '[' + session.name + '] ' : '';
-            // With no identity assigned the app's step would leave every pose trackless; skip it instead.
-            if (!session.identityTrackPlan().names.length) {
+            const res = session.propagateIdentitiesToTracks();
+            // With no identity assigned it changes nothing (the menu item says the same).
+            if (res.tracks === 0) {
                 log(label + 'Propagate IDs -> Tracks: skipped — no group has an identity; the tracks are left as they were');
                 continue;
             }
-            const res = session.propagateIdentitiesToTracks();
             if (res.lazyErrorRows > 0) {
                 fail(label + 'Propagate IDs -> Tracks: ' + res.lazyErrorRows + ' row(s) failed to remap; nothing written', 1);
             }
             log(label + 'Propagate IDs -> Tracks: ' + res.tracks + ' track' + (res.tracks === 1 ? '' : 's') + ' (' +
                 session.tracks.join(', ') + '), ' + res.instances.toLocaleString('en-US') + ' poses changed track');
-            // res.ambiguousRawKeys is not reported: it counts keys only a lazy project's
-            // store can lose, and the CLI's sessions are eager (each pose takes its own
-            // group's identity).
+            // res.ambiguousRawKeys is always 0 here: it counts store rows left trackless,
+            // and the CLI's sessions are eager (no store).
         }
     }
 
