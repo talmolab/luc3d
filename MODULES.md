@@ -16804,6 +16804,19 @@ decoders made per user instead of 223-1,042. Arc B50 VM, HEVC, same run: 5-8
 "too many decoders" refusals per user instead of 29-679.
 `window.LUCID_STEP_DECODER_REUSE = false` turns it off. Test: `tests/e2e/step-decoder-reuse.mjs`.
 
+**mediabunny's wrapper class is learnt once for the page (`stepWrapper`).** It
+is not exported, so the gate learns it from the first decoder mediabunny's own
+`_createDecoder` makes, a plain one that is never parked. Learnt per camera,
+every camera's first decoder was a plain one, and the first jump or drag after
+a project opened closed all 8 and made 8 new ones within ~300 ms: on the Arc
+B50 VM (3 users x 8 HEVC cameras) that is where nearly all of the 5-8 refusals
+per user above came from (the page's other decoders were pooled: decoders the
+gate made minus pooled ones = 8 on every page). Now one decoder per page is a
+plain one; while it is being made (`stepWrapperLearning`) the other cameras
+wait for it, at most `STEP_BUDGET_WAIT_MS`. A class of another arity (a
+mediabunny bump) is never used (`stepWrapperUnknown`). Test:
+`tests/e2e/step-decoder-reuse.mjs` §4.
+
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
 gate reads the job it is for (step stream, back-step chunk, prefetch, preview)

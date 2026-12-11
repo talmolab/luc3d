@@ -306,6 +306,25 @@ function freeStepDecoderSlot() {
 var openingJob = null;
 var gateStats = { made: 0, dropped: 0, openedAnyway: 0, openedAnywayCancelled: 0 };
 
+/*
+ * mediabunny's VideoDecoderWrapper class, which the gate builds stepping
+ * decoders with (pooled ones: see STEP_DECODER_PARK_MS). It is not exported, so
+ * it is learnt from the first decoder mediabunny's own `_createDecoder` makes,
+ * and that decoder is a plain one, never parked. Learnt once for the page, not
+ * once per camera: per camera, every camera's first decoder was a plain one, so
+ * the first jump or drag after a project opened closed all of them and made new
+ * ones at once, the churn reuse is there to stop. Measured (Arc B50 VM, 3 users
+ * x 8 HEVC cameras, tests/e2e/_diag-step-decoder-count.mjs): those 8 closes,
+ * within ~300 ms of the first drag, were where nearly all of the 5-8 "too many
+ * decoders in use" refusals per user that reuse left came from.
+ * While the first is being made (`stepWrapperLearning`), other cameras wait for
+ * it. A class of another arity (a mediabunny bump) is never used
+ * (`stepWrapperUnknown`), and then each decoder goes through `_createDecoder`.
+ */
+var stepWrapper = null;
+var stepWrapperLearning = null;   // a promise while the first decoder is being made
+var stepWrapperUnknown = false;
+
 /**
  * Open a mediabunny stream (`open()` calls `sink.samples(...)` or `sink.getSample(...)`)
  * for `job` (see above). A stream that fails closes its decoder (`job.dec`): mediabunny
@@ -1208,8 +1227,9 @@ export class OnDemandVideoDecoder {
         // step: mediabunny's _createDecoder awaits canDecode() (a
         // VideoDecoder.isConfigSupported round trip) and the track's decoder config
         // first, and a claim opening in between (Play from a promise continuation:
-        // the seekbar's resume, say) saw a decoder made anyway. So the first decoder
-        // comes from _createDecoder, and later ones are built here, right after the
+        // the seekbar's resume, say) saw a decoder made anyway. So the page's first
+        // decoder comes from _createDecoder (`stepWrapper`: once for the page, not
+        // per camera), and later ones are built here, right after the
         // check, with the class it returned (mediabunny 1.30's VideoDecoderWrapper,
         // `(onSample, onError, codec, decoderConfig, rotation, timeResolution)`,
         // the arguments _createDecoder passes it). A class of another arity (a
@@ -1219,20 +1239,20 @@ export class OnDemandVideoDecoder {
             var canDecode = track.canDecode, asked = null;   // cannot change: ask once
             track.canDecode = function () { return asked || (asked = canDecode.apply(track, arguments)); };
         }
-        var create = sink._createDecoder, owner = this, Wrapper = null;
+        var create = sink._createDecoder, owner = this;
         sink._createDecoder = async function (onSample, onError) {
             // The job this stream was opened for (`openStepStream`): mediabunny calls this
             // synchronously from samples() / getSample(), so it is read before any await.
             var job = openingJob;
             openingJob = null;
-            var t0 = Date.now(), freedAt = -Infinity;
+            var t0 = Date.now(), freedAt = -Infinity, waitedForClass = false;
             var gone = function () { return job && job.cancelled; };
             // Under the budget (stepDecoderBudget), or waited STEP_BUDGET_WAIT_MS for it (not an
             // optional job: a preview, which no step waits on). One room-making per
             // 250 ms: a closed stream's decoder closes a moment later.
             var budgetOk = function () {
                 if (!stepBudgetFull()) return true;
-                if (Wrapper && !reuseOff() && hasParkedDecoder()) return true;   // reuses a parked one: no new slot
+                if (stepWrapper && track && !reuseOff() && hasParkedDecoder()) return true;   // reuses a parked one: no new slot
                 if (Date.now() - t0 >= STEP_BUDGET_WAIT_MS && !(job && job.optional)) {
                     gateStats.openedAnyway++;
                     if (job && job.cancelled) gateStats.openedAnywayCancelled++;
@@ -1248,6 +1268,14 @@ export class OnDemandVideoDecoder {
                 var wait = waitForPlaybackClaims();
                 if (wait) { await wait; t0 = Date.now(); continue; }
                 if (!budgetOk()) { await stepDecoderSlotChange(50); continue; }
+                // another camera is making the page's first one (see `stepWrapper`): wait for it, but
+                // not past STEP_BUDGET_WAIT_MS (then make one through _createDecoder, as before)
+                if (!stepWrapper && !stepWrapperUnknown && stepWrapperLearning && track && !waitedForClass) {
+                    var waitT0 = Date.now();
+                    await Promise.race([stepWrapperLearning, new Promise(function (r) { setTimeout(r, STEP_BUDGET_WAIT_MS); })]);
+                    if (Date.now() - waitT0 >= STEP_BUDGET_WAIT_MS) waitedForClass = true;
+                    continue;
+                }
                 var dec;
                 // A decoder that fails gives its slot back at once: the browser has closed it
                 // (a WebCodecs error closes the decoder), but nothing may call close() on it.
@@ -1262,7 +1290,8 @@ export class OnDemandVideoDecoder {
                         return onError.apply(this, arguments);
                     };
                 })(failed);
-                if (Wrapper) {
+                if (stepWrapper && track) {
+                    var Wrapper = stepWrapper;
                     var config = await track.getDecoderConfig();
                     if (claimsDone || gone() || !budgetOk()) continue;
                     if (reuseOff() || typeof globalThis.VideoDecoder !== 'function') {
@@ -1278,10 +1307,20 @@ export class OnDemandVideoDecoder {
                         if (made) made._lucidWrapper = dec;
                     }
                 } else {
+                    var learning = !stepWrapper && !stepWrapperUnknown && !stepWrapperLearning && !!track, learnt = null;
+                    if (learning) stepWrapperLearning = new Promise(function (resolve) { learnt = resolve; });
                     reservedStepDecoders++;
-                    try { dec = await create.call(this, onSample, onErr); } finally { reservedStepDecoders--; }
-                    var C = dec && dec.constructor;
-                    if (typeof C === 'function' && C.length === 6 && track) Wrapper = C;
+                    try {
+                        dec = await create.call(this, onSample, onErr);
+                        var C = dec && dec.constructor;
+                        if (learning) {
+                            if (typeof C === 'function' && C.length === 6) stepWrapper = C;
+                            else stepWrapperUnknown = true;
+                        }
+                    } finally {
+                        reservedStepDecoders--;
+                        if (learning) { stepWrapperLearning = null; learnt(); }
+                    }
                 }
                 if (!claimsDone && !gone()) {
                     gateStats.made++;
