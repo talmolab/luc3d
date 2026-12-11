@@ -526,6 +526,9 @@ export function groupFrameByIdentity(session, frameIdx, fg, run) {
     // 1. Collect all instances, bucket by identityId
     //    identityId -> { camName -> Instance }
     var idBuckets = {};
+    // Instances whose own identity resolved on this frame (step 1b must not
+    // move them into another identity's group).
+    var labelled = new Set();
 
     // Collect ALL instances (with or without identity)
     var allInstancesByCam = {};  // camName -> Instance[]
@@ -539,6 +542,7 @@ export function groupFrameByIdentity(session, frameIdx, fg, run) {
 
             var identityId = session.getIdentityIdForTrack(camName, inst.trackIdx, frameIdx);
             if (identityId == null) continue;
+            labelled.add(inst);
             if (!idBuckets[identityId]) idBuckets[identityId] = {};
             if (!idBuckets[identityId][camName]) idBuckets[identityId][camName] = inst;
         }
@@ -559,6 +563,7 @@ export function groupFrameByIdentity(session, frameIdx, fg, run) {
                 ? session.getIdentityIdForUnlinkedInstance(camName2, ulInst, frameIdx)
                 : session.getIdentityIdForTrack(camName2, ulInst.trackIdx, frameIdx);
             if (identityId2 == null) continue;
+            labelled.add(ulInst);
             if (!idBuckets[identityId2]) idBuckets[identityId2] = {};
             if (!idBuckets[identityId2][camName2]) idBuckets[identityId2][camName2] = ulInst;
         }
@@ -581,16 +586,28 @@ export function groupFrameByIdentity(session, frameIdx, fg, run) {
     //     is trying to group by; and (b) if after that NOTHING would be
     //     rebuilt, leave the frame completely alone rather than emptying it.
     //     Grouping that cannot improve a frame must not destroy it.
+    //
+    //     (a) takes ONLY an instance whose own identity did not resolve, and
+    //     each such instance once. An instance whose per-frame identity
+    //     resolved is already in its own bucket: an identity edit in one
+    //     camera leaves the old group holding it, and filling the old
+    //     identity's gap with it put ONE pose into TWO groups, whose 3D then
+    //     missed its own animal by hundreds of pixels (camera seeing one of two
+    //     mice: every frame of the stretch, and undoing the edit kept it).
     var _existing = session.instanceGroups.get(frameIdx);
     if (_existing && _existing.length) {
+        var _filled = new Set();
         for (var _eg = 0; _eg < _existing.length; _eg++) {
             var _grp = _existing[_eg];
             if (_grp.identityId == null || _grp.identityId < 0) continue;
             for (var [_ecam, _einst] of _grp.instances) {
-                if (!_einst) continue;
+                if (!_einst || labelled.has(_einst) || _filled.has(_einst)) continue;
                 // Only fills gaps — a resolvable per-frame identity still wins.
                 if (!idBuckets[_grp.identityId]) idBuckets[_grp.identityId] = {};
-                if (!idBuckets[_grp.identityId][_ecam]) idBuckets[_grp.identityId][_ecam] = _einst;
+                if (!idBuckets[_grp.identityId][_ecam]) {
+                    idBuckets[_grp.identityId][_ecam] = _einst;
+                    _filled.add(_einst);
+                }
             }
         }
     }
