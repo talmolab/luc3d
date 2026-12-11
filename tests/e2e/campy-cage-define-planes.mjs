@@ -18,6 +18,8 @@
  *  4. Without the folder's handle, Save downloads the same file.
  *  5. Reopened: the saved file opens as the same nodes and planes.
  *  6. A cage drawn on other cameras is refused, and the load's status says so.
+ *  7. With Define Planes left on, Open cage follows each load: shown for a
+ *     folder with a cage, hidden for one without, and shown again.
  *
  * Run: node tests/e2e/campy-cage-define-planes.mjs
  */
@@ -42,7 +44,7 @@ function writeFolder(name, video, cageText) {
     const dir = path.join(tmpRoot, name);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'calibration.toml'), CALIB);
-    fs.writeFileSync(path.join(dir, 'calibration.cage.json'), cageText);
+    if (cageText != null) fs.writeFileSync(path.join(dir, 'calibration.cage.json'), cageText);
     for (const cam of CAMS) {
         fs.mkdirSync(path.join(dir, cam), { recursive: true });
         fs.writeFileSync(path.join(dir, cam, '0.mp4'), video);
@@ -87,11 +89,10 @@ try {
         await page.waitForFunction(() => { const AS = window.__lucid; return AS.state.session && AS.state.session.cameras.length === 3; },
             null, { timeout: 20000 });
     };
+    // Entered once and left on: every load after it must redraw the panel.
     const enterPlanes = () => page.evaluate(async () => {
-        // Left and entered again, as a user does: a load does not repaint the panel.
         const pd = await import('/ui/plane-definition.js');
-        if (pd.isPlaneModeActive()) pd.togglePlaneMode();
-        pd.togglePlaneMode();
+        if (!pd.isPlaneModeActive()) pd.togglePlaneMode();
     });
     /** Define Planes, read off the live model. */
     const planes = () => page.evaluate(async () => {
@@ -205,6 +206,17 @@ try {
     check(/calibration\.cage\.json is not used: .*drawn on another calibration/.test(s6.status), `the load's status says why: ${s6.status}`);
     await enterPlanes();
     check(!(await planes()).openShown, 'and Open cage does not show');
+
+    console.log('\n7. Define Planes left on while folders load');
+    const modeOn = () => page.evaluate(async () => (await import('/ui/plane-definition.js')).isPlaneModeActive());
+    check(await modeOn(), 'the mode is still on');
+    await loadFolder(writeFolder('cage-d', video, planesOnly));
+    check((await planes()).openShown, 'a folder with a cage: Open cage shows');
+    await loadFolder(writeFolder('no-cage', video, null));
+    const p7 = await planes();
+    check(!p7.openShown && p7.nodes.length === 0, 'a folder without one: Open cage hides, no nodes');
+    await loadFolder(dirA);
+    check((await planes()).openShown && await modeOn(), 'a cage again: Open cage shows, the mode never left');
 } catch (e) {
     console.log('  ✗ threw:', e && e.stack || e);
     fails++;
