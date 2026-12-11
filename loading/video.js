@@ -308,22 +308,75 @@ var gateStats = { made: 0, dropped: 0, openedAnyway: 0, openedAnywayCancelled: 0
 
 /*
  * mediabunny's VideoDecoderWrapper class, which the gate builds stepping
- * decoders with (pooled ones: see STEP_DECODER_PARK_MS). It is not exported, so
- * it is learnt from the first decoder mediabunny's own `_createDecoder` makes,
- * and that decoder is a plain one, never parked. Learnt once for the page, not
- * once per camera: per camera, every camera's first decoder was a plain one, so
- * the first jump or drag after a project opened closed all of them and made new
- * ones at once, the churn reuse is there to stop. Measured (Arc B50 VM, 3 users
- * x 8 HEVC cameras, tests/e2e/_diag-step-decoder-count.mjs): those 8 closes,
- * within ~300 ms of the first drag, were where nearly all of the 5-8 "too many
- * decoders in use" refusals per user that reuse left came from.
- * While the first is being made (`stepWrapperLearning`), other cameras wait for
- * it. A class of another arity (a mediabunny bump) is never used
- * (`stepWrapperUnknown`), and then each decoder goes through `_createDecoder`.
+ * decoders with (pooled ones: see STEP_DECODER_PARK_MS). It is not exported.
+ * It used to be learnt from each camera's first decoder, which mediabunny's own
+ * `_createDecoder` made: a plain WebCodecs decoder, never parked. So the first
+ * jump or drag after a project opened closed all 8 cameras' decoders and made
+ * new ones at once, the churn reuse is there to stop. Measured (Arc B50 VM, 3
+ * users x 8 HEVC cameras, tests/e2e/_diag-step-decoder-count.mjs): those 8
+ * closes, within ~300 ms of the first drag, were where most of the 5-8 "too
+ * many decoders in use" refusals per user that reuse left came from (4-14 per
+ * user there; with one plain decoder per page, 2: one refused decoder, at that
+ * drag).
+ *
+ * So it is learnt once for the page, with no WebCodecs decoder
+ * (`probeStepWrapper`): `_createDecoder` is asked with a tagged copy of the
+ * track's config, which only `StepWrapperProbe`, a registered mediabunny
+ * CustomVideoDecoder that decodes nothing, supports; mediabunny then builds
+ * its wrapper around that instead of a VideoDecoder. If that cannot be done
+ * (a mediabunny bump), the page's first decoder is a plain one again. While
+ * the class is being learnt (`stepWrapperLearning`) other cameras wait for it,
+ * at most STEP_BUDGET_WAIT_MS. A class of another arity is never used
+ * (`stepWrapperUnknown`), and then every decoder goes through `_createDecoder`.
  */
 var stepWrapper = null;
-var stepWrapperLearning = null;   // a promise while the first decoder is being made
+var stepWrapperLearning = null;   // a promise while the class is being learnt
 var stepWrapperUnknown = false;
+var STEP_WRAPPER_PROBE_KEY = '__lucidStepWrapperProbe';
+var StepWrapperProbe = null;      // registered once (mediabunny keeps the list for the page)
+var stepWrapperProbes = 0;        // wrappers built around the probe (tests)
+
+/**
+ * mediabunny's wrapper class for `sink` (whose `_createDecoder` was `create`),
+ * learnt without making a WebCodecs decoder (see above), or null.
+ */
+async function probeStepWrapper(sink, track, create) {
+    var mb = await import('mediabunny');
+    if (typeof mb.registerDecoder !== 'function' || typeof mb.CustomVideoDecoder !== 'function') return null;
+    if (!StepWrapperProbe) {
+        StepWrapperProbe = class extends mb.CustomVideoDecoder {
+            static supports(codec, config) { return !!(config && config[STEP_WRAPPER_PROBE_KEY] === true); }
+            async init() {}
+            async decode() {}
+            async flush() {}
+            close() {}
+        };
+        mb.registerDecoder(StepWrapperProbe);
+    }
+    var config = await track.getDecoderConfig();
+    if (!config) return null;
+    var tagged = Object.assign({}, config);
+    Object.defineProperty(tagged, STEP_WRAPPER_PROBE_KEY, { value: true });
+    var own = Object.prototype.hasOwnProperty.call(track, 'getDecoderConfig'), prev = track.getDecoderConfig;
+    track.getDecoderConfig = function () { return Promise.resolve(tagged); };
+    var dec;
+    try {
+        dec = await create.call(sink, function (sample) { try { sample.close(); } catch (_) { /* ignore */ } }, function () {});
+    } finally {
+        if (own) track.getDecoderConfig = prev; else delete track.getDecoderConfig;
+    }
+    var C = dec && dec.constructor;
+    var probed = !!(dec && dec.customDecoder instanceof StepWrapperProbe);
+    try { if (dec) dec.close(); } catch (_) { /* ignore */ }
+    if (!probed || typeof C !== 'function' || C.length !== 6) return null;
+    stepWrapperProbes++;
+    return C;
+}
+
+/** Whether mediabunny's wrapper class has been learnt, and how (tests). */
+export function stepWrapperState() {
+    return { learnt: !!stepWrapper, probes: stepWrapperProbes, unknown: stepWrapperUnknown };
+}
 
 /**
  * Open a mediabunny stream (`open()` calls `sink.samples(...)` or `sink.getSample(...)`)
@@ -1227,9 +1280,9 @@ export class OnDemandVideoDecoder {
         // step: mediabunny's _createDecoder awaits canDecode() (a
         // VideoDecoder.isConfigSupported round trip) and the track's decoder config
         // first, and a claim opening in between (Play from a promise continuation:
-        // the seekbar's resume, say) saw a decoder made anyway. So the page's first
-        // decoder comes from _createDecoder (`stepWrapper`: once for the page, not
-        // per camera), and later ones are built here, right after the
+        // the seekbar's resume, say) saw a decoder made anyway. So the class
+        // _createDecoder builds with is learnt first (`stepWrapper`: once for the
+        // page, with no WebCodecs decoder), and decoders are built here, right after the
         // check, with the class it returned (mediabunny 1.30's VideoDecoderWrapper,
         // `(onSample, onError, codec, decoderConfig, rotation, timeResolution)`,
         // the arguments _createDecoder passes it). A class of another arity (a
@@ -1308,7 +1361,17 @@ export class OnDemandVideoDecoder {
                     }
                 } else {
                     var learning = !stepWrapper && !stepWrapperUnknown && !stepWrapperLearning && !!track, learnt = null;
-                    if (learning) stepWrapperLearning = new Promise(function (resolve) { learnt = resolve; });
+                    if (learning) {
+                        stepWrapperLearning = new Promise(function (resolve) { learnt = resolve; });
+                        var probed = null;
+                        try { probed = await probeStepWrapper(sink, track, create); } catch (_) { probed = null; }
+                        if (probed) {
+                            stepWrapper = probed;
+                            stepWrapperLearning = null;
+                            learnt();
+                            continue;   // and make a pooled one
+                        }
+                    }
                     reservedStepDecoders++;
                     try {
                         dec = await create.call(this, onSample, onErr);

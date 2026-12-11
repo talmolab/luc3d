@@ -18,10 +18,11 @@
  *  3. Parked decoders count as open stepping decoders, and close by
  *     themselves after STEP_DECODER_PARK_MS once the stream is idle.
  *  4. Four cameras opened at once on a fresh page (as a project opens), then
- *     jumped together five times (as a drag does): at most one decoder is
- *     really closed, the page's first (mediabunny makes it, so it is never
- *     parked: `stepWrapper`). When that class was learnt per camera, every
- *     camera's first decoder closed at the first jump and a new one was made.
+ *     jumped together five times (as a drag does): no decoder is really
+ *     closed. mediabunny's wrapper class is learnt once for the page, from a
+ *     probe that makes no WebCodecs decoder (`stepWrapper`). When it was learnt
+ *     from each camera's first decoder, which mediabunny made itself and so was
+ *     never parked, every camera's first decoder closed at the first jump.
  *
  * Needs ffmpeg (libx264); skipped with a note if absent.
  * Run: node tests/e2e/step-decoder-reuse.mjs
@@ -134,12 +135,15 @@ try {
         const made0 = window.__made, closed0 = window.__closed;
         for (const f of [340, 640, 70, 370, 670]) await Promise.all(cams.map(d => d.getFrame(f)));
         const out = { cams: cams.length, madeFirst: made0, made: window.__made - made0, closed: window.__closed - closed0,
-            reuse: V.stepDecoderReuseStats(), open: V.openStepDecoderCount() };
+            reuse: V.stepDecoderReuseStats(), open: V.openStepDecoderCount(),
+            wrapper: V.stepWrapperState ? V.stepWrapperState() : null };
         cams.forEach(d => d.close());
         return out;
     });
     console.log(`\n• ${m.cams} cameras opened at once, then 5 jumps together`);
-    check(m.closed <= 1, `at most one decoder really closed by the jumps, the page's first (${m.closed} closed, ${m.made} made after the ${m.madeFirst} first; ${JSON.stringify(m.reuse)})`);
+    check(m.closed === 0, `no decoder really closed by the jumps (${m.closed} closed, ${m.made} made after the ${m.madeFirst} first; ${JSON.stringify(m.reuse)})`);
+    check(m.madeFirst === m.cams, `one decoder per camera to open them (${m.madeFirst})`);
+    check(!!(m.wrapper && m.wrapper.learnt && m.wrapper.probes === 1), `the wrapper class learnt once, by the probe (${JSON.stringify(m.wrapper)})`);
     check(m.open <= m.cams + 1, `stepping decoders open stay within one per camera plus one (${m.open})`);
     await page4.close();
 } finally {
