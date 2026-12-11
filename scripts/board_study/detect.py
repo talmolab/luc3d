@@ -151,10 +151,28 @@ def probe_legacy(board: Board, video: str, n: int = 40) -> Board:
     return alt if sb > sa else board
 
 
+def available_cpus() -> int:
+    """CPUs this process may run on: a Slurm job's or a container's share, not the whole
+    machine's. os.cpu_count() counts every CPU of the node (144 on a cluster node where
+    the job was given 16), so a pool sized from it starts one process per CPU of the node."""
+    if hasattr(os, "process_cpu_count"):  # Python 3.13+
+        n = os.process_cpu_count()
+    elif hasattr(os, "sched_getaffinity"):  # Linux
+        n = len(os.sched_getaffinity(0))
+    else:  # macOS, Windows: no per-process share to read
+        n = os.cpu_count()
+    return n or 1
+
+
+def default_workers() -> int:
+    """All the CPUs this process may use but one."""
+    return max(1, available_cpus() - 1)
+
+
 def detect_video(video: str, camera: str, board: Board, stride: int = 1, workers: int | None = None,
                  start: int = 0, stop: int | None = None, progress=None) -> Detections:
     size, fps, n_total = video_info(video)
-    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    workers = workers or default_workers()
     frames, counts, nms, ids, xys, bright = [], [], [], [], [], []
     ctx = mp.get_context("spawn")
     with ctx.Pool(workers, initializer=_init, initargs=(board.__dict__,)) as pool:
