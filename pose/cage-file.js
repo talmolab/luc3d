@@ -580,12 +580,14 @@ export function cageForCameras(cage, cameras) {
  * meshObject: {name: 'cage', planeIds}, dropped: [camera names clicked but not
  * in `cameras`]}.
  *   - a node per point (id, name, xyz, color, pin), a plane per plane
- *     (`points` -> `nodeIds`, a point the file does not list left out);
+ *     (`points` -> `nodeIds`, a point the file does not list left out), with
+ *     its outline as `edges`, a closed loop (`planeOutline`), so the cage
+ *     draws as campy-live-view draws it: lines, not only nodes;
  *   - a placement per camera of `cameras`: each point clicked in it at its
- *     click; each plane with a point clicked there is placed there, and its
+ *     click; every plane with a point it shows is placed there, and its
  *     other points with a 3D position are written where they project, marked
- *     `derived` (reprojected, never a click). A plane clicked nowhere is
- *     placed, derived, in every camera that sees its points.
+ *     `derived` (reprojected, never a click), so the whole cage draws in
+ *     every view, as campy-live-view draws it.
  * A version 1 file uses its box's points and planes (`cageArena`).
  *
  * @param {Object} cage - from `readCage`
@@ -604,23 +606,21 @@ export function cageToPlaneData(cage, cameras) {
     });
     var planes = arena.planes.map(function (q) {
         var o = { id: q.id, name: q.name, nodeIds: q.points.filter(function (i, k, a) { return byId.has(i) && a.indexOf(i) === k; }) };
+        o.edges = planeOutline(o.nodeIds, byId);
         if (q.color) o.color = q.color;
         return o;
     });
     var camNames = (cameras || []).map(function (c) { return c && c.name != null ? String(c.name) : null; });
     var dropped = new Set();
     pts.forEach(function (p) { Object.keys(p.clicks || {}).forEach(function (n) { if (camNames.indexOf(n) < 0) dropped.add(n); }); });
-    var clickedAnywhere = planes.map(function (q) {
-        return q.nodeIds.some(function (i) { return Object.keys(byId.get(i).clicks || {}).some(function (n) { return camNames.indexOf(n) >= 0; }); });
-    });
     var placements = [];
     (cameras || []).forEach(function (cam, ci) {
         var name = camNames[ci];
         if (name == null) return;
-        var placed = planes.filter(function (q, qi) {
-            if (!clickedAnywhere[qi]) return true;
-            return q.nodeIds.some(function (i) { var ck = byId.get(i).clicks; return ck && ck[name]; });
-        });
+        // Every plane, in every camera that shows any of its points, as
+        // Triangulate places a solved plane (`reprojectPlaneIntoUnplacedViews`):
+        // the whole cage is drawn in every view, as campy-live-view draws it.
+        var placed = planes;
         var entries = new Map();
         pts.forEach(function (p) { if (p.clicks && p.clicks[name]) entries.set(p.id, { n: p.id, xy: p.clicks[name].slice(0, 2) }); });
         var placedIds = [];
@@ -650,6 +650,37 @@ export function cageToPlaneData(cage, cameras) {
         meshObject: { name: 'cage', planeIds: planes.map(function (q) { return q.id; }) },
         dropped: Array.from(dropped),
     };
+}
+
+/**
+ * A plane's outline as node connections: a closed loop round the points
+ * that are on its edge, in order, as campy draws a cage (the floor's ring,
+ * each wall's four sides). With 3 or more points in 3D, the loop is the
+ * convex hull of the points in the plane they span, so a point inside (the
+ * floor's "origin") is left off and a wall listed corner, corner, top, top
+ * in any order still draws as its sides. Points in a line, or without 3D,
+ * keep the file's order. The cage file has no edges: saving ignores these.
+ * -> [[id, id], ...], none for fewer than 2 points, one for 2.
+ */
+export function planeOutline(ids, byId) {
+    var ring = ids.slice();
+    var withXyz = ids.filter(function (i) { var p = byId.get(i); return p && isVec3(p.xyz); });
+    if (withXyz.length >= 3) {
+        var P = withXyz.map(function (i) { return byId.get(i).xyz; });
+        var c = [0, 0, 0];
+        P.forEach(function (p) { c = add(c, mul(p, 1 / P.length)); });
+        var S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        P.forEach(function (p) {
+            var d = sub(p, c);
+            for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) S[i][j] += d[i] * d[j];
+        });
+        var vt = symEigen3(S).vectors;
+        var h = hull(P.map(function (p) { var d = sub(p, c); return [dot(d, vt[0]), dot(d, vt[1])]; }));
+        if (h.length >= 3) ring = h.map(function (k) { return withXyz[k]; });
+    }
+    if (ring.length < 2) return [];
+    if (ring.length === 2) return [[ring[0], ring[1]]];
+    return ring.map(function (id, k) { return [id, ring[(k + 1) % ring.length]]; });
 }
 
 /**

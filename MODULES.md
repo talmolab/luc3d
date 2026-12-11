@@ -4850,10 +4850,15 @@ now)` → `{R, t}` or why not (2+ cameras in both, each within 1 mm / 0.1°);
 `cageClickError(cage, cameras)`; `cageForCameras(cage, cameras)` → `{cage,
 refused, moved, why}` (campy's `Cage.For`; an unmoved world to the file's
 rounding is not a move); `cageToPlaneData(cage, cameras)` → Define Planes state
-in `pose/plane-serialization.js`'s shapes (a node per point, a plane per plane,
-a placement per camera: clicks, and a placed plane's other points reprojected
-as `derived`; a plane clicked nowhere is placed in every camera; a mesh object
-"cage"; clicked cameras the session lacks in `dropped`); `cageFileFromPlaneData(lucid,
+in `pose/plane-serialization.js`'s shapes (a node per point, a plane per plane
+with its outline as `edges`; a placement per camera: clicks, and every plane
+placed in every camera that shows any of its points, its other points
+reprojected as `derived`, so the cage draws in every view as campy-live-view
+draws it; a mesh object "cage"; clicked cameras the session lacks in
+`dropped`); `planeOutline(ids, byId)` → a closed loop of node-id pairs round a
+plane's edge (the convex hull of its 3D points in their plane, so an inside
+point such as the floor's "origin" is left off; in a line or without 3D, the
+listed order; the cage file keeps no edges); `cageFileFromPlaneData(lucid,
 cameras, opts)` → a version 2 file (clicks only from non-`derived`, non-`off`
 2D; nodes without 3D left out; `role` from the name; `made: "luc3d"`; keys in
 campy's order); `planeRole(name)`, `cameraPoses(cameras)`, `cameraPose`,
@@ -4875,7 +4880,9 @@ its README names the commit), `tests/e2e/campy-cage-define-planes.mjs`.
 **Exports.** `addCageToModel(model, cage, cameras)` → `{nodes, planes, views,
 object, renumbered, dropped}`: ADDS the cage's nodes (pins and 3D kept, colour
 by default from the pool's sequence), planes, a mesh object "cage" and the 2D
-on the model's attached placements (the session's); the file's ids are kept
+on the model's attached placements (the session's); each plane's outline
+becomes its connections (`edges`), so it draws as lines in 2D and 3D, with no
+fill (campy draws lines only); the file's ids are kept
 where the model never handed them out (`_nextId` / `_nextPlaneId`), else new
 ones. `cagePlaneMetadata(cage, cameras)` → `{planeNodes, planes}` with the file's
 ids, for `planeMetadataConflict`. `cageFileFromModel(model, placements, cameras,

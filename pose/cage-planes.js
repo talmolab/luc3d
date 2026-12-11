@@ -28,7 +28,8 @@ function remapIds(ids, start) {
 
 /**
  * Open `cage` (pose/cage-file.js `readCage`) in `model` for a session with
- * `cameras`: a node per point, a plane per plane, the clicks (and the other
+ * `cameras`: a node per point, a plane per plane with its outline as its
+ * connections, the clicks (and the other
  * points reprojected, `derived`) on the views named as the cameras, and a mesh
  * object "cage" grouping the planes. The model's placements map is the
  * session's (`planeModel()` attaches it).
@@ -56,7 +57,8 @@ export function addCageToModel(model, cage, cameras) {
     });
 
     data.planes.forEach(function (d) {
-        var plane = new PlaneSkeleton(planeIds.get(d.id), d.name, d.nodeIds.map(function (i) { return nodeIds.get(i); }), []);
+        var edges = (d.edges || []).map(function (e) { return [nodeIds.get(e[0]), nodeIds.get(e[1])]; });
+        var plane = new PlaneSkeleton(planeIds.get(d.id), d.name, d.nodeIds.map(function (i) { return nodeIds.get(i); }), edges);
         if (d.color) plane.color = d.color;
         model.adoptPlane(plane);
     });
