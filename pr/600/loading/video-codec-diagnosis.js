@@ -28,7 +28,7 @@
  * claims to support it — then the original error stands (e.g. a corrupt file).
  */
 
-import { readBlobRange } from './cold-read-guard.js?v=7f28a1f95ad6';
+import { readBlobRange } from './cold-read-guard.js?v=7fe27502e407';
 
 // Video sample-entry fourcc -> human name.
 const VIDEO_ENTRIES = {

@@ -47,25 +47,25 @@
 // dirty. Entering and leaving the mode does not — a wizard the user backed out
 // of changed nothing.
 
-import { state, viewport3d } from './app-state.js?v=7f28a1f95ad6';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=7f28a1f95ad6';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=7f28a1f95ad6';
-import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=7f28a1f95ad6';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=7f28a1f95ad6';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=7f28a1f95ad6';
+import { state, viewport3d } from './app-state.js?v=7fe27502e407';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=7fe27502e407';
+import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=7fe27502e407';
+import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=7fe27502e407';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=7fe27502e407';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=7fe27502e407';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
 import {
     planeState, planeModel, getPlane, planePoints3d, planeNodeNameAt, syncPlanes3D,
     showPlaneDialog,
-} from './plane-definition.js?v=7f28a1f95ad6';
+} from './plane-definition.js?v=7fe27502e407';
 // Circular for the same reason and under the same rule: this module owns the
 // button, that one owns what the button does.
-import { showSetCalibrationModal } from './origin-rebase.js?v=7f28a1f95ad6';
+import { showSetCalibrationModal } from './origin-rebase.js?v=7fe27502e407';
 
 // The origin state object lives in ./plane-state.js (DOM-free); re-exported here.
-import { originState } from './plane-state.js?v=7f28a1f95ad6';
+import { originState } from './plane-state.js?v=7fe27502e407';
 export { originState };
 
 const STEP_TEXT = {
