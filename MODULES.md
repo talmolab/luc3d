@@ -16853,8 +16853,10 @@ over 50 refusals (59-359), median 22, 471 `<video>` fallbacks; main with this
 0 over 50 (at most 8), median 4, 0 fallbacks; with the wrapper probe too, at most
 5, median 0, 0 fallbacks. Play, then Pause 30-500 ms later, then steps at once
 (115 times per user): `<video>` fallbacks after a refusal 89 → at most 2, most
-refusals per user 43 → 24. Step latency on a Mac (8 HEVC cameras, no refusals)
-unchanged. Test: `tests/e2e/step-decoder-refusal.mjs`.
+refusals per user 43 → 24. Step latency on a Mac (8 HEVC cameras, no refusals,
+a loaded machine, 4-8 steps per row): inconclusive, 30 steps back held 424/354
+→ 449/441 ms, other rows within run-to-run spread; not timed where refusals
+happen. Test: `tests/e2e/step-decoder-refusal.mjs`.
 
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
