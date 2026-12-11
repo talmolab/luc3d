@@ -63,7 +63,7 @@ ${noop(['zoomRatioLabel', 'closeEmbeddedFrames'])}`,
     '/ui/origin-definition.js': `export const originState = { frame: null };
 export function renderOriginResult() {}`,
     '/ui/plane-definition.js': `export function planeModel() { return null; }
-${noop(['syncPlanes3D', 'refreshPlanePanel'])}`,
+${noop(['syncPlanes3D', 'refreshPlanePanel', 'refreshPlanePanelIfStale'])}`,
     '/ui/progress-delta.js': noop(['noteProgress']),
 };
 const HOOK = `const STUBS = ${JSON.stringify(STUBS)};
