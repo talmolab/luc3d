@@ -56,12 +56,12 @@ import {
     serializePlaneProject, restorePlaneProject,
     serializePlanePlacements, restorePlanePlacements,
     serializeOriginFrame, restoreOriginFrame,
-} from '../pose/plane-serialization.js?v=f0432834abb3';
+} from '../pose/plane-serialization.js?v=057fd9c469a7';
 // The plane and origin state objects (DOM-free, ui/plane-state.js), so this
 // module loads without the page — the command-line LUCID reads and writes
 // planes through it too.
-import { planeState, originState } from '../ui/plane-state.js?v=f0432834abb3';
-import { state } from '../ui/app-state.js?v=f0432834abb3';
+import { planeState, originState } from '../ui/plane-state.js?v=057fd9c469a7';
+import { state } from '../ui/app-state.js?v=057fd9c469a7';
 
 /**
  * Every `metadata.lucid` key this module may write. Exported so the
@@ -162,6 +162,7 @@ export function readPlaneMetadata(session, lucid) {
     if (state.session === session && model.placements !== placements) {
         model.attachPlacements(placements);
     }
+    planeState.loadRevision++;
 
     return session;
 }
@@ -223,4 +224,5 @@ export function resetPlaneState() {
     planeState.selectedPlaneId = null;
     if (planeState.expanded) planeState.expanded.clear();
     originState.frame = null;
+    planeState.loadRevision++;
 }

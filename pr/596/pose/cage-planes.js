@@ -11,10 +11,10 @@
 // new ones, as `PlaneNodePool` never reuses an id. Its 2D goes into the
 // session's placements map the model has attached, by node id.
 
-import { PlaneNode, defaultNodeColor } from './plane-nodes.js?v=f0432834abb3';
-import { PlaneSkeleton } from './plane-data.js?v=f0432834abb3';
-import { serializePlaneNodes, serializePlanes, serializePlanePlacements } from './plane-serialization.js?v=f0432834abb3';
-import { cageToPlaneData, cageFileFromPlaneData } from './cage-file.js?v=f0432834abb3';
+import { PlaneNode, defaultNodeColor } from './plane-nodes.js?v=057fd9c469a7';
+import { PlaneSkeleton } from './plane-data.js?v=057fd9c469a7';
+import { serializePlaneNodes, serializePlanes, serializePlanePlacements } from './plane-serialization.js?v=057fd9c469a7';
+import { cageToPlaneData, cageFileFromPlaneData } from './cage-file.js?v=057fd9c469a7';
 
 // Ids the model has never handed out: `start` is its next fresh id. Keeps a
 // cage id at or past it, else gives the next free one. -> Map(cage id -> id)

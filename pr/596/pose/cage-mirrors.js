@@ -25,7 +25,7 @@
 import {
     readCage, movedCage, cameraPose, cageForCameras, sub, add, mul, dot, cross, unit, matMul, transpose, matVec,
     CAGE_REBASE_MM, CAGE_REBASE_DEG,
-} from './cage-file.js?v=f0432834abb3';
+} from './cage-file.js?v=057fd9c469a7';
 
 /** Is `name` a campy cage file (`*.cage.json`)? Never a calibration. */
 export function isCampyCageName(name) {

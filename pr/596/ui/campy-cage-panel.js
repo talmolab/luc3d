@@ -18,15 +18,15 @@
 // Imports ui/plane-definition.js, which calls `setupCampyCagePanel` and
 // `refreshCampyCagePanel`; nothing runs at import time, so the cycle is safe.
 
-import { state, viewport3d } from './app-state.js?v=f0432834abb3';
-import { planeModel, refreshPlanePanel, syncPlanes3D, redraw } from './plane-definition.js?v=f0432834abb3';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=f0432834abb3';
-import { downloadBytes } from '../import-export/file-io.js?v=f0432834abb3';
-import { planeMetadataConflict } from '../import-export/plane-metadata.js?v=f0432834abb3';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=f0432834abb3';
-import { activeViewFrame } from './view-frame-3d.js?v=f0432834abb3';
-import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js?v=f0432834abb3';
-import { readCage } from '../pose/cage-file.js?v=f0432834abb3';
+import { state, viewport3d } from './app-state.js?v=057fd9c469a7';
+import { planeModel, refreshPlanePanel, syncPlanes3D, redraw } from './plane-definition.js?v=057fd9c469a7';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=057fd9c469a7';
+import { downloadBytes } from '../import-export/file-io.js?v=057fd9c469a7';
+import { planeMetadataConflict } from '../import-export/plane-metadata.js?v=057fd9c469a7';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=057fd9c469a7';
+import { activeViewFrame } from './view-frame-3d.js?v=057fd9c469a7';
+import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js?v=057fd9c469a7';
+import { readCage } from '../pose/cage-file.js?v=057fd9c469a7';
 
 /** The section's explanation (its ⓘ). */
 export const CAMPY_CAGE_INFO = 'The cage file campy and LUC3D share (calibration.cage.json): open it as nodes and planes, '

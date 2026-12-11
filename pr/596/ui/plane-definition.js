@@ -122,9 +122,9 @@ import {
     planeEdgesLocal, planeEdgesPoolIndices, planeCentroid2d,
     points3dForPlane, writePoints3dForPlane, nodeErrorsForPlane,
     nodeFreezeState,
-} from '../pose/plane-data.js?v=f0432834abb3';
-import { PIN_STATES } from '../pose/plane-nodes.js?v=f0432834abb3';
-import { hasPoint3d, getPoint3d } from '../pose/pose-data.js?v=f0432834abb3';
+} from '../pose/plane-data.js?v=057fd9c469a7';
+import { PIN_STATES } from '../pose/plane-nodes.js?v=057fd9c469a7';
+import { hasPoint3d, getPoint3d } from '../pose/pose-data.js?v=057fd9c469a7';
 
 /**
  * The three pin states, as icons.
@@ -167,19 +167,19 @@ export const ICON_PIN = (function () {
  *  dialogs can use it too) and re-exported here for the plane modules that import it from the hub. */
 export { ICON_INFO };
 
-import { state, interactionManager, viewport3d } from './app-state.js?v=f0432834abb3';
-import { makeVideoToCanvasTransform } from './overlays.js?v=f0432834abb3';
-import { persistSectionStates } from './section-state.js?v=f0432834abb3';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=f0432834abb3';
-import { showPlaneDialog } from './plane-dialog.js?v=f0432834abb3';
+import { state, interactionManager, viewport3d } from './app-state.js?v=057fd9c469a7';
+import { makeVideoToCanvasTransform } from './overlays.js?v=057fd9c469a7';
+import { persistSectionStates } from './section-state.js?v=057fd9c469a7';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=057fd9c469a7';
+import { showPlaneDialog } from './plane-dialog.js?v=057fd9c469a7';
 // The Visibility panel's `Planes` toggles. Read by `syncPlanes3D` here and by
 // the 2D overlay, which is what keeps the two representations agreeing about
 // what "planes are off" means.
-import { planeVisibility } from './plane-visibility.js?v=f0432834abb3';
+import { planeVisibility } from './plane-visibility.js?v=057fd9c469a7';
 // Imported as well as re-exported below: `export { x } from` makes the name
 // importable FROM here but does not bind it in this module's own scope, and
 // `enterPlaneMode` / `exitPlaneMode` call this one directly.
-import { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=f0432834abb3';
+import { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=057fd9c469a7';
 // Section 1 of the panel, the Nodes pool. Imported (not merely re-exported)
 // because
 // `refreshPlanePanel` and the setup wiring call these directly.
@@ -188,7 +188,7 @@ import {
     // Shared with the 3D corner drag below, which reports where a
     // plane-locked node was pulled back to.
     planeLockWhere,
-} from './plane-nodes-panel.js?v=f0432834abb3';
+} from './plane-nodes-panel.js?v=057fd9c469a7';
 // The ROSTER half of section 2 — the Planes table and the actions that run on
 // the selected plane. Imported, not merely re-exported: the panel refresh below
 // calls these directly.
@@ -197,43 +197,43 @@ import {
     // The three action-button glyphs: the one-time wiring below sets their
     // innerHTML, so the hub needs the strings as well as the renderers.
     ICON_TRIANGULATE, ICON_MESH, ICON_FIT,
-} from './plane-list-panel.js?v=f0432834abb3';
+} from './plane-list-panel.js?v=057fd9c469a7';
 // The EDITOR half of section 2, below the roster in the same <details>.
-import { renderEditor } from './plane-editor-panel.js?v=f0432834abb3';
-import { setPanelRailLocked } from './panel-rail.js?v=f0432834abb3';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=f0432834abb3';
+import { renderEditor } from './plane-editor-panel.js?v=057fd9c469a7';
+import { setPanelRailLocked } from './panel-rail.js?v=057fd9c469a7';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=057fd9c469a7';
 // The 3D Mesh Objects table lives in its own module and is purely additive —
 // this import and the two calls below are the whole of its coupling to the
 // plane panel. Circular (it imports `planeModel`/`refreshPlanePanel` from
 // here), and safe for the same reason the cycles above are: call-time use.
 import {
     setupMeshObjects, refreshMeshObjectsPanel, getSelectedMeshObject,
-} from './mesh-objects.js?v=f0432834abb3';
+} from './mesh-objects.js?v=057fd9c469a7';
 // The "campy cage" section (the cage file campy and LUC3D share): the same
 // call-time cycle as the mesh objects'.
-import { setupCampyCagePanel, refreshCampyCagePanel } from './campy-cage-panel.js?v=f0432834abb3';
+import { setupCampyCagePanel, refreshCampyCagePanel } from './campy-cage-panel.js?v=057fd9c469a7';
 // Circular (rendering.js imports `drawPlaneOverlays` from here, and
 // triangulation.js imports rendering.js). Safe because every use below is
 // inside a function body, so the binding is resolved at call time rather than
 // at module evaluation.
-import { drawAllOverlays } from './rendering.js?v=f0432834abb3';
+import { drawAllOverlays } from './rendering.js?v=057fd9c469a7';
 import {
     triangulatePoints, reprojectPointCamera, cameraDepth,
     fitPlaneToPoints3d, projectPoints3dOntoPlane,
     fitPlaneConstrained, projectPoints3dOntoPlaneConstrained,
     mergeFrozenPoints3d, summarizePlaneTriangulation, planesInvalidatedByFit,
-} from '../pose/triangulation.js?v=f0432834abb3';
+} from '../pose/triangulation.js?v=057fd9c469a7';
 // Circular (origin-definition imports `planeState` / `syncPlanes3D` back).
 // Same rule as the rendering.js cycle above: call-time use only.
 import {
     enterOriginMode, exitOriginMode, isOriginModeActive, attachOriginCallbacks,
     setupOriginDefinition, renderOriginResult, fittedPlanes,
-} from './origin-definition.js?v=f0432834abb3';
+} from './origin-definition.js?v=057fd9c469a7';
 // Circular (plane-angle.js imports `planeModel` / `refreshPlanePanel` /
 // `showPlaneDialog` back). Same rule as the cycles above: call-time use only.
 import {
     setupPlaneAngle, renderAngleButton, isAngleModalOpen, closeAngleModal,
-} from './plane-angle.js?v=f0432834abb3';
+} from './plane-angle.js?v=057fd9c469a7';
 
 // Re-exported so callers (and tests) can reach the model through the feature
 // module without knowing it was split out.
@@ -247,7 +247,7 @@ export const PLANE_DRAG_MIME = 'application/x-lucid-plane-skeleton';
 
 // The plane state object lives in ./plane-state.js (DOM-free, so
 // import-export/plane-metadata.js reads it without the page); re-exported here.
-import { planeState } from './plane-state.js?v=f0432834abb3';
+import { planeState } from './plane-state.js?v=057fd9c469a7';
 export { planeState };
 
 /**
@@ -1267,7 +1267,7 @@ function reportFit(plane, res) {
 // Moved to `ui/plane-dialog.js` — it touches no plane state, and four
 // modules share it. Re-exported here so every existing importer and every
 // test that reaches it through this path is unaffected.
-export { showPlaneDialog } from './plane-dialog.js?v=f0432834abb3';
+export { showPlaneDialog } from './plane-dialog.js?v=057fd9c469a7';
 
 // ============================================
 // Pushing planes into the 3D viewport
@@ -1619,7 +1619,7 @@ export function isPlaneModeActive() {
 
 // Moved to `ui/plane-toolbar-lock.js`. Re-exported so `ui/rendering.js`
 // and the tests keep reaching it through this module's path.
-export { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=f0432834abb3';
+export { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=057fd9c469a7';
 
 export function enterPlaneMode() {
     if (planeState.active) return;
@@ -1704,10 +1704,44 @@ function setPanelPlaneMode(on) {
 // Define Plane panel
 // ============================================
 
+/**
+ * What the panel was last drawn from: the session, the plane model's loads
+ * and the session's campy cage. A load, a session switch or New Project
+ * changes them without drawing the panel.
+ * @private
+ */
+var _panelDrawnFrom = { session: undefined, loadRevision: -1, cage: undefined };
+
+function panelSourceChanged() {
+    var session = state.session || null;
+    var cage = session ? session.campyCage || null : null;
+    return _panelDrawnFrom.session !== session || _panelDrawnFrom.loadRevision !== planeState.loadRevision
+        || _panelDrawnFrom.cage !== cage;
+}
+
+/**
+ * Redraw the Define Plane panel if the mode is on and the project under it
+ * has changed since it was drawn: a project or session loaded, switched or
+ * cleared. Cheap when nothing changed, so `drawAllOverlays` and
+ * `populateSessionStrip` call it on every draw.
+ */
+export function refreshPlanePanelIfStale() {
+    if (!planeState.active || !panelSourceChanged()) return;
+    // As on entering the mode: a load leaves no plane selected.
+    var model = planeModel();
+    if (!model.getPlane(planeState.selectedPlaneId)) {
+        planeState.selectedPlaneId = model.planes.length ? model.planes[0].id : null;
+    }
+    refreshPlanePanel();
+}
+
 /** Rebuild every table + input in the Define Plane panel from `planeState`. */
 export function refreshPlanePanel() {
     var panel = document.getElementById('planePanel');
     if (!panel) return;
+    _panelDrawnFrom.session = state.session || null;
+    _panelDrawnFrom.loadRevision = planeState.loadRevision;
+    _panelDrawnFrom.cage = state.session ? state.session.campyCage || null : null;
     renderEditor();
     renderPlanesTable();
     renderActionRow();
@@ -2092,7 +2126,7 @@ function onPlaneChanged(inst, movedIndices, opts) {
 
 // Moved to `ui/plane-overlays.js`. Re-exported so `ui/rendering.js` and
 // the tests keep reaching it through this module's path.
-export { drawPlaneOverlays } from './plane-overlays.js?v=f0432834abb3';
+export { drawPlaneOverlays } from './plane-overlays.js?v=057fd9c469a7';
 
 // ============================================
 // Wiring

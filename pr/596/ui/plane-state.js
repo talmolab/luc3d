@@ -12,7 +12,7 @@
  *
  * Depends on: pose/plane-data.js
  */
-import { PlaneModel } from '../pose/plane-data.js?v=f0432834abb3';
+import { PlaneModel } from '../pose/plane-data.js?v=057fd9c469a7';
 
 export const planeState = {
     /** @type {boolean} True while Defining Plane Mode is active. */
@@ -58,6 +58,12 @@ export const planeState = {
      * hand back the clutter the collapsed list exists to remove.
      */
     expandedNodes: new Set(),
+    /**
+     * @type {number} Counts loads into the model: `resetPlaneState` and
+     * `readPlaneMetadata` add one. The Define Planes panel compares it to
+     * redraw itself after a load (`refreshPlanePanelIfStale`).
+     */
+    loadRevision: 0,
 };
 
 export const originState = {
