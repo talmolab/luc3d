@@ -70,7 +70,7 @@ import {
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
 import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
-import { parseCampyCage, adoptProvenanceCage, provenanceCageNote } from '../pose/cage-mirrors.js';
+import { parseCampyCage, adoptProvenanceCage, provenanceCageNote, moveCageWithCameras } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
@@ -179,14 +179,24 @@ export async function handleLoadCalibration() {
         const cameras = calibResult.cameras;
 
         // If we have a session, replace its cameras; otherwise create a new session
+        var cageNote = '';
         if (state.session) {
+            var oldCameras = state.session.cameras;
             state.session.cameras = cameras;
-            // A campy cage is measured in the calibration it was made with; in
-            // another one its floor is somewhere else. Drop it rather than stand
-            // the 3D view (and the outlines' mirrors) on the wrong floor.
+            // A campy cage is measured in the calibration it was made with. It
+            // stays when the new cameras are the old ones (the same file again)
+            // or the old ones moved together (a re-based calibration), moved
+            // with them; otherwise its floor is somewhere else, so it goes rather
+            // than stand the 3D view (and the outlines' mirrors) on the wrong floor.
             if (state.session.campyCage) {
-                console.log('[campy] ' + state.session.name + ': cage dropped with the old calibration');
-                state.session.campyCage = null;
+                var movedCage = moveCageWithCameras(state.session.campyCage, oldCameras, cameras);
+                state.session.campyCage = movedCage.cage;
+                if (movedCage.cage) {
+                    console.log('[campy] ' + state.session.name + ': cage kept, moved with the cameras');
+                } else {
+                    console.log('[campy] ' + state.session.name + ': cage dropped with the old calibration (' + movedCage.reason + ')');
+                    cageNote = '; the campy cage no longer fits these cameras (' + movedCage.reason + '), so the 3D view is not on its floor';
+                }
             }
         } else {
             const skeleton = buildRememberedSkeleton() || new Skeleton('skeleton', [], []);
@@ -304,7 +314,7 @@ export async function handleLoadCalibration() {
             await checkCampyCalibration(state.session, calibResult.file);
             updateInfoPanel();
         }
-        var calStatus = withCampyWarnings('Loaded ' + cameras.length + ' cameras', 'success', calRec,
+        var calStatus = withCampyWarnings('Loaded ' + cameras.length + ' cameras' + cageNote, cageNote ? 'warning' : 'success', calRec,
             { status: false });
         setStatus(calStatus.message, calStatus.kind);
     } catch (err) {

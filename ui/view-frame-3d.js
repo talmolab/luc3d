@@ -6,8 +6,15 @@
 //
 // Only the drawing moves (`Viewport3D.setViewFrame`): no point, camera or
 // calibration changes, and a user's own origin (Set Origin) wins.
+//
+// What the view shows is one rule for every place that draws or measures in
+// 3D (`shownFrameFor`): the user's origin, else the cage's floor, else the
+// calibration's frame. The main view gets it through its two frames
+// (`Viewport3D.shownFrame`); the export viewports through `applyShownFrames`;
+// 3D mesh objects measure and export in it (ui/mesh-objects.js).
 
 import { state } from './app-state.js';
+import { originState } from './plane-state.js';
 import { cageViewFrame } from '../pose/view-frame.js';
 
 const STORAGE_KEY = 'view3dAlignToCage';
@@ -34,4 +41,38 @@ export function viewFrameFor(session) {
 /** The view frame for the active session (`Viewport3D`'s `getViewFrame`). */
 export function activeViewFrame() {
     return viewFrameFor(state.session);
+}
+
+/**
+ * The frame the 3D view stands in for `session`: the user's origin (Set
+ * Origin, `originState.frame`) when there is one, else its cage's floor, else
+ * null (the calibration's own frame). Same precedence as
+ * `Viewport3D.shownFrame`.
+ */
+export function shownFrameFor(session) {
+    return originState.frame || viewFrameFor(session);
+}
+
+/** `shownFrameFor` the active session. */
+export function activeShownFrame() {
+    return shownFrameFor(state.session);
+}
+
+/**
+ * Give a second `Viewport3D` (Export 3D Video, Overlay Export's 3D pane) the
+ * main view's frames, both of them, so it shows what the main view shows: the
+ * user's origin when set, else the cage's floor.
+ */
+export function applyShownFrames(vp, session) {
+    if (!vp) return;
+    vp.setViewFrame(viewFrameFor(session));
+    vp.setOriginFrame(originState.frame || null);
+}
+
+/** Words for where `shownFrameFor(session)` stands, for status lines. */
+export function shownFrameWords(session) {
+    var f = shownFrameFor(session);
+    if (!f) return "in the calibration's frame";
+    if (f.source === 'cage') return 'standing on the cage floor';
+    return 'in the origin at "' + f.sourceNode + '"';
 }

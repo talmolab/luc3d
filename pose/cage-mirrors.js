@@ -210,8 +210,29 @@ export function cageFromProvenance(provenance, cameras) {
     if (!cage) return refuse('it is not a campy cage');
     var stored = entry.cameras;
     if (!Array.isArray(stored) || !stored.length) return refuse('it names no cameras');
+    return moveCageWithCameras(cage, stored, cameras);
+}
+
+/**
+ * Move `cage` (`parseCampyCage`'s shape) from the world of the cameras it was
+ * measured with (`wasCameras`: LUC3D `Camera`s or stored {name, rotation,
+ * translation}) into the world of `nowCameras`, matched by name. Every camera
+ * in `wasCameras` must be in `nowCameras`, and all of them must have moved by
+ * the same rigid motion: R = R_c'ᵀ·R_c and t = R_c'ᵀ·(t_c − t_c') from the
+ * first, each camera's centre moved within `CAGE_REBASE_MM` of where it is
+ * now and its rotation within `CAGE_REBASE_DEG`. Unmoved cameras give the cage
+ * as it is; a re-based calibration (Set as New Calibration) moves it with
+ * them. -> {cage, reason}: the moved cage, or null with the reason (a camera
+ * missing, cameras that did not move together, a camera with no pose).
+ * Extra cameras in `nowCameras` do not count.
+ */
+export function moveCageWithCameras(cage, wasCameras, nowCameras) {
+    var refuse = function (reason) { return { cage: null, reason: reason }; };
+    if (!cage) return refuse('there is no cage');
+    var stored = wasCameras;
+    if (!Array.isArray(stored) || !stored.length) return refuse('it names no cameras');
     var byName = new Map();
-    (cameras || []).forEach(function (c) { if (c && c.name != null && !byName.has(String(c.name))) byName.set(String(c.name), c); });
+    (nowCameras || []).forEach(function (c) { if (c && c.name != null && !byName.has(String(c.name))) byName.set(String(c.name), c); });
     var was = [], now = [];
     for (var i = 0; i < stored.length; i++) {
         var s = stored[i];
