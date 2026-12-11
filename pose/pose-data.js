@@ -1943,6 +1943,16 @@ export class Session {
          */
         this.fileProvenance = null;
         /**
+         * Frames suggested for labelling (Suggestions panel, `pose/suggestions.js`):
+         * one entry per (camera view, frame), saved as SLEAP's `suggestions_json`
+         * (`import-export/kept-suggestions.js`). A loaded file's suggestions on this
+         * session's cameras land here (with `order`, `seq` and `video` for the save); the
+         * rest stay in `keptSuggestions`.
+         * Empty unless the file or the user makes some.
+         * @type {Array<{camera: string, frameIdx: number, group: number}>}
+         */
+        this.suggestions = [];
+        /**
          * Eager loads only: poses of the loaded .slp this session does not show.
          * `frames` are on a video no session names, `otherSkeletonFrames` (the
          * reader's own sleap-io.js instances) on another skeleton, on any video. A
@@ -3696,10 +3706,13 @@ export class Session {
             this.lazyLoader.renameCamera(oldName, newName);
         }
 
-        // Suggestions on this camera's video
+        // Suggestions on this camera's video (kept, and the Suggestions panel's)
         for (const row of this.keptSuggestions || []) {
             if (row.camera === oldName) row.camera = newName;
         }
+        this.suggestions = (this.suggestions || []).map(function (s) {
+            return s.camera === oldName ? Object.assign({}, s, { camera: newName }) : s;
+        });
     }
 
     /**

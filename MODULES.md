@@ -123,6 +123,13 @@ helpers used by every load path. Calls `init()` at module-load.
 - `../ui/memory-panel.js` — `setupMemoryPanel`, right after `setupPanelRail`
   (builds `#tabMemory`, starts its once-a-second heap reading, and follows the
   rail to draw only while it is seen).
+- `../ui/suggestions-panel.js` — `setupSuggestionsPanel({ seekToFrame,
+  focusView })`, right after `setupMemoryPanel` (builds `#tabSuggestions`;
+  `seekToFrame` is `navigateToFrame`, `focusView` is the private
+  `focusSuggestionView(viewName)`: `setSoloView` in single-view mode, else
+  `activatePanelForView`, else it just sets `interactionManager.lastInteractedView`).
+  `setSoloView` (`ui/ui-wiring.js`) and `activatePanelForView`
+  (`ui/sessions-panes.js`) are imported for it.
 - `../ui/info-panel.js` — `setupSkeletonEditing`,
   `setupVideosTab` (the Videos tab's Load/Remove buttons, wired once here
   because `updateInfoPanel` returns early with no session),
@@ -1518,6 +1525,11 @@ every revisit and would refill it, so its scores stay in the store (below).
 **Purpose.** Pure data-model classes — no DOM, no I/O. The single source of
 truth for skeletons, cameras, instances, frame groups, identities, and the
 session graph that holds them.
+
+`Session.suggestions` (`[{camera, frameIdx, group}]`, empty by default) holds
+the frames suggested for labelling by the Suggestions panel
+(`pose/suggestions.js`); `import-export/kept-suggestions.js` fills it from a
+loaded file and saves it as the `.slp`'s `suggestions_json`.
 
 **Key exports.**
 - `Skeleton` — node names + edge list. Methods: `addNode`, `removeNode`,
@@ -4612,6 +4624,32 @@ checked by projecting through the real `Camera` and rotating the way CSS does)
 and `tests/e2e/align-views-to-references.mjs` (the dialog in the real app).
 Real-data check: `tests/e2e/_diag-real-align-views.mjs`.
 
+### pose/suggestions.js
+
+**Purpose.** The DOM-free half of the Suggestions panel: generating, editing
+and ordering a session's suggested frames. A suggestion is one (camera view,
+frame) pair, `{camera, frameIdx, group}` (the shape of `Session.suggestions`);
+SLEAP stores it per video, and in LUCID each camera view is one video.
+Ported from sleap-app (`suggestionStrategies.ts`, `suggestionEdits.ts`,
+`seededRng.ts`). Methods: Stride, Random, Frame chunk. Every list function
+returns a new array and never mutates its input.
+
+**Key exports.** `SUGGESTION_METHODS`, `DEFAULT_PER_VIDEO` (20),
+`mulberry32(seed)`, `suggestionKey`, `sampleFrames(nFrames, perVideo, sampling,
+range, existing, rng)`, `frameChunkFrames(nFrames, from, to)`,
+`generateSuggestions(views, params, existing)`, `suggestionExists`,
+`mergeSuggestions`, `shuffleSuggestions`, `removeUnlabeledSuggestions`,
+`removeSuggestion`, `labeledSummary(list, isLabeled)` (`{labeled, total, pct}`),
+`groupSuggestionsByView(list, cameraOrder, current)` (focused view first, then
+the session's order, then views it no longer has), `stepSuggestion(rows,
+selected, here, delta)` (Prev / Next, wraps).
+
+**Imports from project modules.** None.
+
+**Imported by.** `ui/suggestions-panel.js`.
+
+**User-facing features.** Suggestions panel. Tests: `tests/test-suggestions.mjs`.
+
 ---
 
 ### pose/outline-core.js
@@ -5395,9 +5433,16 @@ change), and each is rebuilt when its view is next active.
   differ here saw a change to non-resident frames (a bulk operation), which
   `updateFrameCounters` takes as its cue to drop the other views' halves.
 
+**`frameUserCountInView(session, cam, frameIdx)`** (exported) — one frame of
+one camera, resident `FrameGroup` first, else the lazy store walked for that
+frame's rows only (`forEachInstanceRow` with a one-frame range, resolved as
+hydration would via `storeFrameUserCount`); returns `residentFrameUserCount`'s
+encoding (-1 not labeled, > 0 user instances). The Suggestions panel's
+"Labeled" column.
+
 **Imports from project modules.** None.
 
-**Imported by.** `ui/rendering.js`; bridged as `window.__FrameCounters` by
+**Imported by.** `ui/rendering.js`, `ui/suggestions-panel.js`; bridged as `window.__FrameCounters` by
 `tests/test-runner.html`.
 
 **Tests.** `tests/test-frame-counters.mjs` (lazy counts equal a fully-hydrated
@@ -7868,6 +7913,8 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
   `getInstanceGroupsForFrame`, `triangulateAndReproject`,
   `reprojectStoredPoints3d`, `storeReprojectedInstances`.
 - `../pose/lazy-residency.js` — `dropDerivedReprojections`.
+- `./suggestions-panel.js` — `refreshSuggestionsPanel`, after each overlay
+  redraw (a no-op while the panel is off screen).
 - `../pose/pose-data.js` — `points3dNodeCount`, `isPoints3dFromFile`, `isPoints3dSmoothed`.
 - `./overlays.js` — `drawFrameOverlays`.
 - `./view-legend.js` — `syncViewLegends`.
@@ -7955,7 +8002,8 @@ A **LEAF module**: it imports nothing.
 **Imported by** `ui/plane-definition.js` (which also re-exports it, so the name
 stays reachable at its original path) and `ui/plane-nodes-panel.js`;
 `ui/plane-angle.js` and `ui/origin-definition.js` reach it through the
-`ui/plane-definition.js` re-export.
+`ui/plane-definition.js` re-export; `ui/suggestions-panel.js` (Clear all's
+confirmation).
 
 ### ui/reproj-threshold-field.js
 
@@ -10005,6 +10053,8 @@ multi-video docking layout.
   module), hoist-safe because the only read is inside the view strip's click
   handler, which cannot run during module evaluation.
 - `./info-panel.js` — `updateInfoPanel`, `populateTimelineVisibility`.
+- `./suggestions-panel.js` — `refreshSuggestionsPanel`, when the focused pane
+  changes (the panel's "current video" follows it).
 - `./loading-progress-modal.js` — `getLoadingProgressModal` (`switchSession`'s
   "Loading videos" progress).
 - `./toolbar-menu-keys.js` — `wireMenuReturn`, for each pane's zoom badge.
@@ -11292,6 +11342,9 @@ Keyboard Shortcuts panel — see the keyboard-shortcuts note in `CLAUDE.md`.
 **No storage (the command-line LUCID).** `useSettingsSnapshot(obj)` replaces the settings in effect with `obj` — the JSON stored under `SETTINGS_STORAGE_KEY` (`lucid.settings.v1`), read with the same checks and clamps — without persisting it; `null` = the defaults. Without `localStorage` the module loads its defaults (its read is in a try).
 
 **Catalog entries.** `{ id, label, category, binding, editable, dispatched }`.
+Two Navigation entries serve the Suggestions panel: `nextSuggestion` (`.`) and
+`prevSuggestion` (`,`), editable and dispatched (handlers wired in
+`ui/ui-wiring.js`; sleap-app's Space / Shift+Space is Play / Pause here).
 `binding` is a "+"-joined accelerator (modifier tokens: `Mod` = Ctrl-or-Cmd,
 `Ctrl`, `Cmd`/`Meta`, `Shift`, `Alt`/`Option`/`Opt`; last token is the key) for
 dispatched entries, or a free-form display string (e.g. `← / →`, `1 – 9`) for
@@ -13116,7 +13169,8 @@ would sit low in grid mode.
 `outlineBrush` (`B`, `toggleOutlineBrush`) from `./outline-brush.js`.
 
 **Imports from project modules.** Nearly every other module — see file
-header for the full list. Notable ones: `app-state.js`,
+header for the full list (`setHandler('nextSuggestion' / 'prevSuggestion')`
+call `stepSuggestionNav` from `suggestions-panel.js`). Notable ones: `app-state.js`,
 `timeline-controller.js`, `pose-data.js`, `triangulation.js`
 (incl. `evictLazyFrames`), `lazy-residency.js` (`LAZY_PLAYBACK_AHEAD`),
 `rendering.js`, `info-panel.js`, `save-load.js`, `slp-import.js`,
@@ -14269,8 +14323,8 @@ actually stops the corresponding rendering / data work.
 ### ui/panel-rail.js
 
 **Purpose.** The right-edge icon rail and the stack of collapsible panel
-sections it drives (Instances, Visibility, ID Switches, Videos, Cameras,
-Skeleton, Session, Memory); it also shows/hides the info panel. It replaced the
+sections it drives (Instances, Visibility, ID Switches, Outlines, Videos, Suggestions,
+Cameras, Skeleton, Session, Memory); it also shows/hides the info panel. It replaced the
 horizontal tab bar. Modelled on sleap-app's sidebar
 (`src/components/layout/AppShell.tsx` `Sidebar`; rules in `appStore.ts`
 `togglePanelOpen` / `openPanel` / `closePanel` / `toggleSectionCollapsed`) in
@@ -14343,7 +14397,8 @@ cycle.
 **Imported by.** `pose/initialization.js` (`setupPanelRail`),
 `ui/id-switch-modal.js` (`showPanelTab` in `openIdSwitchPanel`),
 `ui/plane-definition.js` (`setPanelRailLocked` in `setPanelPlaneMode`),
-`ui/memory-panel.js` (`onPanelRailChange`, `isPanelOnScreen`).
+`ui/memory-panel.js` (`onPanelRailChange`, `isPanelOnScreen`),
+`ui/suggestions-panel.js` (`onPanelRailChange`, `isPanelOnScreen`).
 
 **User-facing features.** The icon rail on the window's right edge and the
 collapsible panel sections. Covered by `tests/e2e/panel-rail.mjs`.
@@ -14354,7 +14409,7 @@ collapsible panel sections. Covered by `tests/e2e/panel-rail.mjs`.
 release sleap-app uses through `lucide-react`; ISC, notice in the file header
 and `lib/LICENSES.txt`). sleap-app's glyph wherever the panel matches:
 Instances = Users, Visibility = Eye (sleap-app's View panel), Videos = Film,
-Skeleton = Bone. Others: ID Switches = ArrowLeftRight (two opposing arrows),
+Skeleton = Bone, Suggestions = Lightbulb (sleap-app's glyph). Others: ID Switches = ArrowLeftRight (two opposing arrows),
 Cameras = Camera, Session = FolderTree, Memory = MemoryStick, plus PanelRightClose / PanelRightOpen
 and the section headers' ChevronDown / ChevronRight / X (sleap-app's).
 Inline strings: no fetch, so offline mode and the version stamp are unaffected.
@@ -14445,6 +14500,46 @@ above the ~4 GB cap.
 
 **User-facing features.** Memory panel. Tests: `tests/e2e/memory-panel.mjs`,
 `tests/test-memory-plot.mjs`, `tests/e2e/isolated-server.mjs`.
+
+### ui/suggestions-panel.js
+
+**Purpose.** The Suggestions panel (`#tabSuggestions`, right-edge rail, after
+Videos): frames suggested for labelling, per camera view. A port of sleap-app's
+Suggestions panel (count pill, method, Per video, On Generate Add / Replace,
+Target, Add labeled frames / Shuffle / Remove unlabeled, Limit to frame range,
+Generate, a table, Add current frame / Remove / Clear all, Prev / Next with
+"x/N labeled (%)"), changed for multi-camera sessions: Target is "All videos in
+session" or "Current video <camera>" (the focused view,
+`interactionManager.lastInteractedView`), and the table is grouped by view in
+collapsible groups (header: camera, labeled count and bar), the focused view's
+group first, tagged "current" and opened by itself; Prev / Next walk the groups
+in that order and open the one they land in. Table columns include a Labeled
+mark (`frameUserCountInView`) and a Score (mean score of the predicted
+instances in that view-frame, resident or `SioLazyLoader.instanceScore`).
+Frame numbers are 1-based. The list is the active session's
+`Session.suggestions`; every edit calls `markDirty()`; Clear all confirms
+through `showPlaneDialog`.
+
+It works only while on screen (`isPanelOnScreen`); the info panel is its one
+scroller. Seeking and focusing a view are handed in by `setupSuggestionsPanel`.
+
+**Key exports.** `setupSuggestionsPanel({ seekToFrame, focusView })`,
+`refreshSuggestionsPanel(opts)` (repaint; no-op off screen), `stepSuggestionNav(delta)`
+(the `nextSuggestion` / `prevSuggestion` hot keys, `.` / `,`), `currentViewName()`.
+
+**Imports from project modules.** `ui/app-state.js` (`state`,
+`interactionManager`), `ui/panel-rail.js` (`isPanelOnScreen`,
+`onPanelRailChange`), `import-export/save-load.js` (`setStatus`, `markDirty`),
+`ui/frame-readout.js` (`formatFrameNumber`), `ui/frame-counters.js`
+(`frameUserCountInView`), `ui/plane-dialog.js` (`showPlaneDialog`),
+`pose/suggestions.js` (generation, edit, grouping and step helpers).
+
+**Imported by.** `pose/initialization.js` (`setupSuggestionsPanel`),
+`ui/rendering.js` and `ui/sessions-panes.js` (`refreshSuggestionsPanel`),
+`ui/ui-wiring.js` (`stepSuggestionNav`).
+
+**User-facing features.** Suggestions panel and the Next / Previous suggestion
+shortcuts. Tests: `tests/e2e/suggestions-panel.mjs`, `tests/test-suggestions.mjs`.
 
 ### ui/memory-plot.js
 
@@ -15551,7 +15646,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `keepUnopenedSessionsOfRead` and `seatMembersOnOpenVideos` on the folder loader's eager
   read, `session.unopenedSessions`, the status sentence),
 - `../import-export/kept-suggestions.js` (`keepSuggestions`: the single-`.slp` and
-  per-camera folder loaders keep a file's suggestions),
+  per-camera folder loaders keep a file's suggestions; `adoptLazySuggestions`: the lazy
+  project reopen puts those on its cameras into the Suggestions panel),
 - `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`,
   `calibrationReadNote`: a present calibration file with no cameras goes on the final status),
   `./folder-picker-start.js` (`projectFolderStart`),
@@ -15961,7 +16057,11 @@ called duck-typed from `pose/lazy-residency.js`, `predictedPointScore` from
 `Session.predictedNodeScore` and `predictedPointScorer` from
 `Session.predictedNodeScorer` (`pose/pose-data.js`), `hiddenCameras` from
 `pose/triangulation.js` (`lazyCamerasMissingFrom`) and
-`import-export/slp-streaming-write.js`.
+`import-export/slp-streaming-write.js`. `instanceScore(camName,
+instanceRow)` returns the model's score for one predicted store row (the
+`instanceRow` `forEachInstanceRow` hands out; NaN for a user row or one with no
+score), called by `ui/suggestions-panel.js` for the Score column of a frame that
+is not resident.
 
 **User-facing features.** Lets a session folder of large multi-camera prediction
 `.slp` files — and a large saved project `.slp` (Load Project) — load and render
@@ -17898,8 +17998,10 @@ load's status sentence).
 ### import-export/kept-suggestions.js
 
 **Purpose.** A `.slp`'s suggestions (`suggestions_json`, SLEAP's frames to label next)
-through a save. LUC3D has no screen for them, so a save only leaves them alone: each on
-its own video and frame, in the file's order, its group as the file holds it. The
+through a save: each on its own video and frame, in the file's order, its group as the
+file holds it. Those on one of a session's cameras are the Suggestions panel's
+(`session.suggestions`): the save writes the panel's list in their place (edits, removals
+and new rows included; a new row, with no `order`, after the file's, in list order). The
 vendored `writeSuggestions` finds a suggestion's video in the header by object and writes
 -1 for one the header lacks, which Python reads as the LAST video: the wrong video, with
 no error. The header holds fresh objects, so a suggestion is never handed along as read.
@@ -17907,10 +18009,14 @@ no error. The header holds fresh objects, so a suggestion is never handed along 
 Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`), so it loads without the page (the command-line LUCID uses it).
 
 **Key exports.**
-- `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` onto
-  `session.keptSuggestions` of the sessions in `opened`
-  (`[{session, cameraByVideo}]`), each row with the camera whose video it is on. The
-  first session holds a suggestion on a video none of them reads, as kept poses are.
+- `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` of the sessions
+  in `opened` (`[{session, cameraByVideo}]`): one on a camera's video into that session's
+  `suggestions` (the panel's list, with `order` and `video`, as the file lists them, a repeat included), any other
+  onto `keptSuggestions`. Marks each session `fileSuggestionsAdopted`. The first session
+  holds a suggestion on a video none of them reads, as kept poses are.
+- `adoptLazySuggestions(session)` — lazy load (`handleLoadProjectSlpLazy`, once
+  `session.lazyLoader` is set): the reader's suggestions on the session's cameras into
+  its `suggestions` (`order` -1, `seq` = place in the reader). The rest are read at save.
   Every eager loader calls it: `handleLoadSlpFile`, `handleAddSlp`,
   `handleLoadSessionFolderSingleSlp`, `handleLoadSessionFolderPerCamera`.
 - `suggestionsForSave(session, listed)` — both writers (`buildSlpBytes`,
@@ -17922,12 +18028,14 @@ Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`), so it
   else on the entry of the kept poses on that video (`placedVideos`, by the read's record,
   never an id), else on its own place. So a camera that is gone leaves its suggestions on
   the video the file named. A lazy session's rows are read from its reader's `Labels` at
-  save, by the rule `SioLazyLoader` reads a camera's video by. No group or a null one is
+  save, by the rule `SioLazyLoader` reads a camera's video by; its rows on a camera are
+  left to the panel's list once the session adopted them, else kept unless the list has
+  the same (camera, frame). No group or a null one is
   written as 0, what Python reads a missing one as.
 - `suggestionsInFileOrder(entries)` — those frames, kept rows in the order their files
   held them, a lazy session's first, in session order.
 - `moveKeptSuggestions(fromSession, toSession, cameraName)` — a video moved to another
-  session takes its suggestions along.
+  session takes its suggestions along, the panel's included.
 
 Nothing is written to `metadata.lucid`, and a file with no suggestions saves
 byte-identically. Exports (per session, by camera) and the JSON project format have no
