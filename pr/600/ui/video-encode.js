@@ -50,7 +50,7 @@ import {
     StreamTarget,
     canEncodeVideo,
 } from 'mediabunny';
-import { encoderAcceleration } from './encoder-acceleration.js?v=599e5d493fac';
+import { encoderAcceleration } from './encoder-acceleration.js?v=589c8bbc1209';
 
 export const MP4_MIME = 'video/mp4';
 

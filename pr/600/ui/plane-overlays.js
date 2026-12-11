@@ -11,14 +11,14 @@
 // module back. Circular, and safe for the same reason documented in
 // `ui/plane-toolbar-lock.js`: both are read inside function bodies only.
 
-import { interactionManager } from './app-state.js?v=599e5d493fac';
-import { makeVideoToCanvasTransform } from './overlays.js?v=599e5d493fac';
-import { overlayDrawSize } from './overlay-window.js?v=599e5d493fac';
+import { interactionManager } from './app-state.js?v=589c8bbc1209';
+import { makeVideoToCanvasTransform } from './overlays.js?v=589c8bbc1209';
+import { overlayDrawSize } from './overlay-window.js?v=589c8bbc1209';
 import {
     planeEdgesPoolIndices, planeFillOrderPoolIndices, planeCentroid2d,
-} from '../pose/plane-data.js?v=599e5d493fac';
-import { planeModel, planeState } from './plane-definition.js?v=599e5d493fac';
-import { planeVisibility } from './plane-visibility.js?v=599e5d493fac';
+} from '../pose/plane-data.js?v=589c8bbc1209';
+import { planeModel, planeState } from './plane-definition.js?v=589c8bbc1209';
+import { planeVisibility } from './plane-visibility.js?v=589c8bbc1209';
 
 const PLANE_LABEL_SIZE = 11;
 const NULLED_COLOR = '#777777';
