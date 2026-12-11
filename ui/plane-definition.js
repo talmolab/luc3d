@@ -245,6 +245,10 @@ export const PLANE_DRAG_MIME = 'application/x-lucid-plane-skeleton';
 // The plane state object lives in ./plane-state.js (DOM-free, so
 // import-export/plane-metadata.js reads it without the page); re-exported here.
 import { planeState } from './plane-state.js';
+// Circular (it imports the model and the panel from here): call-time use only.
+import {
+    isClickCornersActive, clickCornersEdited, stopClickCorners, renderClickCorners, setupClickCorners,
+} from './plane-click-corners.js';
 export { planeState };
 
 /**
@@ -1656,6 +1660,7 @@ export function exitPlaneMode() {
     // locked, and it edits plane geometry, so it must not outlive the mode.
     if (isOriginModeActive()) exitOriginMode();
     closeAngleModal();
+    stopClickCorners();
     planeState.active = false;
 
     var bar = document.getElementById('planeModeBar');
@@ -1715,6 +1720,7 @@ export function refreshPlanePanel() {
     // planes above, so it re-renders whenever they do and never holds its own
     // copy of anything.
     refreshMeshObjectsPanel();
+    renderClickCorners();
     // LAST, so it can override whatever the renders above decided. Everything
     // in this panel edits plane geometry, and the Set Angle dialog is reading
     // that geometry live — see the edit-lock note in `ui/plane-angle.js`.
@@ -1923,6 +1929,7 @@ const ANGLE_LOCK_MESSAGE = 'Plane nodes are locked while Set Angle Between ' +
 export function planeInteractionCallbacks() {
     return {
         isPlaneEditMode: isPlaneModeActive,
+        isPlaneClickMode: isClickCornersActive,
         getPlaneInstances: getPlaneInstances,
         /**
          * Which POOL indices are grabbable on this view. One instance covers
@@ -2077,6 +2084,8 @@ function onPlaneChanged(inst, movedIndices, opts) {
         var node = model.pool.nodeAt(indices[i]);
         if (node) model.invalidateNode3D(node.id);
     }
+    // Clicking corners: solve the plane again at once.
+    clickCornersEdited();
     markDirty();      // a drag AND a null-toggle both change what gets saved
     syncPlanes3D();   // drops any plane that lost its last 3D from the scene too
     refreshPlanePanel();
@@ -2195,6 +2204,7 @@ export function setupPlaneDefinition() {
     document.addEventListener('click', onDocumentClickForNodeSelection, true);
 
     setupMeshObjects();
+    setupClickCorners();
 
     var nameInput = document.getElementById('planeSkeletonName');
     if (nameInput) {

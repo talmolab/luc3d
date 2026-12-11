@@ -1336,6 +1336,14 @@
                                                 <button class="panel-btn" id="btnPlaneFill" disabled>Fill</button>
                                                 <button class="panel-btn" id="btnPlaneFit" disabled>Fit</button>
                                             </div>
+                                            <!-- Click the plane's corners straight into the
+                                                 views (K), campy's way of drawing a cage:
+                                                 ui/plane-click-corners.js. Each corner's state
+                                                 shows under it while it is on. -->
+                                            <div class="panel-button-row plane-action-row" style="margin-top:6px">
+                                                <button class="panel-btn" id="btnPlaneClickCorners" aria-pressed="false" title="Click this plane's corners in order in 2 or more views (K). Right click: not seen there; Backspace: undo; Esc: stop">Click corners</button>
+                                            </div>
+                                            <div class="plane-corner-status" id="planeClickCornersStatus" style="display:none;"></div>
                                             <div class="panel-button-row" style="margin-top:6px">
                                                 <button class="panel-btn" id="btnSetOrigin" disabled>Set Origin</button>
                                             </div>

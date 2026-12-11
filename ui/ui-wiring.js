@@ -42,6 +42,7 @@ import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-fram
 import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js';
 // View ▸ Define Planes — "Defining Plane Mode".
 import { togglePlaneMode, syncPlanes3D } from './plane-definition.js';
+import { toggleClickCorners } from './plane-click-corners.js';
 // The Visibility panel's `Planes` section — the four ids, named from the one
 // module that reads them so this file cannot drift from it.
 import { PLANE_VIS_IDS } from './plane-visibility.js';
@@ -2450,6 +2451,8 @@ export function setupUI() {
     // has unwinding to do (Set Origin Mode, the angle dialog, the toolbar lock)
     // and a second entry point would be a second place to forget it.
     setHandler('definePlanes', function () { togglePlaneMode(); });
+    // K: Define Planes' Click corners (ui/plane-click-corners.js); says so outside the mode.
+    setHandler('planeClickCorners', function () { toggleClickCorners(); });
 
     // Single dispatcher for catalog-driven shortcuts. Runs before the structural
     // handlers below; if a catalog action matches it consumes the event.
