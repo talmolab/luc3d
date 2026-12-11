@@ -19695,7 +19695,9 @@ rig. Protocol and shopping list in `PROTOCOL.md`, usage in `README.md`, findings
 
 **CLI.** `uv run --no-project --with numpy --with scipy --with opencv-contrib-python-headless
 --with aniposelib --with matplotlib --with sleap-io python scripts/board_study
-{boards|scan|run|report|simulate}`.
+{boards|scan|run|report|simulate|selftest}`. `selftest` checks a simulated rig against
+its truth and, with `--calibrat3 <checkout>`, calibrat3's `sample_session` re-encoded
+as campy-style HEVC through both engines (`selftest.py`).
 
 **Imports from project modules.** None (Python; reads the same anipose
 `calibration.toml` format LUC3D loads).
