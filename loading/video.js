@@ -3884,6 +3884,15 @@ export class VideoController {
         // must not put its older picture over it. Seeks finishing in order all
         // paint, so stepping faster than frames decode still shows them.
         if (seekNumber < this._lastSeekPainted) return;
+
+        // A view stopped asking for its picture (`moved`): what took over paints, so this
+        // seek paints nothing. Painting the others' pictures and this frame's poses would
+        // leave that view's older picture under them until then. If what took over went
+        // away without painting (playback stopped at once, a resume cancelled), ask again.
+        if (frames.indexOf(moved) >= 0) {
+            if (!stillWanted()) return;
+            return this.seekToFrame(this.state.currentFrame);
+        }
         this._lastSeekPainted = seekNumber;
 
         // Render each frame to its canvas and clear/redraw overlays
@@ -3892,9 +3901,7 @@ export class VideoController {
             var view = views[i];
             var videoFrame = frames[i];
 
-            if (videoFrame === moved) {
-                // no picture asked for in time: this view keeps its picture until the newer seek paints
-            } else if (videoFrame && view.ctx && view.canvas) {
+            if (videoFrame && view.ctx && view.canvas) {
                 // Draw video frame to the main canvas. A cached bitmap can have
                 // been closed while this seek awaited the other views (its view
                 // went off screen: `releaseFrames`) — skip it rather than throw.
