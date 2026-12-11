@@ -16821,6 +16821,49 @@ it, at most `STEP_BUDGET_WAIT_MS`. A class of another arity is never used
 (`stepWrapperUnknown`). `stepWrapperState()` → `{ learnt, probes, unknown }`
 (tests). Test: `tests/e2e/step-decoder-reuse.mjs` §4.
 
+**A refused decoder waits and asks again (`noteDecoderRefusal`, `REFUSAL_HOLD_MS`, `REFUSAL_RETRY_MS`).**
+Chrome refuses a WebCodecs decoder when its hardware slots are full ("Decoder
+initialization failed, too many decoders in use"; HEVC on Linux has no software
+decoder). A refused decoder is closed by its error, so it is never parked and
+its camera has nothing left to reuse. Each fallback asked for another slot at
+once: the step cursor's failure decoded the frame alone (`be.getFrame`, a new
+decoder), and that failure seeked the camera's `<video>` (getFrame's HTML5 path;
+previews loaded their own `<video>`), which takes a decoder too and is not
+frame-accurate. So that camera asked for a new decoder at every step, at the
+limit. Arc B50 VM, 3 users x 8 HEVC cameras, 90 s of random actions
+(`tests/e2e/_diag-step-decoder-count.mjs` with Chrome's media log): on main,
+users in this state went on for the rest of the run (107-490 refusals,
+49-139 `<video>` fallbacks, their `<video>`s suspended 2-10 times against
+9-25 for the others). Now the gate's error handler notes a refusal
+(`isDecoderRefusal`): it closes the oldest parked decoder and holds every new
+stepping decoder on the page off for `REFUSAL_HOLD_MS` (250 ms), doubled at each
+refusal in a row up to `REFUSAL_HOLD_MAX_MS` (1 s); a frame that decodes ends
+the streak. The step cursor and back-step chunk rethrow a refusal, and
+`getFrame` asks WebCodecs again after the hold (`_mbGetFrameAskingAgain`, as
+the same step) for up to `REFUSAL_RETRY_MS` (3 s), and only then seeks the
+`<video>`, so a frame is always shown. `getFrame(frame, { stillWanted })`:
+`seekToFrame` passes whether nothing newer has come (a seek, a scrub target,
+playback or a pending resume); once it is false the step stops asking and
+rejects with `lucidSuperseded`, and that seek paints nothing: no view's
+picture and no poses, since what took over paints (painting the rest would
+leave that view's older picture under the newer poses). If what took over
+went away without painting, it asks again for the current frame. A refused preview
+(`peekFrame`) returns null. `window.LUCID_REFUSAL_HOLD_MS` /
+`LUCID_REFUSAL_RETRY_MS` override them. `decoderRefusalStats()` →
+`{ refused, retried, html5, superseded, streak }` (tests, benches).
+Measured, same VM and run, 15 users per build, alternating rounds: main 4 users
+over 50 refusals (59-359), median 22, 471 `<video>` fallbacks; main with this
+0 over 50 (at most 8), median 4, 0 fallbacks; with the wrapper probe too, at most
+5, median 0, 0 fallbacks. Play, then Pause 30-500 ms later, then steps at once
+(115 times per user): `<video>` fallbacks after a refusal 89 → at most 2, most
+refusals per user 43 → 24. Step latency on a Mac (8 HEVC cameras, no refusals,
+a loaded machine, 4-8 steps per row): inconclusive, 30 steps back held 424/354
+→ 449/441 ms, other rows within run-to-run spread. Where refusals happen (the
+B50, Play then Pause then steps, waiting for each burst's frame; 15 users per
+build): time from the burst's last key to its frame painted p50 1,016 → 1,024
+ms, p90 1,942 → 1,884 ms, max 3,026 → 2,863 ms; refusals per user 54 → 0
+(median), `<video>` fallbacks 215 → 0. Test: `tests/e2e/step-decoder-refusal.mjs`.
+
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
 gate reads the job it is for (step stream, back-step chunk, prefetch, preview)
@@ -17053,7 +17096,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
-- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500); `STEP_DECODER_PARK_MS` (3000); `stepDecoderReuseStats()` → `{ made, reused, parked }`, `stepWrapperState()` → `{ learnt, probes, unknown }` and `stepGateStats()` → `{ made, dropped, openedAnyway, openedAnywayCancelled }` — for tests and benches (above).
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500); `STEP_DECODER_PARK_MS` (3000); `stepDecoderReuseStats()` → `{ made, reused, parked }`, `stepWrapperState()` → `{ learnt, probes, unknown }` and `stepGateStats()` → `{ made, dropped, openedAnyway, openedAnywayCancelled }` — for tests and benches (above); `REFUSAL_HOLD_MS` (250), `REFUSAL_HOLD_MAX_MS` (1000), `REFUSAL_RETRY_MS` (3000), `isDecoderRefusal(e)`, `decoderRefusalStats()` → `{ refused, retried, html5, superseded, streak }` (above).
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
@@ -17083,7 +17126,7 @@ How it behaves:
   being readable, when a frame or Play runs into that again, and when it can be read
   again (see "A video file that has gone away"). One listener: `ui/video-read-status.js`.
 - `OnDemandVideoDecoder` — class. Selected methods: `init(source)`, `fileUnreadable`,
-  `getFrame(frameIndex)` (mediabunny: via `_mbGetFrame`),
+  `getFrame(frameIndex, opts)` (mediabunny: via `_mbGetFrameAskingAgain` → `_mbGetFrame`; `opts.stillWanted`: see "A refused decoder waits and asks again"),
   `peekFrame(frameIndex, width)` (a caller-owned copy scaled to `width`, for the
   seekbar's hover thumbnail, `ui/seekbar-preview.js` — it touches NOTHING
   playback or stepping uses: no `_mbSeekLock`, step cursor, back-prefetch,
