@@ -32,7 +32,7 @@
 // here would mean writing to the user's session folders during a load, which
 // is not what a load is for.
 
-import { compareSessionCalibrations } from '../pose/calibration-compare.js?v=f24f601ba4fb';
+import { compareSessionCalibrations } from '../pose/calibration-compare.js?v=b66ffa6a5346';
 
 /** Thousands separators, matching the origin dialogs. */
 function n(v) {
