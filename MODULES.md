@@ -16842,9 +16842,12 @@ the streak. The step cursor and back-step chunk rethrow a refusal, and
 `getFrame` asks WebCodecs again after the hold (`_mbGetFrameAskingAgain`, as
 the same step) for up to `REFUSAL_RETRY_MS` (3 s), and only then seeks the
 `<video>`, so a frame is always shown. `getFrame(frame, { stillWanted })`:
-`seekToFrame` passes whether no newer seek or scrub target has come; once it
-is false the step stops asking and rejects with `lucidSuperseded`, and that
-view keeps its picture until the newer seek paints. A refused preview
+`seekToFrame` passes whether nothing newer has come (a seek, a scrub target,
+playback or a pending resume); once it is false the step stops asking and
+rejects with `lucidSuperseded`, and that seek paints nothing: no view's
+picture and no poses, since what took over paints (painting the rest would
+leave that view's older picture under the newer poses). If what took over
+went away without painting, it asks again for the current frame. A refused preview
 (`peekFrame`) returns null. `window.LUCID_REFUSAL_HOLD_MS` /
 `LUCID_REFUSAL_RETRY_MS` override them. `decoderRefusalStats()` →
 `{ refused, retried, html5, superseded, streak }` (tests, benches).
@@ -16855,8 +16858,11 @@ over 50 refusals (59-359), median 22, 471 `<video>` fallbacks; main with this
 (115 times per user): `<video>` fallbacks after a refusal 89 → at most 2, most
 refusals per user 43 → 24. Step latency on a Mac (8 HEVC cameras, no refusals,
 a loaded machine, 4-8 steps per row): inconclusive, 30 steps back held 424/354
-→ 449/441 ms, other rows within run-to-run spread; not timed where refusals
-happen. Test: `tests/e2e/step-decoder-refusal.mjs`.
+→ 449/441 ms, other rows within run-to-run spread. Where refusals happen (the
+B50, Play then Pause then steps, waiting for each burst's frame; 15 users per
+build): time from the burst's last key to its frame painted p50 1,016 → 1,024
+ms, p90 1,942 → 1,884 ms, max 3,026 → 2,863 ms; refusals per user 54 → 0
+(median), `<video>` fallbacks 215 → 0. Test: `tests/e2e/step-decoder-refusal.mjs`.
 
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
