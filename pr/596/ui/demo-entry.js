@@ -5,8 +5,8 @@
 // The dock button is for a first visit: it shows only while nothing is
 // loaded, so closing every video panel of a project does not offer it.
 
-import { state } from './app-state.js?v=e76d23005fbd';
-import { loadDemoProject } from '../loading/demo-project.js?v=e76d23005fbd';
+import { state } from './app-state.js?v=9c0da6bc29b2';
+import { loadDemoProject } from '../loading/demo-project.js?v=9c0da6bc29b2';
 
 /** Whether the page was opened with `?demo`. */
 export function demoRequested(search) {

@@ -11,14 +11,16 @@
 // module back. Circular, and safe for the same reason documented in
 // `ui/plane-toolbar-lock.js`: both are read inside function bodies only.
 
-import { interactionManager } from './app-state.js?v=e76d23005fbd';
-import { makeVideoToCanvasTransform } from './overlays.js?v=e76d23005fbd';
-import { overlayDrawSize } from './overlay-window.js?v=e76d23005fbd';
+import { interactionManager } from './app-state.js?v=9c0da6bc29b2';
+import { makeVideoToCanvasTransform } from './overlays.js?v=9c0da6bc29b2';
+import { overlayDrawSize } from './overlay-window.js?v=9c0da6bc29b2';
 import {
     planeEdgesPoolIndices, planeFillOrderPoolIndices, planeCentroid2d,
-} from '../pose/plane-data.js?v=e76d23005fbd';
-import { planeModel, planeState } from './plane-definition.js?v=e76d23005fbd';
-import { planeVisibility } from './plane-visibility.js?v=e76d23005fbd';
+} from '../pose/plane-data.js?v=9c0da6bc29b2';
+import { planeModel, planeState } from './plane-definition.js?v=9c0da6bc29b2';
+import { planeVisibility } from './plane-visibility.js?v=9c0da6bc29b2';
+// Circular too (it imports the hub): call-time use only.
+import { drawClickCornerMarks } from './plane-click-corners.js?v=9c0da6bc29b2';
 
 const PLANE_LABEL_SIZE = 11;
 const NULLED_COLOR = '#777777';
@@ -112,6 +114,8 @@ export function drawPlaneOverlays(view) {
 
     // --- nodes, once each ---
     if (vis.nodes2d) drawPlaneNodes(ctx, model, inst, tf, hovered, view.name);
+    // Clicking corners: the crosses and the red marks (Define Planes only).
+    if (planeState.active) drawClickCornerMarks(ctx, view.name, tf);
 
     // --- plane name at each plane's own centroid ---
     // With the body: the label names the plane, so leaving it behind would put
