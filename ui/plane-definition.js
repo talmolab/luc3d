@@ -209,6 +209,9 @@ import { setStatus, markDirty } from '../import-export/save-load.js';
 import {
     setupMeshObjects, refreshMeshObjectsPanel, getSelectedMeshObject,
 } from './mesh-objects.js';
+// The "campy cage" section (the cage file campy and LUC3D share): the same
+// call-time cycle as the mesh objects'.
+import { setupCampyCagePanel, refreshCampyCagePanel } from './campy-cage-panel.js';
 // Circular (rendering.js imports `drawPlaneOverlays` from here, and
 // triangulation.js imports rendering.js). Safe because every use below is
 // inside a function body, so the binding is resolved at call time rather than
@@ -1715,6 +1718,7 @@ export function refreshPlanePanel() {
     // planes above, so it re-renders whenever they do and never holds its own
     // copy of anything.
     refreshMeshObjectsPanel();
+    refreshCampyCagePanel();
     // LAST, so it can override whatever the renders above decided. Everything
     // in this panel edits plane geometry, and the Set Angle dialog is reading
     // that geometry live — see the edit-lock note in `ui/plane-angle.js`.
@@ -2121,6 +2125,7 @@ var PLANE_SECTION_IDS = [
     'planeActionsDetails',
     'planeAppearanceDetails',
     'meshObjectsDetails',
+    'campyCageDetails',
     'originResultDetails',
 ];
 
@@ -2195,6 +2200,7 @@ export function setupPlaneDefinition() {
     document.addEventListener('click', onDocumentClickForNodeSelection, true);
 
     setupMeshObjects();
+    setupCampyCagePanel();
 
     var nameInput = document.getElementById('planeSkeletonName');
     if (nameInput) {

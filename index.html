@@ -1447,6 +1447,22 @@
                         </details>
                     </div>
 
+                    <!-- The campy cage: the cage file campy and LUC3D share
+                         (`<calibration>.cage.json`, pose/cage-file.js). Open cage
+                         shows only while the session has one; Save writes Define
+                         Planes as one. ui/campy-cage-panel.js. -->
+                    <div class="info-section">
+                        <details class="plane-details" id="campyCageDetails" open>
+                            <summary>campy Cage<button type="button" class="plane-section-info" id="campyCageInfo"></button></summary>
+                            <div class="plane-details-body">
+                                <div class="panel-button-row">
+                                    <button class="panel-btn" id="btnOpenCampyCage" style="display:none;" title="Add the cage beside the calibration to Define Planes: a node per point, a plane per floor and wall, and a mesh object &quot;cage&quot;">Open cage</button>
+                                    <button class="panel-btn" id="btnSaveCampyCage" title="Write these nodes and planes as the calibration's cage file (version 2), its box made from the plane named floor or Ground">Save cage…</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
                     <!-- The output of the whole feature: the transform from the
                          calibration's world frame to the user's. Populated by
                          ui/origin-definition.js; hidden until an origin is set.

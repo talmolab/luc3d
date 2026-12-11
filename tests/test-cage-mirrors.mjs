@@ -24,7 +24,9 @@ console.log('\n1. Reading a cage file');
     const c = parseCampyCage(JSON.stringify(DP0713));
     check(c && c.corners.length === 4 && c.height === 317.5 && Math.abs(Math.hypot(...c.up) - 1) < 1e-12, 'a campy cage parses: 4 corners, a unit up, the height');
     check(parseCampyCage('{"kind": "something else", "corners": []}') === null && parseCampyCage('not json') === null, 'anything else is not a cage');
-    check(parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { corners: DP0713.corners.slice(0, 3) }))) === null, 'three corners is not a cage');
+    const three = parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { corners: DP0713.corners.slice(0, 3) })));
+    check(three && three.corners.length === 3 && cagePlanes(three).length === 0, 'three corners read (campy takes 3 or more), but give no mirrors (they need 4)');
+    check(parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { corners: DP0713.corners.slice(0, 2) }))) === null, 'two corners is not a cage');
     check(parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { height: 0 }))) === null, 'no height is not a cage');
 }
 
