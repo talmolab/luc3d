@@ -16848,7 +16848,13 @@ view keeps its picture until the newer seek paints. A refused preview
 (`peekFrame`) returns null. `window.LUCID_REFUSAL_HOLD_MS` /
 `LUCID_REFUSAL_RETRY_MS` override them. `decoderRefusalStats()` →
 `{ refused, retried, html5, superseded, streak }` (tests, benches).
-Test: `tests/e2e/step-decoder-refusal.mjs`.
+Measured, same VM and run, 15 users per build, alternating rounds: main 4 users
+over 50 refusals (59-359), median 22, 471 `<video>` fallbacks; main with this
+0 over 50 (at most 8), median 4, 0 fallbacks; with the wrapper probe too, at most
+5, median 0, 0 fallbacks. Play, then Pause 30-500 ms later, then steps at once
+(115 times per user): `<video>` fallbacks after a refusal 89 → at most 2, most
+refusals per user 43 → 24. Step latency on a Mac (8 HEVC cameras, no refusals)
+unchanged. Test: `tests/e2e/step-decoder-refusal.mjs`.
 
 **A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
 asks for its decoder synchronously inside `samples()` / `getSample()`, so the
