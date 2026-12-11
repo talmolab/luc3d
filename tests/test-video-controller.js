@@ -160,8 +160,8 @@
         var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
         var state, ctrl, overlayFrames, draws;
 
-        // the decoder answers after `ms`, unless stillWanted() turns false first
-        function slowDecoder(dec, ms) {
+        // the decoder answers after `ms`, unless (when `heeds`) stillWanted() turns false first
+        function slowDecoder(dec, ms, heeds) {
             dec.calls = 0;
             dec.getFrame = function (frameIndex, opts) {
                 var self = this, t0 = performance.now();
@@ -169,7 +169,7 @@
                 self.lastSeekedFrame = frameIndex;
                 return new Promise(function (resolve, reject) {
                     (function poll() {
-                        if (opts && opts.stillWanted && !opts.stillWanted()) {
+                        if (heeds && opts && opts.stillWanted && !opts.stillWanted()) {
                             var e = new Error('moved on'); e.lucidSuperseded = true; reject(e); return;
                         }
                         if (performance.now() - t0 >= ms) { resolve(self._mockCanvas); return; }
@@ -193,7 +193,7 @@
         });
 
         it('paints nothing once playback takes over', async function () {
-            slowDecoder(state.views[1].decoder, 200);
+            slowDecoder(state.views[1].decoder, 200, true);
             var seek = ctrl.seekToFrame(10);
             await sleep(30);
             state.isPlaying = true;            // Play pressed while view 1 waits
@@ -204,8 +204,8 @@
         });
 
         it('asks again when what took over went away without painting', async function () {
-            slowDecoder(state.views[0].decoder, 120);   // still decoding when view 1 is moved past
-            slowDecoder(state.views[1].decoder, 60);
+            slowDecoder(state.views[0].decoder, 120, false);   // still decoding when view 1 is moved past
+            slowDecoder(state.views[1].decoder, 60, true);
             var seek = ctrl.seekToFrame(10);
             await sleep(20);
             state.isPlaying = true;            // Play, then stopped at once with nothing painted
@@ -214,6 +214,7 @@
             await seek;
             assertDeepEqual(overlayFrames, [10], 'frame 10 painted once, after asking again');
             assertEqual(state.views[1].decoder.calls, 2, 'view 1 asked again');
+            assertEqual(state.views[0].decoder.calls, 2, 'view 0 asked again too');
             assertEqual(draws[0], 1, 'view 0 drawn once');
             assertEqual(draws[1], 1, 'view 1 drawn once');
         });
