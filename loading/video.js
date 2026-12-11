@@ -3862,10 +3862,13 @@ export class VideoController {
         var seekNumber = this._seeksStarted = (this._seeksStarted || 0) + 1;
 
         // Decode the shown views in parallel. While Chrome refuses decoders a view asks
-        // again (noteDecoderRefusal), but not once the user has moved on: then it paints
-        // nothing for this frame (`moved`), and the newer seek paints it.
+        // again (noteDecoderRefusal), but not once the user has moved on (a newer seek or
+        // scrub target, or playback starting or about to): then it paints nothing for this
+        // frame (`moved`), and what came next paints.
         var self = this, moved = {};
-        var stillWanted = function () { return self._seeksStarted === seekNumber && self._scrubTarget == null; };
+        var stillWanted = function () {
+            return self._seeksStarted === seekNumber && self._scrubTarget == null && !self._resume && !self.state.isPlaying;
+        };
         var views = this._shownViews();
         var framePromises = views.map(function (view) {
             return view.decoder.getFrame(frameIndex, { stillWanted: stillWanted }).catch(function (e) {
