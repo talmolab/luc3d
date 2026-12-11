@@ -25,7 +25,7 @@ import {
     isViewDocked,
 } from '../ui/app-state.js';
 
-import { Session, Skeleton, Camera, Instance, FrameGroup, Identity } from '../pose/pose-data.js';
+import { Session, Skeleton, Camera, Instance, FrameGroup, Identity, tagFileRow } from '../pose/pose-data.js';
 import {
     makePlaceholderCamera, hasRealCalibration, ensurePlaceholderCameras, cameraNamesFromVideos, cameraNamesInUse,
 } from '../pose/placeholder-cameras.js';
@@ -2632,6 +2632,9 @@ export async function handleLoadSessionFolderSingleSlp() {
                 // instances). See nulledNodesFromOcclusion.
                 var _nn = nulledNodesFromOcclusion(instData.points, instData.occluded, inst.type);
                 if (_nn) inst.nulledNodes = _nn;
+                // ii counts every instance of the camera-frame, user and
+                // predicted: the panel sorts by it, never reads it as "animal N".
+                tagFileRow(inst, ii);
                 fg.addInstance(camName, inst);
             }
         }

@@ -18,7 +18,7 @@ import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
-    markPoints3dFromFile,
+    markPoints3dFromFile, tagFileRow, adoptFileRow,
 } from '../pose/pose-data.js';
 import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js';
 import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion, fileNulledNodes } from './import-track-resolve.js';
@@ -56,6 +56,20 @@ import { adoptProvenanceCage } from '../pose/cage-mirrors.js';
 export async function parseSlpForImport(file, onProgress, opts) {
     if (/\.slp$/i.test(file.name || '')) return await parseSlpWithRawFallback(file, onProgress, opts);
     return await parseSlpH5(file, onProgress, opts);
+}
+
+/**
+ * The pass-1 HAND-LABELLED instance at `points` among `list` (it carries the
+ * file row, pose-data.js `tagFileRow`), for the group member that replaces it.
+ * Looked up apart from the duplicate the caller removes, which may be a
+ * prediction at the same points (a SLEAP file can hold both).
+ */
+function fileRowSource(list, points) {
+    if (!list) return null;
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i]._fileRow != null && instanceMatchesPoints(list[i], points)) return list[i];
+    }
+    return null;
 }
 
 /**
@@ -197,6 +211,7 @@ export async function reconstructInstanceGroupsFromDicts(session, fgDicts, camKe
                 // color. Remove the matching pass-1 duplicate
                 // before adding the metadata-driven replacement.
                 var _dupCamInsts = fg3.instances.get(igCamName);
+                adoptFileRow(inst, fileRowSource(_dupCamInsts, points));
                 if (_dupCamInsts && _dupCamInsts.length > 0) {
                     for (var _dpi = 0; _dpi < _dupCamInsts.length; _dpi++) {
                         if (instanceMatchesPoints(_dupCamInsts[_dpi], points)) {
@@ -425,6 +440,7 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
                 // Remove the matching pass-1 raw-SLP duplicate for this
                 // frame/cam (same rationale as reconstructInstanceGroupsFromDicts).
                 var _dupCamInsts = fg3.instances.get(igCamName);
+                adoptFileRow(inst, fileRowSource(_dupCamInsts, points));
                 if (_dupCamInsts && _dupCamInsts.length > 0) {
                     for (var _dpi = 0; _dpi < _dupCamInsts.length; _dpi++) {
                         if (instanceMatchesPoints(_dupCamInsts[_dpi], points)) {
@@ -1200,6 +1216,11 @@ export async function buildSessionFromSlpData(slpData, slpSessIdx, skeleton, opt
             // restored.
             var _nn = nulledNodesFromOcclusion(instData.points, instData.occluded, inst.type);
             if (_nn) inst.nulledNodes = _nn;
+            // ii2 counts ALL of the camera-frame's instances in the file, user
+            // and predicted, so it is not "animal N". The Model Check panel
+            // only sorts by it to recover the file's order of hand labels
+            // (pose-data.js tagFileRow); never read it as an animal number.
+            tagFileRow(inst, ii2);
             fg.addInstance(camName, inst);
         }
         if (fi > 0 && fi % BATCH === 0) {

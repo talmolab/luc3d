@@ -38,6 +38,7 @@ import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
 } from './frame-counters.js';
+import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js';
 
 // ============================================
 // Reproj/Error visibility
@@ -417,6 +418,8 @@ var _coverRedrawPending = false;
  * zoom redraw sharpens it, as before).
  */
 export function noteOverlayViewTransform(view) {
+    // The Model Check mark's canvas follows the zoom's scale (it repaints once, only on its own view and frame).
+    modelCheckViewTransformed(view);
     if (!view || !view.overlayCanvas || !videoController) return;
     var plan = view._overlayPlan;
     var zs = view.zoom ? view.zoom.scale : 1;
@@ -485,6 +488,10 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     if (editGroupState && frameIdx !== state.currentFrame) {
         finishEditGroup();
     }
+
+    // The Model Check mark reads the instances afresh for this draw (an edit, a
+    // lazy frame arriving) and repaints once after it, on its own frame only.
+    modelCheckBeforeDraw(frameIdx);
 
     const frameGroup = state.session.getFrameGroup(frameIdx);
     const instanceGroups = getInstanceGroupsForFrame(frameIdx);
@@ -710,6 +717,9 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             }
         }
 
+        // The selected Model Check entry's view and frame: no node names but the mark's own.
+        var quietLabels = modelCheckQuietsLabels(view, vFrameGroup ? vFrameGroup.frameIdx : frameIdx);
+
         // A windowed canvas is drawn through a transform from the full virtual
         // canvas; the context is put back to identity after the planes, so
         // anything else clearing it (`loading/video.js`) clears the real canvas.
@@ -732,9 +742,9 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             showErrors: vis.showErrors,
             showSymmetryEdges: vis.showSymmetryEdges,
             symmetryEdgeWeight: vis.symmetryEdgeWeight,
-            userOpts: vis.userOpts,
+            userOpts: quietLabels ? Object.assign({}, vis.userOpts, { showLabels: false }) : vis.userOpts,
             predictedOpts: vis.predictedOpts,
-            reprojOpts: vis.reprojOpts,
+            reprojOpts: quietLabels ? Object.assign({}, vis.reprojOpts, { showLabels: false }) : vis.reprojOpts,
             videoWidth: view.videoWidth,
             videoHeight: view.videoHeight,
             // The FULL virtual canvas, not the (possibly windowed) element.
