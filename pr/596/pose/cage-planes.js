@@ -11,10 +11,10 @@
 // new ones, as `PlaneNodePool` never reuses an id. Its 2D goes into the
 // session's placements map the model has attached, by node id.
 
-import { PlaneNode, defaultNodeColor } from './plane-nodes.js?v=057fd9c469a7';
-import { PlaneSkeleton } from './plane-data.js?v=057fd9c469a7';
-import { serializePlaneNodes, serializePlanes, serializePlanePlacements } from './plane-serialization.js?v=057fd9c469a7';
-import { cageToPlaneData, cageFileFromPlaneData } from './cage-file.js?v=057fd9c469a7';
+import { PlaneNode, defaultNodeColor } from './plane-nodes.js?v=e76d23005fbd';
+import { PlaneSkeleton } from './plane-data.js?v=e76d23005fbd';
+import { serializePlaneNodes, serializePlanes, serializePlanePlacements } from './plane-serialization.js?v=e76d23005fbd';
+import { cageToPlaneData, cageFileFromPlaneData } from './cage-file.js?v=e76d23005fbd';
 
 // Ids the model has never handed out: `start` is its next fresh id. Keeps a
 // cage id at or past it, else gives the next free one. -> Map(cage id -> id)
@@ -28,7 +28,8 @@ function remapIds(ids, start) {
 
 /**
  * Open `cage` (pose/cage-file.js `readCage`) in `model` for a session with
- * `cameras`: a node per point, a plane per plane, the clicks (and the other
+ * `cameras`: a node per point, a plane per plane with its outline as its
+ * connections, the clicks (and the other
  * points reprojected, `derived`) on the views named as the cameras, and a mesh
  * object "cage" grouping the planes. The model's placements map is the
  * session's (`planeModel()` attaches it).
@@ -56,7 +57,8 @@ export function addCageToModel(model, cage, cameras) {
     });
 
     data.planes.forEach(function (d) {
-        var plane = new PlaneSkeleton(planeIds.get(d.id), d.name, d.nodeIds.map(function (i) { return nodeIds.get(i); }), []);
+        var edges = (d.edges || []).map(function (e) { return [nodeIds.get(e[0]), nodeIds.get(e[1])]; });
+        var plane = new PlaneSkeleton(planeIds.get(d.id), d.name, d.nodeIds.map(function (i) { return nodeIds.get(i); }), edges);
         if (d.color) plane.color = d.color;
         model.adoptPlane(plane);
     });

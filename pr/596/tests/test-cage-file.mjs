@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
     readCage, cageArena, cageForCameras, cageRigidMove, cageClickError, cageToPlaneData,
-    cageFileFromPlaneData, planeRole, rotationVector, rodrigues, CAGE_CHECK_PX,
+    cageFileFromPlaneData, planeRole, rotationVector, rodrigues, planeOutline, CAGE_CHECK_PX,
 } from '../pose/cage-file.js';
 import { parseCampyCage, cagePlanes, cageFromProvenance } from '../pose/cage-mirrors.js';
 import { cageViewFrame } from '../pose/view-frame.js';
@@ -106,7 +106,9 @@ console.log(`\n${n++}. Define Planes, from a cage file`);
     check(d.planeNodes[6].pin === 'plane-locked' && !d.planeNodes[5].pin, 'and its pin');
     check(JSON.stringify(d.planes.map(q => q.nodeIds)) === JSON.stringify(cage.planes.map(q => q.points)), 'a plane per plane, its points as nodeIds');
     check(d.meshObject.name === 'cage' && d.meshObject.planeIds.length === 5, 'a mesh object "cage" grouping them');
-    check(d.planePlacements.map(p => p.view).join() === 'top,left', 'placed in the two clicked views only');
+    check(d.planePlacements.map(p => p.view).join() === 'top,left,right', 'placed in every camera that sees it, clicked or not');
+    const right = d.planePlacements[2];
+    check(right.planes.length === 5 && right.points.length === 9 && right.points.every(p => p.derived), 'where nothing is clicked: every plane, every point reprojected');
     const top = d.planePlacements[0];
     const clicked = top.points.filter(p => !p.derived).map(p => p.n);
     check(JSON.stringify(clicked) === '[1,2,3,4]', 'its clicks are clicks');
@@ -168,7 +170,7 @@ console.log(`\n${n++}. In a live plane model: open, save, open again`);
     const cage = readCage(read('v2-planes-only.cage.json'));
     const m1 = new PlaneModel();
     const got = addCageToModel(m1, cage, CAMS);
-    check(got.nodes === 9 && got.planes === 5 && !got.renumbered && got.views.join() === 'top,left', 'a fresh model keeps the file\'s ids');
+    check(got.nodes === 9 && got.planes === 5 && !got.renumbered && got.views.join() === 'top,left,right', 'a fresh model keeps the file\'s ids');
     check(m1.meshObjects.objects.length === 1 && m1.meshObjects.objects[0].name === 'cage' && m1.meshObjects.objects[0].planeIds.length === 5,
         'a mesh object "cage" with the five planes');
     check(m1.pool.getNode(7).pin === 'plane-locked' && m1.pool.getNode(5).hasPoint3d(), 'pins and 3D kept');
@@ -192,10 +194,48 @@ console.log(`\n${n++}. In a live plane model: open, save, open again`);
     check(m3.getInstance('top').getX(0) === 10 && m3.getInstance('top').numNodes === 10, 'and their 2D');
     const ground = m3.planes.find(q => q.name === 'Ground');
     check(ground.nodeIds.map(i => m3.pool.getNode(i).name).join() === 'D,C,B,A,origin', 'the cage\'s membership follows its new ids');
+    const named = (q) => q.edges.map(e => e.map(i => m3.pool.getNode(i).name).join('-')).join(' ');
+    check(ground.edges.length === 4 && ['A', 'B', 'C', 'D'].every(x => named(ground).split(/[ -]/).filter(y => y === x).length === 2),
+        `and its outline follows them, origin left off (${named(ground)})`);
     const f3 = cageFileFromModel(m3, m3.placements, CAMS);
     check(f3.points.length === 9 && f3.planes.length === 6 && sameRing(f3.corners, cage.corners, 1e-3), 'saved: the box is the cage\'s; the node with no 3D is left out');
     const meta = cagePlaneMetadata(cage, CAMS);
     check(meta.planeNodes.length === 9 && meta.planes.length === 5, 'its plane metadata, for planeMetadataConflict');
+}
+
+console.log(`\n${n++}. A plane's outline: a closed loop round its edge, in order`);
+{
+    const loopOf = (edges) => {
+        const next = new Map();
+        edges.forEach(([a, b]) => { (next.get(a) || next.set(a, []).get(a)).push(b); (next.get(b) || next.set(b, []).get(b)).push(a); });
+        if (![...next.values()].every(v => v.length === 2)) return null;
+        const start = edges[0][0], ring = [start];
+        let prev = null, cur = start;
+        for (;;) { const nx = next.get(cur).find(x => x !== prev); if (nx === start) break; ring.push(nx); prev = cur; cur = nx; if (ring.length > edges.length) return null; }
+        return ring.length === edges.length ? ring : null;
+    };
+    const ring = (edges) => { const r = loopOf(edges); return r ? r.join('') : null; };
+    const sameLoop = (edges, want) => {
+        const r = ring(edges); if (!r) return false;
+        const rr = r + r, back = r.split('').reverse().join('');
+        return r.length === want.length && (rr.includes(want) || (back + back).includes(want));
+    };
+    // The real sample's floor (an "origin" inside) and its front wall, listed corner, corner, top, top.
+    const P = new Map([
+        [1, { xyz: [95.6, 203.1, 0] }], [2, { xyz: [214.0, -285.3, 0] }], [3, { xyz: [-244.2, -225.0, 0] }],
+        [4, { xyz: [-58.8, 190.6, 0] }], [5, { xyz: [0, 0, 0] }],
+        [7, { xyz: [99.3, 208.4, 185.5] }], [9, { xyz: [-72.2, 194.0, 164.1] }],
+    ]);
+    check(sameLoop(planeOutline([1, 2, 3, 4, 5], P), '1234'), 'a floor: the ring of its corners, the point inside left off');
+    check(sameLoop(planeOutline([1, 4, 7, 9], P), '1497'), 'a wall listed A, D, F, H: its four sides (A-D, D-H, H-F, F-A)');
+    check(sameLoop(planeOutline([1, 2, 3], P), '123'), 'three points: a triangle');
+    check(JSON.stringify(planeOutline([1, 2], P)) === '[[1,2]]' && planeOutline([1], P).length === 0, 'two points: one line; one: none');
+    const flat = new Map([[1, { xyz: [0, 0, 0] }], [2, { xyz: [1, 0, 0] }], [3, { xyz: [2, 0, 0] }], [4, {}]]);
+    check(sameLoop(planeOutline([3, 1, 4, 2], flat), '3142'), 'points in a line or without 3D: the listed order');
+    const d = cageToPlaneData(readCage(read('v1-box.cage.json')), CAMS);
+    check(d.planes.every(q => q.edges.length === 4 && loopOf(q.edges)), 'a version 1 box: every plane outlined by four sides');
+    const file = cageFileFromPlaneData(cageToPlaneData(readCage(read('v2-planes-only.cage.json')), CAMS), CAMS);
+    check(file.planes.every(q => !('edges' in q)), 'the cage file keeps no edges');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

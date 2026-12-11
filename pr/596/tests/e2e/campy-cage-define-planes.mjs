@@ -66,11 +66,11 @@ try {
     const video = Buffer.from(await page.evaluate(async () => {
         const enc = await import('/ui/video-encode.js');
         const canvas = document.createElement('canvas');
-        canvas.width = 160; canvas.height = 128;
+        canvas.width = 1280; canvas.height = 1024;
         const cctx = canvas.getContext('2d');
-        const wr = await enc.createMp4Writer({ canvas, width: 160, height: 128, fps: 20,
+        const wr = await enc.createMp4Writer({ canvas, width: 1280, height: 1024, fps: 20,
             bitrate: 300000, frameCount: 6, keyFrameEveryFrames: 3 });
-        for (let i = 0; i < 6; i++) { cctx.fillStyle = 'rgb(' + (30 * i) + ',60,90)'; cctx.fillRect(0, 0, 160, 128); await wr.addFrame(i); }
+        for (let i = 0; i < 6; i++) { cctx.fillStyle = 'rgb(' + (30 * i) + ',60,90)'; cctx.fillRect(0, 0, 1280, 1024); await wr.addFrame(i); }
         const buf = new Uint8Array(await (await wr.finish()).blob.arrayBuffer());
         let s = ''; for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]);
         return btoa(s);
@@ -131,11 +131,65 @@ try {
     check(p1.nodes.length === 9 && p1.nodes.map(n => n.name).join() === 'A,B,C,D,origin,E,F,G,H', `a node per point (${p1.nodes.map(n => n.name)})`);
     check(p1.planes.length === 5 && p1.planes[0].name === 'Ground' && p1.planes[0].nodeIds.join() === '4,3,2,1,5', 'a plane per plane, its points in order');
     check(p1.objects.length === 1 && p1.objects[0].name === 'cage' && p1.objects[0].planeIds.length === 5, 'a mesh object "cage" grouping them');
-    check(p1.views.join() === 'left,top', `placed on the clicked views (${p1.views})`);
+    check(p1.views.join() === 'left,right,top', `placed in every view that sees it, clicked or not (${p1.views})`);
     check(p1.nodes[0].color === '#ff5252' && p1.nodes[6].pin === 'plane-locked', 'colours and pins kept');
     check(/Opened the campy cage: 9 nodes, 5 planes/.test(p1.status), `status: ${p1.status}`);
     const dirty = await page.evaluate(() => window.__lucid.state.isDirty);
     check(dirty === true, 'the project is marked changed');
+    console.log('\n2b. The opened cage draws as lines, as campy-live-view draws it');
+    const outline = await page.evaluate(async () => {
+        const pd = await import('/ui/plane-definition.js');
+        const R = await import('/ui/rendering.js');
+        const AS = await import('/ui/app-state.js');
+        const m = pd.planeModel();
+        R.drawAllOverlays(AS.state.currentFrame || 0);
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        // Ink at the middle of each side: the floor's (A-B-C-D, origin inside)
+        // and the uprights (A-E, B-F, C-G, D-H), in a clicked view (top) and
+        // one with no click (right), where the cage is reprojected.
+        const SIDES = [[1, 2], [2, 3], [3, 4], [4, 1], [1, 6], [2, 7], [3, 8], [4, 9]];
+        const inkIn = (name) => {
+            const v = AS.state.views.find(x => x.name === name);
+            const inst = m.getInstance(name);
+            const c = v.overlayCanvas, ctx = c.getContext('2d');
+            const sx = c.width / v.videoWidth, sy = c.height / v.videoHeight;
+            return SIDES.map(([a, b]) => {
+                const ia = m.pool.indexOf(a), ib = m.pool.indexOf(b);
+                if (!inst || !inst.hasPoint(ia) || !inst.hasPoint(ib)) return -1;
+                const px = Math.round((inst.getX(ia) + inst.getX(ib)) / 2 * sx), py = Math.round((inst.getY(ia) + inst.getY(ib)) / 2 * sy);
+                if (px < 2 || py < 2 || px > c.width - 3 || py > c.height - 3) return 'off';
+                const d = ctx.getImageData(px - 2, py - 2, 5, 5).data;
+                let n = 0;
+                // A line's ink (the floor's or, on a side it shares, a wall's: drawn once over the other).
+                for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 100) n++;
+                return n;
+            });
+        };
+        const ink = { top: inkIn('top'), right: inkIn('right') };
+        const grp = AS.viewport3d && AS.viewport3d.scene.children.find(ch => ch.name === 'planes');
+        let edges3d = 0;
+        if (grp) for (const g of grp.children) for (const ch of g.children) if (/^planeEdge_/.test(ch.name)) edges3d++;
+        return {
+            planes: m.planes.map(p => ({ name: p.name, filled: !!p.filled, edges: p.edges.map(e => e.slice()) })),
+            ink, has3d: !!AS.viewport3d, edges3d,
+        };
+    });
+    const loop = (edges, ids) => {
+        const deg = new Map();
+        edges.forEach(([a, b]) => { deg.set(a, (deg.get(a) || 0) + 1); deg.set(b, (deg.get(b) || 0) + 1); });
+        return edges.length === ids.length && ids.every(i => deg.get(i) === 2) && deg.size === ids.length;
+    };
+    const ground = outline.planes[0];
+    check(loop(ground.edges, [1, 2, 3, 4]), `the floor's outline is a closed loop round A-B-C-D, origin left off (${JSON.stringify(ground.edges)})`);
+    const wallIds = { 'wall A': [1, 2, 7, 6], 'wall B': [2, 3, 8, 7], 'wall C': [3, 4, 9, 8], 'wall D': [4, 1, 6, 9] };
+    check(outline.planes.slice(1).every(p => loop(p.edges, wallIds[p.name])), 'each wall is outlined by its four sides');
+    check(outline.planes.every(p => !p.filled), 'no fill: lines only, as campy draws');
+    for (const view of ['top', 'right']) {
+        const on = outline.ink[view].filter(n => n !== 'off');
+        check(on.length >= 6 && on.every(n => n >= 3), `the floor's sides and the uprights are drawn in ${view} (ink at each side's middle: ${outline.ink[view]})`);
+    }
+    check(outline.has3d && outline.edges3d === 20, `and in 3D: ${outline.edges3d} edges (4 floor + 4 x 4 walls)`);
+
     await page.click('#btnOpenCampyCage');
     const p1b = await planes();
     check(p1b.nodes.length === 9 && p1b.planes.length === 5 && /already open/.test(p1b.status), 'a second Open changes nothing, and says so');
@@ -195,7 +249,7 @@ try {
     check(JSON.stringify(round(p2.nodes)) === JSON.stringify(round(edited)), 'the same nodes (ids, names, colours, pins, 3D)');
     check(JSON.stringify(p2.planes) === JSON.stringify(p1.planes) && JSON.stringify(p2.objects) === JSON.stringify(p1.objects),
         'the same planes and mesh object');
-    check(p2.views.join() === 'left,top', 'placed on the same views');
+    check(p2.views.join() === 'left,right,top', 'placed on the same views');
 
     console.log('\n6. A cage drawn on other cameras is refused');
     const other = fs.readFileSync(path.join(FIX, 'v2-other-calibration.cage.json'), 'utf8');
