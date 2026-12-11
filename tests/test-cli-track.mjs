@@ -20,6 +20,9 @@
  *     --settings skips it, and so does --no-triangulate.
  *  8. the platform: DiskFile reads lazily and slices like a File, and the
  *     import map resolves the page's bare specifiers.
+ *  9. --ids-to-tracks (Tracks > Propagate IDs -> Tracks): one track per
+ *     identity, every grouped pose on its identity's track, ungrouped poses
+ *     trackless, and nothing else in the file changes.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -169,6 +172,47 @@ try {
     const map = buildImportMap();
     check(['h5wasm', 'mediabunny', 'pako', 'yaml'].every(k => map.has(k)) && /lib\/h5wasm\/hdf5_hl\.js$/.test(map.get('h5wasm')),
         "the import map resolves index.html's bare specifiers");
+
+    console.log('-- 9. --ids-to-tracks --');
+    r = run(['--slp', ...cams, '--calibration', calib, '--num-animals', '3', '--ids-to-tracks', '--out', path.join(tmp, 't.slp')]);
+    check(r.status === 0, 'exit 0', r.stderr.slice(-400));
+    const changedM = /Propagate IDs -> Tracks: 3 tracks \(track_0, track_1, track_2\), ([\d,]+) poses changed track/.exec(r.stderr);
+    check(changedM && Number(changedM[1].replace(/,/g, '')) > 0, 'reports 3 tracks named after the identities, and poses moved: ' +
+        ((r.stderr.match(/Propagate IDs.*$/m) || [''])[0]));
+    const t = await digestSlp(path.join(tmp, 't.slp'));
+    check(/^tracks track_0,track_1,track_2$/m.test(t.text), 'the saved track list is one track per identity: ' +
+        ((t.text.match(/^tracks .*$/m) || [''])[0]));
+    // Every member of a group on one track, and each identity on its own track in every frame.
+    // A pose reads "<camera>:<type letter><track>@<score>[<keypoints, space-separated>]".
+    const tracksIn = (text) => [...text.matchAll(/(?:^|\] )[\w-]+:[a-z](null|-?\d+)@/g)].map(m => m[1]);
+    const idTrack = new Map();
+    let groupsSeen = 0, badGroups = 0, ungrouped = 0, ungroupedWithTrack = 0;
+    for (const line of t.text.split('\n')) {
+        const g = /^ {2}G (\S+) \S+ \{(.*)\} /.exec(line);
+        if (g) {
+            groupsSeen++;
+            const tr = new Set(tracksIn(g[2]));
+            const only = tr.size === 1 ? [...tr][0] : null;
+            if (only == null || only === 'null') { badGroups++; continue; }
+            if (!idTrack.has(g[1])) idTrack.set(g[1], new Set());
+            idTrack.get(g[1]).add(only);
+        }
+        const u = /^ {2}U (.*)$/.exec(line);
+        if (u && u[1]) for (const tr of tracksIn(u[1])) { ungrouped++; if (tr !== 'null') ungroupedWithTrack++; }
+    }
+    const pairs = [...idTrack].map(([id, s]) => id + '->' + [...s].join('|')).sort();
+    check(groupsSeen === a.groups && badGroups === 0, 'every group\'s poses share one track (' + groupsSeen + ' groups, ' + badGroups + ' mixed or trackless)');
+    check(pairs.length === 3 && [...idTrack.values()].every(s => s.size === 1) && new Set(pairs.map(p => p.split('->')[1])).size === 3,
+        'each identity has its own track in every frame: ' + pairs.join(', '));
+    check(ungroupedWithTrack === 0, 'poses in no group are left with no track (' + ungrouped + ' of them)');
+    // Apart from the tracks, the same file as without the option.
+    const noTracks = (d) => noKeys(d).replace(/^(tracks|frameIdentityMap) .*\n/mg, '').replace(/(:[a-z])(null|-?\d+)@/g, '$1@');
+    check(!firstDifference(noTracks(a), noTracks(t)) && compare3d(a, t, 0).ok && compare3d(a, t, 0, 'unsmoothed3d').ok,
+        'nothing but the tracks changes: same identities, groups, poses and 3D', firstDifference(noTracks(a), noTracks(t)) || undefined);
+    r = run(['--slp', ...cams, '--calibration', calib, '--num-animals', '3', '--no-triangulate', '--ids-to-tracks', '--out', path.join(tmp, 't2.slp'), '--quiet']);
+    check(r.status === 0 && /^tracks track_0,track_1,track_2$/m.test((await digestSlp(path.join(tmp, 't2.slp'))).text),
+        'with --no-triangulate too (straight after Track All)');
+    check(/--ids-to-tracks/.test(run(['--help']).stdout), '--help lists it');
 } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
 }

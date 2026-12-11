@@ -19519,7 +19519,7 @@ cluster array jobs. Usage and cluster notes: `cli/README.md`.
 
 **Purpose.** `node cli/track.mjs --slp <project.slp | per-camera .slp files>
 [--calibration calibration.toml] --num-animals N|auto --out tracked.slp
-[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--settings settings.json]`. Loads like File ▸
+[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--ids-to-tracks] [--settings settings.json]`. Loads like File ▸
 Load SLP (`buildSessionFromSlpData`) or Load Session Folder
 (`parseSlpH5` columnar + `addCameraSlpDataToSession` + `moveInstancesToUnlinked`,
 files matched to calibration cameras by folder, then file name, or `CAM=path`),
@@ -19533,7 +19533,10 @@ ID-switch check by body size as `runTrackingPass` does (`autoSwitchCheck`, on th
 tracker's 3D, before Triangulate All: `checkSizeSwitches` + `recordIdSwitchResults`),
 so the file carries the same `idSwitchReview`; without `--fps` (the app reads the rate
 from the video) it is skipped and says so. Not run (it reads the videos): the image
-check. `--settings` takes the app's stored settings JSON
+check. `--ids-to-tracks` runs Tracks ▸ Propagate IDs → Tracks last, before the
+save (`Session.propagateIdentitiesToTracks`, per session; skipped and said when
+`identityTrackPlan()` names no track, where the step would leave every pose
+trackless). `--settings` takes the app's stored settings JSON
 (`useSettingsSnapshot`). Exports `parseArgs`, `main`.
 
 **Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app
