@@ -20,6 +20,8 @@
  *  6. A cage drawn on other cameras is refused, and the load's status says so.
  *  7. With Define Planes left on, Open cage follows each load: shown for a
  *     folder with a cage, hidden for one without, and shown again.
+ *  8. A floor corner whose clicked views disagree (two moved, one not) is
+ *     refused at Save, naming the view that is off; turned off there, it saves.
  *
  * Run: node tests/e2e/campy-cage-define-planes.mjs
  */
@@ -328,6 +330,39 @@ try {
     check(!p7.openShown && p7.nodes.length === 0, 'a folder without one: Open cage hides, no nodes');
     await loadFolder(dirA);
     check((await planes()).openShown && await modeOn(), 'a cage again: Open cage shows, the mode never left');
+
+    console.log('\n8. A floor corner whose views disagree is not saved');
+    await page.click('#btnOpenCampyCage');
+    // B clicked in all three views, then moved 150 along y in top and right; left keeps the old click.
+    await page.evaluate(async () => {
+        const pd = await import('/ui/plane-definition.js');
+        const { reprojectPointCamera } = await import('/pose/triangulation.js');
+        const m = pd.planeModel(), cb = pd.planeInteractionCallbacks(), i = m.pool.indexOf(2);
+        const cams = window.__lucid.state.session.cameras, cam = (n) => cams.find(c => c.name === n);
+        const X = Array.from(m.pool.getNode(2).xyz), moved = [X[0], X[1] + 150, X[2]];
+        for (const [view, at] of [['right', X], ['top', moved], ['right', moved]]) {
+            const inst = m.ensureInstance(view), xy = reprojectPointCamera(at, cam(view));
+            inst.setPoint(i, xy[0], xy[1]);
+            cb.onPlaneChanged(inst, [i], { moved: true });
+        }
+        window.__downloads = 0;
+    });
+    page.on('download', () => page.evaluate(() => { window.__downloads++; }).catch(() => {}));
+    await page.click('#btnSaveCampyCage');
+    await page.waitForTimeout(500);
+    const r8 = await page.evaluate(() => ({ status: document.getElementById('statusText').textContent, downloads: window.__downloads }));
+    check(/^Cage not saved: B: left is \d+ px from where the others put it: drag it there, or turn it off in that view \(right click\)$/.test(r8.status) && r8.downloads === 0,
+        `refused, naming the corner and the view that is off; nothing written (${r8.status})`);
+    // Turned off in left (a right click on it): the cameras left agree, and it saves.
+    await page.evaluate(async () => {
+        const pd = await import('/ui/plane-definition.js');
+        const m = pd.planeModel(), inst = m.getInstance('left'), i = m.pool.indexOf(2);
+        inst.nulledNodes.add(i);
+        pd.planeInteractionCallbacks().onPlaneChanged(inst, [i], { moved: false });
+    });
+    const [dl8] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#btnSaveCampyCage')]);
+    const f8 = JSON.parse(fs.readFileSync(await dl8.path(), 'utf8'));
+    check(f8.corners.length === 4 && f8.reproj_px !== null && f8.reproj_px < 1, `then saved, its corners on their clicks (reproj_px ${f8.reproj_px})`);
 } catch (e) {
     console.log('  ✗ threw:', e && e.stack || e);
     fails++;

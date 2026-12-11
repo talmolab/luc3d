@@ -4861,7 +4861,8 @@ point such as the floor's "origin" is left off; in a line or without 3D, the
 listed order; the cage file keeps no edges); `cageFileFromPlaneData(lucid,
 cameras, opts)` → a version 2 file (clicks only from non-`derived`, non-`off`
 2D; nodes without 3D left out; `role` from the name; `made: "luc3d"`; keys in
-campy's order); `planeRole(name)`, `cameraPoses(cameras)`, `cameraPose`,
+campy's order); `floorPlane(planes)` (role "floor", else named floor or
+ground: the plane the box is made from); `planeRole(name)`, `cameraPoses(cameras)`, `cameraPose`,
 `projectToPixel(cam, X)` (distorted pixels, null behind), `rodrigues`,
 `rotationVector`, small vector helpers; the constants `CAGE_KIND`,
 `CAGE_VERSION`, `CAGE_HEIGHT`, `CAGE_MARGIN`, `CAGE_CHECK_PX`, `CAGE_REBASE_MM`,
@@ -9739,9 +9740,15 @@ from where the point lands in its camera (own pixels); `agree` within
 the one without which the others agree best is named in `off` (its name, the
 others' point `X`, where that lands in it `at`, and `px` from its click) if the
 others then agree. `cornerLine` and `cornersSummary` are the panel's words
-(`fine` / `warn` / `need`). DOM-free.
+(`fine` / `warn` / `need`). `cornerMajority(obs, tol)`: when one view alone is
+not the answer, every pair proposes the corner, the one most views land within
+`tol` of wins (then the smaller error), solved again from those; a strict
+majority of 2+ names the rest in `off` (name, `at`, `px`), else `off` is null.
+`cornerSaveProblem(node, obs, tol)` → why the corner stops a cage save ("floor
+2: sideL, top, topL are 28 px from where the others put it: …"), or null. DOM-free.
 
-**Imports.** `./triangulation-core.js`. **Imported by** `ui/plane-click-corners.js`.
+**Imports.** `./triangulation-core.js`. **Imported by** `ui/plane-click-corners.js`,
+`ui/campy-cage-panel.js` (`cornerSaveProblem`).
 **Coverage.** `tests/test-plane-corner-check.mjs`.
 
 ---
@@ -9843,7 +9850,10 @@ cage… first solves again any plane node whose 3D a 2D drag cleared, from its
 clicks in 2+ views (`solveCageNodesWithout3d`: undistorted DLT, the node's plane
 lock; only those nodes, so unclicked tops keep theirs), and refuses with a
 status naming a node it cannot ("floor 1 has no 3D: click it in a second
-view"), never writing a shorter floor. It writes Define Planes as a version 2
+view"), never writing a shorter floor; and refuses when a floor corner's clicked
+views disagree by more than 12 px (`cageFloorProblems`, `cornerSaveProblem`,
+naming the corner and the views that are off), as campy does, so the file's
+`reproj_px` cannot loosen campy's check. It writes Define Planes as a version 2
 file (`cageFileFromModel`): beside the
 calibration in the opened folder when `session._recordingFolder` and
 `session.calibrationFilePath` allow it (readwrite permission asked on the click;
@@ -9854,14 +9864,15 @@ plane-less model disables Save; no floor plane → an error status.
 **Exports.** `setupCampyCagePanel()`, `refreshCampyCagePanel()` (both from
 `ui/plane-definition.js`), `openCampyCage()`, `saveCampyCage()` (async →
 `{name, where: 'folder'|'download', file}` or null), `solveCageNodesWithout3d(model,
-cameras)` → `{solved, missing: [{name, views}]}`, `cageFileNameFor(calibrationName)`,
+cameras)` → `{solved, missing: [{name, views}]}`, `cageFloorProblems(model, cameras)` →
+[string], `cageFileNameFor(calibrationName)`,
 `CAMPY_CAGE_INFO`.
 
 **Imports.** `./app-state.js`, `./plane-definition.js` (call-time cycle),
 `../import-export/save-load.js`, `../import-export/file-io.js`,
 `../import-export/plane-metadata.js`, `./info-tip.js`, `./view-frame-3d.js`,
 `../pose/cage-planes.js`, `../pose/cage-file.js`, `../pose/triangulation.js`
-(`triangulatePoints`). **Imported by.**
+(`triangulatePoints`), `../pose/plane-corner-check.js`. **Imported by.**
 `ui/plane-definition.js`. **Tests.** `tests/e2e/campy-cage-define-planes.mjs`.
 
 ### ui/seekbar-markers.js
