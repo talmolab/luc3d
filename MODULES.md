@@ -688,7 +688,8 @@ negotiable: `InstanceGroup.points3d` across every session it is handed, the 3D o
 any group kept aside (`session.outsideGroups`, not shown but in the same world, and
 not in the dialog's tally), the plane node pool, each plane's stored fit, every
 camera, and each session's campy cage (`session.campyCage`: corners as points, up
-as a direction; the plan's `cages`, replaced by a new object, never edited in
+as a direction, a version 2 cage's named points and stored cameras with them,
+`pose/cage-file.js` `movedCage`; the plan's `cages`, replaced by a new object, never edited in
 place). 2D data is invariant and is not touched.
 
 **The `sessions` argument is the SUBSET the user chose** — no function here
@@ -4787,15 +4788,20 @@ inline path). **Tests.** `tests/e2e/animal-outlines.mjs` (the pool's workers).
 
 **Purpose.** The arena's floor and walls as mirrors, from a campy cage
 (`<calibration>.cage.json`, written by campy's `campy-cage` from the box's
-printed grid, in the calibration's units). Import-free, DOM-free. A mouse near a
+printed grid, or by LUC3D's Define Planes; in the calibration's units). DOM-free;
+reads the file through `pose/cage-file.js`. A mouse near a
 glossy wall shows a mirror image as bright as itself; where the image touches
 the mouse, only the 3D pose mirrored across the wall says which pixels are the
 image (`ui/animal-outlines.js` `bodyMirrors`, `pose/outline-core.js`).
 
 **Exports.** `isCampyCageName(name)` (`*.cage.json`); `parseCampyCage(text)` →
-`{corners (4, the floor's, in order), up (unit), height, units}` or null;
+`pose/cage-file.js` `readCage`'s cage (version 1 or 2: 3 or more corners) or null;
 `cagePlanes(cage)` → the floor, then a wall per floor edge, each `{name, point,
-normal (into the box), quad}`; `mirroredPoint(X, plane)`;
+normal (into the box), quad}`, for a floor of exactly 4 corners (else `[]`);
+`cageFromFile(text, cameras)` → `{cage, reason, moved}`: the cage file beside the
+calibration moved with its own `cameras` when 2+ of them are the session's moved
+rigidly, then refused when its corners land more than `reproj_px` + 10 px from
+their clicks (`cageForCameras`); `mirroredPoint(X, plane)`;
 `reflectionVisible(C, X, Xm, plane)` (camera and point on the box's side, and
 the line from the camera to the image crosses the plane inside its quad).
 `CAMPY_CAGE_PROVENANCE_KEY` (`'campy-cage'`), `CAGE_REBASE_MM` (1),
@@ -4803,27 +4809,94 @@ the line from the camera to the image crosses the plane inside its quad).
 the provenance has no campy-label-pack cage, else `{cage, reason}`: the cage
 moved from the stored cameras' world into `cameras`' (by name; R = R_c'ᵀ·R_c,
 t = R_c'ᵀ·(t_c − t_c') from the first, every camera within 1 mm and 0.1°;
-campy's `CageNow`), or `cage: null` and why (a camera missing, cameras that did
+campy's `CageNow`; a version 2 cage's points and cameras with it, `movedCage`), or `cage: null` and why (a camera missing, cameras that did
 not move together, an entry it cannot read); `adoptProvenanceCage(session)`
 puts it on `session.campyCage` from `session.fileProvenance` (the entry decides,
 a refused one leaves none, and its reason on `session.campyCageRefused`, in
 memory only), → the same or null with nothing changed;
 `provenanceCageNote(session, named)` → the load's status line for an ignored
-cage (why, and that the 3D view is not on its floor), or ''.
+cage (why, and that the 3D view is not on its floor; for a refused cage file,
+`session.campyCageRefusedFile` names it), or ''.
 
 **The cage lives in its calibration's frame**, so it follows it: Set as New
 Calibration moves it with the cameras (`pose/origin-rebase.js`), and File ▸
 Load Calibration, which replaces the cameras, drops it
 (`handleLoadCalibration`).
 
-**Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`,
+**Imports.** `./cage-file.js`. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`, `cageFromFile`,
 and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
 single-SLP folder loads' status), `import-export/slp-session-build.js`
 (`adoptProvenanceCage`), `import-export/slp-import.js` (`provenanceCageNote`, on
 File ▸ Load SLP's status), `ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
 `pose/view-frame.js` (the 3D view's floor) and moved by `pose/origin-rebase.js`.
 **Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box),
-`tests/test-provenance-cage.mjs`, `tests/e2e/slp-provenance-cage.mjs`.
+`tests/test-provenance-cage.mjs`, `tests/test-cage-file.mjs`, `tests/e2e/slp-provenance-cage.mjs`.
+
+### pose/cage-file.js
+
+**Purpose.** The cage file campy and LUC3D share (`<calibration>.cage.json`,
+version 1 or 2; campy's `docs/cage-file.md`, reference `campy/pose3d.py`
+`Cage`/`RigidMove` and `campy/cagefile.py` `ArenaFromLuc3d`). One cage three
+ways: the box (`corners`, `up`, `height`, `margin`, `clicks`, `reproj_px`),
+named `points` and `planes` (what Define Planes edits), and the `cameras` it
+was measured against. Import-free, DOM-free.
+
+**Exports.** `readCage(text)` → `{corners (3+), up, height, units, margin,
+clicks, reproj_px, points, planes, cameras, made}` or null (a file with only
+points and planes gets its box from them); `boxFromArena(points, planes,
+cameras, height)` (the spec's rule: the floor by role, else named floor/ground;
+its hull points in order, flattened; up towards the cameras, else the walls;
+height the median of the walls' other points, else `height`, else 200; throws
+saying what is missing); `cageArena(cage)` → `{points, planes}` (the file's, or
+`floor k`/`top k` and the floor and walls made from the box); `cageRigidMove(stored,
+now)` → `{R, t}` or why not (2+ cameras in both, each within 1 mm / 0.1°);
+`movedCage(cage, R, t)` (corners, up, points to 0.001, cameras; clicks kept);
+`cageClickError(cage, cameras)`; `cageForCameras(cage, cameras)` → `{cage,
+refused, moved, why}` (campy's `Cage.For`; an unmoved world to the file's
+rounding is not a move); `cageToPlaneData(cage, cameras)` → Define Planes state
+in `pose/plane-serialization.js`'s shapes (a node per point, a plane per plane
+with its outline as `edges`; a placement per camera: clicks, and every plane
+placed in every camera that shows any of its points, its other points
+reprojected as `derived`, so the cage draws in every view as campy-live-view
+draws it; a mesh object "cage"; clicked cameras the session lacks in
+`dropped`); `planeOutline(ids, byId)` → a closed loop of node-id pairs round a
+plane's edge (the convex hull of its 3D points in their plane, so an inside
+point such as the floor's "origin" is left off; in a line or without 3D, the
+listed order; the cage file keeps no edges); `cageFileFromPlaneData(lucid,
+cameras, opts)` → a version 2 file (clicks only from non-`derived`, non-`off`
+2D; nodes without 3D left out; `role` from the name; `made: "luc3d"`; keys in
+campy's order); `floorPlane(planes)` (role "floor", else named floor or
+ground: the plane the box is made from); `planeRole(name)`, `cameraPoses(cameras)`, `cameraPose`,
+`projectToPixel(cam, X)` (distorted pixels, null behind), `rodrigues`,
+`rotationVector`, small vector helpers; the constants `CAGE_KIND`,
+`CAGE_VERSION`, `CAGE_HEIGHT`, `CAGE_MARGIN`, `CAGE_CHECK_PX`, `CAGE_REBASE_MM`,
+`CAGE_REBASE_DEG`, `CAGE_UNITS`.
+
+**Imports.** None. **Imported by.** `pose/cage-mirrors.js`, `pose/cage-planes.js`,
+`pose/origin-rebase.js` (`movedCage`), `ui/campy-cage-panel.js` (`readCage`).
+**Tests.** `tests/test-cage-file.mjs` (every shared file against campy's
+`expected.json`, fixtures `tests/fixtures/campy-cage-files/`, copied from campy:
+its README names the commit), `tests/e2e/campy-cage-define-planes.mjs`.
+
+### pose/cage-planes.js
+
+**Purpose.** A campy cage in a live `PlaneModel`, both ways. DOM-free.
+
+**Exports.** `addCageToModel(model, cage, cameras)` → `{nodes, planes, views,
+object, renumbered, dropped}`: ADDS the cage's nodes (pins and 3D kept, colour
+by default from the pool's sequence), planes, a mesh object "cage" and the 2D
+on the model's attached placements (the session's); each plane's outline
+becomes its connections (`edges`), so it draws as lines in 2D and 3D, with no
+fill (campy draws lines only); the file's ids are kept
+where the model never handed them out (`_nextId` / `_nextPlaneId`), else new
+ones. `cagePlaneMetadata(cage, cameras)` → `{planeNodes, planes}` with the file's
+ids, for `planeMetadataConflict`. `cageFileFromModel(model, placements, cameras,
+opts)` → `cageFileFromPlaneData` of the serialized model. `cageFileText(file)`
+(indent 1 and a newline, as campy writes it).
+
+**Imports.** `./plane-nodes.js`, `./plane-data.js`, `./plane-serialization.js`,
+`./cage-file.js`. **Imported by.** `ui/campy-cage-panel.js`. **Tests.**
+`tests/test-cage-file.mjs` §13, `tests/e2e/campy-cage-define-planes.mjs`.
 
 ### pose/view-frame.js
 
@@ -6261,6 +6334,10 @@ feature is inert. Inside the mode, planes are checked FIRST on mousedown/hover
 so a plane node on top of a pose instance is still grabbable, and a MISS falls
 through to the normal handling so pose editing keeps working.
 `tests/e2e/define-plane-mode.mjs` pins both directions of that gate.
+While Define Planes' Click corners is on (`isPlaneClickMode` callback,
+`_planeClickMode()`), a press that misses the plane nodes returns there
+instead, left or right button, unconsumed: no pose is edited, and the view
+still pans (`ui/plane-click-corners.js` makes the corner on release).
 **Deselecting an unlinked instance clears the Delete target too.**
 `assignmentSelection` (the amber ring / Ungrouped Instances highlight) and
 `selectedUnlinked` (what `_deleteSelected` acts on) both track an unlinked
@@ -8177,6 +8254,8 @@ because the binding is read INSIDE the function body. **Imported by**
 Split out of `ui/plane-definition.js`. Pure rendering: it reads the model and
 the interaction state and writes pixels, and nothing in the panel calls back
 into it.
+In Define Planes it ends with `drawClickCornerMarks` (`ui/plane-click-corners.js`):
+Click corners' crosses and red marks.
 
 **Key exports.**
 - `drawPlaneOverlays(view)` — called from `drawAllOverlays` AFTER
@@ -8324,7 +8403,9 @@ through the hub's `triangulatePlaneAndReport` / `fitPlaneAndReport`.
 `originState` (Set Origin wizard step, the defined origin `frame`) objects,
 moved unchanged out of `ui/plane-definition.js` and `ui/origin-definition.js`
 (which re-export them) so `import-export/plane-metadata.js` — and through it the
-command-line LUCID — loads without the page. DOM-free.
+command-line LUCID — loads without the page. DOM-free. `planeState.loadRevision`
+counts loads into the model (`resetPlaneState`, `readPlaneMetadata` add one), so
+the Define Planes panel can tell a load happened under it.
 
 **Imports.** `../pose/plane-data.js` (`PlaneModel`). **Imported by**
 `ui/plane-definition.js`, `ui/origin-definition.js`,
@@ -8369,6 +8450,15 @@ nothing about the solve. The data model (`PlaneNodePool`, `PlaneSkeleton`,
 `pose/plane-data.js` and is partly re-exported here.
 
 `planeState` is declared in `ui/plane-state.js` (DOM-free) and re-exported here.
+
+**The panel follows the project while the mode is on.** A load, a session
+switch or New Project replaces the model and the session without drawing the
+panel, so `refreshPlanePanelIfStale()` (exported) redraws it when the session,
+`planeState.loadRevision` or the session's `campyCage` differ from what
+`refreshPlanePanel()` last drew from, selecting the first plane if none is
+selected. `drawAllOverlays` (`ui/rendering.js`) and `populateSessionStrip`
+(`ui/sessions-panes.js`, which New Project calls with no view to draw) call it;
+it does nothing while the mode is off. Test: `tests/e2e/plane-panel-follows-project.mjs`.
 
 The pool, the planes and the origin frame live in app-session memory; the
 per-view 2D lives on the active `Session`. **All of it is persisted** by
@@ -8662,7 +8752,7 @@ the user made and forgot. Pinned by `define-plane-mode.mjs` §1b.
   core. Converts the cursor with `interactionManager.canvasToVideo`, so a drop
   lands under the pointer at any zoom / pan / rotation.
 - `planeInteractionCallbacks()` — the callback bag `ui/interaction.js` needs
-  (`isPlaneEditMode`, `getPlaneInstances`, **`getPlaneNodeIndices`**,
+  (`isPlaneEditMode`, `isPlaneClickMode`, `getPlaneInstances`, **`getPlaneNodeIndices`**,
   `getPlaneEdges`, `getPlaneNodeSize`, **`beginPlaneDrag`**,
   `isPlaneDataLocked`, `onPlaneChanged`, `onPlaneSelectionChanged`). Merged into the InteractionManager's callbacks in
   `pose/initialization.js` so that module keeps no import of the plane feature.
@@ -8750,6 +8840,8 @@ MIME and that a real browser drag spawns no dockview panel.
   hub back (circular, call-time only).
 - `./mesh-objects.js` — `setupMeshObjects`, `refreshMeshObjectsPanel`,
   `getSelectedMeshObject` (circular).
+- `./campy-cage-panel.js` — `setupCampyCagePanel`, `refreshCampyCagePanel`
+  (circular): the campy Cage section.
 - `./plane-angle.js` — `setupPlaneAngle`, `renderAngleButton`,
   `isAngleModalOpen`, `closeAngleModal` (circular).
 - `./origin-definition.js` — the Set Origin wizard (`enterOriginMode`,
@@ -9590,6 +9682,81 @@ when held, walks off when Free) and measure the angle from the CORNERS
 
 ---
 
+### ui/plane-click-corners.js
+
+**Purpose.** Define Planes ▸ Planes ▸ Actions ▸ **Click corners** (K):
+campy-live-view's way of drawing a cage (campy/liveview.py, "The cage (k)") for
+the selected plane, or a new one. A left click in a view, released within
+`CLICK_MOVE_PX` (4 screen px) of the press, is the plane's next corner there:
+its first node this view has no click for (a hand-placed point, or turned off),
+else a new node named A, B, C… (`nextLetter`), linked after the last and
+closing the ring. A right click off the nodes is the next corner turned off
+there (not seen). A press on a cross (a `derived` point) released without
+moving makes it this view's corner where clicked; a press within 12 px of a
+red cross moves the corner onto it. A click on a node of ANOTHER plane (a floor
+corner, for a wall) shares that node as this plane's next corner, linked into
+the ring (`appendCorner`), when this plane has no corner left unclicked in that
+view (else that corner is placed there); a press on it that moves still drags
+it. Backspace (or Delete) takes back the last corner of the view last clicked,
+restoring what was there, deleting a node the click made and taking a shared
+node out of this plane only; Esc or K stops (so does leaving Define Planes).
+
+After every change `resolve()` checks each corner (`checkCorner`, from the
+non-derived, non-nulled points of the views the plane is placed on), drops the
+3D of a corner in under 2 views (pins kept), runs `triangulatePlane`, and
+writes a cross (a `derived` point, the plane placed there) wherever a corner
+has 3D in front of the camera and no click, clearing crosses whose corner lost
+its 3D. A node drag reaches it through `onPlaneChanged` (`clickCornersEdited`).
+Only clicks write: nothing runs while it is off, and Triangulate / Fit work as
+before.
+
+**Key exports.** `toggleClickCorners`, `stopClickCorners`,
+`isClickCornersActive`, `clickCornersPlane`, `clickCornerChecks` (for tests),
+`undoLastCorner`, `clickCornersEdited`, `drawClickCornerMarks(ctx, view, tf)`
+(from `drawPlaneOverlays`: an X over each cross, red when its corner
+disagrees; a red ring on each click of a corner that disagrees; in the view
+that is off, a red cross where the others put it, with a line from its click),
+`renderClickCorners` (from `refreshPlanePanel`: the button's state and the
+summary + per-corner lines, `cornersSummary` / `cornerLine`),
+`setupClickCorners` (the button, a capture-phase `mousedown` on `#videoDock`,
+because the interaction manager stops a press on a node; `mouseup` on the
+document; a capture-phase `keydown` on the window for Backspace and Esc).
+
+**Imports.** `./app-state.js`, `./plane-definition.js` (circular, call-time),
+`../pose/plane-corner-check.js`, `../pose/triangulation.js`,
+`../import-export/save-load.js`, `./keyboard-target.js`. **Imported by**
+`ui/plane-definition.js`, `ui/plane-overlays.js`, `ui/ui-wiring.js` (the `k`
+handler, `planeClickCorners` in `ACTION_CATALOG`).
+
+**Coverage.** `tests/e2e/plane-click-corners.mjs` (real clicks in 3 calibrated
+views: nodes made and linked, crosses, the red corner with its camera named,
+the red cross clicked, Backspace, a right click, a pan, Esc).
+
+---
+
+### pose/plane-corner-check.js
+
+**Purpose.** Do the views that clicked a plane's corner agree, and if not, which
+one is off: campy-live-view's rule (`Draft`, `CageStatus`). `checkCorner(obs,
+tol)` triangulates the clicks (undistorted, DLT), `worst` = the farthest click
+from where the point lands in its camera (own pixels); `agree` within
+`CORNER_AGREE_PX` (12). With 3+ views that disagree, each is left out in turn and
+the one without which the others agree best is named in `off` (its name, the
+others' point `X`, where that lands in it `at`, and `px` from its click) if the
+others then agree. `cornerLine` and `cornersSummary` are the panel's words
+(`fine` / `warn` / `need`). `cornerMajority(obs, tol)`: when one view alone is
+not the answer, every pair proposes the corner, the one most views land within
+`tol` of wins (then the smaller error), solved again from those; a strict
+majority of 2+ names the rest in `off` (name, `at`, `px`), else `off` is null.
+`cornerSaveProblem(node, obs, tol)` → why the corner stops a cage save ("floor
+2: sideL, top, topL are 28 px from where the others put it: …"), or null. DOM-free.
+
+**Imports.** `./triangulation-core.js`. **Imported by** `ui/plane-click-corners.js`,
+`ui/campy-cage-panel.js` (`cornerSaveProblem`).
+**Coverage.** `tests/test-plane-corner-check.mjs`.
+
+---
+
 ### ui/mesh-objects.js
 
 **Purpose.** The **3D Mesh Objects table** — a third table under Nodes and
@@ -9675,6 +9842,42 @@ nodes); `tests/e2e/mesh-membership-highlight.mjs` (what the 3D viewport draws
 for a selection); `tests/e2e/mesh-object-export.mjs` (the two export buttons).
 
 ---
+
+### ui/campy-cage-panel.js
+
+**Purpose.** The Define Planes panel's **campy Cage** section (after 3D Mesh
+Objects): the cage file campy and LUC3D share, opened and saved. Open cage
+(shown only while `session.campyCage` is set) ADDS the cage to Define Planes
+(`addCageToModel`): never on load, and a cage already open under the same ids
+and names (`planeMetadataConflict` finds nothing new) changes nothing. Save
+cage… first solves again any plane node whose 3D a 2D drag cleared, from its
+clicks in 2+ views (`solveCageNodesWithout3d`: undistorted DLT, the node's plane
+lock; only those nodes, so unclicked tops keep theirs), and refuses with a
+status naming a node it cannot ("floor 1 has no 3D: click it in a second
+view"), never writing a shorter floor; and refuses when a floor corner's clicked
+views disagree by more than 12 px (`cageFloorProblems`, `cornerSaveProblem`,
+naming the corner and the views that are off), as campy does, so the file's
+`reproj_px` cannot loosen campy's check. It writes Define Planes as a version 2
+file (`cageFileFromModel`): beside the
+calibration in the opened folder when `session._recordingFolder` and
+`session.calibrationFilePath` allow it (readwrite permission asked on the click;
+an earlier file kept as `<name>.old`), else a download; then
+`session.campyCage` is the saved cage and the 3D view's frame is reset. A
+plane-less model disables Save; no floor plane → an error status.
+
+**Exports.** `setupCampyCagePanel()`, `refreshCampyCagePanel()` (both from
+`ui/plane-definition.js`), `openCampyCage()`, `saveCampyCage()` (async →
+`{name, where: 'folder'|'download', file}` or null), `solveCageNodesWithout3d(model,
+cameras)` → `{solved, missing: [{name, views}]}`, `cageFloorProblems(model, cameras)` →
+[string], `cageFileNameFor(calibrationName)`,
+`CAMPY_CAGE_INFO`.
+
+**Imports.** `./app-state.js`, `./plane-definition.js` (call-time cycle),
+`../import-export/save-load.js`, `../import-export/file-io.js`,
+`../import-export/plane-metadata.js`, `./info-tip.js`, `./view-frame-3d.js`,
+`../pose/cage-planes.js`, `../pose/cage-file.js`, `../pose/triangulation.js`
+(`triangulatePoints`), `../pose/plane-corner-check.js`. **Imported by.**
+`ui/plane-definition.js`. **Tests.** `tests/e2e/campy-cage-define-planes.mjs`.
 
 ### ui/seekbar-markers.js
 
@@ -15232,10 +15435,15 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   deferVideos, folderHandle)` takes the handle as its third argument, which
   `handleLoadMultiSession` passes for each session subfolder. Test:
   `tests/e2e/save-opens-in-recording-folder.mjs`.
-- **campy cage** (`adoptCampyCage(session, file)`): the cage `pickCalibrationFile`
-  returns beside the calibration the load read, parsed (`pose/cage-mirrors.js`)
-  onto `session.campyCage` (in memory only, never written; null without one or
-  when it does not parse). Called by the per-camera and single-SLP loaders,
+- **campy cage** (`adoptCampyCage(session, file, calibFile)`): the cage `pickCalibrationFile`
+  returns beside the calibration the load read, read and fitted to the session's
+  cameras (`cageFromFile`, `pose/cage-mirrors.js`: a version 2 file moved with
+  its own cameras when they are these moved rigidly, refused when its clicks
+  don't land, its reason on `session.campyCageRefused` / `campyCageRefusedFile`
+  for the final status of both folder loaders) onto `session.campyCage` (in
+  memory only, never written; null without one or when it does not parse). The
+  calibration's path in the folder goes on `session.calibrationFilePath` (in
+  memory), where Define Planes' Save cage writes (`ui/campy-cage-panel.js`). Called by the per-camera and single-SLP loaders,
   needing no session.json. A cage the session's `.slp` carries in its
   provenance (`adoptProvenanceCage`) wins, and the file is not read.
   `handleLoadProjectSlpLazy` calls `adoptProvenanceCage` itself. Animal outlines use its walls and floor as mirrors,

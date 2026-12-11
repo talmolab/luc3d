@@ -680,6 +680,18 @@ console.log('\n15. A campy cage moves with its cameras');
     const wantUp = mulMat3Vec3(FRAME.R, cage.up);
     check(moved.up.every((v, j) => near(v, wantUp[j], 1e-12)), 'up is rotated, not translated');
     check(p.sessions[1].campyCage.corners[0][2] === 230, 'a session left out keeps its cage where it was');
+    // A version 2 cage (pose/cage-file.js): its named points move as the
+    // corners do, and the cameras it was measured against keep describing it.
+    const q = buildProject();
+    const v2 = Object.assign({}, cage, { points: [{ id: 1, name: 'floor 1', xyz: cage.corners[0].slice() }],
+        planes: [{ id: 1, name: 'floor', role: 'floor', points: [1] }],
+        cameras: [{ name: 'A', rotation: [0.1, 0.2, 0.3], translation: [10, 20, 600] }] });
+    q.sessions[0].campyCage = v2;
+    applyOriginRebase(await planOriginRebase([q.sessions[0]], q.model, FRAME));
+    const m2 = q.sessions[0].campyCage;
+    check(m2.points[0].xyz.every((v, j) => near(v, m2.corners[0][j], 1e-3)), 'a version 2 cage\'s points move with its corners');
+    check(m2.planes === v2.planes && m2.cameras[0].name === 'A' && !near(m2.cameras[0].translation[2], 600, 1e-6),
+        'its planes kept, its cameras moved with the world');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

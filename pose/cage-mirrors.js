@@ -1,7 +1,7 @@
 // pose/cage-mirrors.js — the arena's walls and floor as mirrors, from a campy
 // cage (`<calibration>.cage.json`, written by campy's `campy-cage` from the
-// box's printed grid, in the calibration's units). Import-free and DOM-free, so
-// Node tests load it.
+// box's printed grid, in the calibration's units). DOM-free, and imports only
+// pose/cage-file.js (import-free, the file's reader), so Node tests load it.
 //
 // An animal near a glossy wall or floor shows a mirror image of itself there,
 // as bright as the animal. Where the image touches the animal (a mouse at the
@@ -19,7 +19,13 @@
 // The cage: `corners` (the floor's 4 corners, in order around it), `up` (unit,
 // from the floor into the box), `height` (the walls' height). Planes: the
 // floor, then one wall per floor edge, each {name, point, normal (into the
-// box), quad: 4 corners}.
+// box), quad: 4 corners}. Only a floor of 4 corners gives planes: campy takes
+// 3 or more, and `cagePlanes` / `cageViewFrame` give none for the others.
+
+import {
+    readCage, movedCage, cameraPose, cageForCameras, sub, add, mul, dot, cross, unit, matMul, transpose, matVec,
+    CAGE_REBASE_MM, CAGE_REBASE_DEG,
+} from './cage-file.js';
 
 /** Is `name` a campy cage file (`*.cage.json`)? Never a calibration. */
 export function isCampyCageName(name) {
@@ -27,35 +33,15 @@ export function isCampyCageName(name) {
 }
 
 /**
- * Parse a campy cage file's text. -> {corners: [[x,y,z] x4], up: [x,y,z]
- * (unit), height, units} or null when it is not one (wrong kind, missing or
- * non-finite corners, no up direction, no height).
+ * Parse a campy cage file's text (or object), version 1 or 2
+ * (`pose/cage-file.js` `readCage`). -> {corners: [[x,y,z] x 3 or more], up
+ * (unit), height, units, margin, clicks, reproj_px, points, planes, cameras,
+ * made} or null when it is not one. The mirrors and the 3D view use only a
+ * floor of exactly 4 corners (`cagePlanes`, `cageViewFrame`).
  */
 export function parseCampyCage(text) {
-    var j;
-    try { j = typeof text === 'string' ? JSON.parse(text) : text; } catch (e) { return null; }
-    if (!j || typeof j !== 'object') return null;
-    if (j.kind && j.kind !== 'campy cage') return null;
-    var c = j.corners;
-    if (!Array.isArray(c) || c.length !== 4) return null;
-    for (var i = 0; i < 4; i++) {
-        if (!Array.isArray(c[i]) || c[i].length !== 3 || !c[i].every(isFinite)) return null;
-    }
-    var u = j.up;
-    if (!Array.isArray(u) || u.length !== 3 || !u.every(isFinite)) return null;
-    var n = Math.hypot(u[0], u[1], u[2]);
-    if (!(n > 0)) return null;
-    var h = +j.height;
-    if (!(h > 0)) return null;
-    return { corners: c.map(function (p) { return p.map(Number); }), up: [u[0] / n, u[1] / n, u[2] / n], height: h, units: j.units || null };
+    return readCage(text);
 }
-
-function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
-function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
-function mul(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
-function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-function unit(a) { var n = Math.hypot(a[0], a[1], a[2]); return n > 0 ? mul(a, 1 / n) : a; }
 
 /**
  * The cage's surfaces as planes: the floor (normal = up), then a wall per
@@ -63,7 +49,7 @@ function unit(a) { var n = Math.hypot(a[0], a[1], a[2]); return n > 0 ? mul(a, 1
  * point, normal, quad}.
  */
 export function cagePlanes(cage) {
-    if (!cage) return [];
+    if (!cage || !Array.isArray(cage.corners) || cage.corners.length !== 4) return [];
     var c = cage.corners, up = cage.up, top = mul(up, cage.height);
     var mid = mul(add(add(c[0], c[1]), add(c[2], c[3])), 0.25);
     var planes = [{ name: 'floor', point: c[0], normal: up, quad: c.slice() }];
@@ -128,63 +114,7 @@ export function reflectionVisible(C, X, Xm, plane) {
 /** The `.slp` provenance key campy-label-pack keeps its cage under. */
 export const CAMPY_CAGE_PROVENANCE_KEY = 'campy-cage';
 /** How close every camera must stay to the first camera's motion (campy's CAGE_REBASE_MM / _DEG). */
-export const CAGE_REBASE_MM = 1;
-export const CAGE_REBASE_DEG = 0.1;
-
-function isVec3(v) {
-    return Array.isArray(v) && v.length === 3 && v.every(function (x) { return typeof x === 'number' && isFinite(x); });
-}
-
-function isMat3(m) {
-    return Array.isArray(m) && m.length === 3 && m.every(isVec3);
-}
-
-/** Rodrigues vector -> 3x3 rotation matrix (rows). */
-function rodrigues(r) {
-    var a = Math.hypot(r[0], r[1], r[2]);
-    if (a < 1e-12) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-    var k = [r[0] / a, r[1] / a, r[2] / a], s = Math.sin(a), c1 = 1 - Math.cos(a);
-    var K = [[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]];
-    var KK = matMul(K, K);
-    var out = [];
-    for (var i = 0; i < 3; i++) {
-        out.push([]);
-        for (var j = 0; j < 3; j++) out[i].push((i === j ? 1 : 0) + s * K[i][j] + c1 * KK[i][j]);
-    }
-    return out;
-}
-
-function matMul(A, B) {
-    var out = [];
-    for (var i = 0; i < 3; i++) {
-        out.push([]);
-        for (var j = 0; j < 3; j++) out[i].push(A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j]);
-    }
-    return out;
-}
-
-function transpose(A) {
-    return [[A[0][0], A[1][0], A[2][0]], [A[0][1], A[1][1], A[2][1]], [A[0][2], A[1][2], A[2][2]]];
-}
-
-function matVec(A, v) {
-    return [dot(A[0], v), dot(A[1], v), dot(A[2], v)];
-}
-
-// A camera's world-to-camera pose {R, t}: a LUC3D `Camera` (rvec a Rodrigues
-// vector or a 3x3, as calibrations arrive) or a stored entry ({rotation,
-// translation}). Null when it has none.
-function cameraPose(cam) {
-    if (!cam) return null;
-    var r = cam.rvec !== undefined ? cam.rvec : cam.rotation;
-    var t = cam.tvec !== undefined ? cam.tvec : cam.translation;
-    if (t && !Array.isArray(t) && typeof t.length === 'number') t = Array.from(t);
-    if (r && !Array.isArray(r) && typeof r.length === 'number') r = Array.from(r);
-    if (!isVec3(t)) return null;
-    if (isMat3(r)) return { R: r, t: t };
-    if (isVec3(r)) return { R: rodrigues(r), t: t };
-    return null;
-}
+export { CAGE_REBASE_MM, CAGE_REBASE_DEG };
 
 /**
  * The cage a provenance carries (campy-label-pack's "campy-cage" entry),
@@ -192,7 +122,8 @@ function cameraPose(cam) {
  * R = R_c'ᵀ·R_c and t = R_c'ᵀ·(t_c − t_c') from the first stored camera; every
  * stored camera's centre moved must land within `CAGE_REBASE_MM` of its centre
  * now and its rotation within `CAGE_REBASE_DEG`; then corners' = R·corners + t,
- * up' = R·up. Unmoved cameras give the cage as stored.
+ * up' = R·up, and a version 2 cage's points and cameras with them
+ * (`movedCage`). Unmoved cameras give the cage as stored.
  *
  * -> null when the provenance has no entry; else {cage, reason}: `cage` as
  * `parseCampyCage` returns it, or null with `reason` saying why it is ignored
@@ -237,12 +168,7 @@ export function cageFromProvenance(provenance, cameras) {
         var deg = Math.acos(cos) * 180 / Math.PI;
         if (!(deg <= CAGE_REBASE_DEG)) return refuse('camera ' + stored[j].name + ' turned apart from the others (' + deg.toFixed(3) + '°)');
     }
-    return { cage: {
-        corners: cage.corners.map(function (p) { return add(matVec(R, p), t); }),
-        up: unit(matVec(R, cage.up)),
-        height: cage.height,
-        units: cage.units,
-    }, reason: null };
+    return { cage: movedCage(cage, R, t), reason: null };
 }
 
 /**
@@ -259,13 +185,31 @@ export function cageFromProvenance(provenance, cameras) {
 export function adoptProvenanceCage(session) {
     if (!session) return null;
     session.campyCageRefused = null;
+    session.campyCageRefusedFile = null;
     var got = cageFromProvenance(session.fileProvenance, session.cameras);
     if (!got) return null;
     session.campyCage = got.cage;
     session.campyCageRefused = got.cage ? null : got.reason;
-    if (got.cage) console.log('[campy] ' + session.name + ': cage from the .slp (floor and 4 walls, ' + got.cage.height + ' high)');
+    if (got.cage) console.log('[campy] ' + session.name + ': cage from the .slp (' + got.cage.corners.length + ' corners, ' + got.cage.height + ' high)');
     else console.warn('[campy] ' + session.name + ': the .slp\'s cage is ignored: ' + got.reason);
     return got;
+}
+
+/**
+ * The cage file beside the calibration (`<calibration>.cage.json`, text) for
+ * a session's `cameras` (the spec's reader rules, `cageForCameras`): moved
+ * with its own `cameras` when 2 or more of them are the session's moved
+ * rigidly (within `CAGE_REBASE_MM` / `CAGE_REBASE_DEG`), else as it is; then
+ * refused when its corners land more than `reproj_px` + 10 px from their
+ * clicks. -> {cage, reason, moved}: `cage` null with `reason` when the text is
+ * not a cage or the cage is refused.
+ */
+export function cageFromFile(text, cameras) {
+    var cage = readCage(text);
+    if (!cage) return { cage: null, reason: 'it is not a campy cage', moved: false };
+    var fit = cageForCameras(cage, cameras || []);
+    if (fit.refused) return { cage: null, reason: fit.refused, moved: false };
+    return { cage: fit.cage, reason: null, moved: fit.moved };
 }
 
 /**
@@ -276,6 +220,12 @@ export function adoptProvenanceCage(session) {
  */
 export function provenanceCageNote(session, named) {
     if (!session || !session.campyCageRefused) return '';
-    return (named ? session.name + ': ' : '') + 'the campy cage stored in the file no longer fits its cameras ('
+    var who = named ? session.name + ': ' : '';
+    // A cage file beside the calibration (`cageFromFile`), refused by its clicks.
+    if (session.campyCageRefusedFile) {
+        return who + session.campyCageRefusedFile + ' is not used: ' + session.campyCageRefused
+            + ', so the 3D view is not on its floor';
+    }
+    return who + 'the campy cage stored in the file no longer fits its cameras ('
         + session.campyCageRefused + '), so the 3D view is not on its floor';
 }

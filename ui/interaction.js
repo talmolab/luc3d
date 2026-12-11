@@ -598,6 +598,18 @@ export class InteractionManager {
     }
 
     /**
+     * True while Define Planes' Click corners is on: clicks off the plane
+     * nodes belong to it (`ui/plane-click-corners.js`), so poses are not
+     * edited.
+     * @returns {boolean}
+     * @private
+     */
+    _planeClickMode() {
+        return !!(this._planeEditable() && this.callbacks.isPlaneClickMode &&
+            this.callbacks.isPlaneClickMode());
+    }
+
+    /**
      * Find the nearest plane node (or plane edge) to a video-space position.
      *
      * Mirrors `findNearestNode`: nodes first, then edges, with the same
@@ -1046,6 +1058,10 @@ export class InteractionManager {
                 this._requestRedraw();
                 return;
             }
+            // Clicking a plane's corners (ui/plane-click-corners.js): a right
+            // click off the nodes is a corner that view does not see, not a
+            // pose edit.
+            if (this._planeClickMode()) return;
 
             // Check both linked (InstanceGroup) and unlinked instances
             var hit = this.findNearestNode(vx, vy, viewName, frameIdx);
@@ -1146,6 +1162,10 @@ export class InteractionManager {
             this._requestRedraw();
             return;
         }
+        // Clicking a plane's corners: a press off the nodes is a corner on
+        // release, or a pan if it moves, never a pose edit. Not consumed, so
+        // the view still pans.
+        if (this._planeClickMode()) return;
 
         // --- Edit Group mode: intercept clicks ---
         if (this.editGroupMode && this.editGroupTarget) {

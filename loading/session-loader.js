@@ -70,7 +70,7 @@ import {
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
 import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
-import { parseCampyCage, adoptProvenanceCage, provenanceCageNote } from '../pose/cage-mirrors.js';
+import { cageFromFile, adoptProvenanceCage, provenanceCageNote } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
@@ -1582,13 +1582,22 @@ export function updateTotalFrames() {
 /**
  * The arena's floor and walls from the campy cage beside the calibration this
  * load read (`pickCalibrationFile`'s `cage`: `<calibration>.cage.json`, made
- * by campy's `campy-cage`), on `session.campyCage` (pose/cage-mirrors.js):
- * animal outlines use them as mirrors. Read, never written; a file that does
- * not parse leaves none. A cage the session's `.slp` carries in its provenance
- * (campy-label-pack, `adoptProvenanceCage`) wins over the file. -> the cage or null
+ * by campy or by LUC3D's Define Planes), on `session.campyCage`
+ * (pose/cage-mirrors.js): the 3D view stands on its floor, animal outlines use
+ * its walls as mirrors, and Define Planes can open it (ui/campy-cage-panel.js).
+ * A version 2 file measured on these cameras moved rigidly (Set as New
+ * Calibration) is moved with them; one whose corners do not land on their
+ * clicks is refused, its reason on `session.campyCageRefused` for the load's
+ * status (`provenanceCageNote`). Read, never written; a file that does not
+ * parse leaves none. A cage the session's `.slp` carries in its provenance
+ * (campy-label-pack, `adoptProvenanceCage`) wins over the file. The
+ * calibration's path in the folder (`calibFile.webkitRelativePath`) is kept on
+ * `session.calibrationFilePath` (in memory): Save as campy cage writes beside
+ * it. -> the cage or null
  */
-export async function adoptCampyCage(session, file) {
+export async function adoptCampyCage(session, file, calibFile) {
     if (!session) return null;
+    session.calibrationFilePath = calibFile ? (calibFile.webkitRelativePath || calibFile.name) : null;
     // A cage the `.slp` carries wins (campy-label-pack's, re-based onto the
     // session's cameras): the file beside the calibration has no cameras to
     // check it against.
@@ -1598,13 +1607,23 @@ export async function adoptCampyCage(session, file) {
     }
     session.campyCage = null;
     if (!file) return null;
+    var got = null;
     try {
-        session.campyCage = parseCampyCage(await file.text());
+        got = cageFromFile(await file.text(), session.cameras);
     } catch (e) {
         console.warn('[campy] could not read ' + file.name + ':', e);
     }
-    if (session.campyCage) console.log('[campy] ' + session.name + ': cage from ' + file.name + ' (floor and 4 walls, ' + session.campyCage.height + ' high)');
-    else console.warn('[campy] ' + file.name + ' is not a campy cage: ignored');
+    session.campyCage = got ? got.cage : null;
+    if (got && got.cage) {
+        console.log('[campy] ' + session.name + ': cage from ' + file.name + ' (' + got.cage.corners.length + ' corners, '
+            + got.cage.height + ' high' + (got.moved ? ', moved with its cameras into this calibration\'s world' : '') + ')');
+    } else if (got && got.reason !== 'it is not a campy cage') {
+        session.campyCageRefused = got.reason;
+        session.campyCageRefusedFile = file.name;
+        console.warn('[campy] ' + file.name + ' is not used: ' + got.reason);
+    } else {
+        console.warn('[campy] ' + file.name + ' is not a campy cage: ignored');
+    }
     return session.campyCage;
 }
 
@@ -2800,7 +2819,7 @@ export async function handleLoadSessionFolderSingleSlp() {
             });
         }
         // The arena's floor and walls, when campy saved a cage beside this calibration.
-        await adoptCampyCage(session, hasCalibration && _calibPick ? _calibPick.cage : null);
+        await adoptCampyCage(session, hasCalibration && _calibPick ? _calibPick.cage : null, hasCalibration ? calibFile : null);
 
         // No calibration (no .toml, nothing embedded): give every view and
         // every 2D camera key a placeholder camera and assign the videos, so
@@ -4617,7 +4636,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             });
         }
         // The arena's floor and walls, when campy saved a cage beside this calibration.
-        if (state.session) await adoptCampyCage(state.session, hasCalibration ? scan.calibCage : null);
+        if (state.session) await adoptCampyCage(state.session, hasCalibration ? scan.calibCage : null, hasCalibration ? calibFile : null);
 
         // 6. Finalize
         if (state.views.length > 0) {
@@ -4749,6 +4768,11 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         }
         if (calibSourcesNote) {
             statusMsg += ' — ' + calibSourcesNote;
+            if (statusKind === 'success') statusKind = 'warning';
+        }
+        var folderCageNote = provenanceCageNote(state.session);
+        if (folderCageNote) {
+            statusMsg += ' — ' + folderCageNote;
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);

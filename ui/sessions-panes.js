@@ -68,6 +68,7 @@ import { clearReadout, refreshReadoutTotals } from './frame-readout.js';
 import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js';
 import { refreshIdSwitchPanel } from './id-switch-modal.js';
 import { refreshOutlinePanel } from './outline-flags-panel.js';
+import { refreshPlanePanelIfStale } from './plane-definition.js';
 import { wireMenuReturn } from './toolbar-menu-keys.js';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
@@ -1262,6 +1263,8 @@ export function populateSessionsPanel() {
 // ============================================
 
 export function populateSessionStrip() {
+    // New Project clears the project with no view left to draw overlays on.
+    refreshPlanePanelIfStale();
     var list = document.getElementById('sessionStripList');
     list.textContent = '';
 

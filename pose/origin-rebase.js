@@ -67,6 +67,7 @@
 // DOM-free, so it is testable directly.
 
 import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics } from './origin-frame.js';
+import { movedCage } from './cage-file.js';
 import { points3dNodeCount, hasPoint3d, pooledPoints3d, isPoints3dFromFile, markPoints3dFromFile,
     unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js';
 
@@ -503,12 +504,10 @@ export async function planOriginRebase(sessions, model, frame, opts) {
         // it moves with the cameras: corners as points, up as a direction.
         // Left behind, the 3D view would stand on a floor in the old frame and
         // the outlines' mirrors would be in the wrong place.
+        // A version 2 cage's named points and the cameras it was measured
+        // against move too (`movedCage`), so Define Planes opens it in place.
         if (s2.campyCage) {
-            var cg = s2.campyCage;
-            cagePlans.push({ session: s2, next: Object.assign({}, cg, {
-                corners: cg.corners.map(function (p) { return applyOriginFrame(frame, p); }),
-                up: mulMat3Vec3(R, cg.up),
-            }) });
+            cagePlans.push({ session: s2, next: movedCage(s2.campyCage, R, frame.translation) });
         }
         for (var ci = 0; ci < s2.cameras.length && !cancelled; ci++) {
             var cam = s2.cameras[ci];
