@@ -18,16 +18,17 @@
 // Imports ui/plane-definition.js, which calls `setupCampyCagePanel` and
 // `refreshCampyCagePanel`; nothing runs at import time, so the cycle is safe.
 
-import { state, viewport3d } from './app-state.js?v=6573f67c3bc0';
-import { planeModel, refreshPlanePanel, syncPlanes3D, redraw } from './plane-definition.js?v=6573f67c3bc0';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=6573f67c3bc0';
-import { downloadBytes } from '../import-export/file-io.js?v=6573f67c3bc0';
-import { planeMetadataConflict } from '../import-export/plane-metadata.js?v=6573f67c3bc0';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=6573f67c3bc0';
-import { activeViewFrame } from './view-frame-3d.js?v=6573f67c3bc0';
-import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js?v=6573f67c3bc0';
-import { readCage } from '../pose/cage-file.js?v=6573f67c3bc0';
-import { triangulatePoints } from '../pose/triangulation.js?v=6573f67c3bc0';
+import { state, viewport3d } from './app-state.js?v=184fe74b2e70';
+import { planeModel, refreshPlanePanel, syncPlanes3D, redraw } from './plane-definition.js?v=184fe74b2e70';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=184fe74b2e70';
+import { downloadBytes } from '../import-export/file-io.js?v=184fe74b2e70';
+import { planeMetadataConflict } from '../import-export/plane-metadata.js?v=184fe74b2e70';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=184fe74b2e70';
+import { activeViewFrame } from './view-frame-3d.js?v=184fe74b2e70';
+import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js?v=184fe74b2e70';
+import { readCage, floorPlane } from '../pose/cage-file.js?v=184fe74b2e70';
+import { cornerSaveProblem } from '../pose/plane-corner-check.js?v=184fe74b2e70';
+import { triangulatePoints } from '../pose/triangulation.js?v=184fe74b2e70';
 
 /** The section's explanation (its ⓘ). */
 export const CAMPY_CAGE_INFO = 'The cage file campy and LUC3D share (calibration.cage.json): open it as nodes and planes, '
@@ -164,6 +165,31 @@ export function solveCageNodesWithout3d(model, cameras) {
     return out;
 }
 
+/**
+ * The floor's corners whose clicked views disagree (campy refuses to save
+ * those): one line per corner (`cornerSaveProblem`, 12 px, naming the views
+ * that are off). Clicks are the non-derived, non-off 2D of each camera.
+ * -> [string]
+ */
+export function cageFloorProblems(model, cameras) {
+    var floor = floorPlane(model.planes);
+    if (!floor) return [];
+    var out = [];
+    floor.nodeIds.forEach(function (id) {
+        var node = model.pool.getNode(id), pi = model.pool.indexOf(id);
+        if (!node || pi < 0) return;
+        var obs = [];
+        (cameras || []).forEach(function (cam) {
+            var inst = model.getInstance(cam.name);
+            if (!inst || !inst.hasPoint(pi) || inst.isNodeDerived(pi) || inst.isNodeNulled(pi) || !cam.projectionMatrix) return;
+            obs.push({ name: cam.name, camera: cam, xy: inst.getPoint(pi) });
+        });
+        var problem = cornerSaveProblem(node.name, obs);
+        if (problem) out.push(problem);
+    });
+    return out;
+}
+
 /** 'n thing' or 'n things'. */
 function count(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
@@ -185,6 +211,13 @@ export async function saveCampyCage() {
             return x.name + ' has no 3D: click it in ' + (x.views ? 'a second view' : 'two views');
         });
         setStatus('Cage not saved: ' + m.join('; '), 'error');
+        return null;
+    }
+    // A corner whose views disagree would raise the file's reproj_px and so
+    // loosen campy's own check of the cage: campy refuses it, and so does this.
+    var problems = cageFloorProblems(model, session.cameras || []);
+    if (problems.length) {
+        setStatus('Cage not saved: ' + problems.join('; '), 'error');
         return null;
     }
     var file;

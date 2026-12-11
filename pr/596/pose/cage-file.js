@@ -236,7 +236,7 @@ export function planeRole(name) {
 }
 
 // The floor among planes: role "floor", else named floor or ground (campy's `_FloorPlane`).
-function floorPlane(planes) {
+export function floorPlane(planes) {
     var tests = [
         function (p) { return p.role === 'floor'; },
         function (p) { var n = String(p.name == null ? '' : p.name).trim().toLowerCase(); return n === 'floor' || n === 'ground'; },

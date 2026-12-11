@@ -35,15 +35,15 @@
  * ui/app-state.js, pose/plane-corner-check.js, pose/triangulation.js,
  * import-export/save-load.js, ui/keyboard-target.js.
  */
-import { state, interactionManager } from './app-state.js?v=6573f67c3bc0';
+import { state, interactionManager } from './app-state.js?v=184fe74b2e70';
 import {
     planeModel, planeState, getPlane, getSelectedPlane, createPlane,
     refreshPlanePanel, redraw, syncPlanes3D, triangulatePlane, isPlaneModeActive,
-} from './plane-definition.js?v=6573f67c3bc0';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=6573f67c3bc0';
-import { checkCorner, cornerLine, cornersSummary, CORNER_AGREE_PX } from '../pose/plane-corner-check.js?v=6573f67c3bc0';
-import { reprojectPointCamera, cameraDepth } from '../pose/triangulation.js?v=6573f67c3bc0';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=6573f67c3bc0';
+} from './plane-definition.js?v=184fe74b2e70';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=184fe74b2e70';
+import { checkCorner, cornerLine, cornersSummary, CORNER_AGREE_PX } from '../pose/plane-corner-check.js?v=184fe74b2e70';
+import { reprojectPointCamera, cameraDepth } from '../pose/triangulation.js?v=184fe74b2e70';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=184fe74b2e70';
 
 /** A press that moves more than this (screen px) pans instead of clicking (campy's CAGE_PAN_PX). */
 export const CLICK_MOVE_PX = 4;

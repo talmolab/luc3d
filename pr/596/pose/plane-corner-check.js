@@ -13,12 +13,16 @@
  *    error over all of them, so the largest error is not always its own), if
  *    the others then agree. Its cross goes where the others put the corner.
  *
+ * Saving a cage (ui/campy-cage-panel.js) asks `cornerSaveProblem` of each
+ * floor corner: the same 12 px, but the cameras that are off may be several
+ * (`cornerMajority`).
+ *
  * Errors are in each camera's own pixels against the clicks; the solve takes
  * undistorted clicks, as `triangulatePlane` (ui/plane-definition.js) does.
  *
  * DOM-free. Depends on: pose/triangulation-core.js.
  */
-import { triangulatePointDLT, reprojectPointCamera } from './triangulation-core.js?v=6573f67c3bc0';
+import { triangulatePointDLT, reprojectPointCamera } from './triangulation-core.js?v=184fe74b2e70';
 
 /** A corner whose cameras disagree by more than this (px) is red (campy's CAGE_CLICK_PX). */
 export const CORNER_AGREE_PX = 12;
@@ -84,7 +88,82 @@ export function checkCorner(obs, tol) {
     return out;
 }
 
+/**
+ * Which of a corner's cameras agree on it, when one camera alone is not the
+ * answer (campy's check before it saves a cage): every pair of cameras
+ * proposes the corner, the proposal most cameras land within `tol` of wins
+ * (then the smaller total error), and it is solved again from those. Only a
+ * strict majority of 2 or more is trusted to say the rest are off.
+ * @param {{name:string, camera:Object, xy:number[]}[]} obs - Its clicks.
+ * @param {number} [tol] - px, default `CORNER_AGREE_PX`.
+ * @returns {{agree:boolean, worst:number, X:number[]|null,
+ *            off:{name:string, at:number[]|null, px:number}[]|null}}
+ *   `agree` when every camera is within `tol`; else `off` the cameras outside
+ *   the majority (where it puts the corner in each, and how far their click
+ *   is from there), or null when no majority agrees.
+ */
+export function cornerMajority(obs, tol) {
+    if (tol == null) tol = CORNER_AGREE_PX;
+    var out = { agree: obs.length < 2, worst: NaN, X: null, off: null };
+    if (obs.length < 2) return out;
+    out.X = solve(obs);
+    out.worst = out.X ? worstError(out.X, obs) : Infinity;
+    out.agree = out.worst <= tol;
+    if (out.agree) return out;
+    var dist = function (X, o) {
+        var p = reprojectPointCamera(X, o.camera);
+        var d = p ? Math.hypot(p[0] - o.xy[0], p[1] - o.xy[1]) : Infinity;
+        return Number.isFinite(d) ? d : Infinity;
+    };
+    var inliers = function (X) { return obs.filter(function (o) { return dist(X, o) <= tol; }); };
+    var best = null;
+    for (var i = 0; i < obs.length; i++) {
+        for (var j = i + 1; j < obs.length; j++) {
+            var X = solve([obs[i], obs[j]]);
+            if (!X) continue;
+            var ins = inliers(X);
+            var err = ins.reduce(function (a, o) { return a + dist(X, o); }, 0);
+            if (!best || ins.length > best.ins.length || (ins.length === best.ins.length && err < best.err)) best = { ins: ins, err: err };
+        }
+    }
+    if (!best || best.ins.length < 2) return out;
+    var Xm = solve(best.ins);
+    if (!Xm) return out;
+    var keep = inliers(Xm);
+    if (keep.length < 2 || !(keep.length * 2 > obs.length)) return out;
+    out.off = obs.filter(function (o) { return keep.indexOf(o) < 0; }).map(function (o) {
+        var at = reprojectPointCamera(Xm, o.camera);
+        return { name: o.name, at: at || null, px: dist(Xm, o) };
+    });
+    out.X = Xm;
+    return out;
+}
+
 function px(v) { return v < 10 ? v.toFixed(1) : String(Math.round(v)); }
+
+/**
+ * Why a cage's corner stops a save, or null when its cameras agree (or it
+ * has fewer than 2): the cameras that are off (`cornerMajority`), else that
+ * they disagree.
+ * @param {string} node - The node's name.
+ * @param {{name:string, camera:Object, xy:number[]}[]} obs
+ * @param {number} [tol]
+ * @returns {string|null}
+ */
+export function cornerSaveProblem(node, obs, tol) {
+    if (tol == null) tol = CORNER_AGREE_PX;
+    var m = cornerMajority(obs, tol);
+    if (m.agree) return null;
+    if (m.off && m.off.length) {
+        var far = Math.max.apply(null, m.off.map(function (o) { return o.px; }));
+        var one = m.off.length === 1;
+        return node + ': ' + m.off.map(function (o) { return o.name; }).join(', ') + (one ? ' is ' : ' are ') +
+            (Number.isFinite(far) ? px(far) : '?') + ' px from where the others put it: drag it there, or turn it off in ' +
+            (one ? 'that view' : 'those views') + ' (right click)';
+    }
+    return node + ': its cameras (' + obs.map(function (o) { return o.name; }).join(', ') + ') disagree by ' +
+        (Number.isFinite(m.worst) ? px(m.worst) : '?') + ' px (at most ' + tol + ')';
+}
 
 /**
  * What the panel says about one corner: green when its cameras agree, red

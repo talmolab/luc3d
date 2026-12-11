@@ -7,8 +7,8 @@
 // Only the drawing moves (`Viewport3D.setViewFrame`): no point, camera or
 // calibration changes, and a user's own origin (Set Origin) wins.
 
-import { state } from './app-state.js?v=6573f67c3bc0';
-import { cageViewFrame } from '../pose/view-frame.js?v=6573f67c3bc0';
+import { state } from './app-state.js?v=184fe74b2e70';
+import { cageViewFrame } from '../pose/view-frame.js?v=184fe74b2e70';
 
 const STORAGE_KEY = 'view3dAlignToCage';
 

@@ -12,6 +12,8 @@
  *  6. Two of three off: no camera named.
  *  7. With distortion: errors are in each camera's own pixels.
  *  8. The panel's summary line.
+ *  9. Saving a cage: several cameras off (`cornerMajority`), and what the
+ *     refusal says (`cornerSaveProblem`).
  *
  * Run: node tests/test-plane-corner-check.mjs
  */
@@ -140,6 +142,28 @@ group('8. The summary line');
     ok(cc.cornersSummary([fine, bad, fine]).text === 'Not ready: ' + bad.text, 'the first corner wrong');
     const r = cc.cornersSummary([fine, fine, fine, fine]);
     ok(r.kind === 'fine' && r.text === 'Ready: the cameras agree on all 4 corners', r.text);
+}
+
+group('9. Before a cage is saved: the cameras off may be several');
+{
+    // Eight cameras round the corner; five clicks moved to where it is now, three left where it was.
+    const ring = [0, 1, 2, 3, 4, 5, 6, 7].map(k => lookAt('c' + k,
+        [900 * Math.cos(k * Math.PI / 4), 900 * Math.sin(k * Math.PI / 4), 500 + 60 * (k % 3)]));
+    const now = [P[0] + 40, P[1], P[2]];
+    const obs = ring.map((cam, k) => ({ name: cam.name, camera: cam, xy: clickOf(cam, k < 5 ? now : P) }));
+    const single = cc.checkCorner(obs);
+    ok(!single.agree && single.off === null, 'one camera alone is not the answer here');
+    const m = cc.cornerMajority(obs);
+    ok(!m.agree && m.off && m.off.map(o => o.name).join() === 'c5,c6,c7' && near(m.X, now, 1e-3), 'the three stale views are off, the corner where the five put it');
+    ok(m.off.every(o => o.px > 12 && near(o.at, clickOf(ring[+o.name.slice(1)], now), 1e-3)), 'each with where the corner lands in it');
+    const text = cc.cornerSaveProblem('floor 2', obs);
+    ok(/^floor 2: c5, c6, c7 are \d+ px from where the others put it: drag it there, or turn it off in those views \(right click\)$/.test(text), text);
+    const one = cc.cornerSaveProblem('A', obsOf([[cams[0]], [cams[1]], [cams[2]], [cams[3], 40, 0]]));
+    ok(/^A: mid is \d+ px from where the others put it: drag it there, or turn it off in that view \(right click\)$/.test(one), one);
+    ok(cc.cornerSaveProblem('A', obsOf([[cams[0]], [cams[1]], [cams[2]]])) === null, 'cameras that agree: no problem');
+    ok(cc.cornerSaveProblem('A', obsOf([[cams[0]]])) === null, 'one camera: nothing to check');
+    const two = cc.cornerSaveProblem('A', obsOf([[cams[0]], [cams[1], 40, 0]]));
+    ok(/^A: its cameras \(top, left\) disagree by \d+(\.\d)? px \(at most 12\)$/.test(two), 'no majority: they disagree (' + two + ')');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
