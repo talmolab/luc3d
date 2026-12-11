@@ -27,6 +27,7 @@ import { setInfoTip, ICON_INFO } from './info-tip.js';
 import { activeViewFrame } from './view-frame-3d.js';
 import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js';
 import { readCage } from '../pose/cage-file.js';
+import { triangulatePoints } from '../pose/triangulation.js';
 
 /** The section's explanation (its ⓘ). */
 export const CAMPY_CAGE_INFO = 'The cage file campy and LUC3D share (calibration.cage.json): open it as nodes and planes, '
@@ -129,6 +130,44 @@ async function writeBesideCalibration(session, name, text) {
 }
 
 /**
+ * Every plane node without 3D (a 2D drag clears it) solved again from its
+ * clicks, where it has them in 2+ views: undistorted, DLT, then the node's
+ * plane lock (`constrainPoint3dForNode`). Only those nodes: a plane's other
+ * nodes keep their 3D (a cage's tops have none to solve from).
+ * -> {solved: names, missing: [{name, views}]} (`views`: how many clicks).
+ */
+export function solveCageNodesWithout3d(model, cameras) {
+    var out = { solved: [], missing: [] };
+    var inPlane = new Set();
+    model.planes.forEach(function (p) { p.nodeIds.forEach(function (id) { inPlane.add(id); }); });
+    model.pool.nodes.forEach(function (node) {
+        if (!inPlane.has(node.id) || node.hasPoint3d()) return;
+        var pi = model.pool.indexOf(node.id);
+        var obs = [], P = [];
+        (cameras || []).forEach(function (cam) {
+            var inst = model.getInstance(cam.name);
+            if (!inst || !inst.hasPoint(pi) || inst.isNodeDerived(pi) || inst.isNodeNulled(pi) || !cam.projectionMatrix) return;
+            var raw = inst.getPoint(pi);
+            obs.push(cam.undistortPoint ? cam.undistortPoint(raw) : raw);
+            P.push(cam.projectionMatrix);
+        });
+        if (obs.length >= 2) {
+            var flat = triangulatePoints([obs], P);
+            var X = [flat[0], flat[1], flat[2]];
+            if (X.every(isFinite)) {
+                var c = model.constrainPoint3dForNode(node.id, X);
+                if (node.setPoint3d(c || X)) { out.solved.push(node.name); return; }
+            }
+        }
+        out.missing.push({ name: node.name, views: obs.length });
+    });
+    return out;
+}
+
+/** 'n thing' or 'n things'. */
+function count(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+/**
  * Save Define Planes as the session's campy cage (see the module note).
  * -> {name, where: 'folder'|'download', file} or null when it could not be
  * made (the status says why).
@@ -137,6 +176,17 @@ export async function saveCampyCage() {
     var session = state.session;
     if (!session) { setStatus('Open a session first', 'warning'); return null; }
     var model = planeModel();
+    // A corner dragged in 2D has lost its 3D; the file would leave it out
+    // (a 3-corner floor). Solve it from its clicks, or say which to click.
+    var solved = solveCageNodesWithout3d(model, session.cameras || []);
+    if (solved.solved.length) { syncPlanes3D(); redraw(); }
+    if (solved.missing.length) {
+        var m = solved.missing.map(function (x) {
+            return x.name + ' has no 3D: click it in ' + (x.views ? 'a second view' : 'two views');
+        });
+        setStatus('Cage not saved: ' + m.join('; '), 'error');
+        return null;
+    }
     var file;
     try {
         file = cageFileFromModel(model, model.placements, session.cameras || [], {
@@ -160,7 +210,7 @@ export async function saveCampyCage() {
     refreshCampyCagePanel();
     var msg = (where === 'folder' ? 'Saved ' + name + ' beside ' + String(session.calibrationFilePath).replace(/^.*\//, '')
         : 'Downloaded ' + name + ' (put it beside the calibration)') + ': ' + file.corners.length + ' corners, '
-        + Math.round(file.height) + ' high, ' + file.points.length + ' points, ' + file.planes.length + ' planes';
+        + Math.round(file.height) + ' high, ' + count(file.points.length, 'point') + ', ' + count(file.planes.length, 'plane');
     if (file.corners.length !== 4) msg += ' — the floor has ' + file.corners.length + ' corners; the 3D view and mirrors use a floor of 4';
     setStatus(msg, file.corners.length !== 4 ? 'warning' : 'success');
     return { name: name, where: where, file: file };

@@ -8,6 +8,10 @@
  *    next corner there: the first of its nodes this view has no click for,
  *    or a new node (A, B, C…) once every node has one. A press that moves
  *    pans the view, as it always does; poses are not edited.
+ *  - A click on a node of another plane (a floor corner, for a wall) shares
+ *    it as this plane's next corner, as walls share the floor's corners; a
+ *    press on it that moves still drags it. When this plane still has a
+ *    corner this view has no click for, the click places that one there.
  *  - A right click there says this view does not see the next corner (the
  *    node is turned off here). A right click on a node still turns it off or
  *    on, as everywhere in Define Planes.
@@ -151,31 +155,46 @@ function nextLetter(pool) {
     }
 }
 
+/** The plane's first node `view` has no click for, or null. */
+function unclickedCorner(plane, view) {
+    var model = planeModel();
+    var inst = model.getInstance(view);
+    for (var k = 0; k < plane.nodeIds.length; k++) {
+        if (!clickedHere(inst, model.pool.indexOf(plane.nodeIds[k]))) return plane.nodeIds[k];
+    }
+    return null;
+}
+
+/**
+ * Node `id` joins the plane as its last corner, linked after the last one and
+ * closing the ring. -> the plane's links before, to put back on Backspace.
+ */
+function appendCorner(plane, id) {
+    var edges = plane.edges.map(function (e) { return e.slice(); });
+    var n = plane.nodeIds.length;
+    var last = n ? plane.nodeIds[n - 1] : null;
+    var first = n ? plane.nodeIds[0] : null;
+    plane.addNode(id);
+    plane.clearTriangulation();
+    if (last != null) {
+        // last–first closes the ring once there are 3; the new node goes between.
+        if (n >= 3 && plane.hasEdge(last, first)) plane.removeEdgeBetween(last, first);
+        if (!plane.hasEdge(last, id)) plane.addEdge(last, id);
+        if (n >= 2 && !plane.hasEdge(id, first)) plane.addEdge(id, first);
+    }
+    return edges;
+}
+
 /**
  * The plane's next corner in `view`: its first node this view has no click
  * for, else a new node, linked after the last one and closing the ring.
  * @returns {{id:number, made:boolean, edges:Array|null}}
  */
 function nextCorner(plane, view) {
-    var model = planeModel();
-    var inst = model.getInstance(view);
-    for (var k = 0; k < plane.nodeIds.length; k++) {
-        if (!clickedHere(inst, model.pool.indexOf(plane.nodeIds[k]))) return { id: plane.nodeIds[k], made: false, edges: null };
-    }
-    var edges = plane.edges.map(function (e) { return e.slice(); });
-    var node = model.addNode(nextLetter(model.pool));
-    var n = plane.nodeIds.length;
-    var last = n ? plane.nodeIds[n - 1] : null;
-    var first = n ? plane.nodeIds[0] : null;
-    plane.addNode(node.id);
-    plane.clearTriangulation();
-    if (last != null) {
-        // last–first closes the ring once there are 3; the new node goes between.
-        if (n >= 3 && plane.hasEdge(last, first)) plane.removeEdgeBetween(last, first);
-        if (!plane.hasEdge(last, node.id)) plane.addEdge(last, node.id);
-        if (n >= 2 && !plane.hasEdge(node.id, first)) plane.addEdge(node.id, first);
-    }
-    return { id: node.id, made: true, edges: edges };
+    var id = unclickedCorner(plane, view);
+    if (id != null) return { id: id, made: false, edges: null };
+    var node = planeModel().addNode(nextLetter(planeModel().pool));
+    return { id: node.id, made: true, edges: appendCorner(plane, node.id) };
 }
 
 /** What `inst` holds for `pi`, to put back on Backspace. */
@@ -187,11 +206,11 @@ function snapshot(inst, pi) {
 }
 
 /** Put corner `id` in `view` at `xy` (null: not seen there), remembered for Backspace. */
-function setCorner(plane, view, id, xy, made, edges) {
+function setCorner(plane, view, id, xy, made, edges, joined) {
     var model = planeModel();
     var inst = model.ensureInstance(view);
     var pi = model.pool.indexOf(id);
-    _history.push({ view: view, idx: pi, id: id, before: snapshot(inst, pi), made: !!made, edges: edges || null });
+    _history.push({ view: view, idx: pi, id: id, before: snapshot(inst, pi), made: !!made, joined: !!joined, edges: edges || null });
     if (xy) {
         inst.setPoint(pi, xy[0], xy[1]);
         inst.nulledNodes.delete(pi);
@@ -228,6 +247,11 @@ export function undoLastCorner() {
         // A node this click made goes with it, and the links it brought.
         model.deleteNode(h.id);
         plane.edges = h.edges;
+    } else if (h.joined && plane && !_history.some(function (o) { return o.id === h.id; })) {
+        // Another plane's node this click shared leaves this plane (it stays in its own).
+        plane.removeNode(h.id);
+        plane.edges = h.edges;
+        plane.clearTriangulation();
     }
     _lastView = h.view;
     changed();
@@ -339,7 +363,7 @@ function onMouseDown(e) {
     if (!view || !cameraOf(view)) return;
     var vxy = interactionManager.canvasToVideo(e.clientX, e.clientY, view);
     var hit = interactionManager.findNearestPlaneNode(vxy[0], vxy[1], view);
-    var press = { view: view, x: e.clientX, y: e.clientY, vxy: vxy, button: e.button, node: null, cross: null };
+    var press = { view: view, x: e.clientX, y: e.clientY, vxy: vxy, button: e.button, node: null, cross: null, share: null };
     if (hit) {
         // A node under the press: the interaction manager drags it (or a right
         // click turns it off). A cross clicked without moving it is a click.
@@ -347,8 +371,16 @@ function onMouseDown(e) {
         var idx = hit.nodeIdx;
         if (idx === -1) return;
         var inst = planeModel().getInstance(view);
-        if (!inst || !inst.isNodeDerived(idx)) return;
-        press.node = planeModel().pool.nodeAt(idx);
+        var hitNode = planeModel().pool.nodeAt(idx);
+        var own = getPlane(_planeId);
+        if (hitNode && own && !own.hasNode(hitNode.id)) {
+            // Another plane's node (a floor corner under a wall's): a click
+            // shares it as this plane's next corner; a press that moves drags it.
+            press.share = hitNode;
+        } else {
+            if (!inst || !inst.isNodeDerived(idx)) return;
+            press.node = hitNode;
+        }
     } else if (e.button === 0) {
         press.cross = redCrossAt(view, vxy[0], vxy[1], CROSS_GRAB_PX * videoPerScreenPx(view, e.clientX, e.clientY));
     }
@@ -370,6 +402,16 @@ function onMouseUp(e) {
     }
     if (press.cross) {
         setCorner(plane, press.view, press.cross.id, press.cross.at.slice(), false, null);
+        return;
+    }
+    if (press.share && plane && !plane.hasNode(press.share.id) && unclickedCorner(plane, press.view) == null) {
+        var model = planeModel();
+        var sInst = model.getInstance(press.view);
+        var si = model.pool.indexOf(press.share.id);
+        // Its click here stays where it is; a cross of it becomes a click where clicked.
+        var at = sInst && sInst.hasPoint(si) && !sInst.isNodeDerived(si) && !sInst.isNodeNulled(si) ? sInst.getPoint(si) : press.vxy;
+        setCorner(plane, press.view, press.share.id, at, false, appendCorner(plane, press.share.id), true);
+        setStatus('Corner ' + plane.nodeIds.length + ' of "' + plane.name + '" is ' + press.share.name + ', shared with its other plane');
         return;
     }
     var next = nextCorner(plane, press.view);

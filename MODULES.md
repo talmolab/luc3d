@@ -9688,9 +9688,13 @@ else a new node named A, B, C… (`nextLetter`), linked after the last and
 closing the ring. A right click off the nodes is the next corner turned off
 there (not seen). A press on a cross (a `derived` point) released without
 moving makes it this view's corner where clicked; a press within 12 px of a
-red cross moves the corner onto it. Backspace (or Delete) takes back the last
-corner of the view last clicked, restoring what was there and deleting a node
-the click made; Esc or K stops (so does leaving Define Planes).
+red cross moves the corner onto it. A click on a node of ANOTHER plane (a floor
+corner, for a wall) shares that node as this plane's next corner, linked into
+the ring (`appendCorner`), when this plane has no corner left unclicked in that
+view (else that corner is placed there); a press on it that moves still drags
+it. Backspace (or Delete) takes back the last corner of the view last clicked,
+restoring what was there, deleting a node the click made and taking a shared
+node out of this plane only; Esc or K stops (so does leaving Define Planes).
 
 After every change `resolve()` checks each corner (`checkCorner`, from the
 non-derived, non-nulled points of the views the plane is placed on), drops the
@@ -9835,7 +9839,12 @@ Objects): the cage file campy and LUC3D share, opened and saved. Open cage
 (shown only while `session.campyCage` is set) ADDS the cage to Define Planes
 (`addCageToModel`): never on load, and a cage already open under the same ids
 and names (`planeMetadataConflict` finds nothing new) changes nothing. Save
-cage… writes Define Planes as a version 2 file (`cageFileFromModel`): beside the
+cage… first solves again any plane node whose 3D a 2D drag cleared, from its
+clicks in 2+ views (`solveCageNodesWithout3d`: undistorted DLT, the node's plane
+lock; only those nodes, so unclicked tops keep theirs), and refuses with a
+status naming a node it cannot ("floor 1 has no 3D: click it in a second
+view"), never writing a shorter floor. It writes Define Planes as a version 2
+file (`cageFileFromModel`): beside the
 calibration in the opened folder when `session._recordingFolder` and
 `session.calibrationFilePath` allow it (readwrite permission asked on the click;
 an earlier file kept as `<name>.old`), else a download; then
@@ -9844,13 +9853,15 @@ plane-less model disables Save; no floor plane → an error status.
 
 **Exports.** `setupCampyCagePanel()`, `refreshCampyCagePanel()` (both from
 `ui/plane-definition.js`), `openCampyCage()`, `saveCampyCage()` (async →
-`{name, where: 'folder'|'download', file}` or null), `cageFileNameFor(calibrationName)`,
+`{name, where: 'folder'|'download', file}` or null), `solveCageNodesWithout3d(model,
+cameras)` → `{solved, missing: [{name, views}]}`, `cageFileNameFor(calibrationName)`,
 `CAMPY_CAGE_INFO`.
 
 **Imports.** `./app-state.js`, `./plane-definition.js` (call-time cycle),
 `../import-export/save-load.js`, `../import-export/file-io.js`,
 `../import-export/plane-metadata.js`, `./info-tip.js`, `./view-frame-3d.js`,
-`../pose/cage-planes.js`, `../pose/cage-file.js`. **Imported by.**
+`../pose/cage-planes.js`, `../pose/cage-file.js`, `../pose/triangulation.js`
+(`triangulatePoints`). **Imported by.**
 `ui/plane-definition.js`. **Tests.** `tests/e2e/campy-cage-define-planes.mjs`.
 
 ### ui/seekbar-markers.js
