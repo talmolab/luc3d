@@ -19,7 +19,14 @@ uv run --no-project $UVW python scripts/board_study boards                  # th
 uv run --no-project $UVW python scripts/board_study scan /path/study --out study.toml
 uv run --no-project $UVW python scripts/board_study run study.toml out/     # -> out/results.json
 uv run --no-project $UVW python scripts/board_study report out/             # -> out/report.md, out/figures/
+uv run --no-project $UVW python scripts/board_study selftest --calibrat3 ~/calibrat3   # ~3 minutes
 ```
+
+`selftest` simulates a 3-camera rig and checks the calibration against the truth. With
+`--calibrat3 <checkout>` it also re-encodes calibrat3's `sample_session` as HEVC (x265,
+B-frames, fragmented MP4) in campy's layout and runs both engines on it: every calibration
+must succeed, and calibrat3 must read the HEVC videos themselves, never an H.264 copy.
+Needs ffmpeg with libx265.
 
 `run` options: `--engine anipose,calibrat3` (default `anipose`), `--calibrat3 <checkout>`,
 `--splits 3` (disjoint parts per recording, 0 = off), `--block-s 5`,
@@ -138,3 +145,4 @@ a small one.
 | `study.py` | study.toml, the run, `scan` |
 | `report.py` | results.json → report.md + figures |
 | `simulate.py` | synthetic recordings of catalogue boards in a copy of a real rig |
+| `selftest.py` | the self-test: a simulated rig, and (with `--calibrat3`) HEVC videos through both engines |

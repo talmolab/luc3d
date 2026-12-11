@@ -30,7 +30,7 @@ import numpy as np
 
 import boards as B
 from camgeom import Calibration, read_calibration, write_calibration, kabsch
-from detect import Detections, detect_gray, make_detector
+from detect import Detections, default_workers, detect_gray, make_detector
 
 SS = 2  # supersampling
 
@@ -279,7 +279,7 @@ def render_take(cal_path: Path, bid: str, frame_poses: dict, n_frames: int, fps:
             tasks.append((ci, items[a:a + chunk], seed * 100003 + ci * 1009 + a))
     res = {ci: [] for ci in per_cam}
     ctx = mp.get_context("spawn")
-    with ctx.Pool(workers or max(1, (os.cpu_count() or 2) - 1), initializer=_init,
+    with ctx.Pool(workers or default_workers(), initializer=_init,
                   initargs=(str(cal_path), bid, params)) as pool:
         for ci, out in pool.imap_unordered(_frame_task, tasks):
             res[ci].extend(out)
