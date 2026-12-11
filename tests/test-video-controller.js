@@ -8,7 +8,7 @@
 
 (function () {
     const { describe, it, beforeEach, assertEqual, assertNotNull,
-        assertTrue, assertFalse, assertGreaterThan, assertNull } = TestFramework;
+        assertTrue, assertFalse, assertGreaterThan, assertNull, assertDeepEqual } = TestFramework;
 
     // Mock decoder - simulates OnDemandVideoDecoder without real video
     function createMockDecoder(width, height, totalFrames) {
