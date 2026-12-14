@@ -364,7 +364,9 @@ try {
     //     (b) the fit runs on workers, one per camera (pose/image-fit-pool.js): the same scores, bit for
     //         bit, as in the page (LUCID_IMAGE_FIT_WORKERS = 0) and as after a worker that fails to load.
     const six = await page.evaluate(async () => {
-        const M = await import('/ui/id-switch-modal.js'), P = await import('/pose/image-fit-pool.js');
+        const M = await import('/ui/id-switch-modal.js');
+        // (a build without the pool still runs (a): the fit counts then read 0)
+        const P = await import('/pose/image-fit-pool.js').catch(() => ({ imageFitRuns: { worker: 0, inPage: 0, fellBack: 0 } }));
         await window.__buildSwap([1, 1, 1]);
         const raf = window.requestAnimationFrame;
         const run = async (label) => {
