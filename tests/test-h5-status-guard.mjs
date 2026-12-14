@@ -183,7 +183,7 @@ for (const [copy, guard] of WRITE_COPIES) {
 // which guards it. A new way in, unguarded, would read damaged files as what was in memory.
 {
     const root = join(here, '..');
-    const OWNS_THE_GLOBAL = 'import-export/file-io.js';
+    const OWNS_THE_GLOBAL = 'import-export/points-h5.js';
     // Handed its h5wasm by frame-worker.js; the name in it is a fallback for that.
     const HANDED_ONE = 'loading/slp-package-reader.js';
     const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -200,7 +200,7 @@ for (const [copy, guard] of WRITE_COPIES) {
         }
         if (f !== OWNS_THE_GLOBAL && f !== HANDED_ONE) {
             assert.ok(!/(^|[^\w.])h5wasm\.(ready|File|FS|Module)\b/.test(src) || /from\s+'[^']*hdf5_hl\.js'/.test(src),
-                `${f} uses the global h5wasm: go through initH5wasm (import-export/file-io.js)`);
+                `${f} uses the global h5wasm: go through initH5wasm (import-export/points-h5.js)`);
         }
     }
     assert.strictEqual(importers, 4, 'the raw worker, the frame worker, By Cam\'s write worker and the save\'s image worker');

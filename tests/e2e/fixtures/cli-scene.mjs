@@ -18,7 +18,9 @@
  * opts: `frames` (600), `seed` (7), `sizeSkeleton` (false): a skeleton named
  * with the body-size check's nodes (pose/id-switch-check.js SIZE_BONES) instead
  * of the demo mouse's, so Track All's ID-switch check by body size can run.
- * Without it the output is unchanged.
+ * Without it the output is unchanged. `videoFrames` (per camera, calibration
+ * order): the frame count each file records for its video (default 21, the
+ * sample clip's; 0 records none), for --trim-to-min.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -105,8 +107,9 @@ export async function writeCliScene(dir, opts) {
         const order = [];
         for (let f = 0; f < N; f++) for (const d of obs[f].get(cam.name)) if (order.indexOf(d.track) < 0) order.push(d.track);
         const tracks = order.map((_, i) => new SIO.Track('track_' + i));
-        const video = new SIO.Video({ filename: cam.name + '.mp4', backendMetadata: { type: 'MediaVideo', shape: [21, 1024, 1280, 3] }, openBackend: false });
-        video.shape = [21, 1024, 1280, 3];
+        const vf = opts.videoFrames ? opts.videoFrames[cams.indexOf(cam)] : 21;
+        const video = new SIO.Video({ filename: cam.name + '.mp4', backendMetadata: { type: 'MediaVideo', shape: [vf, 1024, 1280, 3] }, openBackend: false });
+        video.shape = [vf, 1024, 1280, 3];
         const lfs = [];
         for (let f = 0; f < N; f++) {
             const list = obs[f].get(cam.name);

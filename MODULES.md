@@ -16218,7 +16218,7 @@ status or if HDF5 printed an error during the call (`FS.write` to fd 2): what
 **Imports from project modules.** None, so workers and Node tests can load it.
 
 **Imported by.** `loading/slp-import-worker.js`, `loading/frame-worker.js`,
-`loading/slp-image-save-worker.js` (Save's images), `import-export/slp-rows-worker.js` (By Cam's write workers), `import-export/file-io.js` (`initH5wasm`, the one way to `window.h5wasm`).
+`loading/slp-image-save-worker.js` (Save's images), `import-export/slp-rows-worker.js` (By Cam's write workers), `import-export/points-h5.js` (`initH5wasm`, the one way to `window.h5wasm`).
 
 **User-facing features.** Nothing while files are healthy. Tests:
 `tests/test-h5-status-guard.mjs` (the three copies on the same cases),
@@ -18121,7 +18121,7 @@ SLP-LABELS bytes-builder used by export, points3d / reproj H5 builders,
 parser stubs that spawn `slp-import-worker.js`. The "low-level" file
 layer.
 
-**Moved out, re-exported here:** `parseSlpH5`, `parseSlpWithRawFallback`, `parseSlpViaSleapIO`, `instancePointsMatch`, `instanceMatchesPoints` to `import-export/slp-read.js`; `parseCalibrationTOML` / `parseCalibrationJSON` to `import-export/calibration-parse.js`; `makePooledSioInstances`, `buildSlpLabelsAllViews` to `import-export/slp-labels-build.js` — all DOM-free, shared with the command-line LUCID.
+**Moved out, re-exported here:** `parseSlpH5`, `parseSlpWithRawFallback`, `parseSlpViaSleapIO`, `instancePointsMatch`, `instanceMatchesPoints` to `import-export/slp-read.js`; `parseCalibrationTOML` / `parseCalibrationJSON` to `import-export/calibration-parse.js`; `makePooledSioInstances`, `buildSlpLabelsAllViews` to `import-export/slp-labels-build.js`; `buildPoints3dH5`, `buildReprojH5`, `reprojTrackAxis`, `reprojChunkFrames`, `h5FileToBlob` (and `initH5wasm`, imported) to `import-export/points-h5.js` — all DOM-free, shared with the command-line LUCID.
 
 **Per-camera export is STREAMED on a lazy project (`exportCameraSlpStreaming`).**
 The eager builders iterate `session.frameGroups` — the RESIDENT map — so on a
@@ -18404,8 +18404,10 @@ session's resident/total) rather than truncate silently. Covered by
   `import-export/slp-provenance.js`.
 - H5 build/parse: `buildPoints3dH5`, `buildReprojH5`,
   `buildPoints3dExportData`, `parsePoints3dH5`, `h5FileToBlob`,
-  `reprojTrackAxis`, `reprojChunkFrames`. These use `window.h5wasm`
-  through the exported `initH5wasm`, which guards it once (`loading/h5-status-guard.js`):
+  `reprojTrackAxis`, `reprojChunkFrames`. All but `buildPoints3dExportData` and
+  `parsePoints3dH5` live in `import-export/points-h5.js` (DOM-free, so the
+  command-line LUCID writes the same files) and are re-exported here. These use `window.h5wasm`
+  through that module's `initH5wasm`, which guards it once (`loading/h5-status-guard.js`):
   a damaged table or a failed write rejects. `buildReprojH5`
   (Save Reprojections) projects a group's stored 3D into each camera when it has
   no `reprojections` — they are derived, kept only for frames that have been
@@ -18436,12 +18438,13 @@ session's resident/total) rather than truncate silently. Covered by
   per candidate).
 
 **Imports from project modules.**
-- `../loading/h5-status-guard.js` — `guardH5Status`, on `window.h5wasm` (`initH5wasm`).
+- `./points-h5.js` — the H5 exports (re-exported), `initH5wasm`, `reprojTrackAxis`,
+  `points3dExportFrames`, `fillPoints3dFrame` (for `buildPoints3dExportData`).
 - `../pose/pose-data.js` — `Camera`, `Skeleton`, `Instance`, `Identity`,
-  `toBoxedPoints3d`, `getPoint3d`, `points3dNodeCount`.
+  `toBoxedPoints3d`.
 - `./slp-merge.js` — `validateSkeletonCompatibility`.
 - `../pose/triangulation.js` — `getOrComputeReprojectedInstance`,
-  `sweepLazyFrameWindows`, `reprojectPointsCamera`.
+  `sweepLazyFrameWindows`.
 - `./visibility-metadata.js` — `writeVisibilityMetadata` (its only deps are
   dependency-free `ui/` leaves, so it adds nothing to this module's import
   graph).
@@ -18465,6 +18468,25 @@ session's resident/total) rather than truncate silently. Covered by
 Videos / Export TOML / Export SLP / Export H5; spawns SLP-parse worker.
 
 ---
+
+### import-export/points-h5.js
+
+**Purpose.** File ▸ Export 3D Points (H5) and Export Reprojections (H5):
+`buildPoints3dH5(session, opts)` and `buildReprojH5(session, opts)` (layout and
+memory rules: `import-export/file-io.js` above, which re-exports them), the track
+axis they share (`reprojTrackAxis`, `trackAxisRow`, `points3dExportFrames`,
+`fillPoints3dFrame`), `reprojChunkFrames`, `h5FileToBlob`, and `initH5wasm`, the
+one way to the global `h5wasm` (the page's `<script>`; in Node
+`cli/node-platform.mjs` `installH5wasmGlobal`), which it guards once
+(`guardH5Status`). Moved unchanged out of `file-io.js` so the command-line LUCID
+(`cli/track.mjs --save`) writes the same files. DOM-free.
+
+**Imports.** `../pose/pose-data.js` (`hasPoint3d`, `points3dNodeCount`),
+`../pose/triangulation-core.js` (`reprojectPointsCamera`),
+`../loading/h5-status-guard.js`. **Imported by.** `import-export/file-io.js`,
+`cli/track.mjs`. **Tests.** `tests/e2e/points3d-h5-long-recording.mjs`,
+`tests/e2e/reproj-h5-long-recording.mjs`, `tests/test-cli-track.mjs` §10,
+`tests/test-h5-status-guard.mjs` (the global's one owner).
 
 ### import-export/slp-rows-worker.js
 **Purpose:** Module worker that writes and gzips ONE By Cam export's four big
@@ -19542,35 +19564,65 @@ store instead (`loading/lazy-store-rows.js`).
 
 ## cli/
 
-The command-line LUCID: Track All, Triangulate All and save in plain Node, for
-cluster array jobs. Usage and cluster notes: `cli/README.md`.
+The command-line LUCID: Track All, Propagate IDs → Tracks, Triangulate All and
+save in plain Node, locally or as cluster array jobs. Usage: `cli/README.md`;
+what changed and why: `cli/CHANGES.md`.
 
 ### cli/track.mjs
 
-**Purpose.** `node cli/track.mjs --slp <project.slp | per-camera .slp files>
-[--calibration calibration.toml] --num-animals N|auto --out tracked.slp
-[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--ids-to-tracks] [--settings settings.json]`. Loads like File ▸
-Load SLP (`buildSessionFromSlpData`) or Load Session Folder
-(`parseSlpH5` columnar + `addCameraSlpDataToSession` + `moveInstancesToUnlinked`,
-files matched to calibration cameras by folder, then file name, or `CAM=path`),
-tracks like `runTrackingPass` (whole project, or Track Frame Range with
-`--frames`, 0-based), triangulates by `triangulateAllRoute`, smooths every frame
-as the toolbar's Smooth does (`smoothSessionAsync` with `getSmoothingParams()`,
-then `noteSmoothingRun`; `--no-smooth` skips it) and saves like
-`buildSlpBytes`'s eager branch with no video open (each camera's video from the
-file's record of it). Eager only. After Track All, with `--fps`, it runs the
-ID-switch check by body size as `runTrackingPass` does (`autoSwitchCheck`, on the
-tracker's 3D, before Triangulate All: `checkSizeSwitches` + `recordIdSwitchResults`),
-so the file carries the same `idSwitchReview`; without `--fps` (the app reads the rate
-from the video) it is skipped and says so. Not run (it reads the videos): the image
-check. `--ids-to-tracks` runs Tracks ▸ Propagate IDs → Tracks last, before the
-save (`Session.propagateIdentitiesToTracks`, per session; with no identity
-assigned it changes nothing, and the CLI says so). `--settings` takes the app's stored settings JSON
-(`useSettingsSnapshot`). Exports `parseArgs`, `main`.
+**Purpose.** `node cli/track.mjs --session <folder> | --slp <project.slp | per-camera .slp files>
+[--calibration calibration.toml] --num-animals N|auto [--node-weights NODE=w,...]
+[--method dlt|ba] [--frames a-b] [--trim-to-min] [--fps rate] [--no-size-check] [--no-ids-to-tracks]
+[--no-triangulate] [--smooth] [--settings settings.json] [--save slp,points3d,reprojections|all]
+[--out-dir dir] [--name name] [--out file.slp [--overwrite]]`. One function per step, run in the
+order the app's buttons are clicked:
+1. Load: `--session` like File ▸ Load Single Session Folder (`./session-folder.mjs`
+   finds the calibration and each camera's data file; `--slp CAMERA=path` picks one),
+   per-camera `--slp` + `--calibration` the same way (`parseSlpH5` columnar +
+   `addCameraSlpDataToSession` + `moveInstancesToUnlinked`, files matched to
+   calibration cameras by folder, then file name, or `CAM=path`), or one project
+   `--slp` like File ▸ Load SLP (`buildSessionFromSlpData`).
+2. Track All like `runTrackingPass` (whole project, or Track Frame Range with
+   `--frames`, 0-based; `--trim-to-min` (`trimToMinFrames`) keeps it to frames
+   0..N-1, N the fewest frames any camera recorded by its `session.fileVideos`
+   record (else its last frame with poses + 1), and clears groups from N on, so no
+   3D or H5 row past it), then with `--fps` its ID-switch check by body size
+   (`autoSwitchCheck`, on the tracker's 3D: `checkSizeSwitches` +
+   `recordIdSwitchResults`, so the file carries the same `idSwitchReview`;
+   without `--fps` skipped, and said). Not run (it reads the videos): the image check.
+3. Tracks ▸ Propagate IDs → Tracks (`Session.propagateIdentitiesToTracks`, per
+   session; on by default, `--no-ids-to-tracks` skips it; with no identity it
+   changes nothing, and says so).
+4. Triangulate All by `triangulateAllRoute` (DLT by default, `--method ba` = Refined).
+5. With `--smooth` only: Smooth on every frame (`smoothSessionAsync` with
+   `getSmoothingParams()`, then `noteSmoothingRun`).
+6. Save: the project `.slp` like `buildSlpBytes`'s eager branch with no video open
+   (each camera's video from the file's record of it), and with `--save` the H5
+   exports (`import-export/points-h5.js`). Names `<name>_v<N>.slp`,
+   `<name>_v<N>.points3d.h5`, `<name>_v<N>.reprojections.h5`, one N per run, the
+   first free in the output folder (default: the session folder), so nothing is
+   overwritten; `--out` writes exactly one path. `--save video` is refused with
+   where to do it in the app.
+Eager only. `--settings` takes the app's stored settings JSON; `--node-weights`
+and `--method` go on top of it (`useSettingsSnapshot`); a weight for a node the
+skeleton lacks is named. Exports `parseArgs`, `main`.
 
-**Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app
-modules above. **Tests.** `tests/test-cli-track.mjs`, `tests/e2e/cli-parity.mjs`,
-`tests/e2e/_real-cli-parity.mjs` (real data).
+**Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, `./session-folder.mjs`,
+and the DOM-free app modules above. **Tests.** `tests/test-cli-track.mjs`,
+`tests/e2e/cli-parity.mjs`, `tests/e2e/_real-cli-parity.mjs` (real data).
+
+### cli/session-folder.mjs
+
+**Purpose.** What Load Single Session Folder reads from `<session>/`, without
+reading a `.slp`: `findCalibration(folder)` (root `.toml`/`.json` with "calib" in
+the name, through `pickCalibrationFile`) and `findCameraFiles(folder, cameraNames)`
+(the sub-folder `cameraDirMatches` gives each camera, and its data file by
+`planCameraDataFile`; when that rule cannot decide, its default and a note
+naming the files). LUC3D's export stamps are not read, so a folder the app
+settles by them may need `--slp CAMERA=path`.
+
+**Imports.** `loading/calibration-pick.js`, `loading/percam-slp-choice.js`,
+`import-export/slp-session-build.js`. **Imported by.** `cli/track.mjs`.
 
 ### cli/node-platform.mjs
 
@@ -19580,6 +19632,8 @@ on `node:worker_threads`: `blob:` classic scripts such as sleap-io.js's I/O
 worker, and module workers such as `loading/slp-import-worker.js`) and hides
 Node's `localStorage`; returns the repository root for `document.baseURI`.
 `DiskFile` is a lazily read `File` for a path, posted to a worker as its path.
+`installH5wasmGlobal()` runs `lib/h5wasm/h5wasm.iife.js` as the page's
+`<script>` does (the global `h5wasm`, for `import-export/points-h5.js`).
 `setWorkerConsoleQuiet(q)`.
 
 ### cli/node-worker-bootstrap.mjs
