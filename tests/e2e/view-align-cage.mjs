@@ -22,9 +22,11 @@
  *     view shows: the cage floor, and a user's origin over it.
  *  7. 3D mesh objects (Define Planes) are measured and exported in that frame.
  *  8. Set as New Calibration writes the cage, moved with the cameras, as
- *     calibration-rebased.cage.json beside calibration-rebased.toml (one
- *     folder picker); the folder reopened with both files stands on the same
- *     floor. A session without a cage gets the file picker and one file.
+ *     calibration-rebased.cage.json beside calibration-rebased.toml: into the
+ *     folder the session was opened from (one permission prompt, no picker),
+ *     else into a folder the user picks; the folder reopened with both files
+ *     stands on the same floor. A session without a cage gets the file picker
+ *     and one file. Export New Calibration downloads the same two files.
  *
  * Run: node tests/e2e/view-align-cage.mjs
  */
@@ -352,14 +354,14 @@ try {
     {
         /** Set an origin and run Set as New Calibration on the active session,
          *  through stand-in pickers that keep what is written. */
-        const rebase = (failName) => page.evaluate(async (failName) => {
+        const rebase = (opts = {}) => page.evaluate(async ({ failName, recording }) => {
             const AS = await import('/ui/app-state.js');
             const O = await import('/ui/origin-definition.js');
             const OF = await import('/pose/origin-frame.js');
             const RB = await import('/ui/origin-rebase.js');
             const s = AS.state.session;
             RB.resetCalibrationHandle();
-            const files = {}, calls = { dir: 0, save: 0 };
+            const files = {}, calls = { dir: 0, save: 0, perm: 0 };
             const fileHandle = (name) => ({
                 kind: 'file', name,
                 createWritable: async () => {
@@ -373,20 +375,26 @@ try {
             // Stand-ins for this run only: the folder loaders use the real
             // showDirectoryPicker (Playwright's file chooser), so put it back after.
             const realDir = window.showDirectoryPicker, realSave = window.showSaveFilePicker;
-            window.showDirectoryPicker = async () => {
-                calls.dir++;
-                return {
-                    kind: 'directory', name: 'session-folder',
-                    getFileHandle: async (name, o) => {
-                        if (!(name in files)) {
-                            if (!(o && o.create)) throw new DOMException(name, 'NotFoundError');
-                            files[name] = '';
-                        }
-                        return fileHandle(name);
-                    },
-                    removeEntry: async (name) => { delete files[name]; },
-                };
-            };
+            const folder = (name) => ({
+                kind: 'directory', name,
+                getFileHandle: async (n, o) => {
+                    if (!(n in files)) {
+                        if (!(o && o.create)) throw new DOMException(n, 'NotFoundError');
+                        files[n] = '';
+                    }
+                    return fileHandle(n);
+                },
+                removeEntry: async (n) => { delete files[n]; },
+                // The folder the session was opened from (`_recordingFolder`),
+                // handed over read-only: writing needs the user's yes.
+                requestPermission: async (o) => { calls.perm++; calls.permMode = o && o.mode; return recording; },
+            });
+            // The folder loaders keep the folder they read on the session when
+            // they pick with showDirectoryPicker; under Playwright they use the
+            // file input, so the stand-in is put there by hand.
+            s._recordingFolder = recording ? folder('recording-folder') : undefined;
+            const note = RB.cageWriteNote(s);
+            window.showDirectoryPicker = async (o) => { calls.dir++; calls.startIn = o && o.startIn ? o.startIn.name : null; return folder('picked-folder'); };
             window.showSaveFilePicker = async (opts) => { calls.save++; return fileHandle(opts.suggestedName); };
             // A tilted origin away from the calibration's: the cage has to move.
             O.originState.frame = OF.buildOriginFrame([30, -20, 480], [0.2, 0.1, -1]);
@@ -394,29 +402,66 @@ try {
                 window.showDirectoryPicker = realDir;
                 window.showSaveFilePicker = realSave;
             }
+            s._recordingFolder = undefined;
             return {
-                files, calls,
+                files, calls, note,
                 cage: s.campyCage ? JSON.parse(JSON.stringify(s.campyCage)) : null,
                 tvec1: s.cameras.find(c => c.name === 'Camera1').tvec.slice(),
                 status: (document.getElementById('statusText') || {}).textContent || '',
                 originKept: !!O.originState.frame,
             };
-        }, failName || null);
+        }, { failName: opts.failName || null, recording: opts.recording || null });
         const parseCage = (text) => page.evaluate(async (text) => (await import('/pose/cage-mirrors.js')).parseCampyCage(text), text);
 
         await loadFolder(withCage);
         check((await view()).source === 'cage', 'loaded with its cage');
         // A cage write that fails: neither file is left, nothing moves.
-        const failed = await rebase('calibration-rebased.cage.json');
+        const failed = await rebase({ failName: 'calibration-rebased.cage.json' });
         check(Object.keys(failed.files).length === 0, `a failed cage write leaves neither file (got ${Object.keys(failed.files).join(', ') || 'none'})`);
         check(!!failed.cage && near3(failed.cage.corners[0], CAGE.corners[0], 1e-12) && near3(failed.tvec1, [-150, 0, 0]) && failed.originKept,
             'and the cage, the cameras and the origin stay where they were');
         check(/Could not write/.test(failed.status), `the status says so (got '${failed.status.slice(0, 120)}')`);
-        const r = await rebase();
+
+        // Export New Calibration: the same two files, downloaded, and nothing moves.
+        const exported = await page.evaluate(async () => {
+            const AS = await import('/ui/app-state.js');
+            const O = await import('/ui/origin-definition.js');
+            const OF = await import('/pose/origin-frame.js');
+            O.originState.frame = OF.buildOriginFrame([30, -20, 480], [0.2, 0.1, -1]);
+            const blobs = new Map(), got = [];
+            const realURL = URL.createObjectURL, realClick = HTMLAnchorElement.prototype.click;
+            URL.createObjectURL = (b) => { const u = realURL.call(URL, b); blobs.set(u, b); return u; };
+            HTMLAnchorElement.prototype.click = function () { got.push({ name: this.download, blob: blobs.get(this.href) }); };
+            try { O.exportUpdatedCalibration(); } finally {
+                URL.createObjectURL = realURL;
+                HTMLAnchorElement.prototype.click = realClick;
+            }
+            const out = {};
+            for (const d of got) out[d.name] = d.blob ? await d.blob.text() : null;
+            const s = AS.state.session;
+            return { files: out, order: got.map(d => d.name), corner0: s.campyCage.corners[0].slice(),
+                status: (document.getElementById('statusText') || {}).textContent || '' };
+        });
+        check(exported.order.join() === 'calibration-rebased.toml,calibration-rebased.cage.json',
+            `Export New Calibration downloads the calibration and the cage (got ${exported.order.join(', ')})`);
+        check(near3(exported.corner0, CAGE.corners[0], 1e-12), 'and moves nothing in the project');
+        check(/calibration-rebased\.cage\.json/.test(exported.status), 'its status names the cage too');
+
+        // The session's own folder: one permission prompt, no picker.
+        const declined = await rebase({ recording: 'denied' });
+        check(declined.calls.perm === 1 && declined.calls.dir === 0 && declined.calls.save === 0 && Object.keys(declined.files).length === 0,
+            'with the folder it was opened from, the browser is asked to edit it; declining writes nothing and opens no picker');
+        check(near3(declined.cage.corners[0], CAGE.corners[0], 1e-12) && declined.originKept && /Cancelled/.test(declined.status),
+            `and moves nothing (got '${declined.status.slice(0, 80)}')`);
+        check(/recording-folder/.test(declined.note) && /replacing any/.test(declined.note) && /Cancel/.test(declined.note),
+            'the confirmation said where both files go, that earlier ones there are replaced, and that the prompt defaults to Cancel');
+        const r = await rebase({ recording: 'granted' });
         console.log('  status:', r.status);
         const moved = r.cage;
         check(!!moved && !near3(moved.corners[0], CAGE.corners[0], 1), 'the session\'s cage moved with the cameras');
-        check(r.calls.dir === 1 && r.calls.save === 0, `one folder picker, no file picker (got ${r.calls.dir} folder, ${r.calls.save} file)`);
+        check(r.calls.perm === 1 && r.calls.permMode === 'readwrite' && r.calls.dir === 0 && r.calls.save === 0,
+            `allowed: written in the session's folder, no picker (got ${r.calls.perm} prompt, ${r.calls.dir} folder, ${r.calls.save} file pickers)`);
+        check(/in recording-folder/.test(r.status), `the status names that folder (got '${r.status.slice(0, 110)}')`);
         check(typeof r.files['calibration-rebased.toml'] === 'string' && r.files['calibration-rebased.toml'].length > 0, 'calibration-rebased.toml is written');
         const text = r.files['calibration-rebased.cage.json'];
         check(typeof text === 'string' && text.length > 0, 'calibration-rebased.cage.json is written beside it');
@@ -442,12 +487,41 @@ try {
         check(near3(v.origin, inMemory.origin, 1e-6) && near3(v.zAxis, inMemory.zAxis, 1e-9) && near3(v.pivotPos, inMemory.pivotPos, 1e-6),
             'on the same floor as before the reopen');
         check(near3(v.tvec1, r.tvec1, 1e-9), 'with the re-based cameras (calibration-rebased.toml was picked)');
+        check(exported.files['calibration-rebased.toml'] === r.files['calibration-rebased.toml']
+            && exported.files['calibration-rebased.cage.json'] === r.files['calibration-rebased.cage.json'],
+            'Export New Calibration\'s two files are byte-identical to the ones Set as New Calibration wrote');
+
+        // No folder the session was opened from: the folder picker, the same two files.
+        await loadFolder(withCage);
+        const picked = await rebase();
+        check(picked.calls.dir === 1 && picked.calls.save === 0 && picked.calls.perm === 0, 'without it, one folder picker and no file picker');
+        check(picked.files['calibration-rebased.cage.json'] === r.files['calibration-rebased.cage.json'], 'writing the same cage file');
+        check(/You choose the session folder/.test(picked.note) && /replaced/.test(picked.note), 'and the confirmation said the user picks the folder');
+        const noFsa = await page.evaluate(async () => {
+            const AS = await import('/ui/app-state.js');
+            const RB = await import('/ui/origin-rebase.js');
+            const real = window.showDirectoryPicker;
+            window.showDirectoryPicker = undefined;
+            try { return RB.cageWriteNote(AS.state.session); } finally { window.showDirectoryPicker = real; }
+        });
+        check(/downloads both/.test(noFsa) && !/You choose/.test(noFsa), 'a browser without a folder picker is told both are downloaded');
 
         // No cage: the file picker as before, and no cage file.
         await loadFolder(noCage);
         const r2 = await rebase();
         check(r2.calls.save === 1 && r2.calls.dir === 0, 'a session without a cage: the file picker, as before');
         check(Object.keys(r2.files).join() === 'calibration-rebased.toml', `only the calibration is written (got ${Object.keys(r2.files).join(', ')})`);
+        check(r2.note === '', 'and the confirmation says nothing about a cage');
+        const exp2 = await page.evaluate(async () => {
+            const O = await import('/ui/origin-definition.js');
+            const OF = await import('/pose/origin-frame.js');
+            O.originState.frame = OF.buildOriginFrame([30, -20, 480], [0.2, 0.1, -1]);
+            const got = [], realClick = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () { got.push(this.download); };
+            try { O.exportUpdatedCalibration(); } finally { HTMLAnchorElement.prototype.click = realClick; }
+            return got;
+        });
+        check(exp2.join() === 'calibration-rebased.toml', `Export New Calibration without a cage: the calibration only (got ${exp2.join(', ')})`);
     }
 } finally {
     if (browser) await browser.close();

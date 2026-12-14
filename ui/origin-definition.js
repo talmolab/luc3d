@@ -49,10 +49,11 @@
 
 import { state, viewport3d } from './app-state.js';
 import { setStatus, markDirty } from '../import-export/save-load.js';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js';
+import { buildOriginFrame, rebaseExtrinsics, cageInOriginFrame } from '../pose/origin-frame.js';
 import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js';
+import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js';
+import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js';
+import { campyCageText } from '../pose/cage-mirrors.js';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
@@ -524,6 +525,13 @@ export function clearOrigin() {
  * Both are read by `Camera.rotationMatrix`, but silently changing the
  * representation would make the file stop matching its siblings in a rig's
  * config directory.
+ *
+ * A session with a campy cage also gets the cage in the same frame
+ * (`cageInOriginFrame`), downloaded as `REBASED_CAGE_NAME`: a folder loader
+ * prefers `REBASED_CALIBRATION_NAME` and pairs it only with that cage, so a
+ * folder holding the exported calibration without it reopens with no cage
+ * (the 3D view off the floor, no mirrors for the outlines). The same file Set
+ * as New Calibration writes.
  */
 export function exportUpdatedCalibration() {
     var f = originState.frame;
@@ -552,8 +560,11 @@ export function exportUpdatedCalibration() {
 
     var toml = exportCalibrationTOML(out);
     downloadTOML(toml, REBASED_CALIBRATION_NAME);
-    setStatus('Exported ' + REBASED_CALIBRATION_NAME + ' — ' + out.length +
-        ' camera' + (out.length === 1 ? '' : 's') + ' re-based on "' + f.sourceNode + '"', 'success');
+    var cage = cageInOriginFrame(state.session.campyCage, f);
+    if (cage) downloadText(campyCageText(cage), REBASED_CAGE_NAME, 'application/json');
+    setStatus('Exported ' + REBASED_CALIBRATION_NAME + (cage ? ' and ' + REBASED_CAGE_NAME : '') + ' — ' + out.length +
+        ' camera' + (out.length === 1 ? '' : 's') + ' re-based on "' + f.sourceNode + '"' +
+        (cage ? '; the campy cage moved with them. Keep the two files together' : ''), 'success');
     return toml;
 }
 

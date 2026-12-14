@@ -15,7 +15,7 @@
 
 import {
     buildOriginFrame, rotationMatrixToAxisAngle, rotationAboutAxis, mulMat3Vec3,
-    applyOriginFrame, unapplyOriginFrame, rebaseExtrinsics, normalize3, cross3, dot3,
+    applyOriginFrame, unapplyOriginFrame, rebaseExtrinsics, normalize3, cross3, dot3, cageInOriginFrame,
 } from '../pose/origin-frame.js';
 
 let passed = 0, failed = 0;
@@ -371,6 +371,22 @@ console.log('\n11. Edge cases found by mutation testing');
         `a -X hint is a 180-degree turn about +Z (axis ${h.axis})`);
     check(vnear(h.rotationVector.map(Math.abs), [0, 0, Math.PI], 1e-12),
         'and its rotation vector says so');
+}
+
+console.log('\n12. cageInOriginFrame — a campy cage moves with the calibration');
+{
+    const f = buildOriginFrame([30, -20, 480], [0.2, 0.1, -1]);
+    const cage = { corners: [[-100, -80, 500], [100, -80, 500], [100, 80, 500], [-100, 80, 500]], up: [0, 0, -1], height: 150, units: 'mm', margin: 30 };
+    const before = JSON.stringify(cage);
+    const m = cageInOriginFrame(cage, f);
+    check(m.corners.every((p, i) => vnear(p, applyOriginFrame(f, cage.corners[i]), 0)), 'corners move as points');
+    check(vnear(m.up, mulMat3Vec3(f.R, cage.up), 0) && near(Math.hypot(...m.up), 1), 'up turns as a direction and stays a unit vector');
+    check(m.height === 150 && m.margin === 30 && m.units === 'mm', 'height, margin and units stay');
+    check(JSON.stringify(cage) === before && m !== cage, 'a new object; the cage it was given is unchanged');
+    // The floor's middle, moved, is the moved corners' middle: what the view stands on.
+    const mid = (c) => [0, 1, 2].map(k => (c[0][k] + c[1][k] + c[2][k] + c[3][k]) / 4);
+    check(vnear(mid(m.corners), applyOriginFrame(f, mid(cage.corners)), 1e-9), 'the floor\'s middle moves with it');
+    check(cageInOriginFrame(null, f) === null, 'no cage, none back');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

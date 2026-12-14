@@ -638,6 +638,11 @@ inverse is `p_old = Rᵀ · p_new + origin`.
   plane normal) needs, as against `applyOriginFrame`, which is an affine map of
   a POINT. Confusing the two is how a rotated normal picks up a translation.
 - `applyOriginFrame(frame, p)` / `unapplyOriginFrame(frame, q)`.
+- `cageInOriginFrame(cage, frame)` → a campy cage in the frame (corners as
+  points, `up` as a direction; height, margin, units kept; a new object), or
+  null for none. The one rule both Set as New Calibration (`planOriginRebase`)
+  and Export New Calibration use for the cage they write beside the re-based
+  calibration.
 - `rebaseExtrinsics(camR, camT, frame)` → `{R, rvec, tvec}` or **null** — the
   **calibration half of the origin change**: `R_new = R_cam·Rᵀ`,
   `t_new = R_cam·origin + t_cam`. **The translation is built from
@@ -657,7 +662,7 @@ inverse is `p_old = Rᵀ · p_new + origin`.
 `pose/calibration-compare.js` (`rotationAboutAxis`,
 `rotationMatrixToAxisAngle`, `normalize3`).
 
-**Tests.** `tests/test-origin-frame.mjs` (§9 the `rotationAboutAxis` ↔
+**Tests.** `tests/test-origin-frame.mjs` (§12 `cageInOriginFrame`; §9 the `rotationAboutAxis` ↔
 `rotationMatrixToAxisAngle` round trip; §10 `rebaseExtrinsics` — a point lands
 on the same camera coordinates before and after, with the `frame.translation`
 negative control) and `tests/e2e/define-plane-mode.mjs` §14 end to end.
@@ -9067,10 +9072,11 @@ differ as soon as a node is shared.
 
 **Imports from project modules.** `./app-state.js` (`state`, `viewport3d`),
 `../import-export/save-load.js` (`setStatus`, `markDirty`),
-`../pose/origin-frame.js` (`buildOriginFrame`, `rebaseExtrinsics`),
-`../pose/pose-data.js` (`getPoint3d`, `hasPoint3d`, `Camera`),
-`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`),
-`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`),
+`../pose/origin-frame.js` (`buildOriginFrame`, `rebaseExtrinsics`,
+`cageInOriginFrame`), `../pose/pose-data.js` (`getPoint3d`, `hasPoint3d`, `Camera`),
+`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`,
+`downloadText`), `../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`,
+`REBASED_CAGE_NAME`), `../pose/cage-mirrors.js` (`campyCageText`),
 `./view-frame-3d.js` (`activeViewFrame`), and
 **circularly** `./plane-definition.js` (`planeState`, `planeModel`, `getPlane`,
 `planePoints3d`, `planeNodeNameAt`, `syncPlanes3D`, `showPlaneDialog`) and
@@ -9119,7 +9125,13 @@ Zone", **collapsed** by default). Both appear and disappear with
   world is. Intrinsics, distortion, size and camera ORDER are untouched, and the
   rotation keeps the NOTATION it arrived in (3×3 for anipose-style, Rodrigues
   otherwise), so a diff shows the origin change and nothing else. Returns the
-  TOML string (what the e2e asserts on).
+  TOML string (what the e2e asserts on). A session with a campy cage also
+  downloads it in the same frame (`cageInOriginFrame`, `campyCageText`) as
+  `calibration-rebased.cage.json` (`REBASED_CAGE_NAME`), the file Set as New
+  Calibration writes: a folder loader pairs the re-based calibration only with
+  that cage, so without it the folder reopens with none. Test:
+  `tests/e2e/view-align-cage.mjs` §8 (byte-identical to Set as New
+  Calibration's two files).
 - **`Set as New Calibration`** → `ui/origin-rebase.js`, which writes
   `calibration-rebased.toml` (never over `calibration.toml`) AND re-bases every
   3D number in the project so the world becomes the defined origin. See that
@@ -9188,14 +9200,19 @@ written beside the new calibration as `calibration-rebased.cage.json`
 (`REBASED_CAGE_NAME`, `campyCageText`), the name `pickCalibrationFile` pairs
 with the re-based calibration; without it a reopened folder lost its cage (the
 3D view tipped off the floor, the outlines lost their mirrors). A save picker
-gives one file, so for such a session step 2 asks for the FOLDER
-(`showDirectoryPicker`, mode readwrite, opening in the project's folder when it
-has a file; remembered per session in `calibFolders`) and both files go in it
-(`writeInFolder`: all written before any is closed; on a failure every writable
-is aborted and a file it created removed, so no empty calibration is left to be
-picked). The confirmation says the folder will be asked for. A browser without
-a folder picker downloads both and the status says to put them in the session
-folder. A session without a cage gets the file picker as before.
+gives one file, so for such a session step 2 gets a FOLDER: the one the session
+was opened from (`session._recordingFolder`, kept by the folder loaders), whose
+read handle is asked for write access (`requestPermission`, one prompt, no
+picker; declining is a cancel), so both files land beside the calibration the
+loader reads; without it, `showDirectoryPicker` (mode readwrite, opening there
+or in the project's folder). Remembered per session in `calibFolders`. Both
+files are written by `writeInFolder`: all written before any is closed; on a
+failure every writable is aborted and a file it created removed, so no empty
+calibration is left to be picked. The confirmation says which of these happens,
+that earlier re-based files there are replaced, and that the browser's prompt
+defaults to Cancel (`cageWriteNote`, exported). A browser without a folder
+picker downloads both (`downloadText`) and the status says to put them in the
+session folder. A session without a cage gets the file picker as before.
 
 **The calibration file is never overwritten.** The re-based calibration goes to
 a NEW file, `calibration-rebased.toml` (`REBASED_CALIBRATION_NAME`) — not over
@@ -9359,8 +9376,8 @@ skeletons are built from `points3d`.
 **Imports from project modules.** `./progress-delta.js` (`noteProgress`, the
 lit stretch on the re-base bar), `./app-state.js` (`state`, `viewport3d`),
 `../import-export/save-load.js` (`setStatus`, `markDirty`, `quickSave`),
-`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`),
-`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`,
+`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`,
+`downloadText`), `../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`,
 `REBASED_CAGE_NAME`), `../loading/folder-picker-start.js`
 (`projectFolderStart`), `../pose/cage-mirrors.js` (`campyCageText`),
 `../pose/origin-rebase.js` (`countRebaseTargets`, `subsetRebaseTally`,
@@ -9381,10 +9398,13 @@ commit to a stand-in `FileSystemFileHandle` (headless Chromium rejects
 origin collapses, the file name and both warnings.
 `tests/e2e/origin-rebase-slp-diff.mjs` diffs every HDF5 dataset of `project.slp`
 across the re-base, with a negative control for a leftover `calibration.toml`.
-`tests/e2e/view-align-cage.mjs` §6: a session with a cage writes both files
-through one folder picker, the cage reads back as the moved one, a failed cage
-write leaves neither file and moves nothing, the reopened folder stands on the
-same floor; a session without one writes only the calibration.
+`tests/e2e/view-align-cage.mjs` §8: a session with a cage writes both files
+into the folder it was opened from after one permission prompt (declining
+writes nothing), else through one folder picker; the cage reads back as the
+moved one, a failed cage write leaves neither file and moves nothing, the
+reopened folder stands on the same floor; Export New Calibration's two
+downloads are byte-identical; a session without one writes only the
+calibration.
 
 ---
 
@@ -18202,7 +18222,9 @@ session's resident/total) rather than truncate silently. Covered by
   camera at the origin; test `tests/test-calibration-json-refuses-non-cameras.mjs`),
   `loadCalibrationFile` (→ `{cameras, fileName, file}`; `file` lets
   `handleLoadCalibration` hash it for a campy recording),
-  `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
+  `exportCalibrationTOML`, `downloadTOML`, `downloadText(text, filename, type)`
+  (any text file, the same way: a re-based campy cage beside its calibration).
+  `parseCalibrationTOML` reads an
   array that spans several lines (tomli_w's layout) until its brackets balance
   (`tests/test-calibration-toml-multiline.mjs`), takes any legal table
   header (indented, spaces inside the brackets, a comment after it) as a new
