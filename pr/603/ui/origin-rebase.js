@@ -81,27 +81,31 @@
 // (`pickCalibrationFile`), so the moved cage is written beside the new
 // calibration as `REBASED_CAGE_NAME`; without it a reopened folder loses its
 // cage (the 3D view tips off the floor, the outlines lose their mirrors). A
-// save picker hands back one file, so for such a session the click asks for
-// the FOLDER instead (`showDirectoryPicker`) and both files go in it. Both are
-// opened and written before either is closed, so a failure leaves neither.
-// A browser without a folder picker downloads both, and the status says to
-// put them beside each other. A session without a cage gets the file picker,
-// exactly as before.
+// save picker hands back one file, so for such a session both files go in a
+// FOLDER: the one the session was opened from (`session._recordingFolder`,
+// which the folder loaders keep), after the browser's one "edit files"
+// prompt (`requestPermission`), so they land beside the calibration the
+// loader reads; without that folder, one the user picks (`showDirectoryPicker`,
+// opening there or at the project's file). Both are opened and written before
+// either is closed, so a failure leaves neither. A browser without a folder
+// picker downloads both, and the status says to put them beside each other.
+// The confirmation says which of these will happen (`cageWriteNote`). A
+// session without a cage gets the file picker, exactly as before.
 
-import { noteProgress } from './progress-delta.js?v=d59c07aa8a26';
-import { state, viewport3d } from './app-state.js?v=d59c07aa8a26';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=d59c07aa8a26';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=d59c07aa8a26';
-import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=d59c07aa8a26';
-import { projectFolderStart } from '../loading/folder-picker-start.js?v=d59c07aa8a26';
-import { campyCageText } from '../pose/cage-mirrors.js?v=d59c07aa8a26';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=d59c07aa8a26';
+import { noteProgress } from './progress-delta.js?v=21cda6dd9e98';
+import { state, viewport3d } from './app-state.js?v=21cda6dd9e98';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=21cda6dd9e98';
+import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=21cda6dd9e98';
+import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=21cda6dd9e98';
+import { projectFolderStart } from '../loading/folder-picker-start.js?v=21cda6dd9e98';
+import { campyCageText } from '../pose/cage-mirrors.js?v=21cda6dd9e98';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=21cda6dd9e98';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=d59c07aa8a26';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=d59c07aa8a26';
-import { drawAllOverlays } from './rendering.js?v=d59c07aa8a26';
-import { update3DViewport } from '../pose/initialization.js?v=d59c07aa8a26';
+import { originState, renderOriginResult } from './origin-definition.js?v=21cda6dd9e98';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=21cda6dd9e98';
+import { drawAllOverlays } from './rendering.js?v=21cda6dd9e98';
+import { update3DViewport } from '../pose/initialization.js?v=21cda6dd9e98';
 
 /**
  * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
@@ -454,12 +458,9 @@ export function showSetCalibrationModal() {
         'as a new file, ' + REBASED_CALIBRATION_NAME + '. It takes precedence over ' +
         'calibration.toml when both are in the folder, so that is the calibration this ' +
         'project will load from now on.' +
-        // The active session's cage goes beside it (`writeInFolder`), so the
-        // next click asks for a folder, not a file name: say why first.
-        (state.session && state.session.campyCage
-            ? ' Its campy cage, moved with the cameras, goes beside it as ' + REBASED_CAGE_NAME +
-              ', so you choose the session folder for both.'
-            : '');
+        // The active session's cage goes beside it: say where, and what the
+        // browser will ask, before anything happens.
+        cageWriteNote(state.session);
     modal.appendChild(stale);
 
     // The multi-session note is selection-dependent too: its first clause is
@@ -589,6 +590,36 @@ export function showSetCalibrationModal() {
 // Step 2 — a NEW calibration file, never the old one
 // ============================================
 
+/** Can this browser write the cage beside the calibration, in a folder? */
+function canWriteSessionFolder(session) {
+    var rec = session && session._recordingFolder;
+    return !!((rec && typeof rec.requestPermission === 'function') || window.showDirectoryPicker);
+}
+
+/**
+ * The confirmation's sentence about the cage, or '' for a session without
+ * one: where it goes, that earlier re-based files there are replaced (a
+ * folder write has no "Replace?" prompt), and what the browser will ask.
+ * Chromium's folder prompts have Cancel as their default button
+ * (`ui/folder-confirm-tip.js`), and a cancel here moves nothing.
+ */
+export function cageWriteNote(session) {
+    if (!session || !session.campyCage) return '';
+    var both = REBASED_CALIBRATION_NAME + ' and ' + REBASED_CAGE_NAME;
+    var lead = ' Its campy cage, moved with the cameras, goes beside it as ' + REBASED_CAGE_NAME + '.';
+    var rec = session._recordingFolder;
+    if (rec && typeof rec.requestPermission === 'function') {
+        return lead + ' Both are written in the folder this session was opened from (' + rec.name +
+            '), replacing any ' + both + ' already there. The browser asks to let LUC3D edit ' +
+            'that folder; its default button is Cancel.';
+    }
+    if (window.showDirectoryPicker) {
+        return lead + ' You choose the session folder for both (the one holding its calibration); ' +
+            'any ' + both + ' already in it are replaced.';
+    }
+    return lead + ' This browser downloads both: put them in the session folder, beside its calibration.';
+}
+
 /**
  * Where to write it, asked for once per active session (`owner`).
  *
@@ -605,12 +636,22 @@ export function showSetCalibrationModal() {
 async function acquireCalibrationTarget(owner) {
     // A session with a cage needs a folder: the cage goes beside the
     // calibration, and a save picker gives one file.
-    if (owner && owner.campyCage && window.showDirectoryPicker) {
+    if (owner && owner.campyCage && canWriteSessionFolder(owner)) {
         var folder = calibFolders.get(owner);
         if (folder) return folder;
+        // The folder the session was opened from holds the calibration the
+        // loader reads, so that is where both belong: ask to edit it (one
+        // prompt, no picker). Declining is a cancel, like closing the picker.
+        var rec = owner._recordingFolder;
+        if (rec && typeof rec.requestPermission === 'function') {
+            var perm = await rec.requestPermission({ mode: 'readwrite' });
+            if (perm !== 'granted') return null;
+            calibFolders.set(owner, rec);
+            return rec;
+        }
         try {
             var opts = { id: REBASE_FOLDER_PICKER_ID, mode: 'readwrite' };
-            var start = projectFolderStart();
+            var start = rec || projectFolderStart();
             if (start) opts.startIn = start;
             folder = await window.showDirectoryPicker(opts);
             calibFolders.set(owner, folder);
@@ -688,19 +729,6 @@ async function writeInFolder(dir, files) {
         }
         throw e;
     }
-}
-
-/** A text file downloaded under `name` (the browser's Downloads). */
-function downloadText(text, name, type) {
-    var blob = new Blob([text], { type: type });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 }
 
 // ============================================

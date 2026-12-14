@@ -47,26 +47,27 @@
 // dirty. Entering and leaving the mode does not — a wizard the user backed out
 // of changed nothing.
 
-import { state, viewport3d } from './app-state.js?v=d59c07aa8a26';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=d59c07aa8a26';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=d59c07aa8a26';
-import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=d59c07aa8a26';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=d59c07aa8a26';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=d59c07aa8a26';
+import { state, viewport3d } from './app-state.js?v=21cda6dd9e98';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=21cda6dd9e98';
+import { buildOriginFrame, rebaseExtrinsics, cageInOriginFrame } from '../pose/origin-frame.js?v=21cda6dd9e98';
+import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=21cda6dd9e98';
+import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=21cda6dd9e98';
+import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=21cda6dd9e98';
+import { campyCageText } from '../pose/cage-mirrors.js?v=21cda6dd9e98';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
 import {
     planeState, planeModel, getPlane, planePoints3d, planeNodeNameAt, syncPlanes3D,
     showPlaneDialog,
-} from './plane-definition.js?v=d59c07aa8a26';
+} from './plane-definition.js?v=21cda6dd9e98';
 // Circular for the same reason and under the same rule: this module owns the
 // button, that one owns what the button does.
-import { showSetCalibrationModal } from './origin-rebase.js?v=d59c07aa8a26';
+import { showSetCalibrationModal } from './origin-rebase.js?v=21cda6dd9e98';
 
 // The origin state object lives in ./plane-state.js (DOM-free); re-exported here.
-import { originState } from './plane-state.js?v=d59c07aa8a26';
-import { activeViewFrame } from './view-frame-3d.js?v=d59c07aa8a26';
+import { originState } from './plane-state.js?v=21cda6dd9e98';
+import { activeViewFrame } from './view-frame-3d.js?v=21cda6dd9e98';
 export { originState };
 
 const STEP_TEXT = {
@@ -524,6 +525,13 @@ export function clearOrigin() {
  * Both are read by `Camera.rotationMatrix`, but silently changing the
  * representation would make the file stop matching its siblings in a rig's
  * config directory.
+ *
+ * A session with a campy cage also gets the cage in the same frame
+ * (`cageInOriginFrame`), downloaded as `REBASED_CAGE_NAME`: a folder loader
+ * prefers `REBASED_CALIBRATION_NAME` and pairs it only with that cage, so a
+ * folder holding the exported calibration without it reopens with no cage
+ * (the 3D view off the floor, no mirrors for the outlines). The same file Set
+ * as New Calibration writes.
  */
 export function exportUpdatedCalibration() {
     var f = originState.frame;
@@ -552,8 +560,11 @@ export function exportUpdatedCalibration() {
 
     var toml = exportCalibrationTOML(out);
     downloadTOML(toml, REBASED_CALIBRATION_NAME);
-    setStatus('Exported ' + REBASED_CALIBRATION_NAME + ' — ' + out.length +
-        ' camera' + (out.length === 1 ? '' : 's') + ' re-based on "' + f.sourceNode + '"', 'success');
+    var cage = cageInOriginFrame(state.session.campyCage, f);
+    if (cage) downloadText(campyCageText(cage), REBASED_CAGE_NAME, 'application/json');
+    setStatus('Exported ' + REBASED_CALIBRATION_NAME + (cage ? ' and ' + REBASED_CAGE_NAME : '') + ' — ' + out.length +
+        ' camera' + (out.length === 1 ? '' : 's') + ' re-based on "' + f.sourceNode + '"' +
+        (cage ? '; the campy cage moved with them. Keep the two files together' : ''), 'success');
     return toml;
 }
 
