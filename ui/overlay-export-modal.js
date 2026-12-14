@@ -29,6 +29,7 @@ import { DockviewComponent, themeDark } from 'https://cdn.jsdelivr.net/npm/dockv
 
 import { state, videoController, getActiveSession } from './app-state.js';
 import { Viewport3D } from './viewport3d.js';
+import { applyShownFrames } from './view-frame-3d.js';
 import {
     drawFrameOverlays, drawLegend, drawViewNameLabel, getTrackColor, getGroupColor,
     TRAIL_SHADES, DEFAULT_TRAIL_SHADE, trailShadeFor,
@@ -742,6 +743,8 @@ export function showOverlayExportModal() {
                 skeletonNodeShape: attr('vis3dNodeStyle', 'circle'),
                 preserveDrawingBuffer: true,
             });
+            // The frame the main 3D view shows: the user's origin, else the cage floor.
+            applyShownFrames(vp3d, session);
             vp3d.setFrame(getInstanceGroupsForFrame(previewFrame));
             // `fitToScene` needs the real viewport aspect, and dockview sizes the
             // panel after `init`. Fitting too early frames the scene for a

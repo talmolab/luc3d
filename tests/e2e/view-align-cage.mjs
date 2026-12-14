@@ -11,11 +11,16 @@
  *
  *  1. Loading the folder reads the cage and the view stands on it; the cameras
  *     keep the calibration's numbers.
- *  2. A user's origin (Set Origin) wins; clearing it brings the cage back.
+ *  2. A user's origin (Set Origin) wins; clearing it brings the cage back,
+ *     and Reset says so.
  *  3. View ▸ Align 3D View to Cage turns it off and on, and the choice
  *     outlives a reload (browser-local, never the file).
  *  4. A folder without a cage: the calibration's frame, as before.
- *  5. File ▸ Load Calibration drops the cage (it was measured in the old one).
+ *  5. File ▸ Load Calibration keeps the cage for the same cameras, moves it
+ *     with a re-based calibration, and drops it for cameras that moved apart.
+ *  6. Export 3D Video and Export Video Overlays' 3D pane show what the main
+ *     view shows: the cage floor, and a user's origin over it.
+ *  7. 3D mesh objects (Define Planes) are measured and exported in that frame.
  *
  * Run: node tests/e2e/view-align-cage.mjs
  */
@@ -125,6 +130,17 @@ try {
         };
     });
     const clickMenu = (id) => page.evaluate((id) => document.getElementById(id).click(), id);
+    const statusText = () => page.evaluate(() => document.getElementById('statusText').textContent);
+    /** Set or clear a user origin the way Set Origin does (state + main view). */
+    const setUserOrigin = (args) => page.evaluate(async (args) => {
+        const AS = await import('/ui/app-state.js');
+        const PS = await import('/ui/plane-state.js');
+        const OF = await import('/pose/origin-frame.js');
+        const f = args ? OF.buildOriginFrame(args.origin, args.z) : null;
+        if (f) { f.sourceNode = 'n'; f.sourcePlane = 'p'; }
+        PS.originState.frame = f;
+        AS.viewport3d.setOriginFrame(f);
+    }, args);
 
     // =================================================================
     console.log('\n1. A folder with a cage: the view stands on its floor');
@@ -155,6 +171,12 @@ try {
         await page.evaluate(async () => { (await import('/ui/app-state.js')).viewport3d.setOriginFrame(null); });
         v = await view();
         check(v.source === 'cage' && near3(v.pivotPos, FLOOR_MID), 'cleared: back on the cage floor');
+        // Set Origin's own Reset (ui/origin-definition.js clearOrigin) says where the view went.
+        await setUserOrigin({ origin: [10, 0, 0], z: [0, 0, 1] });
+        await page.evaluate(async () => { (await import('/ui/origin-definition.js')).clearOrigin(); });
+        v = await view();
+        const st = await statusText();
+        check(v.source === 'cage' && /cage floor/.test(st), `Reset to Calibration Origin goes back to the cage floor and says so ("${st}")`);
     }
 
     // =================================================================
@@ -182,14 +204,142 @@ try {
     }
 
     // =================================================================
-    console.log('\n5. File ▸ Load Calibration drops the cage');
+    console.log('\n5. File ▸ Load Calibration keeps the cage for the same cameras');
     {
+        const loadCalib = async (file) => {
+            page.once('filechooser', async (fc) => { await fc.setFiles(file); });
+            await page.evaluate(async () => { await (await import('/loading/session-loader.js')).handleLoadCalibration(); });
+            await page.waitForTimeout(200);
+        };
         await loadFolder(withCage);
         check((await view()).source === 'cage', 'loaded with its cage');
-        page.once('filechooser', async (fc) => { await fc.setFiles(path.join(withCage, 'calibration.toml')); });
-        await page.evaluate(async () => { await (await import('/loading/session-loader.js')).handleLoadCalibration(); });
-        const v = await view();
-        check(!v.cage && v.source === null, 'another calibration: no cage, the calibration\'s frame');
+        await loadCalib(path.join(withCage, 'calibration.toml'));
+        let v = await view();
+        check(v.cage && v.source === 'cage' && near3(v.origin, FLOOR_MID), 'the same calibration again: the cage stays where it was');
+
+        // Every camera moved by one rigid motion (what Set as New Calibration writes).
+        const made = await page.evaluate(async () => {
+            const AS = await import('/ui/app-state.js');
+            const OF = await import('/pose/origin-frame.js');
+            const pd = await import('/pose/pose-data.js');
+            const fio = await import('/import-export/file-io.js');
+            const frame = OF.buildOriginFrame([10, 20, 500], [0, 0, -1], [1, 0, 0]);
+            const cams = AS.state.session.cameras;
+            const moved = cams.map(c => { const r = OF.rebaseExtrinsics(c.rotationMatrix, c.tvec, frame); return new pd.Camera(c.name, c.matrix, c.dist, r.rvec, r.tvec, c.size); });
+            const apart = cams.map((c, i) => new pd.Camera(c.name, c.matrix, c.dist, Array.from(c.rvec),
+                Array.from(c.tvec).map((x, k) => x + (i === 1 && k === 0 ? 50 : 0)), c.size));
+            return { rebased: fio.exportCalibrationTOML(moved), apart: fio.exportCalibrationTOML(apart),
+                mid: OF.applyOriginFrame(frame, [0, 0, 500]), up: OF.mulMat3Vec3(frame.R, [0, 0, -1]) };
+        });
+        const rebasedFile = path.join(tmpRoot, 'rebased.toml'), apartFile = path.join(tmpRoot, 'apart.toml');
+        fs.writeFileSync(rebasedFile, made.rebased);
+        fs.writeFileSync(apartFile, made.apart);
+        await loadCalib(rebasedFile);
+        v = await view();
+        check(v.source === 'cage' && near3(v.origin, made.mid, 1e-6) && near3(v.zAxis, made.up, 1e-9),
+            'a re-based calibration: the cage moves with the cameras, onto the same floor');
+        await loadCalib(apartFile);
+        v = await view();
+        const st = await statusText();
+        check(!v.cage && v.source === null, 'one camera moved 50 mm apart: the cage is dropped, the calibration\'s frame');
+        check(/cage no longer fits/.test(st) && /moved apart/.test(st), `and the status says why ("${st}")`);
+    }
+
+    // =================================================================
+    console.log('\n6. The export viewports show what the main view shows');
+    {
+        await loadFolder(withCage);
+        // Note every Viewport3D that draws a frame, to find the exports' own.
+        await page.evaluate(async () => {
+            const { Viewport3D } = await import('/ui/viewport3d.js');
+            window.__vps = new Set();
+            const orig = Viewport3D.prototype.setFrame;
+            Viewport3D.prototype.setFrame = function (g) { window.__vps.add(this); return orig.call(this, g); };
+        });
+        const exportFrames = (menuId, closeSel) => page.evaluate(async ({ menuId, closeSel }) => {
+            const AS = await import('/ui/app-state.js');
+            window.__vps.clear();
+            document.getElementById(menuId).click();
+            for (let i = 0; i < 40 && ![...window.__vps].some(v => v !== AS.viewport3d); i++) await new Promise(r => setTimeout(r, 100));
+            const vp = [...window.__vps].find(v => v !== AS.viewport3d);
+            const f = vp ? vp.shownFrame() : undefined;
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await new Promise(r => setTimeout(r, 200));
+            const left = document.querySelector(closeSel);
+            if (left) left.remove();
+            return f === undefined ? { none: true } : { source: f ? (f.source || 'origin') : null, origin: f ? f.origin : null };
+        }, { menuId, closeSel });
+        let a = await exportFrames('menuExportVideo3d', '.multi-frame-modal');
+        let b = await exportFrames('menuExportOverlayVideo', '#ovExportOverlay');
+        check(a.source === 'cage' && near3(a.origin, FLOOR_MID), `Export 3D Video stands on the cage floor (${JSON.stringify(a)})`);
+        check(b.source === 'cage' && near3(b.origin, FLOOR_MID), `Export Video Overlays' 3D pane stands on it too (${JSON.stringify(b)})`);
+        await setUserOrigin({ origin: [10, 0, 0], z: [0, 0, 1] });
+        a = await exportFrames('menuExportVideo3d', '.multi-frame-modal');
+        b = await exportFrames('menuExportOverlayVideo', '#ovExportOverlay');
+        check(a.source === 'origin' && near3(a.origin, [10, 0, 0]), 'with a user origin, Export 3D Video shows it, as the main view does');
+        check(b.source === 'origin' && near3(b.origin, [10, 0, 0]), 'and so does the overlay export\'s 3D pane');
+        await setUserOrigin(null);
+    }
+
+    // =================================================================
+    console.log('\n7. 3D mesh objects are measured and exported in the shown frame');
+    {
+        const geo = await page.evaluate(async () => {
+            const P = await import('/ui/plane-definition.js');
+            const MO = await import('/ui/mesh-objects.js');
+            const PM = await import('/import-export/plane-metadata.js');
+            const VF = await import('/ui/view-frame-3d.js');
+            PM.resetPlaneState();
+            const model = P.planeModel();
+            const mk = (name, xyz) => { const n = model.addNode(name); n.setPoint3d(xyz); return n; };
+            // The floor (z = 500, the cage's) and a wall rising toward the cameras (-Z).
+            const c = [mk('a', [-100, -80, 500]), mk('b', [100, -80, 500]), mk('c', [100, 80, 500]), mk('d', [-100, 80, 500])];
+            const top = mk('top', [-100, -80, 350]);
+            const ring = (plane, nodes) => { nodes.forEach(n => model.addNodeToPlane(plane, n.id)); for (let i = 0; i < nodes.length; i++) plane.addEdge(nodes[i].id, nodes[(i + 1) % nodes.length].id); };
+            const floor = P.createPlane('floor'), wall = P.createPlane('wall');
+            ring(floor, c); ring(wall, [c[0], c[1], top]);
+            const obj = model.meshObjects.createObject ? model.meshObjects.createObject('box') : null;
+            const o = obj || (document.getElementById('btnNewMeshObject').click(), model.meshObjects.objects[0]);
+            model.planes.forEach(p => o.addPlane(p.id));
+            const measure = () => {
+                const g = MO.meshObjectGeometry(o);
+                let zs = [];
+                for (let i = 2; i < g.vertices.length; i += 3) zs.push(+g.vertices[i].toFixed(6));
+                // The floor's triangles' normal, from the first triangle on it.
+                const V = (k) => [g.vertices[3 * k], g.vertices[3 * k + 1], g.vertices[3 * k + 2]];
+                let nz = null;
+                for (let t = 0; t < g.triangles.length; t += 3) {
+                    const [p, q, r] = [V(g.triangles[t]), V(g.triangles[t + 1]), V(g.triangles[t + 2])];
+                    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], w = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+                    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+                    const len = Math.hypot(...n);
+                    if (Math.abs(n[2]) / len > 0.99) { nz = n[2] / len; break; }
+                }
+                return { zs, nz, words: VF.shownFrameWords(window.__lucid.state.session) };
+            };
+            const cage = measure();
+            localStorage.setItem('view3dAlignToCage', 'off');
+            const calib = measure();
+            localStorage.removeItem('view3dAlignToCage');
+            return { cage, calib };
+        });
+        check(geo.cage.zs.filter(z => z === 0).length === 4 && geo.cage.zs.some(z => Math.abs(z - 150) < 1e-6),
+            `with the cage, the floor's corners are at height 0 and the wall's top 150 up (${geo.cage.zs.join(', ')})`);
+        check(geo.cage.nz > 0.99, `and the floor's faces point up, into the box (normal z ${geo.cage.nz})`);
+        check(/cage floor/.test(geo.cage.words), `the export's status says which frame ("${geo.cage.words}")`);
+        check(geo.calib.zs.filter(z => z === 500).length === 4 && /calibration/.test(geo.calib.words),
+            'with the cage alignment off: the calibration\'s frame, as before');
+        await setUserOrigin({ origin: [100, -80, 500], z: [0, 0, -1] });
+        const withOrigin = await page.evaluate(async () => {
+            const P = await import('/ui/plane-definition.js');
+            const MO = await import('/ui/mesh-objects.js');
+            const g = MO.meshObjectGeometry(P.planeModel().meshObjects.objects[0]);
+            let best = Infinity;
+            for (let i = 0; i < g.vertices.length; i += 3) best = Math.min(best, Math.hypot(g.vertices[i], g.vertices[i + 1], g.vertices[i + 2]));
+            return best;
+        });
+        check(withOrigin < 1e-9, 'a user origin still wins: its node sits at (0, 0, 0)');
+        await setUserOrigin(null);
     }
 } finally {
     if (browser) await browser.close();
