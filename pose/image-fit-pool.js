@@ -4,12 +4,12 @@
  *
  * WHY: after the crops are embedded the check learns an identity metric per
  * camera (`fitFeatureView`: centring, PCA, the metric, the projection), one
- * camera after another on the main thread: 3.8 s on an 8-camera, 3-mouse
- * recording (Apple M2 Pro), ~22 s on a 5-mouse one, in long frames of up to
- * 0.9 s (M2 Pro) and 5 s (an Intel Arc VM) the page could not paint through.
- * Each camera's fit reads only that camera's numbers, so the cameras go to
- * workers at once and the page keeps painting. Same code on the same numbers:
- * the same result, bit for bit.
+ * camera after another on the main thread: 3.6-3.9 s on an 8-camera, 3-mouse
+ * recording (Apple M2 Pro), 23-24 s on a 5-mouse one (a Windows VM on an Intel
+ * Arc Pro B50), in frames of up to 0.9 s and 6.6 s the page could not paint
+ * through. Each camera's fit reads only that camera's numbers, so the cameras
+ * go to workers at once: 1.0-1.1 s and 5.9-6.9 s, the longest frame 0.3-0.4 s
+ * and 2.1 s. Same code on the same numbers: the same result, bit for bit.
  *
  * Usage (ui/id-switch-modal.js): `checkImageSwitches(session, { …, fitViews:
  * fitViewsOffThread })`.

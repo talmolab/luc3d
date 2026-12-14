@@ -407,9 +407,10 @@ async function runImage(session, rate, inject) {
                 if (stage === 'embed') {
                     if (!ticker) { ticker = setInterval(showDevice, 1000); showDevice(); watchPaints(); }
                     // The text at most every PROGRESS_TEXT_MS (and at the end). The loop must not wait for a
-                    // paint every few frames: while it waits it starts no new frames (~3 s of a 50 s check on an
-                    // M2 Pro; most of a run from the cache). It waits only when the page has not painted for
-                    // PAINT_GAP_MS — a run from the cache gets its embeddings without ever giving the page a turn.
+                    // paint every few frames: while it waits it starts no new frames. A run from the cache spent
+                    // nearly all its embedding time waiting (1.5 s on an M2 Pro, 12 s on a slower machine; now
+                    // 0.02-0.08 s). It waits only when the page has not painted for PAINT_GAP_MS — a run from the
+                    // cache gets its embeddings without ever giving the page a turn.
                     if (done < total && now - textAt < PROGRESS_TEXT_MS) return;
                     textAt = now;
                     var el = (now - t0) / 1000, left = done ? el * (total - done) / done : NaN;

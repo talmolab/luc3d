@@ -1976,8 +1976,9 @@ stretchOf, o}`; out `{type: 'fitted', i, U (transferred), Q, ms}` or
 each, in parallel: `fitViewsOffThread(views, ctx, onFitted)` is
 `checkImageSwitches`' `fitViews`. The fit (centring, PCA, the identity metric,
 the projection) ran one camera after another on the main thread: 3.8 s on an
-8-camera 3-mouse recording (Apple M2 Pro), ~22 s on a 5-mouse one, in frames of up
-to 0.9 s (M2 Pro) and 5 s (an Intel Arc VM) the page could not paint through.
+8-camera 3-mouse recording (Apple M2 Pro), 23-24 s on a 5-mouse one (a Windows VM on
+an Intel Arc Pro B50), in frames of up to 0.9 s and 6.6 s the page could not paint
+through; on workers 1.0-1.1 s and 5.9-6.9 s.
 Workers: one per camera, at most `hardwareConcurrency - 1` and 8
 (`imageFitWorkerCount`; `window.LUCID_IMAGE_FIT_WORKERS` = n forces n, 0 = none,
 the kill switch and the tests' in-page side, which resolves null so the check fits
@@ -10286,9 +10287,11 @@ markers added). While it embeds, the check reports every frame and the dialog
 changes its text at most every `PROGRESS_TEXT_MS` (100 ms), and waits for a paint
 only when the page has not painted for `PAINT_GAP_MS` (50 ms; a frame callback
 loop, `paintWatchTick`, keeps the time). It used to wait for one every 5th frame,
-and the embedding loop starts no frame while it waits: ~3 s of a 50 s check on an
-Apple M2 Pro, and most of a run from the cache. The fit stage still waits for a
-paint per camera. Stages: model download (first use), "Cropping and embedding N views:
+and the embedding loop starts no frame while it waits: a run from the cache spent
+nearly all its embedding in those waits (1.5 s on an Apple M2 Pro, 12.1 s on a
+Windows VM on an Intel Arc Pro B50; now 0.02 and 0.07-0.08 s). A run that embeds is
+model-bound and barely changes. The fit stage still waits for a paint per camera.
+Stages: model download (first use), "Cropping and embedding N views:
 frame i of n — about X min left", then "Learning what tells the animals apart
 (camera i of n)", with the overall percentage under the bar (embedding is its
 first 90%) and the ID Switches rows' playhead line (`.id-switch-phead`) at the
