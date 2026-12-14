@@ -735,6 +735,20 @@ export function downloadBytes(bytes, filename, mime) {
  * @param {string} tomlContent - TOML string
  * @param {string} filename - Target filename
  */
+/**
+ * Download `text` as `filename` (a campy cage's JSON beside a downloaded
+ * calibration). Same mechanism as `downloadTOML`.
+ */
+export function downloadText(text, filename, type) {
+    const blob = new Blob([text], { type: type || 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+}
+
 export function downloadTOML(tomlContent, filename) {
     const blob = new Blob([tomlContent], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
