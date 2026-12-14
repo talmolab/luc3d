@@ -49,6 +49,12 @@ const timer = createSyncTimer();   // this job's compute, reported as cpuMs
 
 /** Jobs per kind of frame whose inside crops are cut both ways (from the frame and from the copy) and compared. */
 const COPY_CHECK_JOBS = 3;
+/**
+ * A job copies the frame only when at least this many of its crops lie inside it: one copy
+ * costs about 1.5 crops cut from the frame (3.4 vs 2.3 ms on an Apple M2 Pro, 11.7 vs 7.5 ms
+ * on an Intel Arc Pro B50), so a one-crop job is cut from the frame, as before.
+ */
+const COPY_MIN_CROPS = 2;
 // kind of frame -> jobs still to compare (a number), true (the copy gives the same pixels), false (it does not)
 const copyState = new Map();
 const copies = new Map();          // 'WxH' -> this worker's full-size canvas for a frame of that size
@@ -100,10 +106,11 @@ async function cutAll(id, image, crops) {
         timer.time(function () {
             const [w, h] = frameSize(image), kind = frameKind(image, w, h);
             state = copyState.has(kind) ? copyState.get(kind) : COPY_CHECK_JOBS;
+            if (state !== false && w > 0 && h > 0) crops.forEach(function (c, i) { if (cropInsideFrame(c.g, w, h)) fromCopy.push(i); });
+            if (fromCopy.length < COPY_MIN_CROPS) fromCopy.length = 0;     // one crop: cutting it from the frame is cheaper than a copy
+            const copying = new Set(fromCopy);
             crops.forEach(function (c, i) {
-                const inside = state !== false && w > 0 && h > 0 && cropInsideFrame(c.g, w, h);
-                if (inside) fromCopy.push(i);
-                if (!inside || state !== true) grey[i] = cutCrop(image, c.g, c.others, canvas);   // still comparing: the frame's pixels are kept
+                if (!copying.has(i) || state !== true) grey[i] = cutCrop(image, c.g, c.others, canvas);   // still comparing: the frame's pixels are kept
             });
             if (fromCopy.length) copy = copyFrame(image, w, h);
             state = { kind: kind, was: state };

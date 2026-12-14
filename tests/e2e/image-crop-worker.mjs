@@ -31,7 +31,8 @@
  *     never comes from the copy. ImageBitmaps match their copy (Apple M2 Pro), so
  *     the copy path runs; software-decoded I420 frames do not (up to 85 grey
  *     levels off), so the fallback runs. Which way the decoded frames went is
- *     printed. `cropInsideFrame` agrees with the reach test of §6.
+ *     printed. A job with one inside crop cuts it from the image (a copy costs
+ *     more than one crop). `cropInsideFrame` agrees with the reach test of §6.
  *
  * Run: node tests/e2e/image-crop-worker.mjs
  */
@@ -172,7 +173,14 @@ try {
             if (!same(got, inl) || !same(gotBm, inlBm)) dec7.sameAll = false;
         }
         reader.close();
+        // a job with ONE inside crop (and the border one) is cut from the image, copy trusted or not
+        const one = [dCrops[0], dCrops[3]];
+        const bmOne = await createImageBitmap(cv, { resizeWidth: 320, resizeHeight: 240 });   // the trusted kind: ImageBitmap 320x240
+        const inlOne = one.map(cc => { const t = new Float32Array(SZ); E.writeInputTensor(E.cutCrop(bmOne, cc.g, cc.others, canvas), t, 0); return t; });
+        dec7.oneSame = same(await pool1.run(await createImageBitmap(bmOne), one), inlOne);
+        bmOne.close();
         pool1.terminate();
+        dec7.oneCopied = seen.pop();
         dec7.copied = seen;
         dec7.inside = inside;
         dec7.reachAgrees = E.cropInsideFrame(edgeGeo, W, H) === false && geos.every(g => E.cropInsideFrame(g, W, H) === true);
@@ -205,6 +213,7 @@ try {
               `${name}: the first 3 jobs cut from the image while the copy is checked, then every inside crop comes from the copy or none does; never the border crop (copied: ${c.join(', ')} of ${nIn} inside)`);
     }
     check(bmCopied.slice(3).every(x => x === nIn), `ImageBitmaps match their copy, so after the check every inside crop is cut from it (copied: ${bmCopied.slice(3).join(', ')})`);
+    check(d.oneCopied === 0 && d.oneSame, `a job with one inside crop cuts it from the image, the copy trusted or not (copied ${d.oneCopied}), bit-identical`);
     console.log(`  · this machine's decoded frames: ${vfCopied[3] === nIn ? 'the copy matched: inside crops are cut from it' : 'the copy differed: every crop is cut from the frame, as before'} (${d.kind})`);
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } catch (e) {

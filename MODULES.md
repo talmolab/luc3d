@@ -11131,7 +11131,8 @@ to 128 grey levels) and for a software-made VideoFrame every pixel can differ, s
 copy is trusted per KIND of frame (class, pixel format, size) only after its first
 `COPY_CHECK_JOBS` (3) jobs cut every inside crop both ways and matched; one mismatch and
 that kind is cut from the frame only, as before. The frame's pixels are what is kept
-while checking. Inside crops from a hardware frame matched on an M2 Pro (117 of 117);
+while checking. A job with fewer than `COPY_MIN_CROPS` (2) inside crops makes no copy:
+one copy costs about 1.5 crops cut from the frame (M2 Pro 3.4 vs 2.3 ms, Arc 11.7 vs 7.5). Inside crops from a hardware frame matched on an M2 Pro (117 of 117);
 the reply's `copied` counts the crops that came from the copy.
 
 **Imports from project modules.** `ui/image-embedder.js` (`cutCrop`, `cropInsideFrame`,
