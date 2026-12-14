@@ -4793,7 +4793,10 @@ the mouse, only the 3D pose mirrored across the wall says which pixels are the
 image (`ui/animal-outlines.js` `bodyMirrors`, `pose/outline-core.js`).
 
 **Exports.** `isCampyCageName(name)` (`*.cage.json`); `parseCampyCage(text)` →
-`{corners (4, the floor's, in order), up (unit), height, units}` or null;
+`{corners (4, the floor's, in order), up (unit), height, units, margin (when the
+file has one)}` or null; `campyCageText(cage)` → a cage file's text in campy's
+format (kind, version 1, units, corners, up, height, margin when present), which
+`parseCampyCage` reads back as the same cage;
 `cagePlanes(cage)` → the floor, then a wall per floor edge, each `{name, point,
 normal (into the box), quad}`; `mirroredPoint(X, plane)`;
 `reflectionVisible(C, X, Xm, plane)` (camera and point on the box's side, and
@@ -4812,7 +4815,9 @@ memory only), → the same or null with nothing changed;
 cage (why, and that the 3D view is not on its floor), or ''.
 
 **The cage lives in its calibration's frame**, so it follows it: Set as New
-Calibration moves it with the cameras (`pose/origin-rebase.js`), and File ▸
+Calibration moves it with the cameras (`pose/origin-rebase.js`) and writes the
+moved cage beside the re-based calibration (`ui/origin-rebase.js`,
+`campyCageText`, `REBASED_CAGE_NAME`), and File ▸
 Load Calibration, which replaces the cameras, drops it
 (`handleLoadCalibration`).
 
@@ -4820,10 +4825,12 @@ Load Calibration, which replaces the cameras, drops it
 and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
 single-SLP folder loads' status), `import-export/slp-session-build.js`
 (`adoptProvenanceCage`), `import-export/slp-import.js` (`provenanceCageNote`, on
-File ▸ Load SLP's status), `ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
+File ▸ Load SLP's status), `ui/animal-outlines.js`, `ui/origin-rebase.js`
+(`campyCageText`). Its parsed cage (`session.campyCage`) is also read by
 `pose/view-frame.js` (the 3D view's floor) and moved by `pose/origin-rebase.js`.
-**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box),
-`tests/test-provenance-cage.mjs`, `tests/e2e/slp-provenance-cage.mjs`.
+**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box; §4 the
+written cage reads back), `tests/test-provenance-cage.mjs`,
+`tests/e2e/slp-provenance-cage.mjs`, `tests/e2e/view-align-cage.mjs` §6.
 
 ### pose/view-frame.js
 
@@ -9165,6 +9172,21 @@ it back (Set as New Calibration / Export New Calibration again, or a backup),
 instead of only "the calibration was not written". Test:
 `tests/test-rebase-cancel-reports-emptied-file.mjs`.
 
+**A campy cage goes with it.** When the active session has a cage
+(`session.campyCage`), the plan moves it with the cameras, and the cage is
+written beside the new calibration as `calibration-rebased.cage.json`
+(`REBASED_CAGE_NAME`, `campyCageText`), the name `pickCalibrationFile` pairs
+with the re-based calibration; without it a reopened folder lost its cage (the
+3D view tipped off the floor, the outlines lost their mirrors). A save picker
+gives one file, so for such a session step 2 asks for the FOLDER
+(`showDirectoryPicker`, mode readwrite, opening in the project's folder when it
+has a file; remembered per session in `calibFolders`) and both files go in it
+(`writeInFolder`: all written before any is closed; on a failure every writable
+is aborted and a file it created removed, so no empty calibration is left to be
+picked). The confirmation says the folder will be asked for. A browser without
+a folder picker downloads both and the status says to put them in the session
+folder. A session without a cage gets the file picker as before.
+
 **The calibration file is never overwritten.** The re-based calibration goes to
 a NEW file, `calibration-rebased.toml` (`REBASED_CALIBRATION_NAME`) — not over
 the `calibration.toml` the project was annotated against, which is usually
@@ -9328,7 +9350,9 @@ skeletons are built from `points3d`.
 lit stretch on the re-base bar), `./app-state.js` (`state`, `viewport3d`),
 `../import-export/save-load.js` (`setStatus`, `markDirty`, `quickSave`),
 `../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`),
-`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`),
+`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`,
+`REBASED_CAGE_NAME`), `../loading/folder-picker-start.js`
+(`projectFolderStart`), `../pose/cage-mirrors.js` (`campyCageText`),
 `../pose/origin-rebase.js` (`countRebaseTargets`, `subsetRebaseTally`,
 `planOriginRebase`, `applyOriginRebase`), `./rendering.js` (`drawAllOverlays`),
 `../pose/initialization.js` (`update3DViewport`), and
@@ -9347,6 +9371,10 @@ commit to a stand-in `FileSystemFileHandle` (headless Chromium rejects
 origin collapses, the file name and both warnings.
 `tests/e2e/origin-rebase-slp-diff.mjs` diffs every HDF5 dataset of `project.slp`
 across the re-base, with a negative control for a leftover `calibration.toml`.
+`tests/e2e/view-align-cage.mjs` §6: a session with a cage writes both files
+through one folder picker, the cage reads back as the moved one, a failed cage
+write leaves neither file and moves nothing, the reopened folder stands on the
+same floor; a session without one writes only the calibration.
 
 ---
 
@@ -14713,6 +14741,9 @@ TDZ for whichever side initializes second.
 - `REBASED_CALIBRATION_NAME` — `'calibration-rebased.toml'`, the file BOTH
   origin actions write (byte-identical TOML for a given origin). Deliberately not
   `calibration.toml`: that one is usually shared with tools outside LUCID.
+- `REBASED_CAGE_NAME` — `'calibration-rebased.cage.json'` (the stem of
+  `REBASED_CALIBRATION_NAME` + `.cage.json`): the moved campy cage Set as New
+  Calibration writes beside it, so `pickCalibrationFile` pairs them.
 - `pickCalibrationFile(matches)` → `{file, ambiguous, cage}`. Prefers
   `REBASED_CALIBRATION_NAME` (case-insensitively), else the lexicographically
   first match, so the choice is DETERMINISTIC across loads of the same folder.
@@ -14721,8 +14752,9 @@ TDZ for whichever side initializes second.
   A campy cage (`*.cage.json`, campy's `campy-cage`) matches `*calib*.json` and
   sorts before `calibration.toml`, so it used to be loaded AS the calibration
   (no cameras); it is never a candidate, and the picked file's own cage
-  (`<its name without extension>.cage.json`) comes back as `cage` (none for a
-  re-based calibration: the original's cage is in another frame).
+  (`<its name without extension>.cage.json`) comes back as `cage` (a re-based
+  calibration takes `REBASED_CAGE_NAME`, never the original's cage, which is in
+  another frame).
   A macOS AppleDouble sidecar (`._calibration.toml`, written beside files on
   exFAT/FAT drives and SMB shares) sorts first too and parses to no cameras: it
   is dropped before anything else, so it is no candidate, no cage, and not in

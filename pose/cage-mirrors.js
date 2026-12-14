@@ -47,7 +47,28 @@ export function parseCampyCage(text) {
     if (!(n > 0)) return null;
     var h = +j.height;
     if (!(h > 0)) return null;
-    return { corners: c.map(function (p) { return p.map(Number); }), up: [u[0] / n, u[1] / n, u[2] / n], height: h, units: j.units || null };
+    var out = { corners: c.map(function (p) { return p.map(Number); }), up: [u[0] / n, u[1] / n, u[2] / n], height: h, units: j.units || null };
+    // Kept so a cage written back (`campyCageText`) says what campy's did.
+    if (j.margin !== undefined && isFinite(+j.margin)) out.margin = +j.margin;
+    return out;
+}
+
+/**
+ * A cage (as `parseCampyCage` returns it) as the text of a campy cage file:
+ * kind "campy cage", version 1, units, corners, up, height, and margin when
+ * the cage has one. `parseCampyCage` reads it back as the same cage. Set as
+ * New Calibration writes the session's cage, moved into the new frame, beside
+ * the re-based calibration (`REBASED_CAGE_NAME`). Height and margin are
+ * lengths, so a rigid move keeps them.
+ */
+export function campyCageText(cage) {
+    var j = { kind: 'campy cage', version: 1 };
+    if (cage.units) j.units = cage.units;
+    j.corners = cage.corners.map(function (p) { return [+p[0], +p[1], +p[2]]; });
+    j.up = [+cage.up[0], +cage.up[1], +cage.up[2]];
+    j.height = cage.height;
+    if (cage.margin !== undefined && isFinite(+cage.margin)) j.margin = +cage.margin;
+    return JSON.stringify(j, null, 2) + '\n';
 }
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
@@ -237,12 +258,12 @@ export function cageFromProvenance(provenance, cameras) {
         var deg = Math.acos(cos) * 180 / Math.PI;
         if (!(deg <= CAGE_REBASE_DEG)) return refuse('camera ' + stored[j].name + ' turned apart from the others (' + deg.toFixed(3) + '°)');
     }
-    return { cage: {
+    return { cage: Object.assign({
         corners: cage.corners.map(function (p) { return add(matVec(R, p), t); }),
         up: unit(matVec(R, cage.up)),
         height: cage.height,
         units: cage.units,
-    }, reason: null };
+    }, cage.margin !== undefined ? { margin: cage.margin } : {}), reason: null };
 }
 
 /**
