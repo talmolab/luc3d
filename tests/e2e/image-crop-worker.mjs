@@ -20,6 +20,18 @@
  *  6. The read token: no two workers ever cut crops from a frame at once (every
  *     grant is handed back before the next), one grant per job; a job whose crops
  *     reach past the frame's border is bit-identical to inline crops too.
+ *  7. One copy per frame, one worker, jobs alternating between DECODED video
+ *     frames (tests/fixtures/bframes-test: hardware-decoded where the machine has
+ *     it, software elsewhere) and ImageBitmaps of them (the getFrame fallback's
+ *     kind), each a kind of frame of its own: every job's crops are bit-identical
+ *     to inline crops of the same image; per kind, the first COPY_CHECK_JOBS (3)
+ *     jobs cut from the image only (`copied` 0: the copy is being checked); after
+ *     them either every inside crop comes from the copy (it matched) or none does
+ *     (it did not: cut from the image, as before); a crop reaching past the border
+ *     never comes from the copy. ImageBitmaps match their copy (Apple M2 Pro), so
+ *     the copy path runs; software-decoded I420 frames do not (up to 85 grey
+ *     levels off), so the fallback runs. Which way the decoded frames went is
+ *     printed. `cropInsideFrame` agrees with the reach test of §6.
  *
  * Run: node tests/e2e/image-crop-worker.mjs
  */
@@ -125,7 +137,46 @@ try {
         delete window.LUCID_CROP_WORKERS;
         vf0.close();
         Worker.prototype.postMessage = post;
-        return { tok, jobsSoFar, edgeOk, edgeOutside, othersInside, nonBlank, frameOk: same(fromFrame, inline), bitmapOk: same(fromBitmap, inlineBm), manyOk,
+        // 7. decoded frames through a one-worker pool: the frame copy (ui/image-crop-worker.js)
+        const vmod = await import('/loading/video.js');
+        const file = new File([await (await fetch('/tests/fixtures/bframes-test/bframes-test.mp4')).blob()], 'bframes-test.mp4', { type: 'video/mp4' });
+        const dec = new vmod.OnDemandVideoDecoder({ cacheSize: 60, lookahead: 10 });
+        await dec.init(file);
+        const seen = [];
+        const NW = window.Worker;
+        window.Worker = function (url, o) { const w = new NW(url, o); w.addEventListener('message', (e) => { if (e.data && e.data.tensors) seen.push(e.data.copied); }); return w; };
+        window.Worker.prototype = NW.prototype;
+        window.LUCID_CROP_WORKERS = 1;
+        const pool1 = E.createCropPool();
+        window.Worker = NW; delete window.LUCID_CROP_WORKERS;
+        const dgeos = [animal(110, 120, 0.4, 0.5), animal(200, 110, 2.2, 0.55), animal(160, 150, -1.0, 0.45)];
+        const dEdge = animal(20, 225, 0.9, 0.5);
+        const dCrops = dgeos.map((g, i) => ({ g, others: dgeos.filter((x, j) => j !== i).map(x => x.hull) })).concat([{ g: dEdge, others: dgeos.map(x => x.hull) }]);
+        const inside = dCrops.map(cc => E.cropInsideFrame(cc.g, 320, 240));
+        const want = []; for (let f = 0; f < 12; f++) want.push(f * 2);
+        const reader = E.streamingReader(dec, want, want, null, {});
+        const dec7 = { jobs: 0, sameAll: true, copied: null, kind: null, nonBlank: true };
+        for (const f of want) {
+            const vf = await reader.get(f);
+            if (!vf) continue;
+            dec7.kind = dec7.kind || (vf.constructor.name + ' ' + vf.format + ' ' + vf.displayWidth + 'x' + vf.displayHeight);
+            const inl = dCrops.map(cc => { const t = new Float32Array(SZ); E.writeInputTensor(E.cutCrop(vf, cc.g, cc.others, canvas), t, 0); return t; });
+            if (!inl.slice(0, 3).every(t => new Set(t).size > 50)) dec7.nonBlank = false;
+            const got = await pool1.run(vf.clone(), dCrops);
+            const bm = await createImageBitmap(vf);
+            vf.close();
+            const inlBm = dCrops.map(cc => { const t = new Float32Array(SZ); E.writeInputTensor(E.cutCrop(bm, cc.g, cc.others, canvas), t, 0); return t; });
+            const gotBm = await pool1.run(await createImageBitmap(bm), dCrops);
+            bm.close();
+            dec7.jobs++;
+            if (!same(got, inl) || !same(gotBm, inlBm)) dec7.sameAll = false;
+        }
+        reader.close();
+        pool1.terminate();
+        dec7.copied = seen;
+        dec7.inside = inside;
+        dec7.reachAgrees = E.cropInsideFrame(edgeGeo, W, H) === false && geos.every(g => E.cropInsideFrame(g, W, H) === true);
+        return { dec7, tok, jobsSoFar, edgeOk, edgeOutside, othersInside, nonBlank, frameOk: same(fromFrame, inline), bitmapOk: same(fromBitmap, inlineBm), manyOk,
                  badMsg, afterBadOk: same(afterBad, inline), broken, off, manyWall, manyBusy, manyCpu, manyHeld, eachOk, idleGrew, closedGrew };
     });
     check(r.nonBlank, 'fixture crops have real content (masking/resampling are exercised)');
@@ -143,6 +194,18 @@ try {
     check(r.edgeOk, 'a job with a crop reaching past the frame\'s border is bit-identical to inline crops');
     check(r.tok.max === 1 && r.tok.grants >= r.jobsSoFar && r.tok.releases === r.tok.grants,
           `read token: at most ${r.tok.max} worker cutting at a time, ${r.tok.grants} grants, ${r.tok.releases} handed back`);
+    const d = r.dec7, nIn = d.inside.filter(Boolean).length;
+    const vfCopied = d.copied.filter((_, k) => k % 2 === 0), bmCopied = d.copied.filter((_, k) => k % 2 === 1);
+    check(d.inside.join() === 'true,true,true,false' && d.reachAgrees, `cropInsideFrame: 3 decoded-frame crops inside, the corner one not (${d.inside.join(', ')}); agrees with §6's reach test`);
+    check(d.jobs === 12 && d.copied.length === 24 && d.nonBlank, `12 decoded frames (${d.kind}) and 12 ImageBitmaps of them went through one worker, crops not blank`);
+    check(d.sameAll, 'every job\'s crops (decoded frames and their ImageBitmaps) are bit-identical to inline crops of the same image');
+    for (const [name, c] of [['decoded frames', vfCopied], ['ImageBitmaps', bmCopied]]) {
+        const later = c.slice(3);
+        check(c.slice(0, 3).every(x => x === 0) && later.every(x => x === later[0]) && (later[0] === nIn || later[0] === 0),
+              `${name}: the first 3 jobs cut from the image while the copy is checked, then every inside crop comes from the copy or none does; never the border crop (copied: ${c.join(', ')} of ${nIn} inside)`);
+    }
+    check(bmCopied.slice(3).every(x => x === nIn), `ImageBitmaps match their copy, so after the check every inside crop is cut from it (copied: ${bmCopied.slice(3).join(', ')})`);
+    console.log(`  · this machine's decoded frames: ${vfCopied[3] === nIn ? 'the copy matched: inside crops are cut from it' : 'the copy differed: every crop is cut from the frame, as before'} (${d.kind})`);
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } catch (e) {
     console.error(e); fails++;
