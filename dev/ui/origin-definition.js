@@ -47,25 +47,26 @@
 // dirty. Entering and leaving the mode does not — a wizard the user backed out
 // of changed nothing.
 
-import { state, viewport3d } from './app-state.js?v=636332a5b418';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=636332a5b418';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=636332a5b418';
-import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=636332a5b418';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=636332a5b418';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=636332a5b418';
+import { state, viewport3d } from './app-state.js?v=4e398a95bd42';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=4e398a95bd42';
+import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js?v=4e398a95bd42';
+import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=4e398a95bd42';
+import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=4e398a95bd42';
+import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=4e398a95bd42';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
 import {
     planeState, planeModel, getPlane, planePoints3d, planeNodeNameAt, syncPlanes3D,
     showPlaneDialog,
-} from './plane-definition.js?v=636332a5b418';
+} from './plane-definition.js?v=4e398a95bd42';
 // Circular for the same reason and under the same rule: this module owns the
 // button, that one owns what the button does.
-import { showSetCalibrationModal } from './origin-rebase.js?v=636332a5b418';
+import { showSetCalibrationModal } from './origin-rebase.js?v=4e398a95bd42';
 
 // The origin state object lives in ./plane-state.js (DOM-free); re-exported here.
-import { originState } from './plane-state.js?v=636332a5b418';
+import { originState } from './plane-state.js?v=4e398a95bd42';
+import { activeViewFrame } from './view-frame-3d.js?v=4e398a95bd42';
 export { originState };
 
 const STEP_TEXT = {
@@ -471,19 +472,27 @@ export function confirmClearOrigin() {
     showPlaneDialog({
         title: 'Reset to Calibration Origin?',
         message: 'This discards the origin defined at "' + f.sourceNode + '" on plane "' +
-            f.sourcePlane + '" and puts the 3D view back on the calibration frame',
+            f.sourcePlane + '" and puts the 3D view back ' + (activeViewFrame()
+                ? 'on the campy cage floor (View ▸ Align 3D View to Cage)'
+                : 'on the calibration frame'),
         confirmLabel: 'Reset Origin',
         onConfirm: clearOrigin,
     });
 }
 
-/** Drop the user frame and put the grid back on the calibration origin. */
+/**
+ * Drop the user frame and put the grid back on the calibration origin, or on
+ * the session's campy cage floor when the view stands on it
+ * (ui/view-frame-3d.js).
+ */
 export function clearOrigin() {
     if (originState.frame) markDirty();
     originState.frame = null;
     if (viewport3d) viewport3d.setOriginFrame(null);
     renderOriginResult();
-    setStatus('Origin reset to the calibration frame');
+    setStatus(activeViewFrame()
+        ? 'Origin reset: the 3D view is back on the campy cage floor'
+        : 'Origin reset to the calibration frame');
 }
 
 // ============================================
