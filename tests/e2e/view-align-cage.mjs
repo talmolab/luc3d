@@ -220,6 +220,9 @@ try {
                     };
                 },
             });
+            // Stand-ins for this run only: the folder loaders use the real
+            // showDirectoryPicker (Playwright's file chooser), so put it back after.
+            const realDir = window.showDirectoryPicker, realSave = window.showSaveFilePicker;
             window.showDirectoryPicker = async () => {
                 calls.dir++;
                 return {
@@ -237,7 +240,10 @@ try {
             window.showSaveFilePicker = async (opts) => { calls.save++; return fileHandle(opts.suggestedName); };
             // A tilted origin away from the calibration's: the cage has to move.
             O.originState.frame = OF.buildOriginFrame([30, -20, 480], [0.2, 0.1, -1]);
-            await RB.runSetCalibration([s]);
+            try { await RB.runSetCalibration([s]); } finally {
+                window.showDirectoryPicker = realDir;
+                window.showSaveFilePicker = realSave;
+            }
             return {
                 files, calls,
                 cage: s.campyCage ? JSON.parse(JSON.stringify(s.campyCage)) : null,
