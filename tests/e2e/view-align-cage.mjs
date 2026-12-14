@@ -393,7 +393,8 @@ try {
             // they pick with showDirectoryPicker; under Playwright they use the
             // file input, so the stand-in is put there by hand.
             s._recordingFolder = recording ? folder('recording-folder') : undefined;
-            const note = RB.cageWriteNote(s);
+            // Guarded, so a build without it fails on the checks, not on a TypeError.
+            const note = RB.cageWriteNote ? RB.cageWriteNote(s) : '';
             window.showDirectoryPicker = async (o) => { calls.dir++; calls.startIn = o && o.startIn ? o.startIn.name : null; return folder('picked-folder'); };
             window.showSaveFilePicker = async (opts) => { calls.save++; return fileHandle(opts.suggestedName); };
             // A tilted origin away from the calibration's: the cage has to move.
@@ -502,7 +503,7 @@ try {
             const RB = await import('/ui/origin-rebase.js');
             const real = window.showDirectoryPicker;
             window.showDirectoryPicker = undefined;
-            try { return RB.cageWriteNote(AS.state.session); } finally { window.showDirectoryPicker = real; }
+            try { return RB.cageWriteNote ? RB.cageWriteNote(AS.state.session) : ''; } finally { window.showDirectoryPicker = real; }
         });
         check(/downloads both/.test(noFsa) && !/You choose/.test(noFsa), 'a browser without a folder picker is told both are downloaded');
 
