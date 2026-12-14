@@ -66,6 +66,7 @@ import { showSetCalibrationModal } from './origin-rebase.js';
 
 // The origin state object lives in ./plane-state.js (DOM-free); re-exported here.
 import { originState } from './plane-state.js';
+import { activeViewFrame } from './view-frame-3d.js';
 export { originState };
 
 const STEP_TEXT = {
@@ -471,19 +472,27 @@ export function confirmClearOrigin() {
     showPlaneDialog({
         title: 'Reset to Calibration Origin?',
         message: 'This discards the origin defined at "' + f.sourceNode + '" on plane "' +
-            f.sourcePlane + '" and puts the 3D view back on the calibration frame',
+            f.sourcePlane + '" and puts the 3D view back ' + (activeViewFrame()
+                ? 'on the campy cage floor (View ▸ Align 3D View to Cage)'
+                : 'on the calibration frame'),
         confirmLabel: 'Reset Origin',
         onConfirm: clearOrigin,
     });
 }
 
-/** Drop the user frame and put the grid back on the calibration origin. */
+/**
+ * Drop the user frame and put the grid back on the calibration origin, or on
+ * the session's campy cage floor when the view stands on it
+ * (ui/view-frame-3d.js).
+ */
 export function clearOrigin() {
     if (originState.frame) markDirty();
     originState.frame = null;
     if (viewport3d) viewport3d.setOriginFrame(null);
     renderOriginResult();
-    setStatus('Origin reset to the calibration frame');
+    setStatus(activeViewFrame()
+        ? 'Origin reset: the 3D view is back on the campy cage floor'
+        : 'Origin reset to the calibration frame');
 }
 
 // ============================================

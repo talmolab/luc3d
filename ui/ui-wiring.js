@@ -37,6 +37,7 @@ import { updateInfoPanel, updateFrameInfo, updateTriangulationBadge,
          populateTimelineVisibility } from './info-panel.js';
 import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js';
 import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-frame-3d.js';
+import { originState } from './plane-state.js';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
 import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js';
@@ -1546,9 +1547,13 @@ export function setupMenus() {
             viewport3d.fitToScene();
         }
         var hasCage = !!(state.session && state.session.campyCage);
-        setStatus(on
+        var msg = on
             ? (hasCage ? '3D view stands on the cage floor' : 'Align 3D View to Cage is on: this session has no cage, so the 3D view keeps the calibration\'s frame')
-            : '3D view shows the calibration\'s own frame', 'info');
+            : '3D view shows the calibration\'s own frame';
+        // A Set Origin frame wins over both (Viewport3D.shownFrame).
+        if (originState.frame) msg = (on ? 'Align 3D View to Cage is on' : 'Align 3D View to Cage is off')
+            + ': the origin you set stays in front until you reset it';
+        setStatus(msg, 'info');
     });
 
     document.getElementById('menuResetView').addEventListener('click', function () {
