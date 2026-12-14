@@ -952,5 +952,36 @@ group('Keyframe sampling plan — samples move to keyframes only when keyframes 
     eq(r.snapped, 4, '…and the other four move');
 }
 
+group('Image check — the per-camera fit off the page (o.fitViews) gives the same result, bit for bit');
+{
+    // What pose/image-fit-pool.js does with a worker per camera, without the workers: each view is
+    // structured-cloned (as postMessage copies it) and fitted by fitFeatureView with the numbers-only
+    // options a worker receives. Weighted (backgroundHz below imageHz: backgroundWeights) and not.
+    const offPage = (seen) => async (views, ctx, onFitted) => views.map((v, i) => {
+        const m = structuredClone({ view: v, stretchOf: ctx.stretchOf, o: SC.sizeScoreOptions(ctx.o) });
+        seen.push({ n: v.rows.length, D: v.D, weighted: !!v.weights });
+        const f = SC.fitFeatureView(m.view, ctx.K, ctx.every, ctx.unitRows, m.stretchOf, m.o);
+        if (onFitted) onFitted(i + 1, views.length, 0);
+        return f;
+    });
+    const sameScores = (a, b) => a.encounters.length === b.encounters.length &&
+        a.encounters.every((e, i) => Object.is(e.score, b.encounters[i].score) && e.flagged === b.encounters[i].flagged && e.frame === b.encounters[i].frame);
+    for (const extra of [{}, { backgroundHz: 0.25 }]) {
+        const label = extra.backgroundHz ? 'weighted samples' : 'default sampling';
+        const { session } = buildSession(16, 60, [1, 1, 1]);
+        const inline = await SC.checkImageSwitches(session, Object.assign({ fps: 60, getEmbeddings: syntheticEmbedder() }, extra));
+        const seen = [], stages = [];
+        const off = await SC.checkImageSwitches(session, Object.assign({ fps: 60, getEmbeddings: syntheticEmbedder(), fitViews: offPage(seen),
+            onProgress: async (stage, d, t) => { if (stage === 'fit') stages.push(d + '/' + t); } }, extra));
+        const none = await SC.checkImageSwitches(session, Object.assign({ fps: 60, getEmbeddings: syntheticEmbedder(), fitViews: async () => null }, extra));
+        ok(inline.ok && off.ok && none.ok && inline.flags.length > 0, `${label}: all three ran, the swap is flagged (${inline.flags.length} flags)`);
+        ok(seen.length === 4 && seen.every(v => v.D === 64 && v.n > 100), `${label}: fitViews got the 4 cameras' features (${seen.map(v => v.n).join(', ')} rows of ${seen[0] && seen[0].D})`);
+        if (extra.backgroundHz) ok(seen.every(v => v.weighted), `${label}: …with their sample weights`);
+        ok(sameScores(inline, off), `${label}: every contact's score off the page is bit-identical to the fit here (${inline.encounters.length} contacts)`);
+        ok(sameScores(inline, none), `${label}: fitViews answering null fits here, the same`);
+        ok(stages[0] === '0/4' && stages[stages.length - 1] === '4/4', `${label}: fit progress before and after (${stages.join(' ')})`);
+    }
+}
+
 console.log(`\n${failed === 0 ? '✓ PASS' : '✗ FAIL'} — ${passed} passed, ${failed} failed`);
 if (failed > 0) { console.error('\nFailures:\n - ' + failures.join('\n - ')); process.exit(1); }
