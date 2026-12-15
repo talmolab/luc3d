@@ -499,7 +499,6 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     // Get interaction state — only show selection highlight if the
     // selected group belongs to the current frame
     let selectedInstanceGroup = interactionManager ? interactionManager.selectedInstanceGroup : null;
-    const selectedNodeIdx = interactionManager ? interactionManager.selectedNodeIdx : -1;
     if (selectedInstanceGroup) {
         const currentGroups = getInstanceGroupsForFrame(frameIdx);
         if (currentGroups.indexOf(selectedInstanceGroup) < 0) {
@@ -759,7 +758,6 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             overlaySizeScale: overlaySizeScale,
             selectedInstanceGroup: vSelected,
             selectedReprojected: interactionManager ? interactionManager.selectedReprojected : false,
-            selectedNodeIdx: selectedNodeIdx,
             hoveredNode: hoveredNode,
             dragInfo: dragInfo,
             unlinkedInstances: viewUnlinked,
