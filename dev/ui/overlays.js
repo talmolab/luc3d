@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=3f84e31fbaed';
+import { labelCornerOffsets } from './node-label-hits.js?v=573174b70799';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.

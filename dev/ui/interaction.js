@@ -14,16 +14,16 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=3f84e31fbaed';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=3f84e31fbaed';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=3f84e31fbaed';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=3f84e31fbaed';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=3f84e31fbaed';
-import { findLabelHit } from './node-label-hits.js?v=3f84e31fbaed';
-import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=3f84e31fbaed';
-import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=3f84e31fbaed';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=3f84e31fbaed';
-import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=3f84e31fbaed';
+import { Instance } from '../pose/pose-data.js?v=573174b70799';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=573174b70799';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=573174b70799';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=573174b70799';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=573174b70799';
+import { findLabelHit } from './node-label-hits.js?v=573174b70799';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=573174b70799';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=573174b70799';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=573174b70799';
+import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=573174b70799';
 
 // ============================================
 // Alt + wheel instance rotation
@@ -1550,8 +1550,10 @@ export class InteractionManager {
                 }
             }
             this.clearSelection();
-            // Double-click on empty space: reset zoom
-            if (e.detail >= 2 && this.callbacks.onDoubleClickEmpty) {
+            // Double-click on empty space: reset zoom — unless the view has
+            // just done so (`_viewZoomReset`: Alt+double-click anywhere in the
+            // view, `loading/video.js`, as in SLEAP 1.6.5).
+            if (e.detail >= 2 && !e._viewZoomReset && this.callbacks.onDoubleClickEmpty) {
                 this.callbacks.onDoubleClickEmpty(viewName);
             }
         }

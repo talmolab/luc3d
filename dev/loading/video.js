@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=3f84e31fbaed';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=3f84e31fbaed';
-import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=3f84e31fbaed';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=573174b70799';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=573174b70799';
+import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=573174b70799';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -40,6 +40,23 @@ var videoReadListener = null;
  */
 export function setVideoReadListener(fn) {
     videoReadListener = fn;
+}
+
+/**
+ * True for the second press of a left double-click with Alt (Option on a Mac)
+ * and no other modifier held — SLEAP 1.6.5's "clear zoom" gesture, which
+ * checks `event.modifiers() == Qt.AltModifier`. `detail` is the browser's
+ * click count, so a triple-click counts too, as in Qt.
+ * @param {MouseEvent} e
+ * @returns {boolean}
+ */
+/** How far (CSS px) the second press of an Alt+double-click may travel before
+ * release and still reset the zoom: past it, the press was a drag. */
+const ALT_DOUBLE_SLOP = 4;
+
+function isAltDoubleClick(e) {
+    return !!e && e.button === 0 && e.detail >= 2 && !!e.altKey &&
+        !e.ctrlKey && !e.metaKey && !e.shiftKey;
 }
 
 function notifyVideoRead(decoder, failing) {
@@ -5667,6 +5684,47 @@ export class VideoController {
         if (view._zoomContextHandler && view._zoomContainer) {
             view._zoomContainer.removeEventListener("contextmenu", view._zoomContextHandler);
         }
+        if (view._zoomAltDoubleHandler && view._zoomContainer) {
+            view._zoomContainer.removeEventListener("mousedown", view._zoomAltDoubleHandler, true);
+            view._zoomContainer.removeEventListener("dblclick", view._zoomAltDblclickHandler, true);
+        }
+
+        // ---- Alt+double-click resets this view's zoom (SLEAP 1.6.5) ----
+        // SLEAP's `GraphicsView.mouseDoubleClickEvent` clears the zoom on a
+        // left double-click with exactly Alt held, wherever it lands in the
+        // view, and the double-click still goes to the pose under the pointer.
+        //
+        // The second PRESS goes to the overlay (`ui/interaction.js`) as usual,
+        // so a pose under the pointer gets its double-click where it is drawn.
+        // The zoom resets only on the `dblclick` that follows the release.
+        // Never during the press: an Alt+press on a user pose or a plane node
+        // starts a whole-pose drag whose start is in video pixels, and a zoom
+        // change under a live drag carries the whole pose off. The press is
+        // marked in the capture phase (the overlay stops propagation when it
+        // takes a pose or plane node), with `e._viewZoomReset` so the
+        // overlay's empty-space double-click leaves the reset to this one. A
+        // press that turns into a drag of more than `ALT_DOUBLE_SLOP` CSS px
+        // resets nothing. The cell's letterbox margin counts; its chrome
+        // (legend, zoom badge, magnifier) does not.
+        var onViewSurface = function (e) {
+            var wrap = view.wrapper || (view.canvas ? view.canvas.parentElement : null);
+            return e.target === container || !!(wrap && wrap.contains(e.target));
+        };
+        view._zoomAltDoubleHandler = function (e) {
+            view._altDoublePress = null;
+            if (!isAltDoubleClick(e) || shouldIgnoreShortcut(e) || !onViewSurface(e)) return;
+            view._altDoublePress = { x: e.clientX, y: e.clientY };
+            e._viewZoomReset = true;
+        };
+        view._zoomAltDblclickHandler = function (e) {
+            var press = view._altDoublePress;
+            view._altDoublePress = null;
+            if (!press || !isAltDoubleClick(e)) return;
+            if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > ALT_DOUBLE_SLOP) return;
+            self.resetZoom(view);
+        };
+        container.addEventListener("mousedown", view._zoomAltDoubleHandler, true);
+        container.addEventListener("dblclick", view._zoomAltDblclickHandler, true);
 
         // ---- Mouse wheel zoom (cursor-centered) ----
         container.addEventListener("wheel", function (e) {
