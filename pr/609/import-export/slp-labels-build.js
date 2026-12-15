@@ -16,17 +16,17 @@
  *   import-export/{slp-provenance, detection-labels, outside-frames, kept-suggestions, unopened-sessions}.js,
  *   pose/pose-data.js
  */
-import { someValidPoint3d } from '../pose/pose-data.js?v=797e65a0f55a';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=797e65a0f55a';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=797e65a0f55a';
-import { writePlaneMetadata } from './plane-metadata.js?v=797e65a0f55a';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=797e65a0f55a';
-import { buildSaveProvenance } from './slp-provenance.js?v=797e65a0f55a';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=797e65a0f55a';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=797e65a0f55a';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=797e65a0f55a';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=797e65a0f55a';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=797e65a0f55a';
+import { someValidPoint3d } from '../pose/pose-data.js?v=719337c97d4b';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=719337c97d4b';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=719337c97d4b';
+import { writePlaneMetadata } from './plane-metadata.js?v=719337c97d4b';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=719337c97d4b';
+import { buildSaveProvenance } from './slp-provenance.js?v=719337c97d4b';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=719337c97d4b';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=719337c97d4b';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=719337c97d4b';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=719337c97d4b';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=719337c97d4b';
 
 /** Keypoints per pooled column chunk in `makePooledSioInstances`. */
 var SIO_POOL_CHUNK_POINTS = 65536;

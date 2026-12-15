@@ -14,15 +14,15 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=797e65a0f55a';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=797e65a0f55a';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=797e65a0f55a';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=797e65a0f55a';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=797e65a0f55a';
-import { findLabelHit } from './node-label-hits.js?v=797e65a0f55a';
-import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=797e65a0f55a';
-import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=797e65a0f55a';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=797e65a0f55a';
+import { Instance } from '../pose/pose-data.js?v=719337c97d4b';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=719337c97d4b';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=719337c97d4b';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=719337c97d4b';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=719337c97d4b';
+import { findLabelHit } from './node-label-hits.js?v=719337c97d4b';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=719337c97d4b';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=719337c97d4b';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=719337c97d4b';
 
 // ============================================
 // Alt + wheel instance rotation

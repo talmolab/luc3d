@@ -4,78 +4,78 @@
 // - handleAddSlp: additive merge of an SLP into the current session
 // - handleLoadPoints3dH5: overlay reprojected 3D points from an H5 file
 
-import { withCompactNote, compactRoundingOf } from './compact-save.js?v=797e65a0f55a';
-import { provenanceCageNote } from '../pose/cage-mirrors.js?v=797e65a0f55a';
-import { Skeleton, Camera, InstanceGroup, Session, pooledPoints3d, markPoints3dFromFile } from '../pose/pose-data.js?v=797e65a0f55a';
+import { withCompactNote, compactRoundingOf } from './compact-save.js?v=719337c97d4b';
+import { provenanceCageNote } from '../pose/cage-mirrors.js?v=719337c97d4b';
+import { Skeleton, Camera, InstanceGroup, Session, pooledPoints3d, markPoints3dFromFile } from '../pose/pose-data.js?v=719337c97d4b';
 import {
     getInstanceGroupsForFrame, ensureLazyFrameData,
-} from '../pose/triangulation.js?v=797e65a0f55a';
-import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=797e65a0f55a';
-import { parseSlpViaSleapIO, parsePoints3dH5, pickFiles } from './file-io.js?v=797e65a0f55a';
+} from '../pose/triangulation.js?v=719337c97d4b';
+import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=719337c97d4b';
+import { parseSlpViaSleapIO, parsePoints3dH5, pickFiles } from './file-io.js?v=719337c97d4b';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
     mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames, videosClaimedBy, cameraOfClaimedVideos,
-} from './slp-merge.js?v=797e65a0f55a';
-import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=797e65a0f55a';
-import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=797e65a0f55a';
+} from './slp-merge.js?v=719337c97d4b';
+import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=719337c97d4b';
+import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=719337c97d4b';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController,
-} from '../ui/app-state.js?v=797e65a0f55a';
+} from '../ui/app-state.js?v=719337c97d4b';
 import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder,
     folderPickerStartFor, showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells, rebuildVideoController,
     isCalibrationVideoFile, adoptCampyRecording,
-} from '../loading/session-loader.js?v=797e65a0f55a';
-import { setPageProject } from '../ui/page-title.js?v=797e65a0f55a';
+} from '../loading/session-loader.js?v=719337c97d4b';
+import { setPageProject } from '../ui/page-title.js?v=719337c97d4b';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
-} from '../loading/video-file-pick.js?v=797e65a0f55a';
+} from '../loading/video-file-pick.js?v=719337c97d4b';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
-} from '../loading/campy-session.js?v=797e65a0f55a';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=797e65a0f55a';
-import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=797e65a0f55a';
+} from '../loading/campy-session.js?v=719337c97d4b';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=719337c97d4b';
+import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=719337c97d4b';
 import {
     fileSkeletons, groupsAcrossSkeletonsRefusal, headerVideoOfRecord, keepOtherSkeletonFrames,
     keepOutsideFrames, keptOutsideCounts, noteVideoReaders, outsideFramesNote,
-} from './outside-frames.js?v=797e65a0f55a';
-import { keepSuggestions } from './kept-suggestions.js?v=797e65a0f55a';
-import { storeFromParsedFrames } from '../loading/lazy-store-rows.js?v=797e65a0f55a';
-import { stampFrameIdentitiesFromGroups } from './frame-identity-metadata.js?v=797e65a0f55a';
+} from './outside-frames.js?v=719337c97d4b';
+import { keepSuggestions } from './kept-suggestions.js?v=719337c97d4b';
+import { storeFromParsedFrames } from '../loading/lazy-store-rows.js?v=719337c97d4b';
+import { stampFrameIdentitiesFromGroups } from './frame-identity-metadata.js?v=719337c97d4b';
 import {
     showLoading, hideLoading, setStatus, clearDirty, markDirty, ensureNo3dImportBlockingLoad,
-} from './save-load.js?v=797e65a0f55a';
+} from './save-load.js?v=719337c97d4b';
 
 // Circular import — these are still defined in app.js for now. They are only
 // invoked inside function bodies, never at module-init time, so live-binding
 // lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=797e65a0f55a';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=797e65a0f55a';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=797e65a0f55a';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=719337c97d4b';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=719337c97d4b';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=719337c97d4b';
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=797e65a0f55a';
+import { setup3DViewport } from '../pose/initialization.js?v=719337c97d4b';
 // Pass 3e-1: fitTimelineToData moved to ui-wiring.js.
-import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=797e65a0f55a';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=797e65a0f55a';
+import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=719337c97d4b';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=719337c97d4b';
 // Block 1 (Prompt 4): keep timeline._uploadedCameras in sync after SLP
 // load so the gutter filters to the cameras that actually have video
 // assignments rather than every calibration camera.
-import { recomputeUploadedCameras } from '../loading/session-loader.js?v=797e65a0f55a';
+import { recomputeUploadedCameras } from '../loading/session-loader.js?v=719337c97d4b';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=797e65a0f55a';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=797e65a0f55a';
-import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=797e65a0f55a';
-import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=797e65a0f55a';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=719337c97d4b';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=719337c97d4b';
+import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=719337c97d4b';
+import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=719337c97d4b';
 // Building sessions from a parsed `.slp` (DOM-free, shared with the
 // command-line LUCID): import-export/slp-session-build.js.
 import {
     parseSlpForImport, reconstructInstanceGroupsFromDicts, reconstructInstanceGroupsFromSession,
     reconstructInstanceGroupsFromSessionLazy, restoreGroupingAndUnlink, buildSessionFromSlpData,
     keepWhatNoSessionShows,
-} from './slp-session-build.js?v=797e65a0f55a';
+} from './slp-session-build.js?v=719337c97d4b';
 export {
     parseSlpForImport, reconstructInstanceGroupsFromDicts, reconstructInstanceGroupsFromSession,
     reconstructInstanceGroupsFromSessionLazy, restoreGroupingAndUnlink,
@@ -92,7 +92,7 @@ export { stampFrameIdentitiesFromGroups };
  *   videos (`SLPPackageReader.getVideos`), empty when it has none
  */
 function openEmbeddedFrames(slpFile) {
-    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=797e65a0f55a', import.meta.url), { type: 'module' });
+    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=719337c97d4b', import.meta.url), { type: 'module' });
     return new Promise(function (resolve, reject) {
         var fail = function (message) {
             frameWorker.terminate();
