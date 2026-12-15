@@ -22,7 +22,9 @@
  *      on the cursor;
  *   7. on a view rotated 90°, the horizontal green bar shows vertical, as
  *      on screen;
- *   8. Visibility ▸ "Magnifier while dragging" off: no inset.
+ *   8. Visibility ▸ "Magnifier while dragging" off: no inset;
+ *   9. its size: 270 CSS px in a pane at least 600 px on its smaller side,
+ *      45% of the smaller side in a smaller one, sharp at devicePixelRatio.
  *
  * Run: node tests/e2e/drag-magnifier.mjs   (serves the app itself via tests/e2e/lib/harness.mjs)
  */
@@ -356,6 +358,68 @@ try {
             el.checked = true;
             el.dispatchEvent(new Event('change', { bubbles: true }));
         });
+    }
+
+    // 9 — its size: 270 CSS px in a pane at least 600 px on its smaller side
+    // (1.5x the old 180), sharp at devicePixelRatio, centred on the node, its
+    // − / + bar in the top-right corner; in a smaller pane 45% of the pane's
+    // smaller side (the two-view grid here, 280 px wide).
+    const sizeAt = async (label) => {
+        await page.waitForTimeout(700);
+        await page.evaluate(() => { window.__paint(); window.__t.R.drawAllOverlays(0); });
+        await page.waitForTimeout(150);
+        // Node 1 already sits on the square: take it off and back, so the
+        // drag passes the dead zone.
+        const [x0, y0] = await toClient('camA', await nodeAt(1));
+        const [x1, y1] = await toClient('camA', redCentre);
+        await page.mouse.move(x0, y0);
+        await page.mouse.down();
+        for (let s = 1; s <= 6; s++) await page.mouse.move(x0 + 5 * s, y0 + 5 * s);
+        for (let s = 1; s <= 6; s++) await page.mouse.move(x0 + 30 + (x1 - x0 - 30) * s / 6, y0 + 30 + (y1 - y0 - 30) * s / 6);
+        const m = await inset('camA');
+        const geo = await page.evaluate(() => {
+            const el = document.querySelector('.drag-magnifier[data-view-name="camA"]');
+            const c = el.querySelector('canvas');
+            const cell = el.parentElement;
+            const bar = el.querySelector('.drag-magnifier-bar').getBoundingClientRect();
+            const r = el.getBoundingClientRect();
+            return { cell: [cell.clientWidth, cell.clientHeight], backing: [c.width, c.height],
+                css: [c.offsetWidth, c.offsetHeight], box: [el.offsetWidth], dpr: window.devicePixelRatio || 1,
+                barRight: r.right - bar.right, barTop: bar.top - r.top };
+        });
+        await page.mouse.up();
+        const short = Math.min(geo.cell[0], geo.cell[1]);
+        const want = Math.round(Math.max(96, Math.min(270, short * 0.45)));
+        check(m.shown && m.centre, `${label}: shown, centred on the node`);
+        check(geo.css[0] === want && geo.css[1] === want,
+            `${label}: pane ${geo.cell.join('x')} CSS px -> inset ${geo.css.join('x')}, want ${want}x${want}`);
+        check(geo.backing[0] === Math.round(want * geo.dpr) && geo.backing[1] === geo.backing[0],
+            `${label}: backing store ${geo.backing.join('x')} at dpr ${geo.dpr}`);
+        check(geo.barRight >= 0 && geo.barRight <= 8 && geo.barTop >= 0 && geo.barTop <= 8,
+            `${label}: − / + bar in its top-right corner (${geo.barRight.toFixed(1)}, ${geo.barTop.toFixed(1)} px in)`);
+        return { want, short };
+    };
+    {
+        const grid = await sizeAt('two-view grid');
+        check(grid.want < 270 && grid.want === Math.round(grid.short * 0.45),
+            `a narrow pane (${grid.short} px) gets 45% of its smaller side (${grid.want})`);
+        await page.setViewportSize({ width: 1600, height: 1000 });
+        await page.evaluate(async () => {
+            const AS = window.__t.AS;
+            const sp = await import(new URL('ui/sessions-panes.js', document.baseURI).href);
+            AS.paneManager.clearAll();
+            AS.paneManager.addVideoPanel('camA');
+            await new Promise(r => requestAnimationFrame(r));
+            sp.refreshPaneInteractions();
+            await new Promise(r => requestAnimationFrame(r));
+        });
+        await page.waitForFunction(() => {
+            const v = window.__lucid.state.views.find(x => x.name === 'camA');
+            return v.overlayCanvas && v.overlayCanvas.isConnected && v.canvas;
+        }, null, { timeout: 10000 });
+        const single = await sizeAt('camA alone');
+        check(single.short >= 600 && single.want === 270,
+            `one view alone (${single.short} px on its smaller side) gets the full 270 CSS px (got ${single.want})`);
     }
 
     await browser.close();
