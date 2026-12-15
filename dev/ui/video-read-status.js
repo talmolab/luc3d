@@ -7,9 +7,9 @@
 // It is written again whenever a frame or Play runs into the same file, since any
 // other message can have replaced it.
 
-import { state, videoController } from './app-state.js?v=e979c85f6e17';
-import { setStatus } from '../import-export/save-load.js?v=e979c85f6e17';
-import { EmbeddedVideoDecoder, setVideoReadListener } from '../loading/video.js?v=e979c85f6e17';
+import { state, videoController } from './app-state.js?v=f6d6eddb983c';
+import { setStatus } from '../import-export/save-load.js?v=f6d6eddb983c';
+import { EmbeddedVideoDecoder, setVideoReadListener } from '../loading/video.js?v=f6d6eddb983c';
 
 /** Names listed in the status bar; a project can have 18 cameras. */
 const NAMES_SHOWN = 3;
