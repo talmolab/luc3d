@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=a68706170626';
+import { labelCornerOffsets } from './node-label-hits.js?v=c1a468606821';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -2846,9 +2846,11 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 // Shared by both branches below (materialized Instance vs. raw
                 // reprojection fallback) so the Visibility panel's reprojection
                 // color setting applies regardless of which one a group takes.
+                // A selected reprojection is drawn as any other, plus a dashed
+                // box in its group's colour (below), as a selected pose is
+                // (step 5). It used to be repainted white.
                 var isSelected = selectedReprojected && selectedInstanceGroup && selectedInstanceGroup === group;
-                var reprojXColor = isSelected ? '#ffffff'
-                    : reprojNodeColor === 'black' ? '#000000'
+                var reprojXColor = reprojNodeColor === 'black' ? '#000000'
                     : reprojNodeColor === 'track' ? reprojTrackColor
                     // From the Brightness-adjusted color, so nodes stay darker
                     // than their edges at any Brightness.
@@ -2858,7 +2860,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 if (reprojInst) {
                     drawSkeleton(ctx, reprojInst, skeleton, Object.assign({}, reprojRender, {
                         color: reprojXColor,
-                        edgeColor: isSelected ? '#ffffff' : reprojTrackColor,
+                        edgeColor: reprojTrackColor,
                         lineStyle: reprojOpts.lineStyle || 'solid',
                         nodeShape: reprojOpts.nodeStyle || 'circle',
                     }));
@@ -2882,6 +2884,15 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                             color: reprojXColor,
                             edgeColor: reprojTrackColor,
                             nodeShape: reprojOpts.nodeStyle || 'circle',
+                        }));
+                    }
+                }
+                if (isSelected) {
+                    var selReprojPts = reprojInst ? reprojInst.toPointsArray()
+                        : (group.reprojections ? group.reprojections[viewName] : null);
+                    if (selReprojPts) {
+                        drawSelectionBox(ctx, selReprojPts, Object.assign({}, reprojRender, {
+                            color: trackBaseColor,
                         }));
                     }
                 }

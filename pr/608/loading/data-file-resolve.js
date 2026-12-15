@@ -21,11 +21,11 @@
 //      default selected. "Save Options" saves the rows the user had to decide
 //      or changed; rows the rule settled stay automatic.
 
-import { readSlpProvenances } from '../import-export/file-io.js?v=a68706170626';
-import { lucidExportedAt } from '../import-export/slp-provenance.js?v=a68706170626';
-import { planCameraDataFile } from './percam-slp-choice.js?v=a68706170626';
-import { savedDataFileChoices, saveDataFileChoices, applySavedChoice } from './data-file-choices.js?v=a68706170626';
-import { showDataFileChooser, dataFileKindLabel } from '../ui/data-file-chooser.js?v=a68706170626';
+import { readSlpProvenances } from '../import-export/file-io.js?v=c1a468606821';
+import { lucidExportedAt } from '../import-export/slp-provenance.js?v=c1a468606821';
+import { planCameraDataFile } from './percam-slp-choice.js?v=c1a468606821';
+import { savedDataFileChoices, saveDataFileChoices, applySavedChoice } from './data-file-choices.js?v=c1a468606821';
+import { showDataFileChooser, dataFileKindLabel } from '../ui/data-file-chooser.js?v=c1a468606821';
 
 /**
  * @param {Array<{key: string, title: string, folderName: string|null,
