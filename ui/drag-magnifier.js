@@ -38,8 +38,11 @@ export const MAGNIFIER_ZOOM_STEPS = [1.5, 2, 3, 4, 6, 8];
 export const MAGNIFIER_DEFAULT_ZOOM = 2;
 /** How long the inset stays after a drag ends, unless the pointer is on it. */
 export const MAGNIFIER_LINGER_MS = 2500;
-/** The inset's largest side, CSS px; in a small pane it is smaller. */
-export const MAGNIFIER_SIZE = 180;
+/**
+ * The inset's largest side, CSS px; in a small pane it is smaller. 270 (was
+ * 180): at the same zoom it shows 1.5x as much video around the node.
+ */
+export const MAGNIFIER_SIZE = 270;
 /** The inset's side as a share of the pane's smaller side, and its least. */
 export const MAGNIFIER_PANE_SHARE = 0.45;
 export const MAGNIFIER_MIN_SIZE = 96;

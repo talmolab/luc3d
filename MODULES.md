@@ -59,7 +59,10 @@ helpers used by every load path. Calls `init()` at module-load.
   `onInstanceDeleted` (Delete key, Edit ▸ Delete Instance, "- Instance") calls
   `markDirty()`, so the delete survives a session switch (which evicts the
   session's lazy store). Pinned by `tests/e2e/sequence-lazy-workflow.mjs`
-  cycle 5c.
+  cycle 5c. Its `onPoseCopied` (Ctrl+click, Cmd+click on a Mac, copied a pose;
+  `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
+  the timeline: the copy is a user pose, which keeps a lazy frame resident and
+  is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
   `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
   and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
   `markDirty()` too: a null toggle is saved. Pinned by
@@ -137,7 +140,9 @@ helpers used by every load path. Calls `init()` at module-load.
   callback bag in `setupInteraction`, so `ui/interaction.js` needs no import of
   the plane feature), plus `syncPlanes3D` / `refreshPlanePanel`.
 - `../ui/layout-controls.js` — `setupSplitHandles`.
-- `../ui/rendering.js` — `drawAllOverlays`, `setReprojErrorVisible`.
+- `../ui/rendering.js` — `drawAllOverlays`, `setReprojErrorVisible`,
+  `noteOverlayViewTransform`, `noteOverlayZoomChange` (the controller's
+  `onViewTransform` / `onZoomChange`).
 - `../ui/sessions-panes.js` — `populateViewStrip`, `populateSessionStrip`.
 - `../ui/identity-assignment.js` — `manualAssignState`, `getTotalUnlinkedCount`,
   `cleanupManualAssignment`, `startManualAssignment`, `editGroupState`,
@@ -6270,6 +6275,19 @@ edit-group mode, keyboard shortcuts.
   pose edits the group instead (the wiring says so in the status bar). Wired in `ui/ui-wiring.js` (`selectPose1`–`9`,
   `selectNextPose`). They replace the old `_cycleSelection`, which nothing
   called.
+- **Copying a pose by click** (Ctrl+click, Cmd+click on a Mac, as in SLEAP
+  1.6.5; `ui/pose-copy.js`): `onMouseDown` checks `isCopyPoseClick` first and
+  calls `_copyPoseAt(viewName, vx, vy, frameIdx)`, which takes the pose a plain
+  click would (grouped, ungrouped, a prediction or a reprojection), adds
+  `copyPose`'s copy as an ungrouped user pose in that view and frame
+  (`Session.addUnlinkedInstance`), selects it as a click on an ungrouped pose
+  does, reports `onPoseCopied(viewName, unlinked, source)` (the wiring marks the
+  project dirty), and starts an Alt-style whole-pose drag on the copy, so it
+  follows the mouse until the button is let go. The source is never changed (a
+  plain click on a grouped prediction would convert it). Nothing is copied in
+  Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
+  empty spot: the press is then a plain click. The node hide / show branch
+  takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -6447,7 +6465,10 @@ the instance a click would select (grouped wins over ungrouped).
 
 **User-facing features.** Click-to-select skeleton nodes, drag to move
 keypoints (from the node or its name label), Alt+drag to move a whole instance, Alt+wheel to rotate one about a
-node, double-click to convert predicted → user, shift-drag to add
+node, double-click to convert predicted → user (with Alt the view's zoom resets
+too, `loading/video.js`), double-click on empty space to reset the view's zoom
+(`callbacks.onDoubleClickEmpty`; skipped when `e._viewZoomReset` says the view
+already did), shift-drag to add
 to manual-assignment selection, right-click to null/restore nodes,
 keyboard shortcuts (delete, alt-drag clone, etc.).
 
@@ -6488,6 +6509,33 @@ selected). Import-free and DOM-free (Node tests load it).
 **Depended on by.** `ui/interaction.js` (`posesInView`, `selectPoseByNumber`,
 `selectNextPose`). Test: `tests/test-pose-pick.mjs`; e2e
 `tests/e2e/pose-pick-keys.mjs`.
+
+---
+
+### ui/pose-copy.js
+
+**Purpose.** Ctrl+click copies a pose, as in SLEAP 1.6.5
+(`QtInstance.duplicate_instance` → `AddInstance` with `copy_instance`). On a Mac
+it is Cmd+click (Qt reads Command as Control; Ctrl+click is the Mac's
+right-click, which hides a node). Imports only `pose/pose-data.js`; DOM-free
+apart from reading `navigator` (Node tests load it).
+
+**Exports.**
+- `isApplePlatform(nav)` — Mac / iPad / iPhone, from `navigator.platform`.
+- `isCopyPoseClick(e, apple)` — left button with Cmd on a Mac, Ctrl elsewhere,
+  no Alt or Shift.
+- `isNodeToggleClick(e, apple)` — right button, or Ctrl+left on a Mac.
+- `copyPose(source)` — a new `'user'` `Instance` on the same spot (its own
+  coordinates), or null with no node placed. Hidden nodes stay hidden (on a
+  prediction or reprojection an occluded node is hidden too); a user pose's
+  occlusion bits are copied; a node the source lacks is placed around the
+  middle of the others and hidden. Track: a prediction's, else `null` (as SLEAP
+  copies only a prediction's track). No identity, score 1, `modified`.
+
+**Depended on by.** `ui/interaction.js` (`_copyPoseAt`, `onMouseDown`). Test:
+`tests/test-pose-copy.mjs`; e2e `tests/e2e/copy-pose-click.mjs` (both
+platforms' modifiers, Edit Group and Defining Plane Mode, a lazy project
+saved and reopened).
 
 ---
 
@@ -7618,8 +7666,20 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   lines as it is drawn (`registerPoseObstacles`), each pill its box, and each
   name its box once placed. `placeNodeName` keeps SLEAP's spot when nothing
   is in it, else tries directions round the node in 22.5° steps either side
-  of that gap, then farther out (`NAME_SEARCH_RINGS`: up to ~41 px past
-  the usual spot at 11 px); with no free spot it keeps SLEAP's.
+  of that gap, then two rings farther out (`NAME_SEARCH_RINGS` = 3: at most
+  1.5 x the font size past the spot just off its node, ~17 px at 11 px); with
+  no free spot it takes the spot among those that overlaps least
+  (`nameBoxCost`: `NAME_ON_NAME` (10) x the share of another name it covers,
+  `NAME_ON_NODE` (0.2) per other node, `NAME_ON_LINE` (0.05) per other pose's
+  line), so a name stays by its node and may sit over a node or line, rarely
+  on text. #608 searched 6 rings (up to ~41 px) for a spot touching nothing,
+  and a name could sit so far off that it read as another node's; the owner:
+  "It's ok if they overlap a little." On the demo clip zoomed in to label
+  (`_diag-pose-look.mjs --wide`, which prints each camera's name gaps and
+  overlaps), the farthest name 56 → 30 px, the worst name-on-name overlap
+  33 → 15 %; in small grid cells, where a mouse is ~40 px across, names are
+  nearer but more of them sit on each other (`tests/test-name-avoid.mjs` §1,
+  §7).
   It does not avoid its own pose's lines (the gap already does). Per name it
   first keeps only the obstacles its search can reach (`nearObstacles`), and
   tests lines with an allocation-free clip (`segHitsBox`): a 5-mouse, 15-node
@@ -7838,7 +7898,20 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
   Defaults: user `'circle'`, predicted `'x'`, reproj `'circle'` (matching the 3D
   viewer marker). `drawReprojectedSkeleton`'s own fallback stays `'x'` for
   direct callers; the user-facing default comes from here.
-- `drawAllOverlays(frameIdx, viewFrames?)` — main per-frame redraw across every
+- `noteOverlayZoomChange()` — every `VideoController`'s `callbacks.onZoomChange`
+  (both constructions, `pose/initialization.js` and `loading/session-loader.js`).
+  On the next animation frame (coalesced: one per frame however many wheel
+  events) it redraws the overlays of the views whose zoom is not the one their
+  overlay was drawn at (`view._overlayDrawnZoom`, set by `drawAllOverlays`),
+  through `drawAllOverlays(…, { views })`; nothing during playback. Names, node
+  radii and line widths are drawn for one zoom, and the wrapper's CSS transform
+  magnifies the canvas with the picture until this redraw: it was a 200 ms
+  debounce, so every wheel step showed names ~10 % off their size for ~215 ms.
+  Test: `tests/e2e/zoom-name-size-immediate.mjs`.
+- `drawAllOverlays(frameIdx, viewFrames?, opts?)` — `opts.views` (an array of
+  views) redraws only those views' overlays and skips the toolbar, legend,
+  info-panel and timeline refresh (for a redraw that changes no frame and no
+  selection). Main per-frame redraw across every
   DOCKED view (`isViewDocked`: a view whose pane is closed, or that another
   solo'd camera hides, has a detached overlay canvas and is skipped — docking it
   again creates a new canvas and redraws, so nothing stale shows; with no view
@@ -7940,8 +8013,8 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
     window no longer covers what the cell shows (`overlayPlanCovers`: a pan or
     zoom out past the margin, a box resize), one `drawAllOverlays` on the next
     animation frame (coalesced; not during playback, which redraws anyway). A
-    pan inside the margin costs nothing; a zoom IN is only magnified until the
-    existing 200 ms zoom redraw sharpens it, as before. The window's SIZE
+    pan inside the margin costs nothing; a zoom IN is redrawn at its new scale
+    before the same paint by `noteOverlayZoomChange`. The window's SIZE
     depends on the visible size only, so a pan never reallocates.
   Covered by `tests/e2e/zoom-overlay-budget.mjs` (§6-8: window size, pan /
   zoom-out redraw, on-screen node position rotated and panned) and
@@ -13975,7 +14048,7 @@ rotationDeg, size, dpr})` (video px → the inset's backing px, the node in the
 centre, clockwise like CSS `rotate()`), `stepMagnifierZoom(zoom, dir)`
 (through `MAGNIFIER_ZOOM_STEPS` 1.5/2/3/4/6/8, clamped), `MAGNIFIER_DEFAULT_ZOOM`
 (2), `MAGNIFIER_LINGER_MS` (2500), `magnifierSide(w, h)` (45 % of the pane's
-smaller side, 96–180 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
+smaller side, 96–270 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
 `MAGNIFIER_SIZE`), `MAGNIFIER_ZOOM_KEY`. DOM: `showDragMagnifier(view, point, {cssPerVideo,
 frameIdx, color, clientX, clientY})`, `releaseDragMagnifier(viewName)`,
 `hideDragMagnifiers()`, `syncDragMagnifierFrame(frameIdx)`, `magnifierZoom()`,
@@ -15538,7 +15611,8 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   `applyOverlayPlan` (`ui/rendering.js`) sizes and places: it calls
   `noteOverlayViewTransform(view)` instead, which redraws (re-plans) the window
   only when the box changed. The controller is built with
-  `onViewTransform: noteOverlayViewTransform` (also in `pose/initialization.js`).
+  `onViewTransform: noteOverlayViewTransform` and `onZoomChange:
+  noteOverlayZoomChange` (both also in `pose/initialization.js`).
   `reapplyAllZoom()` runs `videoController.reapplyZoom` on every view — after
   `fitCanvasesToCells` in `cellResizeObserver`, and on a devicePixelRatio change
   via a module-level `matchMedia('(resolution: Ndppx)')` watcher (re-armed each
@@ -17577,7 +17651,22 @@ How it behaves:
   while not laid out), `setNativeResolution(on)`, `toggleNativeResolution()`,
   `nativeResolutionActive()`, `zoomPercent(view)` (% of 1:1, or null),
   `setZoomPercent(view, pct)` (the badge presets), `reapplyZoom`,
-  `resetAllZoom`, `setupZoomHandlers`, `visibleBoxRect(view)` (the part of the
+  `resetAllZoom`, `setupZoomHandlers` (wheel zoom, middle-drag pan, box zoom,
+  and Alt+double-click: THAT view's zoom resets after a left double-click with
+  exactly Alt held (`isAltDoubleClick`), anywhere on the picture or its
+  letterbox margin but not the cell's chrome, as in SLEAP 1.6.5's
+  `mouseDoubleClickEvent`. A capture-phase `mousedown` on the cell marks the
+  second press (`view._altDoublePress`, and `e._viewZoomReset` so the overlay's
+  empty-space double-click does not reset too) and lets it through, so the pose
+  under the pointer still gets its double-click where it is drawn; the reset
+  itself waits for the cell's `dblclick`, after the release, because an
+  Alt+press on a user pose or a plane node starts a whole-pose drag stored in
+  video pixels, which a zoom change mid-drag would carry off. A second press
+  whose pointer got `ALT_DOUBLE_SLOP` (3 CSS px, the drag deadzone of
+  `ui/interaction.js`) or more from where it went down, at any moment (a
+  capture-phase `mousemove` on window, ahead of the drag's own, which stops
+  propagation), was a drag and resets nothing. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
+  `visibleBoxRect(view)` (the part of the
   canvas box the cell shows, `{x0, y0, x1, y1}` in box CSS px: `_boxPointAt`
   of the cell's corners, rotation included; null without zoom state or layout —
   what `ui/rendering.js` sizes the overlay window to). `applyZoom` ends in the
