@@ -5,7 +5,7 @@
  * camera sees a mirror image in a surface's own rectangle. The cage numbers are
  * a real 8-camera mouse box's (calibration mm).
  */
-import { isCampyCageName, parseCampyCage, cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js';
+import { isCampyCageName, parseCampyCage, campyCageText, cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js';
 
 let passed = 0, failed = 0;
 const check = (cond, msg) => { if (cond) { passed++; console.log('  ok   ' + msg); } else { failed++; console.log('  FAIL ' + msg); } };
@@ -54,6 +54,24 @@ console.log('\n3. Mirroring and seeing a reflection');
     check(reflectionVisible([200, 100, 1000], X, Xm, front) === true, 'from above the middle it crosses at 192: seen');
     check(reflectionVisible([200, -50, 100], X, Xm, front) === false, 'a camera outside that wall cannot see the reflection in it');
     check(reflectionVisible(cam, X, X, front) === false, 'a point not behind the plane is no mirror image');
+}
+
+console.log('\n4. Writing a cage back (Set as New Calibration writes the moved one)');
+{
+    const c = parseCampyCage(DP0713);
+    check(c.margin === 30, 'the margin is kept when the file has one');
+    check(parseCampyCage(Object.assign({}, DP0713, { margin: undefined })).margin === undefined, 'and absent when it has none');
+    const text = campyCageText(c);
+    const j = JSON.parse(text);
+    check(j.kind === 'campy cage' && j.version === 1 && j.units === DP0713.units && j.height === 317.5 && j.margin === 30,
+        'campy\'s format: kind, version, units, height, margin');
+    const back = parseCampyCage(text);
+    check(back && back.corners.every((p, i) => near(p, c.corners[i], 1e-15)) && near(back.up, c.up, 1e-15)
+        && back.height === c.height && back.margin === c.margin && back.units === c.units, 'it reads back as the same cage');
+    const bare = { corners: c.corners, up: c.up, height: 100, units: null };
+    const plain = parseCampyCage(campyCageText(bare));
+    check(plain && plain.margin === undefined && plain.units === null && !('units' in JSON.parse(campyCageText(bare))),
+        'no margin or units written when the cage has none');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
