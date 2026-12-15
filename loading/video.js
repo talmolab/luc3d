@@ -43,6 +43,16 @@ export function setVideoReadListener(fn) {
 }
 
 /**
+ * How far (CSS px) the pointer may get from the second press of an
+ * Alt+double-click, at any moment before the release, and still reset the
+ * zoom. The drag deadzone in `ui/interaction.js` (`_onDragMove`) is the same
+ * 3 CSS px: at that distance an Alt+press on a pose has become an Alt+drag of
+ * the whole pose, and a reset on top of it would be a second action nobody
+ * asked for.
+ */
+const ALT_DOUBLE_SLOP = 3;
+
+/**
  * True for the second press of a left double-click with Alt (Option on a Mac)
  * and no other modifier held — SLEAP 1.6.5's "clear zoom" gesture, which
  * checks `event.modifiers() == Qt.AltModifier`. `detail` is the browser's
@@ -50,10 +60,6 @@ export function setVideoReadListener(fn) {
  * @param {MouseEvent} e
  * @returns {boolean}
  */
-/** How far (CSS px) the second press of an Alt+double-click may travel before
- * release and still reset the zoom: past it, the press was a drag. */
-const ALT_DOUBLE_SLOP = 4;
-
 function isAltDoubleClick(e) {
     return !!e && e.button === 0 && e.detail >= 2 && !!e.altKey &&
         !e.ctrlKey && !e.metaKey && !e.shiftKey;
@@ -5703,24 +5709,38 @@ export class VideoController {
         // marked in the capture phase (the overlay stops propagation when it
         // takes a pose or plane node), with `e._viewZoomReset` so the
         // overlay's empty-space double-click leaves the reset to this one. A
-        // press that turns into a drag of more than `ALT_DOUBLE_SLOP` CSS px
-        // resets nothing. The cell's letterbox margin counts; its chrome
+        // press whose pointer got `ALT_DOUBLE_SLOP` CSS px or more away from
+        // where it went down, at any moment, was a drag and resets nothing.
+        // That is tracked in the capture phase on window, ahead of a drag's
+        // own capture handler on document, which stops propagation. The cell's letterbox margin counts; its chrome
         // (legend, zoom badge, magnifier) does not.
         var onViewSurface = function (e) {
             var wrap = view.wrapper || (view.canvas ? view.canvas.parentElement : null);
             return e.target === container || !!(wrap && wrap.contains(e.target));
         };
-        view._zoomAltDoubleHandler = function (e) {
+        var endAltDoublePress = function () {
+            var press = view._altDoublePress;
             view._altDoublePress = null;
+            if (press) window.removeEventListener("mousemove", press.track, true);
+            return press;
+        };
+        view._zoomAltDoubleHandler = function (e) {
+            endAltDoublePress();
             if (!isAltDoubleClick(e) || shouldIgnoreShortcut(e) || !onViewSurface(e)) return;
-            view._altDoublePress = { x: e.clientX, y: e.clientY };
+            var press = { x: e.clientX, y: e.clientY, far: 0 };
+            press.track = function (m) {
+                var d = Math.hypot(m.clientX - press.x, m.clientY - press.y);
+                if (d > press.far) press.far = d;
+            };
+            window.addEventListener("mousemove", press.track, true);
+            view._altDoublePress = press;
             e._viewZoomReset = true;
         };
         view._zoomAltDblclickHandler = function (e) {
-            var press = view._altDoublePress;
-            view._altDoublePress = null;
+            var press = endAltDoublePress();
             if (!press || !isAltDoubleClick(e)) return;
-            if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > ALT_DOUBLE_SLOP) return;
+            press.track(e);
+            if (press.far >= ALT_DOUBLE_SLOP) return;
             self.resetZoom(view);
         };
         container.addEventListener("mousedown", view._zoomAltDoubleHandler, true);
