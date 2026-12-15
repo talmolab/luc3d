@@ -23,7 +23,8 @@
  * A/B: REPO=<another checkout or an unpacked `git archive` of the base> serves that copy's app
  * with this bench; run base and branch alternately in ONE rig run, so both see the same load.
  * Other knobs: DEVICE=cpu (CPU model workers), CPU_WORKERS=n, EXCLUDE=<regex of files to skip>,
- * CHROME_PATH=<chrome binary> (else Playwright's channel 'chrome'), USE_CORE=1 (playwright-core
+ * CHROME_PATH=<chrome binary> (else Playwright's channel 'chrome'), CHROME_ARGS='<more flags>' (on
+ * Linux, HEVC needs hardware decoding: e.g. '--enable-features=AcceleratedVideoDecodeLinuxGL'), USE_CORE=1 (playwright-core
  * from wherever node resolves it, without the harness's download cache: for a machine with
  * only the bench copied over).
  */
@@ -75,7 +76,8 @@ const save = () => fs.writeFileSync(path.join(OUT, 'summary.json'), JSON.stringi
 let browser;
 try {
     browser = await launchBrowser({ headless: false, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
-        args: ['--window-size=1500,950', '--enable-unsafe-webgpu', '--js-flags=--expose-gc'] });
+        args: ['--window-size=1500,950', '--enable-unsafe-webgpu', '--js-flags=--expose-gc',
+            ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ').filter(Boolean) : [])] });
     const page = await browser.newPage({ viewport: { width: 1480, height: 860 } });
     page.on('pageerror', (e) => log('pageerror: ' + String(e).slice(0, 300)));
     page.on('console', (m) => { const t = m.text(); if (/\[ID switches|\[image-embedder|\[id-switch/.test(t)) log('console: ' + t.slice(0, 500)); });
@@ -139,6 +141,9 @@ try {
                  views: window.__lucid.state.views.length, lazy: !!s.lazyLoader };
     });
     log('session: ' + JSON.stringify(summary.session));
+    // A camera whose video did not open is no view (on Linux, Chrome plays HEVC only with hardware decoding):
+    // stop here rather than time a check with nothing to crop.
+    if (!(summary.session.views > 0)) throw new Error(`no camera's video opened (views ${summary.session.views}): check the browser can decode this recording's codec`);
     await page.evaluate(fs.readFileSync(path.join(here, '_bench-image-stages.page.js'), 'utf8'));
     save();
 
@@ -220,11 +225,14 @@ try {
         save();
         void A;
     }
+} catch (e) {
+    log('FAILED: ' + String((e && e.stack) || e).slice(0, 1500));
+    process.exitCode = 1;
 } finally {
     save();
     log('wrote ' + OUT);
     report.end();
     if (browser) await browser.close().catch(() => {});
     await server.close?.();
-    process.exit(0);
+    process.exit(process.exitCode || 0);
 }
