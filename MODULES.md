@@ -6530,7 +6530,9 @@ apart from reading `navigator` (Node tests load it).
   prediction or reprojection an occluded node is hidden too); a user pose's
   occlusion bits are copied; a node the source lacks is placed around the
   middle of the others and hidden. Track: a prediction's, else `null` (as SLEAP
-  copies only a prediction's track). No identity, score 1, `modified`.
+  copies only a prediction's track). No identity, score 1, `modified`. Every
+  node starts untouched (red name; `Instance.markAllUntouched`), as SLEAP's
+  copies start with no point complete.
 
 **Depended on by.** `ui/interaction.js` (`_copyPoseAt`, `onMouseDown`). Test:
 `tests/test-pose-copy.mjs`; e2e `tests/e2e/copy-pose-click.mjs` (both
