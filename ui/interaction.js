@@ -1536,8 +1536,10 @@ export class InteractionManager {
                 }
             }
             this.clearSelection();
-            // Double-click on empty space: reset zoom
-            if (e.detail >= 2 && this.callbacks.onDoubleClickEmpty) {
+            // Double-click on empty space: reset zoom — unless the view has
+            // just done so (`_viewZoomReset`: Alt+double-click anywhere in the
+            // view, `loading/video.js`, as in SLEAP 1.6.5).
+            if (e.detail >= 2 && !e._viewZoomReset && this.callbacks.onDoubleClickEmpty) {
                 this.callbacks.onDoubleClickEmpty(viewName);
             }
         }

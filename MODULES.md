@@ -6418,7 +6418,10 @@ the instance a click would select (grouped wins over ungrouped).
 
 **User-facing features.** Click-to-select skeleton nodes, drag to move
 keypoints (from the node or its name label), Alt+drag to move a whole instance, Alt+wheel to rotate one about a
-node, double-click to convert predicted → user, shift-drag to add
+node, double-click to convert predicted → user (with Alt the view's zoom resets
+too, `loading/video.js`), double-click on empty space to reset the view's zoom
+(`callbacks.onDoubleClickEmpty`; skipped when `e._viewZoomReset` says the view
+already did), shift-drag to add
 to manual-assignment selection, right-click to null/restore nodes,
 keyboard shortcuts (delete, alt-drag clone, etc.).
 
@@ -17534,7 +17537,16 @@ How it behaves:
   while not laid out), `setNativeResolution(on)`, `toggleNativeResolution()`,
   `nativeResolutionActive()`, `zoomPercent(view)` (% of 1:1, or null),
   `setZoomPercent(view, pct)` (the badge presets), `reapplyZoom`,
-  `resetAllZoom`, `setupZoomHandlers`, `visibleBoxRect(view)` (the part of the
+  `resetAllZoom`, `setupZoomHandlers` (wheel zoom, middle-drag pan, box zoom,
+  and Alt+double-click: a capture-phase `mousedown` on the cell resets THAT
+  view's zoom on the second press of a left double-click with exactly Alt held
+  (`isAltDoubleClick`), anywhere on the picture or its letterbox margin but not
+  the cell's chrome, as in SLEAP 1.6.5's `mouseDoubleClickEvent`. The press goes
+  on to the overlay first and the reset follows in a task (`setTimeout` 0), so
+  the pose under the pointer still gets its double-click where it was drawn; it
+  sets `e._viewZoomReset` so the overlay's empty-space double-click does not
+  reset again. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
+  `visibleBoxRect(view)` (the part of the
   canvas box the cell shows, `{x0, y0, x1, y1}` in box CSS px: `_boxPointAt`
   of the cell's corners, rotation included; null without zoom state or layout —
   what `ui/rendering.js` sizes the overlay window to). `applyZoom` ends in the
