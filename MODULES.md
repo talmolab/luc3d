@@ -138,7 +138,9 @@ helpers used by every load path. Calls `init()` at module-load.
   callback bag in `setupInteraction`, so `ui/interaction.js` needs no import of
   the plane feature), plus `syncPlanes3D` / `refreshPlanePanel`.
 - `../ui/layout-controls.js` — `setupSplitHandles`.
-- `../ui/rendering.js` — `drawAllOverlays`, `setReprojErrorVisible`.
+- `../ui/rendering.js` — `drawAllOverlays`, `setReprojErrorVisible`,
+  `noteOverlayViewTransform`, `noteOverlayZoomChange` (the controller's
+  `onViewTransform` / `onZoomChange`).
 - `../ui/sessions-panes.js` — `populateViewStrip`, `populateSessionStrip`.
 - `../ui/identity-assignment.js` — `manualAssignState`, `getTotalUnlinkedCount`,
   `cleanupManualAssignment`, `startManualAssignment`, `editGroupState`,
@@ -7847,7 +7849,20 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
   Defaults: user `'circle'`, predicted `'x'`, reproj `'circle'` (matching the 3D
   viewer marker). `drawReprojectedSkeleton`'s own fallback stays `'x'` for
   direct callers; the user-facing default comes from here.
-- `drawAllOverlays(frameIdx, viewFrames?)` — main per-frame redraw across every
+- `noteOverlayZoomChange()` — every `VideoController`'s `callbacks.onZoomChange`
+  (both constructions, `pose/initialization.js` and `loading/session-loader.js`).
+  On the next animation frame (coalesced: one per frame however many wheel
+  events) it redraws the overlays of the views whose zoom is not the one their
+  overlay was drawn at (`view._overlayDrawnZoom`, set by `drawAllOverlays`),
+  through `drawAllOverlays(…, { views })`; nothing during playback. Names, node
+  radii and line widths are drawn for one zoom, and the wrapper's CSS transform
+  magnifies the canvas with the picture until this redraw: it was a 200 ms
+  debounce, so every wheel step showed names ~10 % off their size for ~215 ms.
+  Test: `tests/e2e/zoom-name-size-immediate.mjs`.
+- `drawAllOverlays(frameIdx, viewFrames?, opts?)` — `opts.views` (an array of
+  views) redraws only those views' overlays and skips the toolbar, legend,
+  info-panel and timeline refresh (for a redraw that changes no frame and no
+  selection). Main per-frame redraw across every
   DOCKED view (`isViewDocked`: a view whose pane is closed, or that another
   solo'd camera hides, has a detached overlay canvas and is skipped — docking it
   again creates a new canvas and redraws, so nothing stale shows; with no view
@@ -7949,8 +7964,8 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
     window no longer covers what the cell shows (`overlayPlanCovers`: a pan or
     zoom out past the margin, a box resize), one `drawAllOverlays` on the next
     animation frame (coalesced; not during playback, which redraws anyway). A
-    pan inside the margin costs nothing; a zoom IN is only magnified until the
-    existing 200 ms zoom redraw sharpens it, as before. The window's SIZE
+    pan inside the margin costs nothing; a zoom IN is redrawn at its new scale
+    before the same paint by `noteOverlayZoomChange`. The window's SIZE
     depends on the visible size only, so a pan never reallocates.
   Covered by `tests/e2e/zoom-overlay-budget.mjs` (§6-8: window size, pan /
   zoom-out redraw, on-screen node position rotated and panned) and
@@ -15545,7 +15560,8 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   `applyOverlayPlan` (`ui/rendering.js`) sizes and places: it calls
   `noteOverlayViewTransform(view)` instead, which redraws (re-plans) the window
   only when the box changed. The controller is built with
-  `onViewTransform: noteOverlayViewTransform` (also in `pose/initialization.js`).
+  `onViewTransform: noteOverlayViewTransform` and `onZoomChange:
+  noteOverlayZoomChange` (both also in `pose/initialization.js`).
   `reapplyAllZoom()` runs `videoController.reapplyZoom` on every view — after
   `fitCanvasesToCells` in `cellResizeObserver`, and on a devicePixelRatio change
   via a module-level `matchMedia('(resolution: Ndppx)')` watcher (re-armed each
