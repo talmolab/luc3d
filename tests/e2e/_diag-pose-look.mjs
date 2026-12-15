@@ -12,8 +12,12 @@
  * on a real canvas, names on and off, one animal selected and none, and
  * prints the ms per view (median of 200 draws each).
  *
+ * `--press <key>`: instead of selecting the first animal directly, put the
+ * pointer over the camera where the two are closest and press that key there
+ * (e.g. `2`: pick the second pose by number, as in SLEAP 1.6.5; `Backquote`).
+ *
  * Run (under the rig lock):
- *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--bench | --bench-only]
+ *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--press <key>] [--bench | --bench-only]
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -27,6 +31,7 @@ const arg = (name, dflt) => {
 };
 const outDir = path.resolve(arg('--out', 'pose-look'));
 const wantFrame = arg('--frame', null);
+const pressKey = arg('--press', null);
 const benchOnly = process.argv.includes('--bench-only');
 const bench = benchOnly || process.argv.includes('--bench');
 fs.mkdirSync(outDir, { recursive: true });
@@ -106,7 +111,7 @@ try {
     await page.goto(`http://localhost:${server.port}/index.html?demo`);
     await page.waitForFunction(() => window.__lucid && window.__lucid.state.session &&
         window.__lucid.state.views.length === 8, null, { timeout: 180000 });
-    const picked = await page.evaluate(async (want) => {
+    const picked = await page.evaluate(async ([want, pressKey]) => {
         const L = window.__lucid, ses = L.state.session;
         // A view's poses in a frame: grouped members and ungrouped ones.
         const posesIn = (fg, view) => {
@@ -163,15 +168,37 @@ try {
             if (vis && !vis.checked) { vis.checked = true; vis.dispatchEvent(new Event('change', { bubbles: true })); }
         }
         await L.videoController.seekToFrame(best.f);
-        L.interactionManager.selectedInstanceGroup = selected;
-        L.interactionManager.selectedReprojected = false;
+        if (!pressKey) {
+            L.interactionManager.selectedInstanceGroup = selected;
+            L.interactionManager.selectedReprojected = false;
+        }
         return best;
-    }, wantFrame);
+    }, [wantFrame, pressKey]);
     if (!picked || picked.f == null) throw new Error('no frame with a group and two poses in one camera: ' + (picked && picked.info));
     console.log(picked.info);
     console.log(`Frame ${picked.f}: the two animals are ${picked.d.toFixed(0)} px apart in ${picked.view}`);
     await page.evaluate(async (f) => { await window.__lucid.videoController.seekToFrame(f); }, picked.f);
     await page.waitForTimeout(1500);
+    if (pressKey) {
+        // The pointer over an empty corner of that camera, then the key.
+        const [x, y] = await page.evaluate((vn) => {
+            const v = window.__lucid.state.views.find(x => x.name === vn);
+            const r = v.overlayCanvas.getBoundingClientRect();
+            return [r.left + r.width * 0.03, r.top + r.height * 0.03];
+        }, picked.view);
+        await page.mouse.move(x - 2, y - 2);
+        await page.mouse.move(x, y);
+        await page.keyboard.press(pressKey);
+        await page.waitForTimeout(500);
+        const got = await page.evaluate((vn) => {
+            const im = window.__lucid.interactionManager;
+            const list = im.posesInView ? im.posesInView(vn) : [];
+            const g = im.selectedInstanceGroup;
+            const n = list.findIndex(e => (e.group && e.group === g) || (e.unlinked && e.unlinked === im.selectedUnlinked));
+            return { poses: list.length, picked: n + 1 };
+        }, picked.view);
+        console.log(`Pressed ${pressKey} over ${picked.view}: pose ${got.picked} of ${got.poses} selected`);
+    }
     // Each camera cropped to its poses (with 60 px round them), or the whole
     // cell when it has none. The overlay canvas spans the video, unzoomed.
     const cells = await page.evaluate((f) => {
