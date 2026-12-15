@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=3c662047ebe0';
+import { labelCornerOffsets } from './node-label-hits.js?v=a99ce54348d0';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -1203,15 +1203,15 @@ export function drawReprojectionErrors(ctx, observedPoints, reprojectedPoints, o
 
 /**
  * Draw a bright, thicker highlight of the selected instance's skeleton.
- * Adds glow behind nodes, a dashed bounding box, and an optional bright
- * ring around the specifically selected node.
+ * Adds glow behind nodes and a dashed bounding box. No ring marks the node
+ * last clicked: the owner had the two rings it drew removed (they covered
+ * what was around the node).
  *
  * @param {CanvasRenderingContext2D} ctx
  * @param {(number[]|null)[]} points - Instance points in video coords
  * @param {Object} skeleton - Skeleton with .nodes and .edges
  * @param {Object} [options]
  * @param {string}  [options.color]          - Track color for glow tinting
- * @param {number}  [options.selectedNodeIdx] - Index of specifically selected node, or -1
  * @param {number}  [options.nodeSize]       - Base node radius (video px, default 4)
  * @param {number}  [options.lineWidth]      - Base line width (video px, default 2)
  * @param {number}  [options.videoWidth]
@@ -1224,7 +1224,6 @@ export function drawSelectionHighlight(ctx, points, skeleton, options) {
     if (!points || points.length === 0) return;
 
     const color = options.color || '#667eea';
-    const selectedNodeIdx = options.selectedNodeIdx != null ? options.selectedNodeIdx : -1;
     const baseNodeSize = options.nodeSize != null ? options.nodeSize : 4;
     const baseLineWidth = options.lineWidth != null ? options.lineWidth : 2;
 
@@ -1352,22 +1351,6 @@ export function drawSelectionHighlight(ctx, points, skeleton, options) {
         ctx.setLineDash([4 * scale, 4 * scale]);
         ctx.strokeRect(minX - pad, minY - pad, (maxX - minX) + 2 * pad, (maxY - minY) + 2 * pad);
         ctx.setLineDash([]);
-    }
-
-    // --- 5. Bright ring on specifically selected node ---
-    if (selectedNodeIdx >= 0 && selectedNodeIdx < canvasPoints.length && canvasPoints[selectedNodeIdx]) {
-        const cp = canvasPoints[selectedNodeIdx];
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2 * scale;
-        ctx.beginPath();
-        ctx.arc(cp.x, cp.y, nodeSize * 2, 0, Math.PI * 2);
-        ctx.stroke();
-        // Inner colored ring
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.5 * scale;
-        ctx.beginPath();
-        ctx.arc(cp.x, cp.y, nodeSize * 2.5, 0, Math.PI * 2);
-        ctx.stroke();
     }
 
     ctx.restore();
@@ -1920,7 +1903,9 @@ export function drawInstanceTypeIndicator(ctx, points, type, options) {
  *   - Dashed skeleton edges
  *   - Semi-transparent nodes
  *   - "?" badge to indicate unlinked status
- *   - During assignment mode: highlighted border if selected
+ *   - Selected for grouping: the whole pose in the assignment colour (amber),
+ *     with no ring round its nodes (removed at the owner's request: the rings
+ *     covered what was around each node)
  *
  * @param {CanvasRenderingContext2D} ctx
  * @param {UnlinkedInstance[]} unlinkedInstances - Array of UnlinkedInstance objects
@@ -1956,7 +1941,7 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
     const ulFrameIdx = options.frameIdx != null ? options.frameIdx : null;
     // Plumbed from `InteractionManager.selectedUnlinked` but deliberately not
     // drawn: clicking an unlinked instance always adds it to
-    // `assignmentSelection` too, so the amber ring below already marks it, and
+    // `assignmentSelection` too, so its amber colour already marks it, and
     // `addToAssignmentSelection`'s toggle-off now clears both together. Kept as
     // the hook for ever distinguishing the PRIMARY (Delete-target) selection
     // from the rest of a multi-camera selection.
@@ -2205,20 +2190,6 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             }
         }
 
-        // Selection ring (assignment mode only)
-        if (isSelected) {
-            ctx.globalAlpha = 0.8;
-            ctx.strokeStyle = assignmentColor;
-            ctx.lineWidth = 2;
-            for (let i = 0; i < canvasPoints.length; i++) {
-                const cp = canvasPoints[i];
-                if (!cp) continue;
-                ctx.beginPath();
-                ctx.arc(cp.x, cp.y, instNodeSize * 2, 0, Math.PI * 2);
-                ctx.stroke();
-            }
-        }
-
         ctx.restore();
     }
 }
@@ -2252,7 +2223,6 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
  * @param {boolean} [options.showLabels]      - Show node labels (default false)
  * @param {boolean} [options.showLegend]      - Show legend (default true)
  * @param {Object|null}  [options.selectedInstanceGroup] - Currently selected InstanceGroup, or null
- * @param {number}       [options.selectedNodeIdx]       - Currently selected node index, or -1
  * @param {Object|null}  [options.hoveredNode]           - { viewName, instanceGroupIdx, nodeIdx } or null
  * @param {Object|null}  [options.dragInfo]              - { viewName, nodeIdx, currentPos } or null
  * @param {UnlinkedInstance[]} [options.unlinkedInstances] - Unlinked instances for this view
@@ -2673,7 +2643,6 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
     const selectedInstanceGroup = options.selectedInstanceGroup || null;
     const selectedReprojected   = options.selectedReprojected || false;
-    const selectedNodeIdx       = options.selectedNodeIdx != null ? options.selectedNodeIdx : -1;
     const hoveredNode           = options.hoveredNode || null;
     const dragInfo              = options.dragInfo || null;
 
@@ -3025,7 +2994,6 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
         if (selInst && selInst.numNodes > 0) {
             drawSelectionHighlight(ctx, selInst.toPointsArray(), skeleton, Object.assign({}, userRender, highlightEdgeOpts(selInst), {
                 color: '#ffffff',
-                selectedNodeIdx: selectedNodeIdx,
                 nulledNodes: selInst.nulledNodes || null,
             }));
         }
@@ -3040,7 +3008,6 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
         if (egInst && egInst.numNodes > 0) {
             drawSelectionHighlight(ctx, egInst.toPointsArray(), skeleton, Object.assign({}, userRender, highlightEdgeOpts(egInst), {
                 color: '#ffffff',
-                selectedNodeIdx: -1,
                 nulledNodes: egInst.nulledNodes || null,
             }));
         }

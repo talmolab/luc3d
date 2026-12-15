@@ -14,14 +14,14 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=3c662047ebe0';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=3c662047ebe0';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=3c662047ebe0';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=3c662047ebe0';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=3c662047ebe0';
-import { findLabelHit } from './node-label-hits.js?v=3c662047ebe0';
-import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=3c662047ebe0';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=3c662047ebe0';
+import { Instance } from '../pose/pose-data.js?v=a99ce54348d0';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=a99ce54348d0';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=a99ce54348d0';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=a99ce54348d0';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=a99ce54348d0';
+import { findLabelHit } from './node-label-hits.js?v=a99ce54348d0';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=a99ce54348d0';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=a99ce54348d0';
 
 // ============================================
 // Alt + wheel instance rotation
