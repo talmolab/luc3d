@@ -7486,7 +7486,8 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   `poseNodeColor(hex)` = `trailColor(hex, 'dark')`: the default node trail's
   shade, and the reprojections' "Dark" node colour), so nodes stand out from
   edges: labelled poses (`drawSkeleton`'s `color` dark, `edgeColor` the pose's
-  colour), predictions and ungrouped poses (`drawUnlinkedInstances`' nodes);
+  colour), predictions, ungrouped poses (`drawUnlinkedInstances`' nodes) and
+  the drag preview (`drawDragPreview`'s `nodeColor`);
   names, boxes and lines keep the pose's colour. Reprojections keep their own
   Node Color. Overlay exports draw the same. Test:
   `tests/test-pose-node-shade.mjs`.

@@ -7,7 +7,8 @@
  *
  * Draws a frame (`drawFrameOverlays`) with a grouped labelled pose, a grouped
  * prediction and an ungrouped labelled pose, on a context that records the
- * colour of every fill and stroke, and checks:
+ * colour of every fill and stroke, and checks (§5: also the drag preview of a
+ * selected pose):
  *   - nodes (filled circles, or a prediction's stroked x's) are in the dark
  *     shade of the pose's colour;
  *   - its lines are in the pose's colour itself;
@@ -119,6 +120,39 @@ console.log('3. an ungrouped labelled pose');
     check(nodeFills.length === pts.length && nodeFills.every(c => c === dark),
         `its nodes are the dark shade ${dark} of ${colour} (got ${JSON.stringify(nodeFills)})`);
     check(strokes.length > 0 && strokes.every(c => c === colour), `its lines stay ${colour} (got ${JSON.stringify([...new Set(strokes)])})`);
+}
+
+console.log('5. the drag preview of a selected pose');
+{
+    const sess = new pd.Session(cams, sk, ['track_0']);
+    const fg = new pd.FrameGroup(0);
+    sess.addFrameGroup(fg);
+    const inst = new pd.Instance(pts.map(p => p.slice()), 0, 'user', 1);
+    fg.addInstance('cam1', inst);
+    const group = new pd.InstanceGroup(1, 0);
+    group.addInstance('cam1', inst);
+    sess.instanceGroups.set(0, [group]);
+    const draw = (dragInfo) => {
+        const { ctx, log } = paintLog();
+        ov.drawFrameOverlays(ctx, 'cam1', fg, [group], sess, {
+            showDetected: true, showReprojected: false, showErrors: false, showLabels: false,
+            nodeSize: 5, videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
+            selectedInstanceGroup: group, hoveredNode: null, dragInfo,
+            unlinkedInstances: [], assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0,
+        });
+        return log;
+    };
+    const colour = ov.getGroupColor(group, sess, false, 0, 'cam1').toLowerCase();
+    const dark = ov.trailColor(colour, 'dark').toLowerCase();
+    const still = draw(null);
+    const dragging = draw({ viewName: 'cam1', nodeIdx: 1, currentPos: [260, 240] });
+    // The preview's fills are the ones a drag adds.
+    const previewFills = dragging.fills.slice(still.fills.length).filter(f => f.circle).map(f => f.colour);
+    check(previewFills.length === pts.length && previewFills.every(c => c === dark),
+        `its ${pts.length} nodes are the dark shade ${dark} (got ${JSON.stringify(previewFills)})`);
+    const previewLines = dragging.strokes.slice(still.strokes.length).filter(s => !s.circle && s.lines > 0).map(s => s.colour);
+    check(previewLines.length > 0 && previewLines.every(c => c === colour),
+        `its lines stay ${colour} (got ${JSON.stringify([...new Set(previewLines)])})`);
 }
 
 console.log('4. the shade is the reprojections\' "Dark" node colour');
