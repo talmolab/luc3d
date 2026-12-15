@@ -20,6 +20,7 @@ import { shouldIgnoreShortcut } from './keyboard-target.js';
 import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js';
 import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js';
 import { findLabelHit } from './node-label-hits.js';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js';
 import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js';
 import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js';
 
@@ -2795,41 +2796,103 @@ export class InteractionManager {
         }
     }
 
+    // ======================================================================
+    // Picking a pose by keyboard (keys 1–9 and `, as in SLEAP 1.6.5)
+    // ======================================================================
+
     /**
-     * Cycle selection through the instance groups at the current frame.
-     * Tab = forward, Shift+Tab = backward.
+     * The poses drawn in `viewName` on the current frame, in the order keys
+     * 1–9 count them (`posesInView`, ui/pose-pick.js): grouped poses, then
+     * ungrouped ones, each only while User / Predictions are shown.
      *
-     * @param {boolean} reverse - If true, cycle backward.
+     * @param {string} viewName
+     * @returns {Array<{group: InstanceGroup}|{unlinked: UnlinkedInstance}>}
+     */
+    posesInView(viewName) {
+        const state = this._getState();
+        if (!state || !state.session || !viewName) return [];
+        const frameIdx = state.currentFrame;
+        const groups = this._getInstanceGroups(frameIdx) || [];
+        const fg = state.session.getFrameGroup ? state.session.getFrameGroup(frameIdx) : null;
+        const unlinked = fg && fg.getUnlinkedInstances ? (fg.getUnlinkedInstances(viewName) || []) : [];
+        const box = function (id) {
+            const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+            return !el || !!el.checked;
+        };
+        return posesDrawnInView(groups, unlinked, viewName, {
+            user: box('visUser'),
+            predicted: box('visPredicted'),
+            reprojected: box('visReprojections'),
+        });
+    }
+
+    /**
+     * Select the `n`th pose (1–9) drawn in `viewName`. Past the last pose
+     * nothing changes, as in SLEAP; nor in Edit Group mode, where a click on a
+     * pose edits the group instead of selecting.
+     *
+     * @param {string} viewName
+     * @param {number} n
+     * @returns {{group: InstanceGroup}|{unlinked: UnlinkedInstance}|null} the
+     *   pose selected, or null
+     */
+    selectPoseByNumber(viewName, n) {
+        if (this.editGroupMode) return null;   // clicks edit the group there
+        const entry = poseNumber(this.posesInView(viewName), n);
+        if (entry) this._selectPoseEntry(entry, viewName);
+        return entry;
+    }
+
+    /**
+     * Select the pose after the current one in `viewName`, from the last back
+     * to the first; the first when the selection is not a pose drawn there.
+     *
+     * @param {string} viewName
+     * @returns {{group: InstanceGroup}|{unlinked: UnlinkedInstance}|null}
+     */
+    selectNextPose(viewName) {
+        if (this.editGroupMode) return null;
+        const current = this.selectedInstanceGroup && !this.selectedReprojected
+            ? { group: this.selectedInstanceGroup }
+            : (this.selectedUnlinked ? { unlinked: this.selectedUnlinked } : null);
+        const entry = nextPose(this.posesInView(viewName), current);
+        if (entry) this._selectPoseEntry(entry, viewName);
+        return entry;
+    }
+
+    /**
+     * Select a pose the way a click on it does, without the click's edits (a
+     * click on a grouped prediction turns it into a user pose; a key only
+     * selects). A grouped pose becomes the selected group, so the dashed box,
+     * the dimming of other animals and the tinted names follow. An ungrouped
+     * pose joins the grouping selection, replacing any pose of the same view
+     * there, as a click does; it is never toggled off by a key.
      * @private
      */
-    _cycleSelection(reverse) {
-        const state = this._getState();
-        if (!state) return;
-
-        const groups = this._getInstanceGroups(state.currentFrame);
-        if (!groups || groups.length === 0) return;
-
-        let currentIdx = -1;
-        if (this.selectedInstanceGroup) {
-            for (let i = 0; i < groups.length; i++) {
-                if (groups[i] === this.selectedInstanceGroup) {
-                    currentIdx = i;
-                    break;
-                }
+    _selectPoseEntry(entry, viewName) {
+        this.lastInteractedView = viewName;
+        if (entry.group) {
+            this.selectedUnlinked = null;
+            if (this.assignmentMode) {
+                this.assignmentSelection = [];
+                this.setAssignmentMode(false);
+                if (this.callbacks.onAssignmentCancelled) this.callbacks.onAssignmentCancelled();
             }
-        }
-
-        let nextIdx;
-        if (currentIdx === -1) {
-            // Nothing selected yet - pick first or last
-            nextIdx = reverse ? groups.length - 1 : 0;
-        } else if (reverse) {
-            nextIdx = (currentIdx - 1 + groups.length) % groups.length;
+            this.select(entry.group, -1);
         } else {
-            nextIdx = (currentIdx + 1) % groups.length;
+            const ul = entry.unlinked;
+            this.select(null, -1);
+            this.selectedUnlinked = ul;
+            if (!this.assignmentMode) {
+                this.assignmentMode = true;
+                this.assignmentSelection = [];
+            }
+            let already = false;
+            for (let i = 0; i < this.assignmentSelection.length; i++) {
+                if (this.assignmentSelection[i].id === ul.id) { already = true; break; }
+            }
+            if (!already) this.addToAssignmentSelection(ul);
         }
-
-        this.select(groups[nextIdx], -1);
         this._requestRedraw();
     }
 
