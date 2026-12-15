@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=a2dbe8f75a04';
+import { labelCornerOffsets } from './node-label-hits.js?v=44120eb5b75f';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -1353,6 +1353,54 @@ export function drawSelectionHighlight(ctx, points, skeleton, options) {
         ctx.setLineDash([]);
     }
 
+    ctx.restore();
+}
+
+/**
+ * The selection box, as SLEAP 1.6.5 draws it (`QtInstance.updateBox`): a
+ * dashed rectangle round the pose's points in the pose's own colour at 0.8
+ * opacity. The pose itself is left as drawn, in its own colours.
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {(number[]|null)[]} points - Instance points in video coords
+ * @param {Object} [options]
+ * @param {string}  [options.color]     - The pose's colour
+ * @param {number}  [options.nodeSize]  - Base node radius (backing px, default 4); the box sits 3 radii out
+ * @param {number}  [options.lineWidth] - The pose's line width (backing px, default 2)
+ * @param {number}  [options.videoWidth]
+ * @param {number}  [options.videoHeight]
+ * @param {number}  [options.canvasWidth]
+ * @param {number}  [options.canvasHeight]
+ */
+export function drawSelectionBox(ctx, points, options) {
+    options = options || {};
+    if (!points || points.length === 0) return;
+    const vw = options.videoWidth, vh = options.videoHeight;
+    const cw = options.canvasWidth != null ? options.canvasWidth : ctx.canvas.width;
+    const ch = options.canvasHeight != null ? options.canvasHeight : ctx.canvas.height;
+    const toCanvas = vw != null && vh != null ? makeVideoToCanvasTransform(vw, vh, cw, ch) : null;
+    const scale = toCanvas ? toCanvas.scale : 1;
+    const nodeSize = options.nodeSize != null ? options.nodeSize : 4;
+    const lineWidth = options.lineWidth != null ? options.lineWidth : 2;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < points.length; i++) {
+        const pt = points[i];
+        if (pt == null || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+        const cp = toCanvas ? toCanvas(pt[0], pt[1]) : { x: pt[0], y: pt[1] };
+        if (cp.x < minX) minX = cp.x;
+        if (cp.y < minY) minY = cp.y;
+        if (cp.x > maxX) maxX = cp.x;
+        if (cp.y > maxY) maxY = cp.y;
+    }
+    if (!(minX < Infinity)) return;
+    const pad = nodeSize * 3;
+    ctx.save();
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = options.color || '#ffffff';
+    ctx.lineWidth = Math.max(1 * scale, lineWidth * 0.75);
+    ctx.setLineDash([6 * scale, 4 * scale]);
+    ctx.strokeRect(minX - pad, minY - pad, (maxX - minX) + 2 * pad, (maxY - minY) + 2 * pad);
+    ctx.setLineDash([]);
     ctx.restore();
 }
 
@@ -2862,11 +2910,13 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             var isSelected = !selectedReprojected && selectedInstanceGroup &&
                 selectedInstanceGroup.getInstance &&
                 selectedInstanceGroup.getInstance(viewName) === inst;
-            var drawColor = isSelected ? '#ffffff' : desaturateColor(baseColor, 0.2);
+            // A selected pose keeps its colours, as in SLEAP 1.6.5; the
+            // selection box (step 5) marks it.
+            var drawColor = desaturateColor(baseColor, 0.2);
             var drawAlpha = isSelected ? 1.0 : 0.85;
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, predictedRender, {
                 color: drawColor,
-                edgeColor: isSelected ? '#ffffff' : desaturateColor(baseColor, 0.4),
+                edgeColor: desaturateColor(baseColor, 0.4),
                 alpha: drawAlpha,
                 lineStyle: predictedOpts.postLineStyle || 'solid',
                 nodeShape: predictedOpts.nodeStyle || 'x',
@@ -2928,12 +2978,10 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
             var parentGroup = instToGroup.get(inst);
             var baseColor = parentGroup ? getGroupColor(parentGroup, session, colorByIdentity, _frameIdx, viewName) : getInstanceColor(inst, session, viewName, colorByIdentity, _frameIdx);
-            var isSelected = !selectedReprojected && selectedInstanceGroup &&
-                selectedInstanceGroup.getInstance &&
-                selectedInstanceGroup.getInstance(viewName) === inst;
-            var drawColor = isSelected ? '#ffffff' : baseColor;
+            // A selected pose keeps its colours, as in SLEAP 1.6.5; the
+            // selection box (step 5) marks it.
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, userRender, {
-                color: drawColor,
+                color: baseColor,
                 lineStyle: userOpts.postLineStyle || 'solid',
                 nodeShape: userOpts.nodeStyle || 'circle',
                 labelHits: options.labelHits || null,
@@ -2994,15 +3042,19 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
         };
     };
 
-    // 5. Selection highlight
+    // 5. Selection: as in SLEAP 1.6.5, a dashed box round the pose in its own
+    // colour; the pose itself is drawn as it always is (steps 3 and 4). It used
+    // to be repainted white, which the owner did not like.
+    const selColor = selectedInstanceGroup
+        ? getGroupColor(selectedInstanceGroup, session, colorByIdentity, _frameIdx, viewName)
+        : null;
     if (selectedInstanceGroup && !selectedReprojected) {
         const selInst = selectedInstanceGroup.getInstance
             ? selectedInstanceGroup.getInstance(viewName)
             : (selectedInstanceGroup.instances ? selectedInstanceGroup.instances[viewName] : null);
         if (selInst && selInst.numNodes > 0) {
-            drawSelectionHighlight(ctx, selInst.toPointsArray(), skeleton, Object.assign({}, userRender, highlightEdgeOpts(selInst), {
-                color: '#ffffff',
-                nulledNodes: selInst.nulledNodes || null,
+            drawSelectionBox(ctx, selInst.toPointsArray(), Object.assign({}, userRender, {
+                color: selColor,
             }));
         }
     }
@@ -3030,7 +3082,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             : (selectedInstanceGroup.instances ? selectedInstanceGroup.instances[viewName] : null);
         if (dragInst && dragInst.numNodes > 0) {
             drawDragPreview(ctx, dragInst.toPointsArray(), dragInfo.nodeIdx, dragInfo.currentPos, skeleton,
-                Object.assign({}, userRender, { color: '#ffffff' }));
+                Object.assign({}, userRender, { color: selColor || '#ffffff' }));
         }
     }
 
