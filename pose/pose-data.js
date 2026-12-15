@@ -955,7 +955,10 @@ export class Instance {
      */
     setPointsFrom(points) {
         const next = xyFromPoints(points);
-        if ((next.length >> 1) !== this.numNodes) this._occ = makeOccSet(next.length >> 1);
+        if ((next.length >> 1) !== this.numNodes) {
+            this._occ = makeOccSet(next.length >> 1);
+            if (this.anyUntouched()) this._untouched = makeOccSet(next.length >> 1);
+        }
         this._xy = next;
     }
 
@@ -980,6 +983,7 @@ export class Instance {
     adoptPointsFrom(other) {
         this._xy = other._xy;
         this._occ = other._occ;
+        if (other._untouched !== this._untouched) this._untouched = other._untouched;
     }
 
     /**
@@ -995,6 +999,77 @@ export class Instance {
     /** Share another instance's per-node scores (they are never edited in place). */
     adoptPointScoresFrom(other) {
         this._ps = other ? other._ps : -1;
+    }
+
+    /**
+     * Has the user not yet touched node `k` of this pose? SLEAP's per-point
+     * `complete`, inverted: a pose copied from a prediction or made from a
+     * template starts with every node untouched, dragging a node or hiding /
+     * showing it touches it, and a `.slp` point saved `complete = 0` reads back
+     * untouched. Node names show it (`nodeNameColor`, ui/overlays.js), as SLEAP
+     * 1.6.5 does. A bit set like `_occ`; the prototype's 0 means none, so a
+     * pose that never had one costs nothing and saves as before.
+     * @param {number} k @returns {boolean}
+     */
+    isUntouched(k) { return occGet(this._untouched, k); }
+
+    /** Mark node `k` untouched (`v`) or touched. @param {number} k @param {boolean} v */
+    setUntouched(k, v) {
+        const n = this.numNodes;
+        if (k < 0 || k >= n) return;
+        let u = this._untouched;
+        if (!v && !this.anyUntouched()) return;
+        // A fresh set, never a write through one `adoptPointsFrom` shares.
+        if (typeof u === 'number') { if (n > 32) u = makeOccSet(n); }
+        else u = new Uint32Array(u);
+        this._untouched = occSet(u, k, !!v);
+    }
+
+    /** Every node untouched: the pose has just become the user's. */
+    markAllUntouched() {
+        const n = this.numNodes;
+        let u = makeOccSet(n);
+        for (let k = 0; k < n; k++) u = occSet(u, k, true);
+        this._untouched = u;
+    }
+
+    /** Is any node untouched? @returns {boolean} */
+    anyUntouched() { return !occAllClear(this._untouched); }
+
+    /** The untouched nodes, ascending, or null when none. @returns {number[]|null} */
+    untouchedNodes() {
+        if (!this.anyUntouched()) return null;
+        const out = [];
+        for (let k = 0, n = this.numNodes; k < n; k++) if (occGet(this._untouched, k)) out.push(k);
+        return out;
+    }
+
+    /** Mark exactly `nodes` untouched (a list from `untouchedNodes`, or null for none). */
+    setUntouchedNodes(nodes) {
+        if (!nodes || nodes.length === 0) { if (this.anyUntouched()) this._untouched = makeOccSet(this.numNodes); return; }
+        let u = makeOccSet(this.numNodes);
+        for (let i = 0; i < nodes.length; i++) {
+            const k = nodes[i];
+            if (k >= 0 && k < this.numNodes) u = occSet(u, k, true);
+        }
+        this._untouched = u;
+    }
+
+    /**
+     * What a save writes as node `k`'s `complete`: placed and not untouched.
+     * @param {number} k @returns {boolean}
+     */
+    isComplete(k) { return this.hasPoint(k) && !occGet(this._untouched, k); }
+
+    /**
+     * A prediction becomes the user's pose, every node untouched (SLEAP 1.6.5
+     * copies a prediction with `complete = False`). Anything else is left as it
+     * is. Every edit that turns a prediction into a user pose goes through here.
+     */
+    becomeUser() {
+        if (this.type !== 'predicted') return;
+        this.type = 'user';
+        this.markAllUntouched();
     }
 
     /** Take over what the file said about this detection (import-export/detection-labels.js). */
@@ -1034,6 +1109,7 @@ export class Instance {
      * @param {number} k @returns {boolean}
      */
     toggleNulled(k) {
+        this.setUntouched(k, false);       // hiding or showing a node touches it
         if (this.nulledNodes && this.nulledNodes.has(k)) {
             this.nulledNodes.delete(k);
             if (this.type !== 'predicted' && occGet(this._occ, k)) {
@@ -1113,6 +1189,7 @@ export class Instance {
         this._ps = splicePointScores(this._ps, n, idx, 0);
         this._xy = spliceXY(this._xy, idx, 0);
         this._occ = spliceOcc(this._occ, n, idx, 0);
+        if (this.anyUntouched()) this._untouched = spliceOcc(this._untouched, n, idx, 0);
         if (this._originalXY) {
             this._originalOcc = spliceOcc(this._originalOcc, n, idx, 0);
             this._originalXY = spliceXY(this._originalXY, idx, 0);
@@ -1129,6 +1206,7 @@ export class Instance {
         this._ps = splicePointScores(this._ps, n, idx, 1);
         this._xy = spliceXY(this._xy, idx, 1);
         this._occ = spliceOcc(this._occ, n, idx, 1);
+        if (this.anyUntouched()) this._untouched = spliceOcc(this._untouched, n, idx, 1);
         if (this._originalXY) {
             this._originalOcc = spliceOcc(this._originalOcc, n, idx, 1);
             this._originalXY = spliceXY(this._originalXY, idx, 1);
@@ -1139,6 +1217,8 @@ export class Instance {
 // What the file said about a detection, carried through a save unread and unused
 // (import-export/detection-labels.js). Defaults here, so one with none costs nothing.
 Instance.prototype.trackingScore = 0;
+// No node untouched (`isUntouched`); an own set only once a pose has one.
+Instance.prototype._untouched = 0;
 Instance.prototype.fileLabels = null;
 
 
@@ -1195,6 +1275,13 @@ export function lazyPlaceholderXY(numNodes) {
 /** Is `xy` the shared placeholder for its node count? @param {Float64Array} xy */
 export function isLazyPlaceholderXY(xy) {
     return xy != null && _lazyPlaceholders.get(xy.length >> 1) === xy;
+}
+
+/** Is no bit set? */
+function occAllClear(occ) {
+    if (typeof occ === 'number') return occ === 0;
+    for (let i = 0; i < occ.length; i++) if (occ[i] !== 0) return false;
+    return true;
 }
 
 function makeOccSet(n) {
@@ -3509,7 +3596,7 @@ export class Session {
      */
     convertPredictedToUser(instanceGroup) {
         for (const instance of instanceGroup.instances.values()) {
-            instance.type = 'user';
+            instance.becomeUser();
             instance.modified = true;
         }
     }
@@ -3630,7 +3717,7 @@ export class Session {
         if (!(hasUser && hasPred)) return false;
         for (const [, inst] of group.instances) {
             if (inst.type === 'predicted') {
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
             }
         }
@@ -4018,7 +4105,7 @@ export class Session {
                     }
                 }
                 if (promote && instance.type === 'predicted') {
-                    instance.type = 'user';
+                    instance.becomeUser();
                     instance.modified = true;
                 }
                 this._retainIdentityOnUnlink(frameIdx, camName, instance, group.identityId);

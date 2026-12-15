@@ -51,7 +51,8 @@ var SIO_POOL_CHUNK_POINTS = 65536;
  *
  * The VALUES are exactly `_buildSioPoints`' followed by `Instance._ingest`, so
  * the written file is unchanged: a missing node is NaN/invisible/incomplete, a
- * nulled one keeps its position and is invisible but complete, and a
+ * nulled one keeps its position and is invisible but complete, a node the user
+ * has not touched is not complete (`Instance.isUntouched`), and a
  * prediction's node carries its own score, else the instance score (1 when it
  * has none). A user instance has no score column, as before.
  *
@@ -112,6 +113,7 @@ export function makePooledSioInstances(SIO, skeleton, numNodes) {
         var nulled = inst.nulledNodes || null;
         var perPointScore = inst.score != null ? inst.score : 1.0;
         var ownScores = typeof inst.pointScore === 'function';
+        var anyUntouched = typeof inst.anyUntouched === 'function' && inst.anyUntouched();
         for (var n = 0; n < numNodes; n++) {
             var p = off + n, j = p << 1;
             if (!inst.hasPoint(n)) {
@@ -119,7 +121,8 @@ export function makePooledSioInstances(SIO, skeleton, numNodes) {
             } else {
                 xy[j] = inst.getX(n); xy[j + 1] = inst.getY(n);
                 vis[p] = (nulled && nulled.has(n)) || inst.isOccluded(n) ? 0 : 1;
-                comp[p] = 1;
+                // 0 for a node the user has not touched (`Instance.isUntouched`).
+                comp[p] = anyUntouched && inst.isUntouched(n) ? 0 : 1;
             }
             if (sc) {
                 var own = ownScores ? inst.pointScore(n) : NaN;

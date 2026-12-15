@@ -359,6 +359,10 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
 
     var xy = inst._xy;
     var vis = inst._visible;
+    // A user point placed but not `complete` is one the user has not touched
+    // (`Instance.isUntouched`); a prediction's flag means nothing to LUC3D.
+    var comp = isPred ? null : inst._complete;
+    var untouched = null;
     var points = new Array(numNodes);
     var occluded = new Array(numNodes);
     for (var k = 0; k < numNodes; k++) {
@@ -367,6 +371,7 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         if (isFinite(x) && isFinite(y)) {
             points[k] = [x, y];
             occluded[k] = !(vis && vis[k]);
+            if (comp && k < comp.length && !comp[k]) (untouched || (untouched = [])).push(k);
         } else {
             points[k] = null;
             occluded[k] = false;
@@ -378,6 +383,7 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         type: isPred ? 'predicted' : 'user',
         points: points,
         occluded: occluded,
+        untouched: untouched,
         pointScores: isPred && inst._score ? inst._score : null,
         trackingScore: inst.trackingScore || 0,
         fileLabels: typedFileLabels(inst),
