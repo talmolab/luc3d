@@ -17,17 +17,17 @@
 // a function body only, never at this module's top level. Same rule as
 // `ui/plane-nodes-panel.js`; see the note there.
 
-import { state, interactionManager } from './app-state.js?v=0bb9cc7fd41a';
-import { getPoint3d, hasPoint3d } from '../pose/pose-data.js?v=0bb9cc7fd41a';
+import { state, interactionManager } from './app-state.js?v=3f84e31fbaed';
+import { getPoint3d, hasPoint3d } from '../pose/pose-data.js?v=3f84e31fbaed';
 import {
     planeNodeIndices, points3dForPlane, nodeErrorsForPlane,
-} from '../pose/plane-data.js?v=0bb9cc7fd41a';
-import { fittedPlanes } from './origin-definition.js?v=0bb9cc7fd41a';
+} from '../pose/plane-data.js?v=3f84e31fbaed';
+import { fittedPlanes } from './origin-definition.js?v=3f84e31fbaed';
 import {
     ICON_PIN, PLANE_DRAG_MIME, makeDeleteButton, setEmptyState, redraw,
     planeModel, planeState, getSelectedPlane, deletePlane, placedViewsOf,
     planeImmutableMask, unplacePlaneFromView, refreshPlanePanel,
-} from './plane-definition.js?v=0bb9cc7fd41a';
+} from './plane-definition.js?v=3f84e31fbaed';
 
 // --- Planes table (drag source) --------------------------------------------
 

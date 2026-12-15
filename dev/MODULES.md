@@ -57,7 +57,10 @@ helpers used by every load path. Calls `init()` at module-load.
   `onInstanceDeleted` (Delete key, Edit ▸ Delete Instance, "- Instance") calls
   `markDirty()`, so the delete survives a session switch (which evicts the
   session's lazy store). Pinned by `tests/e2e/sequence-lazy-workflow.mjs`
-  cycle 5c.
+  cycle 5c. Its `onPoseCopied` (Ctrl+click, Cmd+click on a Mac, copied a pose;
+  `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
+  the timeline: the copy is a user pose, which keeps a lazy frame resident and
+  is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
   `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
   and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
   `markDirty()` too: a null toggle is saved. Pinned by
@@ -6241,6 +6244,19 @@ edit-group mode, keyboard shortcuts.
   pose edits the group instead (the wiring says so in the status bar). Wired in `ui/ui-wiring.js` (`selectPose1`–`9`,
   `selectNextPose`). They replace the old `_cycleSelection`, which nothing
   called.
+- **Copying a pose by click** (Ctrl+click, Cmd+click on a Mac, as in SLEAP
+  1.6.5; `ui/pose-copy.js`): `onMouseDown` checks `isCopyPoseClick` first and
+  calls `_copyPoseAt(viewName, vx, vy, frameIdx)`, which takes the pose a plain
+  click would (grouped, ungrouped, a prediction or a reprojection), adds
+  `copyPose`'s copy as an ungrouped user pose in that view and frame
+  (`Session.addUnlinkedInstance`), selects it as a click on an ungrouped pose
+  does, reports `onPoseCopied(viewName, unlinked, source)` (the wiring marks the
+  project dirty), and starts an Alt-style whole-pose drag on the copy, so it
+  follows the mouse until the button is let go. The source is never changed (a
+  plain click on a grouped prediction would convert it). Nothing is copied in
+  Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
+  empty spot: the press is then a plain click. The node hide / show branch
+  takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -6459,6 +6475,33 @@ selected). Import-free and DOM-free (Node tests load it).
 **Depended on by.** `ui/interaction.js` (`posesInView`, `selectPoseByNumber`,
 `selectNextPose`). Test: `tests/test-pose-pick.mjs`; e2e
 `tests/e2e/pose-pick-keys.mjs`.
+
+---
+
+### ui/pose-copy.js
+
+**Purpose.** Ctrl+click copies a pose, as in SLEAP 1.6.5
+(`QtInstance.duplicate_instance` → `AddInstance` with `copy_instance`). On a Mac
+it is Cmd+click (Qt reads Command as Control; Ctrl+click is the Mac's
+right-click, which hides a node). Imports only `pose/pose-data.js`; DOM-free
+apart from reading `navigator` (Node tests load it).
+
+**Exports.**
+- `isApplePlatform(nav)` — Mac / iPad / iPhone, from `navigator.platform`.
+- `isCopyPoseClick(e, apple)` — left button with Cmd on a Mac, Ctrl elsewhere,
+  no Alt or Shift.
+- `isNodeToggleClick(e, apple)` — right button, or Ctrl+left on a Mac.
+- `copyPose(source)` — a new `'user'` `Instance` on the same spot (its own
+  coordinates), or null with no node placed. Hidden nodes stay hidden (on a
+  prediction or reprojection an occluded node is hidden too); a user pose's
+  occlusion bits are copied; a node the source lacks is placed around the
+  middle of the others and hidden. Track: a prediction's, else `null` (as SLEAP
+  copies only a prediction's track). No identity, score 1, `modified`.
+
+**Depended on by.** `ui/interaction.js` (`_copyPoseAt`, `onMouseDown`). Test:
+`tests/test-pose-copy.mjs`; e2e `tests/e2e/copy-pose-click.mjs` (both
+platforms' modifiers, Edit Group and Defining Plane Mode, a lazy project
+saved and reopened).
 
 ---
 
