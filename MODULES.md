@@ -7496,6 +7496,9 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   names, boxes and lines keep the pose's colour. Reprojections keep their own
   Node Color. Overlay exports draw the same. Test:
   `tests/test-pose-node-shade.mjs`.
+  **The drag preview draws no ring round the dragged node** (it drew a white
+  one at 1.5x the node's size, over the spot being placed; the drag magnifier
+  shows where the node is). Test: `tests/test-pose-node-shade.mjs` §5.
   **`drawViewNameLabel(ctx, text, options)`** draws a camera name **top-left**
   for "Export Video Overlays" ▸ Layers ▸ **Render Video Names**
   (`layers.videoNames`, **default ON**: the dock's name chips are never

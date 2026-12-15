@@ -1566,16 +1566,8 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
         ctx.fill();
     }
 
-    // --- 3. Highlight the dragged node ---
-    if (canvasPoints[dragNodeIdx]) {
-        const dp = canvasPoints[dragNodeIdx];
-        ctx.globalAlpha = 0.7;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(dp.x, dp.y, nodeSize * 1.5, 0, Math.PI * 2);
-        ctx.stroke();
-    }
+    // No ring round the dragged node: it covered the spot being placed, and
+    // the drag magnifier (ui/drag-magnifier.js) shows where the node is.
 
     ctx.restore();
 }
