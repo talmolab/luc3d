@@ -7479,9 +7479,13 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   `drawSelectionBox` (a dashed box round its points in its `getGroupColor`
   colour, 0.8 opacity, SLEAP's `QtInstance.updateBox`); the drag preview takes
   that colour too. It used to be repainted white (`drawSelectionHighlight`),
-  which the owner did not like; that white repaint stays only for Edit Group's
-  member highlight (step 5b) and a selected reprojection. Test:
-  `tests/test-selection-no-rings.mjs` §3.
+  which the owner did not like. The group being edited in Edit Group mode is
+  marked the same way (step 5b: one box, also when it is the selected group).
+  Only a selected reprojection is still drawn white (step 2's
+  `reprojXColor`). The app no longer calls `drawSelectionHighlight`; it stays
+  exported because `tests/test-2026-03-09-changes.js` and the rings test call
+  it. Test:
+  `tests/test-selection-no-rings.mjs` §3–4.
   **A pose's nodes are darker than its lines** (`POSE_NODE_SHADE` = 'dark',
   `poseNodeColor(hex)` = `trailColor(hex, 'dark')`: the default node trail's
   shade, and the reprojections' "Dark" node colour), so nodes stand out from
