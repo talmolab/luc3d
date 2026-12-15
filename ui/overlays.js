@@ -766,25 +766,37 @@ function segHitsBox(sg, b) {
 const NAME_ON_NAME = 10;
 const NAME_ON_NODE = 0.2;
 const NAME_ON_LINE = 0.05;
-function nameBoxCost(near, owner, nodeIdx, b) {
+function nameBoxCost(near, owner, nodeIdx, b, limit) {
+    // Text on text first (the heaviest), and stop once the cost reaches
+    // `limit` (the best spot so far): such a spot is not taken whatever the
+    // rest adds, and in a pile-up with no free spot every candidate is scored.
     const discs = near.discs, segs = near.segs, boxes = near.boxes;
     let cost = 0;
-    for (let i = 0; i < discs.length; i++) {
-        const d = discs[i];
-        if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
-        const cx = d.u < b.u0 ? b.u0 - d.u : (d.u > b.u1 ? d.u - b.u1 : 0);
-        const cy = d.v < b.v0 ? b.v0 - d.v : (d.v > b.v1 ? d.v - b.v1 : 0);
-        if (cx * cx + cy * cy < d.r * d.r) cost += NAME_ON_NODE;
-    }
-    for (let i = 0; i < segs.length; i++) {
-        if (segs[i].owner !== owner && segHitsBox(segs[i], b)) cost += NAME_ON_LINE;
-    }
     const area = (b.u1 - b.u0) * (b.v1 - b.v0);
     for (let i = 0; i < boxes.length; i++) {
         const o = boxes[i];
         const ou = Math.min(b.u1, o.u1) - Math.max(b.u0, o.u0);
         const ov = Math.min(b.v1, o.v1) - Math.max(b.v0, o.v0);
-        if (ou > 0 && ov > 0) cost += NAME_ON_NAME * (area > 0 ? (ou * ov) / area : 1);
+        if (ou > 0 && ov > 0) {
+            cost += NAME_ON_NAME * (area > 0 ? (ou * ov) / area : 1);
+            if (cost >= limit) return cost;
+        }
+    }
+    for (let i = 0; i < discs.length; i++) {
+        const d = discs[i];
+        if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
+        const cx = d.u < b.u0 ? b.u0 - d.u : (d.u > b.u1 ? d.u - b.u1 : 0);
+        const cy = d.v < b.v0 ? b.v0 - d.v : (d.v > b.v1 ? d.v - b.v1 : 0);
+        if (cx * cx + cy * cy < d.r * d.r) {
+            cost += NAME_ON_NODE;
+            if (cost >= limit) return cost;
+        }
+    }
+    for (let i = 0; i < segs.length; i++) {
+        if (segs[i].owner !== owner && segHitsBox(segs[i], b)) {
+            cost += NAME_ON_LINE;
+            if (cost >= limit) return cost;
+        }
     }
     return cost;
 }
@@ -851,7 +863,7 @@ export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, tex
     const reach = clearance + (NAME_SEARCH_RINGS - 1) * h * 0.75 + w + h + 2 * pad + 2;
     const near = nearObstacles(avoid, owner, at.u, at.v, reach);
     let chosen = null;
-    let best = pref, bestCost = nameBoxCost(near, owner, nodeIdx, boxAt(pref.dx, pref.dy));
+    let best = pref, bestCost = nameBoxCost(near, owner, nodeIdx, boxAt(pref.dx, pref.dy), Infinity);
     if (bestCost === 0) chosen = pref;
     if (!chosen) {
         // The 17 directions' spots just off the node, then each farther out.
@@ -869,7 +881,7 @@ export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, tex
                 if (ring === 0 && j === 0) continue;                // that is `pref`
                 const D = dirs[j];
                 const dx = D.dx + D.ux * ring * h * 0.75, dy = D.dy + D.uy * ring * h * 0.75;
-                const cost = nameBoxCost(near, owner, nodeIdx, boxAt(dx, dy));
+                const cost = nameBoxCost(near, owner, nodeIdx, boxAt(dx, dy), bestCost);
                 if (cost === 0) chosen = { dx, dy, angle: D.th };
                 else if (cost < bestCost) { bestCost = cost; best = { dx, dy, angle: D.th }; }
             }
