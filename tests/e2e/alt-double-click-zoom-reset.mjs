@@ -23,6 +23,12 @@
  *      nothing (SLEAP wants exactly Alt); Alt goes back to the fitted view,
  *      and 1:1 is off (`resetZoom`, never a hand-made scale).
  *   7. In Define Planes mode, over a pose: resets too (zoom is never locked).
+ *   8. Over a USER pose, with a 2 px move before the release (a hand never
+ *      holds still): the zoom resets and the pose stays where it was. An
+ *      Alt+press on a user pose starts a whole-pose drag stored in video
+ *      pixels; a reset during that press (the first version of this change)
+ *      moved the whole pose by the zoom change.
+ *   9. The same over a plane node in Define Planes (Alt+drag moves the plane).
  *
  * Run: node tests/e2e/alt-double-click-zoom-reset.mjs
  */
@@ -119,6 +125,32 @@ async function dbl(page, x, y, mods = []) {
     await page.waitForTimeout(100);
 }
 
+/** Alt+double-click at (x, y), the second press drifting 2 px before release. */
+async function altDoubleWithDrift(page, x, y) {
+    await page.keyboard.down('Alt');
+    await page.mouse.move(x, y);
+    await page.mouse.down({ clickCount: 1 });
+    await page.mouse.up({ clickCount: 1 });
+    await page.mouse.down({ clickCount: 2 });
+    await page.waitForTimeout(50);
+    await page.mouse.move(x + 1, y + 1);
+    await page.mouse.move(x + 2, y);
+    await page.mouse.up({ clickCount: 2 });
+    await page.keyboard.up('Alt');
+    await page.waitForTimeout(100);
+}
+
+/** Page point of video point (vx, vy) in camA, through the app's own mapping. */
+const pageAt = (page, vx, vy) => page.evaluate(async ([vx, vy]) => {
+    const AS = await import('/ui/app-state.js');
+    const im = AS.interactionManager;
+    const r = AS.state.views[0].canvas.closest('.video-cell').getBoundingClientRect();
+    const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
+    const a = im.canvasToVideo(x0, y0, 'camA'), b = im.canvasToVideo(x0 + 100, y0 + 100, 'camA');
+    return [Math.round(x0 + (vx - a[0]) * 100 / (b[0] - a[0])),
+        Math.round(y0 + (vy - a[1]) * 100 / (b[1] - a[1]))];
+}, [vx, vy]);
+
 const browser = await launchBrowser();
 try {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
@@ -204,12 +236,88 @@ try {
     console.log('7. In Define Planes mode, over a pose');
     await page.waitForTimeout(600);
     await page.evaluate(async () => { (await import('/ui/plane-definition.js')).togglePlaneMode(); });
+    await page.waitForTimeout(400);   // its panel resizes the view: let that settle
     [cx, cy] = await zoomIn(page);
     await putPrediction(page, cx, cy);
     await dbl(page, cx, cy, ['Alt']);
     z = await zoomState(page);
     check(Math.abs(z.scale - 1) < 1e-9, `the zoom is reset (scale ${z.scale.toFixed(2)})`);
     await page.evaluate(async () => { (await import('/ui/plane-definition.js')).togglePlaneMode(); });
+
+    console.log('8. Over a user pose, drifting 2 px before the release');
+    await page.waitForTimeout(600);
+    [cx, cy] = await zoomIn(page);
+    await page.evaluate(async ([x, y]) => {
+        const AS = await import('/ui/app-state.js');
+        const { Instance } = await import('/pose/pose-data.js');
+        const p = AS.interactionManager.canvasToVideo(x, y, 'camA');
+        const fg = AS.state.session.getFrameGroup(0);
+        if (fg) for (const u of [...fg.getUnlinkedInstances('camA')]) fg.removeUnlinkedById(u.id);
+        const inst = new Instance([[p[0], p[1]], [p[0] + 15, p[1]]], null, 'user');
+        AS.state.session.addUnlinkedInstance(0, 'camA', inst);
+        window.__userPose = inst;
+    }, [cx, cy]);
+    const xy = () => page.evaluate(() => {
+        const i = window.__userPose;
+        return [i.getX(0), i.getY(0), i.getX(1), i.getY(1)];
+    });
+    const xy0 = await xy();
+    await altDoubleWithDrift(page, cx, cy);
+    z = await zoomState(page);
+    const xy1 = await xy();
+    check(Math.abs(z.scale - 1) < 1e-9, `the zoom is reset (scale ${z.scale.toFixed(2)})`);
+    check(xy1.every((v, k) => !(Math.abs(v - xy0[k]) > 1e-9)),
+        `the user pose did not move (${xy0.map(v => v.toFixed(1))} -> ${xy1.map(v => v.toFixed(1))})`);
+
+    console.log('9. Over a plane node in Define Planes, drifting 2 px');
+    await page.waitForTimeout(600);
+    // Enter Define Planes BEFORE zooming, and let the layout settle: its panel
+    // resizes the view, and a resize landing during the press moves the view
+    // under a live drag (that moved the plane a few px on main too).
+    await page.evaluate(async () => {
+        const fg = window.__lucid.state.session.getFrameGroup(0);
+        if (fg) for (const u of [...fg.getUnlinkedInstances('camA')]) fg.removeUnlinkedById(u.id);
+        const P = await import('/ui/plane-definition.js');
+        if (!P.planeState.active) P.togglePlaneMode();
+        for (let k = 0; k < 3; k++) await new Promise(r => requestAnimationFrame(r));
+    });
+    await page.waitForTimeout(400);
+    [cx, cy] = await zoomIn(page);
+    await page.waitForTimeout(200);
+    const placed = await page.evaluate(async ([x, y]) => {
+        const AS = await import('/ui/app-state.js');
+        const P = await import('/ui/plane-definition.js');
+        if (!P.planeState.active) P.togglePlaneMode();
+        const c = AS.interactionManager.canvasToVideo(x, y, 'camA');
+        const plane = P.createPlane('floor');
+        const model = P.planeModel();
+        for (const name of ['A', 'B', 'C', 'D']) model.addNodeToPlane(plane, model.addNode(name).id);
+        const inst = P.placePlaneOnView(plane, 'camA', c[0], c[1]);
+        if (!inst) return null;
+        window.__planeInst = inst;
+        for (let i = 0; i < inst.numNodes; i++) if (inst.hasPoint(i)) return [inst.getX(i), inst.getY(i)];
+        return null;
+    }, [cx, cy]);
+    check(!!placed, 'a plane is placed on the view');
+    if (placed) {
+        const [px, py] = await pageAt(page, placed[0], placed[1]);
+        const pts = () => page.evaluate(() => {
+            const i = window.__planeInst, out = [];
+            for (let k = 0; k < i.numNodes; k++) if (i.hasPoint(k)) out.push(i.getX(k), i.getY(k));
+            return out;
+        });
+        const p0 = await pts();
+        await altDoubleWithDrift(page, px, py);
+        z = await zoomState(page);
+        const p1 = await pts();
+        check(Math.abs(z.scale - 1) < 1e-9, `the zoom is reset (scale ${z.scale.toFixed(2)})`);
+        check(p1.length === p0.length && p1.every((v, k) => !(Math.abs(v - p0[k]) > 1e-9)),
+            `the plane did not move (first node ${p0.slice(0, 2).map(v => v.toFixed(1))} -> ${p1.slice(0, 2).map(v => v.toFixed(1))})`);
+    }
+    await page.evaluate(async () => {
+        const P = await import('/ui/plane-definition.js');
+        if (P.planeState.active) P.togglePlaneMode();
+    });
 } finally {
     await browser.close();
     server.kill();

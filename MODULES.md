@@ -17538,14 +17538,17 @@ How it behaves:
   `nativeResolutionActive()`, `zoomPercent(view)` (% of 1:1, or null),
   `setZoomPercent(view, pct)` (the badge presets), `reapplyZoom`,
   `resetAllZoom`, `setupZoomHandlers` (wheel zoom, middle-drag pan, box zoom,
-  and Alt+double-click: a capture-phase `mousedown` on the cell resets THAT
-  view's zoom on the second press of a left double-click with exactly Alt held
-  (`isAltDoubleClick`), anywhere on the picture or its letterbox margin but not
-  the cell's chrome, as in SLEAP 1.6.5's `mouseDoubleClickEvent`. The press goes
-  on to the overlay first and the reset follows in a task (`setTimeout` 0), so
-  the pose under the pointer still gets its double-click where it was drawn; it
-  sets `e._viewZoomReset` so the overlay's empty-space double-click does not
-  reset again. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
+  and Alt+double-click: THAT view's zoom resets after a left double-click with
+  exactly Alt held (`isAltDoubleClick`), anywhere on the picture or its
+  letterbox margin but not the cell's chrome, as in SLEAP 1.6.5's
+  `mouseDoubleClickEvent`. A capture-phase `mousedown` on the cell marks the
+  second press (`view._altDoublePress`, and `e._viewZoomReset` so the overlay's
+  empty-space double-click does not reset too) and lets it through, so the pose
+  under the pointer still gets its double-click where it is drawn; the reset
+  itself waits for the cell's `dblclick`, after the release, because an
+  Alt+press on a user pose or a plane node starts a whole-pose drag stored in
+  video pixels, which a zoom change mid-drag would carry off. A second press
+  that travels more than `ALT_DOUBLE_SLOP` (4 CSS px) resets nothing. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
   `visibleBoxRect(view)` (the part of the
   canvas box the cell shows, `{x0, y0, x1, y1}` in box CSS px: `_boxPointAt`
   of the cell's corners, rotation included; null without zoom state or layout —
