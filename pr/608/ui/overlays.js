@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=1628ab115a24';
+import { labelCornerOffsets } from './node-label-hits.js?v=2811c7bfce89';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -687,6 +687,140 @@ export function complementaryColor(hex) {
 // ============================================
 
 /**
+ * What node names keep clear of in one view (`drawFrameOverlays`' name
+ * layer, `nameLayer.avoid`): every pose's nodes and lines, the names already
+ * placed and the track-name pills. All in the view's UPRIGHT frame (the
+ * frame `beginUprightFrame` draws text in, `rad` from `uprightLabelRadians`),
+ * where every name and pill is an axis-aligned box.
+ *
+ * @param {number} rad
+ */
+export function makeNameAvoid(rad) {
+    return { rad: rad || 0, discs: [], segs: [], boxes: [] };
+}
+
+/** A canvas point in `avoid`'s upright frame. */
+function avoidUp(avoid, x, y) {
+    const c = Math.cos(avoid.rad), sn = Math.sin(avoid.rad);
+    return { u: x * c + y * sn, v: -x * sn + y * c };
+}
+
+/**
+ * Register one pose's nodes (discs of radius `reach`) and lines (segments of
+ * half-width `half`) as obstacles; `owner` tells its own apart (a name keeps
+ * clear of its pose's other nodes, but not of its own lines, which SLEAP's
+ * gap-finding already works around).
+ */
+export function registerPoseObstacles(avoid, owner, canvasPoints, edges, reach, half, withNodes) {
+    if (!avoid) return;
+    const up = canvasPoints.map(p => (p ? avoidUp(avoid, p.x, p.y) : null));
+    if (withNodes !== false) {
+        for (let i = 0; i < up.length; i++) {
+            if (up[i]) avoid.discs.push({ owner, nodeIdx: i, u: up[i].u, v: up[i].v, r: reach });
+        }
+    }
+    if (edges) {
+        for (let e = 0; e < edges.length; e++) {
+            const a = up[edges[e][0]], b = up[edges[e][1]];
+            if (a && b) avoid.segs.push({ owner, u1: a.u, v1: a.v, u2: b.u, v2: b.v, hw: half });
+        }
+    }
+}
+
+/** Distance from a segment to an axis-aligned box (0 if they meet). */
+function segBoxDistance(sg, b) {
+    const inside = (u, v) => u >= b.u0 && u <= b.u1 && v >= b.v0 && v <= b.v1;
+    if (inside(sg.u1, sg.v1) || inside(sg.u2, sg.v2)) return 0;
+    const corners = [[b.u0, b.v0], [b.u1, b.v0], [b.u1, b.v1], [b.u0, b.v1]];
+    const cross = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    for (let k = 0; k < 4; k++) {
+        const [px, py] = corners[k], [qx, qy] = corners[(k + 1) % 4];
+        const d1 = cross(sg.u1, sg.v1, sg.u2, sg.v2, px, py), d2 = cross(sg.u1, sg.v1, sg.u2, sg.v2, qx, qy);
+        const d3 = cross(px, py, qx, qy, sg.u1, sg.v1), d4 = cross(px, py, qx, qy, sg.u2, sg.v2);
+        if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
+    }
+    const ptSeg = (x, y) => {
+        const dx = sg.u2 - sg.u1, dy = sg.v2 - sg.v1, L = dx * dx + dy * dy;
+        let t = L > 0 ? ((x - sg.u1) * dx + (y - sg.v1) * dy) / L : 0;
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        return Math.hypot(x - (sg.u1 + t * dx), y - (sg.v1 + t * dy));
+    };
+    const ptBox = (x, y) => Math.hypot(Math.max(b.u0 - x, 0, x - b.u1), Math.max(b.v0 - y, 0, y - b.v1));
+    let d = Math.min(ptBox(sg.u1, sg.v1), ptBox(sg.u2, sg.v2));
+    for (let k = 0; k < 4; k++) d = Math.min(d, ptSeg(corners[k][0], corners[k][1]));
+    return d;
+}
+
+/** True when the box `b` (upright frame) meets anything in `avoid` it must not. */
+function nameBoxCollides(avoid, owner, nodeIdx, b) {
+    for (let i = 0; i < avoid.discs.length; i++) {
+        const d = avoid.discs[i];
+        if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
+        const cx = Math.min(Math.max(d.u, b.u0), b.u1), cy = Math.min(Math.max(d.v, b.v0), b.v1);
+        if (Math.hypot(cx - d.u, cy - d.v) < d.r) return true;
+    }
+    for (let i = 0; i < avoid.segs.length; i++) {
+        const sg = avoid.segs[i];
+        if (sg.owner === owner) continue;
+        if (segBoxDistance(sg, b) < sg.hw) return true;
+    }
+    for (let i = 0; i < avoid.boxes.length; i++) {
+        const o = avoid.boxes[i];
+        if (b.u0 < o.u1 && o.u0 < b.u1 && b.v0 < o.v1 && o.v0 < b.v1) return true;
+    }
+    return false;
+}
+
+/**
+ * How far `placeNodeName` looks for a free spot: 6 rings, so 5 steps of 3/4
+ * of the font size past the usual spot. 4 left one name of three crossing
+ * mice on another mouse's node (`tests/test-name-avoid.mjs` §1); 6 found a
+ * spot for every name there.
+ */
+const NAME_SEARCH_RINGS = 6;
+
+/**
+ * Where a node's name goes when other things are on screen: SLEAP's spot
+ * (`computeLabelOffset`, kept off its own node by `clearance`) when nothing
+ * in `avoid` is there; otherwise the nearest free spot, trying directions
+ * round the node in 22.5-degree steps either side of that gap, then each
+ * farther out, in steps of 3/4 of the font size, `NAME_SEARCH_RINGS` times
+ * (at 11 px, up to ~41 px past the usual spot). If none is free it keeps
+ * SLEAP's spot. The chosen box
+ * is added to `avoid.boxes`, so later names keep clear of it.
+ *
+ * @returns {{dx:number, dy:number}} offset from the node in the upright frame
+ */
+export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, text, fontSize, ctx, rotationDeg, clearance) {
+    const pref = computeLabelOffset(nodeIdx, canvasPoints, skeleton, text, fontSize, ctx, rotationDeg, clearance);
+    const cp = canvasPoints[nodeIdx];
+    if (!avoid || !cp) return pref;
+    const w = ctx.measureText(text).width, h = fontSize;
+    const pad = Math.max(1, Math.round(fontSize * 0.15)) / 2 + 1;   // outline + a pixel
+    const at = avoidUp(avoid, cp.x, cp.y);
+    const boxAt = (dx, dy) => ({ u0: at.u + dx - pad, u1: at.u + dx + w + pad, v0: at.v + dy - h - pad, v1: at.v + dy + pad });
+    let chosen = null;
+    if (!nameBoxCollides(avoid, owner, nodeIdx, boxAt(pref.dx, pref.dy))) chosen = pref;
+    for (let ring = 0; !chosen && ring < NAME_SEARCH_RINGS; ring++) {
+        for (let j = 0; !chosen && j <= 16; j++) {
+            if (ring === 0 && j === 0) continue;                    // that is `pref`
+            const step = (j % 2 ? 1 : -1) * Math.ceil(j / 2);
+            const th = pref.angle + step * Math.PI / 8;
+            const ux = Math.cos(th), uy = Math.sin(th);
+            let dx = w * (ux * 0.6 - 0.5), dy = h * (uy * 0.6 - 0.5);
+            for (let k = 0; k < 600 && labelBoxDistance(dx, dy, w, h) < clearance; k++) { dx += ux * 0.5; dy += uy * 0.5; }
+            dx += ux * ring * h * 0.75;
+            dy += uy * ring * h * 0.75;
+            if (!nameBoxCollides(avoid, owner, nodeIdx, boxAt(dx, dy))) chosen = { dx, dy, angle: th };
+        }
+    }
+    if (!chosen) chosen = pref;
+    const b = boxAt(chosen.dx, chosen.dy);
+    avoid.boxes.push({ owner, u0: b.u0 + pad, u1: b.u1 - pad, v0: b.v0 + pad, v1: b.v1 - pad });
+    return chosen;
+}
+
+/**
  * Distance from the node (the origin) to a label's box, drawn `textAlign:
  * 'left'`, `textBaseline: 'bottom'` at (dx, dy): the box is [dx, dx + w] x
  * [dy - h, dy]. 0 when the box covers the node's centre.
@@ -804,7 +938,7 @@ export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, f
             dy += uy * 0.5;
         }
     }
-    return { dx: dx, dy: dy };
+    return { dx: dx, dy: dy, angle: placeAngle };
 }
 
 // ============================================
@@ -1035,6 +1169,14 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
     // `drawFrameOverlays` passes) they are queued there and painted after all
     // poses and the drag preview, so no node, of this pose or another, covers
     // a name. Without it they are painted here, as before.
+    const nameAvoid = Array.isArray(options.nameLayer) ? (options.nameLayer.avoid || null) : null;
+    // The selected pose's names take a light tint of its colour (`nameColor`),
+    // every other name is white.
+    const nameColor = options.nameColor || '#ffffff';
+    if (nameAvoid) {
+        registerPoseObstacles(nameAvoid, instance, canvasPoints, showEdges ? skeleton.edges : null,
+            nodeNameClearance(nodeSize, adjustedLabelSize), Math.max(lineWidth / 2, wedgeHalf) + 1, showNodes);
+    }
     const paintNames = () => {
         // Use independent label size (scaled to canvas coordinates)
         var fontSize = adjustedLabelSize;
@@ -1051,15 +1193,15 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
             var isNulled = nulledNodes && nulledNodes.has(li);
             var node = skeleton.nodes ? skeleton.nodes[li] : undefined;
             var name = typeof node === 'string' ? node : (node && node.name ? node.name : 'node_' + li);
-            var labelOff = computeLabelOffset(li, canvasPoints, skeleton, name, fontSize, ctx, labelRotationDeg,
-                nodeNameClearance(nodeSize, fontSize));
+            var labelOff = placeNodeName(nameAvoid, instance, li, canvasPoints, skeleton, name, fontSize, ctx,
+                labelRotationDeg, nodeNameClearance(nodeSize, fontSize));
             if (isNulled) {
                 ctx.globalAlpha = 0.4 * labelAlpha;
                 ctx.fillStyle = '#888888';
                 ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
             } else {
                 ctx.globalAlpha = labelAlpha;
-                ctx.fillStyle = '#ffffff';
+                ctx.fillStyle = nameColor;
                 ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
             }
             // Offsets are relative to the node inside the upright frame, so the
@@ -1081,8 +1223,10 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
 
     ctx.restore();
     if (showLabels) {
-        if (Array.isArray(options.nameLayer)) options.nameLayer.push(paintNames);
-        else paintNames();
+        if (Array.isArray(options.nameLayer)) {
+            paintNames.first = !!options.namesFirst;   // the selected pose's names are placed first
+            options.nameLayer.push(paintNames);
+        } else paintNames();
     }
 }
 
@@ -1539,7 +1683,7 @@ function poseNamePillPad(nodeSize, fontSize) {
  * @param {boolean} [below] - hang the pill below `cp` (its top a few px under
  *   it), as for a `poseNamePillAnchor`; otherwise it sits above `cp`
  */
-function drawNamePill(ctx, cp, text, color, fontSize, uprightRad, below) {
+function drawNamePill(ctx, cp, text, color, fontSize, uprightRad, below, avoid) {
     if (!cp || !text || !(fontSize > 0)) return;
 
     const rad = uprightRad || 0;
@@ -1563,6 +1707,12 @@ function drawNamePill(ctx, cp, text, color, fontSize, uprightRad, below) {
         ctx.rect(pillX, pillY, textWidth + pillPad * 2, fontSize + pillPad * 2);
     }
     ctx.fill();
+    // Node names keep clear of the pill (`placeNodeName`).
+    if (avoid) {
+        const at = avoidUp(avoid, cp.x, cp.y);
+        avoid.boxes.push({ owner: null, u0: at.u + pillX - ox, u1: at.u + pillX - ox + textWidth + pillPad * 2,
+            v0: at.v + pillY - oy, v1: at.v + pillY - oy + fontSize + pillPad * 2 });
+    }
 
     ctx.fillStyle = color;
     ctx.fillText(text, ox, oy - labelYOffset);
@@ -1737,7 +1887,8 @@ export function drawInstanceLabels(ctx, instances, skeleton, viewName, options) 
             pillPts[n] = toCanvas ? toCanvas(inst.getX(n), inst.getY(n)) : { x: inst.getX(n), y: inst.getY(n) };
         }
         drawNamePill(ctx, poseNamePillAnchor(pillPts, uprightRad, poseNamePillPad(nodeSize, fontSize)) || firstCp,
-            trackName, color, fontSize, uprightRad, true);
+            trackName, color, fontSize, uprightRad, true,
+            Array.isArray(options.nameLayer) ? options.nameLayer.avoid || null : null);
 
         // Draw node name labels for the selected instance
         if (instIdx === selectedInstanceIdx && skeleton && skeleton.nodes) {
@@ -1927,6 +2078,8 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
     const showLabels = options.showLabels !== false; // default true for unlinked
     // See `drawSkeleton`'s `labelHits`.
     const ulLabelHits = Array.isArray(options.labelHits) ? options.labelHits : null;
+    // See `drawSkeleton`'s `nameAvoid`.
+    const ulAvoid = Array.isArray(options.nameLayer) ? options.nameLayer.avoid || null : null;
     const assignmentSelectedIds = options.assignmentSelectedIds || [];
     const assignmentColor = options.assignmentColor || '#fbbf24';
     const ulColorByIdentity = !!options.colorByIdentity;
@@ -2009,7 +2162,12 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             ulSession, ul.cameraName, ulColorByIdentity, ulFrameIdx);
         const color = isAssignSelected ? assignmentColor : (isPredicted ? desaturateColor(baseTrackColor, 0.15) : baseTrackColor);
         const ulEdgeColor = isPredicted && !isAssignSelected ? desaturateColor(baseTrackColor, 0.3) : color;
-        const alpha = isSelected ? 0.95 : (isPredicted ? 0.8 : 0.5);
+        // While another pose is selected this one is dimmed (`dimOthers`),
+        // so the selected pose stands out by its nodes, lines and names.
+        const alpha = isSelected ? 0.95
+            : Math.min(isPredicted ? 0.8 : 0.5, options.dimOthers ? DIMMED_POSE_ALPHA : 1);
+        const ulNameColor = isSelected ? selectedNameColor(color) : '#ffffff';
+        const ulNameAlpha = !isSelected && options.dimOthers ? DIMMED_NAME_ALPHA : 1.0;
 
         // Pre-compute canvas positions
         const canvasPoints = new Array(nUlPts);
@@ -2020,6 +2178,11 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
         }
 
         const nulledNodes = instance.nulledNodes || null;
+        if (ulAvoid) {
+            const ulEdgeW = isSelected ? instLineWidth * ASSIGN_SELECTED_EDGE_SCALE : instLineWidth;
+            registerPoseObstacles(ulAvoid, instance, canvasPoints, skeleton.edges,
+                nodeNameClearance(instNodeSize, adjustedLabelSize), ulEdgeW / 2 + 1);
+        }
 
         ctx.save();
         ctx.globalAlpha = alpha;
@@ -2139,7 +2302,7 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                 ctx.globalAlpha = 1.0;
                 drawNamePill(ctx,
                     poseNamePillAnchor(canvasPoints, uprightRad, poseNamePillPad(instNodeSize, adjustedLabelSize)) || anchorCp,
-                    ulName, color, adjustedLabelSize, uprightRad, true);
+                    ulName, color, adjustedLabelSize, uprightRad, true, ulAvoid);
                 ctx.globalAlpha = alpha;
             }
         }
@@ -2148,8 +2311,8 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
         // pose through `options.nameLayer`, as in `drawSkeleton`.
         const paintUlNames = (fontSize) => {
             ctx.save();
-            ctx.globalAlpha = 1.0;
-            ctx.fillStyle = '#ffffff';
+            ctx.globalAlpha = ulNameAlpha;
+            ctx.fillStyle = ulNameColor;
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
             if (fontSize > 0) {
                 ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.15));
@@ -2162,16 +2325,16 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     var isLabelNulled = nulledNodes && nulledNodes.has(li);
                     var node2 = skeleton.nodes ? skeleton.nodes[li] : undefined;
                     var lname = typeof node2 === 'string' ? node2 : (node2 && node2.name ? node2.name : 'node_' + li);
-                    var labelOff2 = computeLabelOffset(li, canvasPoints, skeleton, lname,
-                                                       fontSize, ctx, labelRotationDeg,
-                                                       nodeNameClearance(instNodeSize, fontSize));
+                    var labelOff2 = placeNodeName(ulAvoid, instance, li, canvasPoints, skeleton, lname,
+                                                  fontSize, ctx, labelRotationDeg,
+                                                  nodeNameClearance(instNodeSize, fontSize));
                     if (isLabelNulled) {
-                        ctx.globalAlpha = 0.4;
+                        ctx.globalAlpha = 0.4 * ulNameAlpha;
                         ctx.fillStyle = '#888888';
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
                     } else {
-                        ctx.globalAlpha = 1.0;
-                        ctx.fillStyle = '#ffffff';
+                        ctx.globalAlpha = ulNameAlpha;
+                        ctx.fillStyle = ulNameColor;
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
                     }
                     beginUprightFrame(ctx, uprightRad, lp.x, lp.y);
@@ -2192,7 +2355,11 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
         };
         if (showLabels && !isPredicted) {
             const fs = adjustedLabelSize;
-            if (Array.isArray(options.nameLayer)) options.nameLayer.push(() => paintUlNames(fs));
+            if (Array.isArray(options.nameLayer)) {
+                const paint = () => paintUlNames(fs);
+                paint.first = isSelected;
+                options.nameLayer.push(paint);
+            }
             else paintUlNames(fs);
         }
 
@@ -2268,6 +2435,24 @@ export const DEFAULT_TRAIL_SHADE = 'dark';
  * their own Node Color setting.
  */
 export const POSE_NODE_SHADE = 'dark';
+
+/**
+ * While a pose is selected every other pose is drawn at this opacity, and its
+ * names at `DIMMED_NAME_ALPHA`, so the selected pose's nodes, lines and names
+ * stand out without changing its colours (the owner chose this over bigger
+ * nodes or a border). Nothing selected: nothing is dimmed.
+ */
+export const DIMMED_POSE_ALPHA = 0.4;
+export const DIMMED_NAME_ALPHA = 0.6;
+
+/**
+ * The selected pose's node names: a light tint of its colour (`hex` 60 % of
+ * the way to white), with the same dark outline as every name, where every
+ * other name is white.
+ */
+export function selectedNameColor(hex) {
+    return brightenColor(hex, 0.6);
+}
 
 /** A pose's node colour for its colour `hex`: `hex` in `POSE_NODE_SHADE`. */
 export function poseNodeColor(hex) {
@@ -2703,7 +2888,15 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
     // Build per-type render option sets with geometry info
     // Node names, queued by every pose's draw and painted after step 7, so no
     // node (another pose's, or the drag preview's) covers a name.
+    // Names also keep clear of every pose's nodes and lines, of each other and
+    // of the track-name pills (`placeNodeName`); the selected pose's are
+    // placed first, so they keep their usual spots.
     const nameLayer = [];
+    nameLayer.avoid = makeNameAvoid(uprightLabelRadians(geoOpts));
+    // A selected pose (grouped, a reprojection, or ungrouped ones picked for
+    // grouping) dims every other pose; see DIMMED_POSE_ALPHA.
+    const dimOthers = !!selectedInstanceGroup ||
+        (Array.isArray(options.assignmentSelectedIds) && options.assignmentSelectedIds.length > 0);
     function makeRenderOpts(typeOpts) {
         const o = Object.assign({}, typeOpts, geoOpts);
         o.nameLayer = nameLayer;
@@ -2809,13 +3002,16 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                     : reprojNodeColor === 'dark' ? trailColor(reprojTrackColor, 'dark')
                     : '#ffffff';
 
+                var reprojDim = dimOthers && !isSelected;
                 if (reprojInst) {
                     drawSkeleton(ctx, reprojInst, skeleton, Object.assign({}, reprojRender, {
                         color: reprojXColor,
                         edgeColor: reprojTrackColor,
                         lineStyle: reprojOpts.lineStyle || 'solid',
                         nodeShape: reprojOpts.nodeStyle || 'circle',
-                    }));
+                    }, reprojDim ? { alpha: Math.min(reprojRender.alpha != null ? reprojRender.alpha : 1, DIMMED_POSE_ALPHA),
+                        labelAlpha: DIMMED_NAME_ALPHA } : null,
+                    isSelected ? { nameColor: selectedNameColor(reprojTrackColor), namesFirst: true } : null));
 
                     if (reprojOpts.showLabels) {
                         const trackNames = session && session.tracks ? session.tracks : [];
@@ -2836,7 +3032,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                             color: reprojXColor,
                             edgeColor: reprojTrackColor,
                             nodeShape: reprojOpts.nodeStyle || 'circle',
-                        }));
+                        }, reprojDim ? { alpha: Math.min(reprojRender.alpha != null ? reprojRender.alpha : 0.85, DIMMED_POSE_ALPHA) } : null));
                     }
                 }
                 if (isSelected) {
@@ -2892,14 +3088,15 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             // A selected pose keeps its colours, as in SLEAP 1.6.5; the
             // selection box (step 5) marks it.
             var drawColor = poseNodeColor(desaturateColor(baseColor, 0.2));
-            var drawAlpha = isSelected ? 1.0 : 0.85;
+            var drawAlpha = isSelected ? 1.0 : (dimOthers ? DIMMED_POSE_ALPHA : 0.85);
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, predictedRender, {
                 color: drawColor,
                 edgeColor: desaturateColor(baseColor, 0.4),
                 alpha: drawAlpha,
                 lineStyle: predictedOpts.postLineStyle || 'solid',
                 nodeShape: predictedOpts.nodeStyle || 'x',
-            }));
+            }, isSelected ? { nameColor: selectedNameColor(baseColor), namesFirst: true }
+                : dimOthers ? { labelAlpha: DIMMED_NAME_ALPHA } : null));
 
             predictedInstances.push(inst);
             predictedBaseColors.push(baseColor);
@@ -2938,7 +3135,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
     // 3b. Unlinked predicted instances
     if (unlinkedInstances.length > 0) {
-        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, {
+        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, { dimOthers: dimOthers,
             typeFilter: 'predicted',
             colorByIdentity: colorByIdentity,
             session: session,
@@ -2958,14 +3155,19 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             var parentGroup = instToGroup.get(inst);
             var baseColor = parentGroup ? getGroupColor(parentGroup, session, colorByIdentity, _frameIdx, viewName) : getInstanceColor(inst, session, viewName, colorByIdentity, _frameIdx);
             // A selected pose keeps its colours, as in SLEAP 1.6.5; the
-            // selection box (step 5) marks it.
+            // selection box (step 5) marks it, the other poses are dimmed and
+            // its names take a tint of its colour.
+            var userSelected = !selectedReprojected && selectedInstanceGroup &&
+                selectedInstanceGroup.getInstance &&
+                selectedInstanceGroup.getInstance(viewName) === inst;
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, userRender, {
                 color: poseNodeColor(baseColor),    // nodes darker than ...
                 edgeColor: baseColor,               // ... the lines
                 lineStyle: userOpts.postLineStyle || 'solid',
                 nodeShape: userOpts.nodeStyle || 'circle',
                 labelHits: options.labelHits || null,
-            }));
+            }, userSelected ? { nameColor: selectedNameColor(baseColor), namesFirst: true }
+                : dimOthers ? { alpha: DIMMED_POSE_ALPHA, labelAlpha: DIMMED_NAME_ALPHA } : null));
 
             userInstances.push(inst);
             userBaseColors.push(baseColor);
@@ -3003,7 +3205,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
     // 4b. Unlinked user instances
     if (unlinkedInstances.length > 0) {
-        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, {
+        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, { dimOthers: dimOthers,
             typeFilter: 'user',
             labelHits: options.labelHits || null,
             colorByIdentity: colorByIdentity,
@@ -3062,8 +3264,10 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
         }
     }
 
-    // 7.1 Node names, on top of everything above.
-    for (let i = 0; i < nameLayer.length; i++) nameLayer[i]();
+    // 7.1 Node names, on top of everything above: the selected pose's first,
+    // so they take their usual spots and the others make way.
+    for (let i = 0; i < nameLayer.length; i++) if (nameLayer[i].first) nameLayer[i]();
+    for (let i = 0; i < nameLayer.length; i++) if (!nameLayer[i].first) nameLayer[i]();
 
     // 7.5 Tracking-excluded grey-out. When this view is turned off in the
     // Tracking Wizard (Camera Views → 0), recolor everything drawn so far to a
