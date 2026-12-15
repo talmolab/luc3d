@@ -6361,9 +6361,30 @@ the in-memory edit applies. Covered by
 - `./node-tooltip.js` — `nodeTooltipText`, `setNodeTooltipTarget`,
   `hideNodeTooltip`.
 - `./overlays.js` — `getGroupColor`, `unlinkedDupIndices`, `unlinkedBaseColor`
-  (the node tooltip's color; `overlays.js` imports nothing, so no cycle).
+  (the node tooltip's color; `overlays.js` imports only the import-free
+  `node-label-hits.js`, so no cycle).
+- `./node-label-hits.js` — `findLabelHit`.
 
 **Imported by.** `pose/initialization.js`, `ui/info-panel.js`.
+
+**A node's name grabs the node, as in SLEAP 1.6.5** (`QtNodeLabel` hands its
+mouse events to its node). `findNearestNode` / `findNearestUnlinkedNode` run
+their node-then-edge test (`_findNearestNodeShape` / `_findNearestUnlinkedShape`);
+when that finds no USER node, the name label under the cursor
+(`_findNodeLabel`, from `view.nodeLabelHits` that `ui/rendering.js` refills
+every draw, same frame only) wins over an edge or a prediction beneath it and
+returns that node with `viaLabel: true` and `distance: Number.MAX_VALUE`, so in
+`onMouseDown`'s grouped-vs-ungrouped comparison any node or edge of the other
+kind wins and two labels go to the ungrouped one (drawn on top); the hover
+applies the same rule. So press, drag, right-click (hide), double-click and
+Alt+wheel all work from a name. A drag started on a name keeps the node's
+offset from the cursor (`_grabByLabel` → `dragInfo.grabOffset`) instead of
+jumping the node under it; a press on the node itself still snaps. Every
+reader of a single-node drag's position goes through `_nodeDragTarget` (the
+moves, the release, `onNodeMoved`), and the overlay's drag preview reads
+`dragPreviewInfo()` (`ui/rendering.js`), never `dragInfo.currentPos`, which is
+the cursor. No node tooltip over a name. Tests:
+`tests/test-node-label-hits.mjs`, `tests/e2e/node-label-drag.mjs`.
 
 **The node tooltip is fed from the hover.** `onMouseMove` hands
 `_nodeTooltipTarget(state, view, frame, hit, ulHit)` to
@@ -6375,7 +6396,7 @@ the instance a click would select (grouped wins over ungrouped).
 `onMouseLeave` hides it. See `ui/node-tooltip.js`.
 
 **User-facing features.** Click-to-select skeleton nodes, drag to move
-keypoints, Alt+drag to move a whole instance, Alt+wheel to rotate one about a
+keypoints (from the node or its name label), Alt+drag to move a whole instance, Alt+wheel to rotate one about a
 node, double-click to convert predicted → user, shift-drag to add
 to manual-assignment selection, right-click to null/restore nodes,
 keyboard shortcuts (delete, alt-drag clone, etc.).
@@ -7588,8 +7609,18 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   `if`/`else` so both branches honour the Visibility panel. Test:
   `tests/e2e/reprojection-fallback-color-setting.mjs`.
 - Misc: `drawLegend`, `getFrameStats`.
+- Grabbing a node by its name: `drawSkeleton` and `drawUnlinkedInstances` take
+  `options.labelHits` (an array; `drawFrameOverlays` forwards it to the USER
+  instances' draws, linked and ungrouped, the only ones with node names) and
+  push one `{instance, nodeIdx, corners}` per node name they paint: the text's
+  box, rotation included, as video-px offsets from its node
+  (`labelCornerOffsets`, `ui/node-label-hits.js`). Without the option nothing
+  is recorded, so every export draws as before. Test:
+  `tests/e2e/node-label-drag.mjs`.
 
-**Imports from project modules.** None.
+**Imports from project modules.** `./node-label-hits.js`
+(`labelCornerOffsets`; import-free itself, so `overlays.js` still loads alone
+in Node and adds no cycle).
 
 **Imported by.** `pose/initialization.js`, `ui/timeline.js`,
 `ui/rendering.js`, `ui/info-panel.js`, `ui/app-state.js` (`DEFAULT_TRAIL_SHADE`),
@@ -7914,6 +7945,11 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
 - `./node-tooltip.js` — `syncNodeTooltipFrame`, first thing in
   `drawAllOverlays`: a node tooltip about another frame names a node that has
   moved out from under the pointer.
+
+**Node name boxes.** Each view's draw sets `view.nodeLabelHits =
+{frameIdx, entries}` and passes `entries` to `drawFrameOverlays` as
+`labelHits`, so `ui/interaction.js` can grab a node by its name
+(`ui/node-label-hits.js`).
 
 **Imported by.** `pose/triangulation.js`, `pose/tracker.js`,
 `pose/initialization.js`, `import-export/save-load.js`,
@@ -13770,6 +13806,23 @@ check's GPU time / CPU time ⓘ).
 Coverage: `tests/e2e/info-tip.mjs` (incl. that the status bar is left untouched
 and that an element created after startup is served with no wiring),
 `tests/e2e/plane-section-info.mjs`.
+
+### ui/node-label-hits.js
+
+**Purpose.** Where each node's name label was drawn, so a press on the name
+acts on the node, as SLEAP 1.6.5's `QtNodeLabel` does. Import-free and
+DOM-free.
+
+**Key exports.** `labelCornerOffsets(dx, dy, width, height, rad, scale, pad?)`
+(the box of a label drawn `left`/`bottom` at (dx, dy) canvas px in a frame
+rotated by `rad`, as 8 video-px offsets from its node), `pointInQuad(q, x, y)`
+(either winding, edges in, NaN never), `findLabelHit(entries, vx, vy,
+accept?)` (searched from the end, since later labels are drawn on top; reads
+each box off the node's CURRENT position, so a node moved since the draw
+still finds its label, and a node with no point has none).
+
+**Imported by.** `ui/overlays.js` (records), `ui/interaction.js` (hit tests).
+Tests: `tests/test-node-label-hits.mjs`, `tests/e2e/node-label-drag.mjs`.
 
 ### ui/node-tooltip.js
 

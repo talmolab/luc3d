@@ -3,8 +3,9 @@
  * Combines skeleton rendering (from slp-viewer) with reprojection visualization (from calibration-studio)
  *
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
- * All functions are globals (no imports/exports).
  */
+
+import { labelCornerOffsets } from './node-label-hits.js';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -881,6 +882,9 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
     const alpha = options.alpha != null ? options.alpha : 1.0;
     const labelAlpha = options.labelAlpha != null ? options.labelAlpha : 1.0;
     const showLabels = !!options.showLabels;
+    // Where each node name lands, for grabbing a node by its name
+    // (`ui/node-label-hits.js`); only the live app passes it.
+    const labelHits = Array.isArray(options.labelHits) ? options.labelHits : null;
     const lineStyle = options.lineStyle || (options.dashed ? 'dashed' : 'solid');
     const dashPattern = getLineDashPattern(lineStyle);
 
@@ -1026,6 +1030,11 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
             ctx.strokeText(name, tx, ty);
             ctx.fillText(name, tx, ty);
             ctx.restore();
+            if (labelHits) {
+                labelHits.push({ instance: instance, nodeIdx: li,
+                    corners: labelCornerOffsets(labelOff.dx, labelOff.dy, ctx.measureText(name).width,
+                        fontSize, uprightRad, scale, ctx.lineWidth) });
+            }
         }
         ctx.globalAlpha = savedAlpha;
     }
@@ -1938,6 +1947,8 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
     const baseLineWidth = options.lineWidth != null ? options.lineWidth : 2;
     const baseLabelSize = options.labelSize != null ? options.labelSize : 11;
     const showLabels = options.showLabels !== false; // default true for unlinked
+    // See `drawSkeleton`'s `labelHits`.
+    const ulLabelHits = Array.isArray(options.labelHits) ? options.labelHits : null;
     const assignmentSelectedIds = options.assignmentSelectedIds || [];
     const assignmentColor = options.assignmentColor || '#fbbf24';
     const ulColorByIdentity = !!options.colorByIdentity;
@@ -2184,6 +2195,12 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     ctx.strokeText(lname, ltx, lty);
                     ctx.fillText(lname, ltx, lty);
                     ctx.restore();
+                    if (ulLabelHits) {
+                        ulLabelHits.push({ instance: instance, nodeIdx: li,
+                            corners: labelCornerOffsets(labelOff2.dx, labelOff2.dy,
+                                ctx.measureText(lname).width, fontSize, uprightRad, scale,
+                                ctx.lineWidth) });
+                    }
                 }
             }
         }
@@ -2942,6 +2959,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 color: drawColor,
                 lineStyle: userOpts.postLineStyle || 'solid',
                 nodeShape: userOpts.nodeStyle || 'circle',
+                labelHits: options.labelHits || null,
             }));
 
             userInstances.push(inst);
@@ -2982,6 +3000,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
     if (unlinkedInstances.length > 0) {
         drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, {
             typeFilter: 'user',
+            labelHits: options.labelHits || null,
             colorByIdentity: colorByIdentity,
             session: session,
             frameIdx: _frameIdx,

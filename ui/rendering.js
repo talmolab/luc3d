@@ -504,7 +504,11 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         }
     }
     const hoveredNode = interactionManager ? interactionManager.hoveredNode : null;
-    const dragInfo = interactionManager ? interactionManager.dragInfo : null;
+    // Where the dragged node IS: a drag started on a node's name keeps an
+    // offset from the cursor (`InteractionManager._nodeDragTarget`).
+    const dragInfo = !interactionManager ? null
+        : (typeof interactionManager.dragPreviewInfo === 'function'
+            ? interactionManager.dragPreviewInfo() : interactionManager.dragInfo || null);
     const assignmentMode = interactionManager ? interactionManager.assignmentMode : false;
     const assignmentSelectedIds = interactionManager ? interactionManager.getAssignmentSelectedIds() : [];
     const selectedUnlinked = interactionManager ? interactionManager.selectedUnlinked : null;
@@ -716,7 +720,12 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         var octx = view.overlayCtx;
         octx.save();
         if (plan.windowed) octx.setTransform(plan.ax, 0, 0, plan.ay, plan.ex, plan.ey);
+        // Where each node name was painted on this view's frame, so the hit
+        // tests can grab a node by its name (`ui/node-label-hits.js`).
+        var labelHits = [];
+        view.nodeLabelHits = { frameIdx: vIdx, entries: labelHits };
         drawFrameOverlays(octx, view.name, overlayFrameGroup, vGroups, state.session, {
+            labelHits: labelHits,
             colorByIdentity: state.colorByIdentity,
             trailLength: state.trailLength,
             trailShade: state.trailShade,
