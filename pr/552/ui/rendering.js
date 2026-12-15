@@ -6,39 +6,40 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=54db2df825e9';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=54db2df825e9';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=54db2df825e9';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=5302f5959e1f';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=5302f5959e1f';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=5302f5959e1f';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=54db2df825e9';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=54db2df825e9';
-import { drawFrameOverlays } from './overlays.js?v=54db2df825e9';
-import { syncViewLegends } from './view-legend.js?v=54db2df825e9';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=54db2df825e9';
+} from '../pose/triangulation.js?v=5302f5959e1f';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=5302f5959e1f';
+import { drawFrameOverlays } from './overlays.js?v=5302f5959e1f';
+import { syncViewLegends } from './view-legend.js?v=5302f5959e1f';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=5302f5959e1f';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=54db2df825e9';
-import { drawAnimalOutlines } from './animal-outlines.js?v=54db2df825e9';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=5302f5959e1f';
+import { drawAnimalOutlines } from './animal-outlines.js?v=5302f5959e1f';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=54db2df825e9';
-import { syncTailMarkField } from './tail-mark-field.js?v=54db2df825e9';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=54db2df825e9';
-import { syncSmoothingButton } from './smoothing-button.js?v=54db2df825e9';
-import { syncRunButtons } from './run-buttons.js?v=54db2df825e9';
+import { syncAnimalCountField } from './animal-count-field.js?v=5302f5959e1f';
+import { syncTailMarkField } from './tail-mark-field.js?v=5302f5959e1f';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=5302f5959e1f';
+import { syncDragMagnifierFrame } from './drag-magnifier.js?v=5302f5959e1f';
+import { syncSmoothingButton } from './smoothing-button.js?v=5302f5959e1f';
+import { syncRunButtons } from './run-buttons.js?v=5302f5959e1f';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=54db2df825e9';
-import { updateFrameInfo } from './info-panel.js?v=54db2df825e9';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=5302f5959e1f';
+import { updateFrameInfo } from './info-panel.js?v=5302f5959e1f';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=54db2df825e9';
-import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js?v=54db2df825e9';
+} from './frame-counters.js?v=5302f5959e1f';
+import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js?v=5302f5959e1f';
 
 // ============================================
 // Reproj/Error visibility
@@ -460,6 +461,8 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     // A node tooltip names a node on the frame it was hovered on; on any other
     // frame that node has moved out from under the pointer.
     syncNodeTooltipFrame(frameIdx);
+    // A magnifier left up after a drag shows the old frame's video.
+    syncDragMagnifierFrame(frameIdx);
 
     // Lazy H5: fetch frame data on demand if not yet loaded
     if (state.session.lazyLoader && !state.session.frameGroups.has(frameIdx)) {
@@ -503,7 +506,6 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     // Get interaction state — only show selection highlight if the
     // selected group belongs to the current frame
     let selectedInstanceGroup = interactionManager ? interactionManager.selectedInstanceGroup : null;
-    const selectedNodeIdx = interactionManager ? interactionManager.selectedNodeIdx : -1;
     if (selectedInstanceGroup) {
         const currentGroups = getInstanceGroupsForFrame(frameIdx);
         if (currentGroups.indexOf(selectedInstanceGroup) < 0) {
@@ -511,7 +513,11 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         }
     }
     const hoveredNode = interactionManager ? interactionManager.hoveredNode : null;
-    const dragInfo = interactionManager ? interactionManager.dragInfo : null;
+    // Where the dragged node IS: a drag started on a node's name keeps an
+    // offset from the cursor (`InteractionManager._nodeDragTarget`).
+    const dragInfo = !interactionManager ? null
+        : (typeof interactionManager.dragPreviewInfo === 'function'
+            ? interactionManager.dragPreviewInfo() : interactionManager.dragInfo || null);
     const assignmentMode = interactionManager ? interactionManager.assignmentMode : false;
     const assignmentSelectedIds = interactionManager ? interactionManager.getAssignmentSelectedIds() : [];
     const selectedUnlinked = interactionManager ? interactionManager.selectedUnlinked : null;
@@ -726,7 +732,12 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         var octx = view.overlayCtx;
         octx.save();
         if (plan.windowed) octx.setTransform(plan.ax, 0, 0, plan.ay, plan.ex, plan.ey);
+        // Where each node name was painted on this view's frame, so the hit
+        // tests can grab a node by its name (`ui/node-label-hits.js`).
+        var labelHits = [];
+        view.nodeLabelHits = { frameIdx: vIdx, entries: labelHits };
         drawFrameOverlays(octx, view.name, overlayFrameGroup, vGroups, state.session, {
+            labelHits: labelHits,
             colorByIdentity: state.colorByIdentity,
             trailLength: state.trailLength,
             trailShade: state.trailShade,
@@ -757,7 +768,6 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             overlaySizeScale: overlaySizeScale,
             selectedInstanceGroup: vSelected,
             selectedReprojected: interactionManager ? interactionManager.selectedReprojected : false,
-            selectedNodeIdx: selectedNodeIdx,
             hoveredNode: hoveredNode,
             dragInfo: dragInfo,
             unlinkedInstances: viewUnlinked,

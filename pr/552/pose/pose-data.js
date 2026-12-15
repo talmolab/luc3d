@@ -1021,6 +1021,34 @@ export class Instance {
     }
 
     /**
+     * Toggle node `k` in `nulledNodes` (the right-click hide/unhide). Returns
+     * whether it is now nulled.
+     *
+     * Un-hiding also clears the node's occlusion bit on a non-predicted
+     * instance. A node loaded hidden carries BOTH flags (the file's
+     * `visible=0` sets the bit, `nulledNodes` is derived from it), and every
+     * writer saves `visible = !nulled && !occluded`, so clearing only
+     * `nulledNodes` kept writing it hidden. A prediction's occlusion is the
+     * model's and stays (predictions cannot be nulled anyway). Hiding leaves
+     * the bit alone: a nulled node is written invisible regardless.
+     * @param {number} k @returns {boolean}
+     */
+    toggleNulled(k) {
+        if (this.nulledNodes && this.nulledNodes.has(k)) {
+            this.nulledNodes.delete(k);
+            if (this.type !== 'predicted' && occGet(this._occ, k)) {
+                // A fresh set, never a write through one `adoptPointsFrom` shares.
+                if (typeof this._occ !== 'number') this._occ = new Uint32Array(this._occ);
+                this._occ = occSet(this._occ, k, false);
+            }
+            return false;
+        }
+        if (!this.nulledNodes) this.nulledNodes = new Set();
+        this.nulledNodes.add(k);
+        return true;
+    }
+
+    /**
      * Toggle the occluded state of a node.
      * Only works if the point has valid coordinates.
      * @param {number} nodeIdx
@@ -1910,6 +1938,14 @@ export class Session {
          * @type {?Object}
          */
         this.imageModel = null;
+        /**
+         * @type {Object<string, string|null>|null} For each camera whose data
+         * file the user chose in the per-camera folder loader's chooser (#413):
+         * `"<camera dir>/<file name>"`, or null for "None". Null when the
+         * loader settled every camera on its own. Persisted as
+         * `metadata.lucid.dataFileChoices` (import-export/visibility-metadata.js).
+         */
+        this.dataFileChoices = null;
         /** @type {LazyFrameLoader|null} Set when using lazy H5 loading */
         this.lazyLoader = null;
         /**
@@ -2183,8 +2219,15 @@ export class Session {
      * exported .slp gets exactly one uniquely-named Track per identity and no
      * instance points at the wrong track name.
      *
-     * @returns {{tracks:number, instances:number}} new track count and number
-     *   of instances whose trackIdx changed.
+     * With no identity assigned anywhere (`identityTrackPlan()` names no
+     * track) it changes nothing and returns `tracks: 0`: going on would leave
+     * every pose trackless and the track list empty.
+     *
+     * @returns {{tracks:number, instances:number, lazyErrorRows:number,
+     *   ambiguousRawKeys:number}} new track count; number of instances whose
+     *   trackIdx changed; store rows that failed to remap; and (frame, camera,
+     *   raw trackIdx) keys two identities share that left a lazy store row
+     *   trackless (always 0 on an eager session, which has no store).
      */
     propagateIdentitiesToTracks() {
         // `frameIdentityMap` ("frameIdx:cam:trackIdx" → identityId) is the
@@ -2205,6 +2248,7 @@ export class Session {
         var plan = this.identityTrackPlan();
         var newTracks = plan.names;
         var idToTrackIdx = plan.idToTrackIdx;   // identityId → new trackIdx
+        if (!newTracks.length) return { tracks: 0, instances: 0, lazyErrorRows: 0, ambiguousRawKeys: 0 };
 
         // 2. Remap the EXISTING, complete frameIdentityMap onto the new track
         //    indices. No frameGroups walk needed for this — every
@@ -2320,9 +2364,8 @@ export class Session {
                 }
             }
         }
-        var ambiguousRawKeys = 0;
         for (var [rawKeyC, claimedId] of rawClaim) {
-            if (claimedId < 0) { ambiguousRawKeys++; continue; }
+            if (claimedId < 0) continue;   // contested: left to the per-row claim (step 4)
             // Never override what step 2 already derived from frameIdentityMap —
             // only fill the gaps it had to skip.
             if (oldKeyToNewTrackIdx.has(rawKeyC)) continue;
@@ -2434,6 +2477,9 @@ export class Session {
         //    it up too, without materializing a single extra frame.
         var lazyChanged = 0;
         var lazyErrorRows = 0;
+        // Contested raw keys (two identities, one raw trackIdx) whose store row
+        // no per-row claim resolved, so it stays trackless.
+        var contestedLeft = new Set();
         if (this.lazyLoader && typeof this.lazyLoader.remapTracksFromIdentity === 'function') {
             // Diagnostic for the "export only has tracks on the first frame(s)"
             // report: if oldKeyToNewTrackIdx is suspiciously small relative to
@@ -2455,7 +2501,9 @@ export class Session {
                     if (byRow != null) return byRow;
                 }
                 if (oldTrackIdx == null || oldTrackIdx < 0) return -1;
-                var newTrackIdx = oldKeyToNewTrackIdx.get(self._fimKey(frameIdx, camName, oldTrackIdx));
+                var rawKey = self._fimKey(frameIdx, camName, oldTrackIdx);
+                var newTrackIdx = oldKeyToNewTrackIdx.get(rawKey);
+                if (newTrackIdx == null && rawClaim.get(rawKey) === -1) contestedLeft.add(rawKey);
                 return newTrackIdx != null ? newTrackIdx : -1;
             });
             if (typeof lazyResult === 'number') {
@@ -2477,10 +2525,13 @@ export class Session {
         this.tracks = newTracks;
         this.frameIdentityMap = newFrameMap;
         // `ambiguousRawKeys` counts (frame, camera, rawTrackIdx) keys that two
-        // different identities genuinely share, which the track-keyed columnar
-        // remap cannot resolve per row (luc3d #203) — those instances stay
-        // trackless in the store. Reported so the condition is visible instead of
+        // different identities genuinely share AND that left a store row
+        // trackless: no per-row claim resolved it (luc3d #203). Counted only
+        // where it happened, so an eager session, or a lazy one whose rows
+        // all resolved, reports 0 rather than a warning about rows that kept
+        // their track. Reported so the condition is visible instead of
         // presenting as an unexplained gap in the first frames.
+        var ambiguousRawKeys = contestedLeft.size;
         if (ambiguousRawKeys > 0) {
             console.warn('[propagateIdentitiesToTracks] ' + ambiguousRawKeys + ' (frame,camera,trackIdx) key(s) ' +
                 'are claimed by two different identities — the raw per-camera tracker gave two animals the same ' +
