@@ -65,63 +65,12 @@
     }
 
     // ============================================
-    // 1. Null node graying in selection highlight
+    // 1. Null node graying (the selection highlight's own checks went with
+    //    drawSelectionHighlight: a selected pose is drawn by drawSkeleton,
+    //    whose graying is checked here)
     // ============================================
 
-    describe('Selection highlight - null node graying', function () {
-        it('drawSelectionHighlight accepts nulledNodes option without throwing', function () {
-            if (typeof drawSelectionHighlight !== 'function') return;
-            var canvas = document.createElement('canvas');
-            canvas.width = 640;
-            canvas.height = 480;
-            var ctx = canvas.getContext('2d');
-            var skeleton = new Skeleton('test', ['a', 'b', 'c'], [[0, 1], [1, 2]]);
-            var points = [[100, 100], [200, 200], [300, 300]];
-            var nulled = new Set([1]);
-
-            drawSelectionHighlight(ctx, points, skeleton, {
-                color: '#ffffff',
-                selectedNodeIdx: -1,
-                nulledNodes: nulled,
-                videoWidth: 640,
-                videoHeight: 480,
-                canvasWidth: 640,
-                canvasHeight: 480,
-            });
-        });
-
-        it('drawSelectionHighlight works with no nulledNodes', function () {
-            if (typeof drawSelectionHighlight !== 'function') return;
-            var canvas = document.createElement('canvas');
-            canvas.width = 640;
-            canvas.height = 480;
-            var ctx = canvas.getContext('2d');
-            var skeleton = new Skeleton('test', ['a', 'b'], [[0, 1]]);
-            var points = [[50, 50], [100, 100]];
-
-            drawSelectionHighlight(ctx, points, skeleton, {
-                color: '#ffffff',
-                selectedNodeIdx: 0,
-            });
-        });
-
-        it('drawSelectionHighlight works with all nodes nulled', function () {
-            if (typeof drawSelectionHighlight !== 'function') return;
-            var canvas = document.createElement('canvas');
-            canvas.width = 640;
-            canvas.height = 480;
-            var ctx = canvas.getContext('2d');
-            var skeleton = new Skeleton('test', ['a', 'b'], [[0, 1]]);
-            var points = [[50, 50], [100, 100]];
-            var nulled = new Set([0, 1]);
-
-            drawSelectionHighlight(ctx, points, skeleton, {
-                color: '#ffffff',
-                selectedNodeIdx: -1,
-                nulledNodes: nulled,
-            });
-        });
-
+    describe('Null node graying', function () {
         it('drawSkeleton grays nulled nodes (existing behavior)', function () {
             if (typeof drawSkeleton !== 'function') return;
             var canvas = document.createElement('canvas');

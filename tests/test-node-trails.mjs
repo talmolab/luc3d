@@ -2,7 +2,7 @@
  * test-node-trails.mjs — unit coverage for drawNodeTrails (issue #102), mirroring
  * SLEAP's TrackTrailOverlay.
  *
- * overlays.js is self-contained (no imports), so it loads directly under Node.
+ * overlays.js imports only import-free modules, so it loads directly under Node.
  * Run: `node tests/test-node-trails.mjs`.
  *
  * Verifies: length 0 is a no-op; trails seed from LINKED *and* UNLINKED instances

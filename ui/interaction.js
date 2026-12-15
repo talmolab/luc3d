@@ -19,6 +19,8 @@ import { getOrComputeReprojectedInstance } from '../pose/triangulation.js';
 import { shouldIgnoreShortcut } from './keyboard-target.js';
 import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js';
 import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js';
+import { findLabelHit } from './node-label-hits.js';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js';
 import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js';
 
 // ============================================
@@ -91,6 +93,8 @@ export class InteractionManager {
      *   (double-click interaction).
      * @param {Function} callbacks.onNodeSetNull - (viewName, instanceGroup, nodeIdx) => void  (toggle null state)
      *   Called after a right-click toggles a node's visibility.
+     * @param {Function} [callbacks.onUnlinkedNodeSetNull] - (viewName, instance, nodeIdx) => void
+     *   Called after a right-click toggles a node of an unlinked (ungrouped) instance.
      * @param {Function} callbacks.requestRedraw - () => void
      *   Triggers a full overlay redraw across all views.
      * @param {Function} [callbacks.isPlaneEditMode] - () => boolean
@@ -455,6 +459,69 @@ export class InteractionManager {
      * }|null} The nearest hit, or null if nothing is within threshold.
      */
     findNearestNode(videoX, videoY, viewName, frameIdx) {
+        const hit = this._findNearestNodeShape(videoX, videoY, viewName, frameIdx);
+        // A user node under the cursor wins; otherwise a node NAME under it
+        // grabs its node, as in SLEAP, ahead of an edge or a prediction drawn
+        // beneath the label.
+        if (hit && hit.nodeIdx >= 0 && !hit.hitReprojected && !this._isPredictedHit(hit, viewName)) {
+            return hit;
+        }
+        const label = this._findNodeLabel(viewName, frameIdx, videoX, videoY);
+        if (label) {
+            const groups = this._getInstanceGroups(frameIdx) || [];
+            for (let g = 0; g < groups.length; g++) {
+                if (groups[g].getInstance(viewName) !== label.instance) continue;
+                return {
+                    instanceGroupIdx: g,
+                    instanceGroup: groups[g],
+                    instanceIdx: g,
+                    nodeIdx: label.nodeIdx,
+                    // Loses to any node or edge of an ungrouped instance in
+                    // `onMouseDown`'s comparison; ties with an ungrouped
+                    // label go to that one, which is drawn on top.
+                    distance: Number.MAX_VALUE,
+                    hitReprojected: false,
+                    viaLabel: true,
+                };
+            }
+        }
+        return hit;
+    }
+
+    /**
+     * True when a `_findNearestNodeShape` hit is on a predicted instance.
+     * @private
+     */
+    _isPredictedHit(hit, viewName) {
+        const inst = hit.instanceGroup ? hit.instanceGroup.getInstance(viewName) : null;
+        return !!inst && inst.type === 'predicted';
+    }
+
+    /**
+     * The user-instance node whose NAME label is under (videoX, videoY) on
+     * this view, from where the last overlay draw painted the labels
+     * (`view.nodeLabelHits`, `ui/node-label-hits.js`). Only a draw of this
+     * same frame counts.
+     *
+     * @returns {{instance: Object, nodeIdx: number}|null}
+     * @private
+     */
+    _findNodeLabel(viewName, frameIdx, videoX, videoY) {
+        const state = this._getState();
+        const view = state ? this._findView(state, viewName) : null;
+        const rec = view ? view.nodeLabelHits : null;
+        if (!rec || rec.frameIdx !== frameIdx) return null;
+        return findLabelHit(rec.entries, videoX, videoY, function (inst) {
+            const t = inst.type || 'user';
+            return t !== 'predicted' && t !== 'reprojected';
+        });
+    }
+
+    /**
+     * `findNearestNode`'s geometric test: nodes, then edges, no labels.
+     * @private
+     */
+    _findNearestNodeShape(videoX, videoY, viewName, frameIdx) {
         const groups = this._getInstanceGroups(frameIdx);
         if (!groups || groups.length === 0) return null;
 
@@ -722,6 +789,35 @@ export class InteractionManager {
      * @returns {{ unlinked: UnlinkedInstance, nodeIdx: number, distance: number }|null}
      */
     findNearestUnlinkedNode(videoX, videoY, viewName, frameIdx) {
+        const hit = this._findNearestUnlinkedShape(videoX, videoY, viewName, frameIdx);
+        // As `findNearestNode`: a user node wins, then a node's name label.
+        if (hit && hit.nodeIdx >= 0 && hit.unlinked.instance &&
+            hit.unlinked.instance.type !== 'predicted') {
+            return hit;
+        }
+        const label = this._findNodeLabel(viewName, frameIdx, videoX, videoY);
+        if (label) {
+            const state = this._getState();
+            const fg = state && state.session ? state.session.getFrameGroup(frameIdx) : null;
+            const list = fg ? (fg.getUnlinkedInstances(viewName) || []) : [];
+            for (let u = 0; u < list.length; u++) {
+                if (list[u].instance !== label.instance) continue;
+                return {
+                    unlinked: list[u],
+                    nodeIdx: label.nodeIdx,
+                    distance: Number.MAX_VALUE,
+                    viaLabel: true,
+                };
+            }
+        }
+        return hit;
+    }
+
+    /**
+     * `findNearestUnlinkedNode`'s geometric test: nodes, then edges, no labels.
+     * @private
+     */
+    _findNearestUnlinkedShape(videoX, videoY, viewName, frameIdx) {
         const state = this._getState();
         if (!state || !state.session) return null;
 
@@ -994,6 +1090,10 @@ export class InteractionManager {
 
         this.lastInteractedView = viewName;
 
+        // A magnifier left up from the last drag shows a node this press is
+        // moving on from; a new drag brings it back.
+        hideDragMagnifiers();
+
         // Guard: clean up any stale drag state from a missed mouseup
         if (this.isDragging) {
             this._endDrag();
@@ -1076,12 +1176,7 @@ export class InteractionManager {
                 this.select(hit.instanceGroup, -1, hit.hitReprojected);
                 if (hit.hitReprojected) {
                     // Toggle null directly on the reprojected instance
-                    if (!hitInstance.nulledNodes) hitInstance.nulledNodes = new Set();
-                    if (hitInstance.nulledNodes.has(nullNodeIdx)) {
-                        hitInstance.nulledNodes.delete(nullNodeIdx);
-                    } else {
-                        hitInstance.nulledNodes.add(nullNodeIdx);
-                    }
+                    hitInstance.toggleNulled(nullNodeIdx);
                     this._requestRedraw();
                     if (this.callbacks.onNodeSetNull) {
                         this.callbacks.onNodeSetNull(viewName, hit.instanceGroup, nullNodeIdx);
@@ -1098,14 +1193,13 @@ export class InteractionManager {
                     ulNullNodeIdx = this._resolveNearestNode(ulInst, vx, vy);
                 }
                 if (ulNullNodeIdx < 0) return;
-                // Toggle null directly on the unlinked instance
-                if (!ulInst.nulledNodes) ulInst.nulledNodes = new Set();
-                if (ulInst.nulledNodes.has(ulNullNodeIdx)) {
-                    ulInst.nulledNodes.delete(ulNullNodeIdx);
-                } else {
-                    ulInst.nulledNodes.add(ulNullNodeIdx);
-                }
+                // Toggle null directly on the unlinked instance (`toggleNulled`
+                // also clears a loaded node's occlusion when un-hiding it).
+                ulInst.toggleNulled(ulNullNodeIdx);
                 this._requestRedraw();
+                if (this.callbacks.onUnlinkedNodeSetNull) {
+                    this.callbacks.onUnlinkedNodeSetNull(viewName, ulInst, ulNullNodeIdx);
+                }
             }
             return;
         }
@@ -1307,6 +1401,7 @@ export class InteractionManager {
                 if (dragNodeIdx >= 0) {
                     this._startDrag(viewName, linkedHit.instanceGroupIdx, dragNodeIdx,
                         vx, vy, null, e.altKey ? linkedHit.instanceGroup.getInstance(viewName) : null);
+                    if (linkedHit.viaLabel) this._grabByLabel(hitInst, dragNodeIdx, vx, vy);
                 }
                 e.preventDefault();
                 e.stopPropagation();
@@ -1405,6 +1500,7 @@ export class InteractionManager {
                 if (ulDragNodeIdx >= 0) {
                     this._startDrag(viewName, -1, ulDragNodeIdx,
                         vx, vy, ulHit.unlinked, e.altKey ? ulHit.unlinked : null);
+                    if (ulHit.viaLabel) this._grabByLabel(ulHit.unlinked.instance, ulDragNodeIdx, vx, vy);
                 }
             } else {
                 // Predicted: no drag, toggle immediately on click
@@ -1487,6 +1583,13 @@ export class InteractionManager {
         // Update hover state
         var frameIdx = state.currentFrame;
         var hit = planeHover ? null : this.findNearestNode(vx, vy, viewName, frameIdx);
+        // A grouped node's name loses to an ungrouped user instance under it,
+        // as on a press (`onMouseDown`), so the hover shows what a press grabs.
+        if (hit && hit.viaLabel) {
+            var ulOver = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+            if (ulOver && ulOver.unlinked.instance &&
+                ulOver.unlinked.instance.type !== 'predicted') hit = null;
+        }
 
         var prevHover = this.hoveredNode;
         if (hit) {
@@ -1509,7 +1612,10 @@ export class InteractionManager {
 
         // The node's name, and a prediction's per-node score, as SLEAP's
         // tooltip shows them (ui/node-tooltip.js).
-        setNodeTooltipTarget(this._nodeTooltipTarget(state, viewName, frameIdx, hit, ulHit),
+        // Not over a name label: the name is already right there.
+        var overLabel = (hit && hit.viaLabel) || (!hit && ulHit && ulHit.viaLabel);
+        setNodeTooltipTarget(overLabel ? null
+            : this._nodeTooltipTarget(state, viewName, frameIdx, hit, ulHit),
             e.clientX, e.clientY);
 
         // Update cursor style on the overlay canvas
@@ -1657,7 +1763,8 @@ export class InteractionManager {
                     if (promoteType) instance.type = 'user';
                 } else if (info.nodeIdx >= 0 && instance.numNodes > info.nodeIdx) {
                     // Single-node drag: finalize the single point
-                    instance.setPoint(info.nodeIdx, info.currentPos[0], info.currentPos[1]);
+                    const t = this._nodeDragTarget(info, state);
+                    instance.setPoint(info.nodeIdx, t[0], t[1]);
                     if (promoteType) instance.type = 'user';
                 }
 
@@ -1679,7 +1786,9 @@ export class InteractionManager {
                         info.viewName,
                         group,
                         info.nodeIdx,
-                        [info.currentPos[0], info.currentPos[1]]
+                        info.mode === 'instance'
+                            ? [info.currentPos[0], info.currentPos[1]]
+                            : this._nodeDragTarget(info, state).slice()
                     );
                 } else if (info.unlinked && this.callbacks.onUnlinkedNodeMoved) {
                     this.callbacks.onUnlinkedNodeMoved(
@@ -2359,6 +2468,60 @@ export class InteractionManager {
     }
 
     /**
+     * A node drag that began on the node's name label: from here on the node
+     * moves with the cursor by the same offset it had at the press (SLEAP
+     * hands the label's drag to its node, which moves by the drag's delta).
+     * @private
+     */
+    _grabByLabel(instance, nodeIdx, vx, vy) {
+        if (!this.dragInfo || !instance || !instance.hasPoint(nodeIdx)) return;
+        this.dragInfo.grabOffset = [instance.getX(nodeIdx) - vx, instance.getY(nodeIdx) - vy];
+    }
+
+    /**
+     * Where a single-node drag puts its node: under the cursor
+     * (`info.currentPos`), or, for a drag started on the node's name, at the
+     * offset it had from the cursor at the press. Both the moves and the
+     * release go through this, or the release would snap the node back
+     * under the cursor.
+     * @returns {number[]} [x, y] in video px
+     * @private
+     */
+    _nodeDragTarget(info, state) {
+        if (!info.grabOffset) return info.currentPos;
+        return [this._clampToView(state, info.viewName, info.currentPos[0] + info.grabOffset[0], 0),
+            this._clampToView(state, info.viewName, info.currentPos[1] + info.grabOffset[1], 1)];
+    }
+
+    /**
+     * `dragInfo` for the overlay's drag preview, whose `currentPos` is where
+     * the dragged node IS (`_nodeDragTarget`), not the cursor: they differ
+     * for a drag started on the node's name.
+     * @returns {Object|null}
+     */
+    dragPreviewInfo() {
+        const info = this.dragInfo;
+        if (!info || !info.grabOffset || info.mode === 'instance') return info;
+        return Object.assign({}, info, { currentPos: this._nodeDragTarget(info, this._getState()) });
+    }
+
+    /**
+     * Clamp one video coordinate (axis 0 = x, 1 = y) to the view's video.
+     * @private
+     */
+    _clampToView(state, viewName, v, axis) {
+        if (v < 0) v = 0;
+        var view = state ? this._findView(state, viewName) : null;
+        if (view) {
+            var max = axis === 0
+                ? (view.videoWidth || (view.overlayCanvas ? view.overlayCanvas.width : 0))
+                : (view.videoHeight || (view.overlayCanvas ? view.overlayCanvas.height : 0));
+            if (max > 0 && v > max) v = max;
+        }
+        return v;
+    }
+
+    /**
      * Document-level mousemove during a drag. Uses capture phase so it
      * fires before any other handlers, preventing zoom interference.
      * @param {MouseEvent} e
@@ -2428,13 +2591,39 @@ export class InteractionManager {
                     vx - info.startPos[0], vy - info.startPos[1],
                     info.indexFilter);
             } else if (info.nodeIdx >= 0 && instance.numNodes > info.nodeIdx) {
-                instance.setPoint(info.nodeIdx, vx, vy);
+                var target = this._nodeDragTarget(info, state);
+                instance.setPoint(info.nodeIdx, target[0], target[1]);
             }
         }
+
+        this._showMagnifier(info, instance, state, e);
 
         e.preventDefault();
         e.stopPropagation();
         this._requestRedraw();
+    }
+
+    /**
+     * The drag magnifier (`ui/drag-magnifier.js`): the video under the
+     * grabbed node, zoomed, in the view's corner, where the node's own marker
+     * does not hide it. The grabbed node is `info.nodeIdx` for a node drag
+     * and the pivot of an Alt+drag; both are read off the instance after it
+     * moved, so the inset follows the node, not the cursor.
+     * @private
+     */
+    _showMagnifier(info, instance, state, e) {
+        if (!instance || !(info.nodeIdx >= 0) || typeof instance.hasPoint !== 'function' ||
+            !(info.nodeIdx < instance.numNodes) || !instance.hasPoint(info.nodeIdx)) return;
+        if (!state) state = this._getState();
+        const view = state ? this._findView(state, info.viewName) : null;
+        if (!view) return;
+        const d2v = this._displayToVideo(state, info.viewName);
+        showDragMagnifier(view, [instance.getX(info.nodeIdx), instance.getY(info.nodeIdx)], {
+            cssPerVideo: d2v > 0 ? 1 / d2v : 1,
+            frameIdx: state.currentFrame,
+            clientX: e ? e.clientX : NaN,
+            clientY: e ? e.clientY : NaN,
+        });
     }
 
     /**
@@ -2459,6 +2648,8 @@ export class InteractionManager {
      * @private
      */
     _endDrag() {
+        // The magnifier stays a moment so its − / + can be clicked.
+        if (this.dragInfo) releaseDragMagnifier(this.dragInfo.viewName);
         this.isDragging = false;
         this.dragInfo = null;
         window.__mvguiDragging = false;
@@ -2516,13 +2707,9 @@ export class InteractionManager {
         const instance = group.getInstance(viewName);
         if (!instance || instance.numNodes === 0) return;
 
-        if (!instance.nulledNodes) instance.nulledNodes = new Set();
-
-        if (instance.nulledNodes.has(nodeIdx)) {
-            instance.nulledNodes.delete(nodeIdx);
-        } else {
-            instance.nulledNodes.add(nodeIdx);
-        }
+        // `toggleNulled` also clears a loaded node's occlusion when un-hiding
+        // it, so the save writes it visible again.
+        instance.toggleNulled(nodeIdx);
 
         if (this.callbacks.onNodeSetNull) {
             this.callbacks.onNodeSetNull(viewName, group, nodeIdx);
