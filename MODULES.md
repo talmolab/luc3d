@@ -13984,7 +13984,7 @@ rotationDeg, size, dpr})` (video px → the inset's backing px, the node in the
 centre, clockwise like CSS `rotate()`), `stepMagnifierZoom(zoom, dir)`
 (through `MAGNIFIER_ZOOM_STEPS` 1.5/2/3/4/6/8, clamped), `MAGNIFIER_DEFAULT_ZOOM`
 (2), `MAGNIFIER_LINGER_MS` (2500), `magnifierSide(w, h)` (45 % of the pane's
-smaller side, 96–180 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
+smaller side, 96–270 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
 `MAGNIFIER_SIZE`), `MAGNIFIER_ZOOM_KEY`. DOM: `showDragMagnifier(view, point, {cssPerVideo,
 frameIdx, color, clientX, clientY})`, `releaseDragMagnifier(viewName)`,
 `hideDragMagnifiers()`, `syncDragMagnifierFrame(frameIdx)`, `magnifierZoom()`,
