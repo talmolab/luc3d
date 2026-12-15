@@ -1,2 +1,2 @@
 // LUCID app entry point. Importing pose/initialization.js triggers init() at module-load.
-import './pose/initialization.js?v=895efb84b914';
+import './pose/initialization.js?v=d8e117bba97f';

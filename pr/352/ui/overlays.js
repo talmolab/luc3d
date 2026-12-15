@@ -3,8 +3,9 @@
  * Combines skeleton rendering (from slp-viewer) with reprojection visualization (from calibration-studio)
  *
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
- * All functions are globals (no imports/exports).
  */
+
+import { labelCornerOffsets } from './node-label-hits.js?v=d8e117bba97f';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -686,6 +687,234 @@ export function complementaryColor(hex) {
 // ============================================
 
 /**
+ * What node names keep clear of in one view (`drawFrameOverlays`' name
+ * layer, `nameLayer.avoid`): every pose's nodes and lines, the names already
+ * placed and the track-name pills. All in the view's UPRIGHT frame (the
+ * frame `beginUprightFrame` draws text in, `rad` from `uprightLabelRadians`),
+ * where every name and pill is an axis-aligned box.
+ *
+ * @param {number} rad
+ */
+export function makeNameAvoid(rad) {
+    return { rad: rad || 0, discs: [], segs: [], boxes: [] };
+}
+
+/** A canvas point in `avoid`'s upright frame. */
+function avoidUp(avoid, x, y) {
+    const c = Math.cos(avoid.rad), sn = Math.sin(avoid.rad);
+    return { u: x * c + y * sn, v: -x * sn + y * c };
+}
+
+/**
+ * Register one pose's nodes (discs of radius `reach`) and lines (segments of
+ * half-width `half`) as obstacles; `owner` tells its own apart (a name keeps
+ * clear of its pose's other nodes, but not of its own lines, which SLEAP's
+ * gap-finding already works around).
+ */
+export function registerPoseObstacles(avoid, owner, canvasPoints, edges, reach, half, withNodes) {
+    if (!avoid) return;
+    const up = canvasPoints.map(p => (p ? avoidUp(avoid, p.x, p.y) : null));
+    if (withNodes !== false) {
+        for (let i = 0; i < up.length; i++) {
+            if (up[i]) avoid.discs.push({ owner, nodeIdx: i, u: up[i].u, v: up[i].v, r: reach });
+        }
+    }
+    if (edges) {
+        for (let e = 0; e < edges.length; e++) {
+            const a = up[edges[e][0]], b = up[edges[e][1]];
+            if (a && b) avoid.segs.push({ owner, u1: a.u, v1: a.v, u2: b.u, v2: b.v, hw: half });
+        }
+    }
+}
+
+/**
+ * True when segment `sg` comes within `sg.hw` of box `b`: the segment is
+ * clipped (Liang-Barsky) against the box grown by `hw` on every side. The
+ * grown box's corners are square, so a line passing a corner diagonally can
+ * count up to 0.42 x hw nearer than it is; a name then keeps a little more
+ * room than needed, never less. No allocation: this runs for every candidate
+ * spot of every name on every redraw.
+ */
+function segHitsBox(sg, b) {
+    const hw = sg.hw;
+    const x0 = b.u0 - hw, x1 = b.u1 + hw, y0 = b.v0 - hw, y1 = b.v1 + hw;
+    const ax = sg.u1, ay = sg.v1, dx = sg.u2 - ax, dy = sg.v2 - ay;
+    let t0 = 0, t1 = 1;
+    // Each pair: p, q for the four sides (left, right, top, bottom).
+    let p = -dx, q = ax - x0;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    p = dx; q = x1 - ax;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    p = -dy; q = ay - y0;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    p = dy; q = y1 - ay;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    return t0 <= t1;
+}
+
+/**
+ * How badly the box `b` (upright frame) sits on things in `near`: 0 when it
+ * meets nothing it should keep off. Text on text is what makes names
+ * unreadable, so it counts far the most: `NAME_ON_NAME` x the share of the
+ * box's area another name covers. Over another node, `NAME_ON_NODE` each;
+ * across another pose's line, `NAME_ON_LINE` each: the "little overlap" a name
+ * may take to stay by its node (`placeNodeName`). Weights chosen on the demo
+ * clip (8 cameras, two mice) among rings 2-4 and heavier or lighter node and
+ * line weights: zoomed in to label, these left no name covered over a third
+ * by another (worst 15 %) with every name within 30 px of its node.
+ */
+const NAME_ON_NAME = 10;
+const NAME_ON_NODE = 0.2;
+const NAME_ON_LINE = 0.05;
+function nameBoxCost(near, owner, nodeIdx, b, limit) {
+    // Text on text first (the heaviest), and stop once the cost reaches
+    // `limit` (the best spot so far): such a spot is not taken whatever the
+    // rest adds, and in a pile-up with no free spot every candidate is scored.
+    const discs = near.discs, segs = near.segs, boxes = near.boxes;
+    let cost = 0;
+    const area = (b.u1 - b.u0) * (b.v1 - b.v0);
+    for (let i = 0; i < boxes.length; i++) {
+        const o = boxes[i];
+        const ou = Math.min(b.u1, o.u1) - Math.max(b.u0, o.u0);
+        const ov = Math.min(b.v1, o.v1) - Math.max(b.v0, o.v0);
+        if (ou > 0 && ov > 0) {
+            cost += NAME_ON_NAME * (area > 0 ? (ou * ov) / area : 1);
+            if (cost >= limit) return cost;
+        }
+    }
+    for (let i = 0; i < discs.length; i++) {
+        const d = discs[i];
+        if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
+        const cx = d.u < b.u0 ? b.u0 - d.u : (d.u > b.u1 ? d.u - b.u1 : 0);
+        const cy = d.v < b.v0 ? b.v0 - d.v : (d.v > b.v1 ? d.v - b.v1 : 0);
+        if (cx * cx + cy * cy < d.r * d.r) {
+            cost += NAME_ON_NODE;
+            if (cost >= limit) return cost;
+        }
+    }
+    for (let i = 0; i < segs.length; i++) {
+        if (segs[i].owner !== owner && segHitsBox(segs[i], b)) {
+            cost += NAME_ON_LINE;
+            if (cost >= limit) return cost;
+        }
+    }
+    return cost;
+}
+
+/**
+ * The obstacles of `avoid` that a name searched for round (u, v) out to
+ * `reach` could touch: a pile-up of 5 animals has hundreds, a name's
+ * neighbourhood a few dozen.
+ */
+function nearObstacles(avoid, owner, u, v, reach) {
+    const out = { discs: [], segs: [], boxes: [] };
+    for (let i = 0; i < avoid.discs.length; i++) {
+        const d = avoid.discs[i];
+        if (Math.abs(d.u - u) < reach + d.r && Math.abs(d.v - v) < reach + d.r) out.discs.push(d);
+    }
+    for (let i = 0; i < avoid.segs.length; i++) {
+        const sg = avoid.segs[i];
+        if (sg.owner === owner) continue;
+        const r = reach + sg.hw;
+        if (Math.min(sg.u1, sg.u2) < u + r && Math.max(sg.u1, sg.u2) > u - r &&
+            Math.min(sg.v1, sg.v2) < v + r && Math.max(sg.v1, sg.v2) > v - r) out.segs.push(sg);
+    }
+    for (let i = 0; i < avoid.boxes.length; i++) {
+        const o = avoid.boxes[i];
+        if (o.u0 < u + reach && o.u1 > u - reach && o.v0 < v + reach && o.v1 > v - reach) out.boxes.push(o);
+    }
+    return out;
+}
+
+/**
+ * How far `placeNodeName` moves a name: 3 rings, so at most 1.5 x the font
+ * size past the spot just off its node (~17 px at 11 px). #608 searched 6
+ * rings (up to ~41 px) for a spot touching nothing, and a name could end up
+ * so far from its node that it read as another node's (the owner's picture of
+ * one mouse, its Neck name ~4 font heights above the neck): "prevent text
+ * labels from getting pushed so far from their nodes. It's ok if they overlap
+ * a little." 2 rings put names on names (worst 85 % covered on the demo
+ * clip); 4 moved them up to 39 px away.
+ */
+const NAME_SEARCH_RINGS = 3;
+
+/**
+ * Where a node's name goes when other things are on screen: SLEAP's spot
+ * (`computeLabelOffset`, kept off its own node by `clearance`) when nothing
+ * in `avoid` is there; otherwise the nearest free spot, trying directions
+ * round the node in 22.5-degree steps either side of that gap, then each
+ * farther out by 3/4 of the font size, `NAME_SEARCH_RINGS` times. If none is
+ * free, the spot among those that overlaps least (`nameBoxCost`; the nearer
+ * on a tie), so a name stays by its node and overlaps a little rather than
+ * moving far away. The chosen box is added to `avoid.boxes`, so later names
+ * keep clear of it.
+ *
+ * @returns {{dx:number, dy:number}} offset from the node in the upright frame
+ */
+export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, text, fontSize, ctx, rotationDeg, clearance) {
+    const pref = computeLabelOffset(nodeIdx, canvasPoints, skeleton, text, fontSize, ctx, rotationDeg, clearance);
+    const cp = canvasPoints[nodeIdx];
+    if (!avoid || !cp) return pref;
+    const w = ctx.measureText(text).width, h = fontSize;
+    const pad = Math.max(1, Math.round(fontSize * 0.15)) / 2 + 1;   // outline + a pixel
+    const at = avoidUp(avoid, cp.x, cp.y);
+    const boxAt = (dx, dy) => ({ u0: at.u + dx - pad, u1: at.u + dx + w + pad, v0: at.v + dy - h - pad, v1: at.v + dy + pad });
+    // Only what the search can reach: its farthest box is within this of the node.
+    const reach = clearance + (NAME_SEARCH_RINGS - 1) * h * 0.75 + w + h + 2 * pad + 2;
+    const near = nearObstacles(avoid, owner, at.u, at.v, reach);
+    let chosen = null;
+    let best = pref, bestCost = nameBoxCost(near, owner, nodeIdx, boxAt(pref.dx, pref.dy), Infinity);
+    if (bestCost === 0) chosen = pref;
+    if (!chosen) {
+        // The 17 directions' spots just off the node, then each farther out.
+        const dirs = [];
+        for (let j = 0; j <= 16; j++) {
+            const step = (j % 2 ? 1 : -1) * Math.ceil(j / 2);
+            const th = pref.angle + step * Math.PI / 8;
+            const ux = Math.cos(th), uy = Math.sin(th);
+            let dx = w * (ux * 0.6 - 0.5), dy = h * (uy * 0.6 - 0.5);
+            for (let k = 0; k < 600 && labelBoxDistance(dx, dy, w, h) < clearance; k++) { dx += ux * 0.5; dy += uy * 0.5; }
+            dirs.push({ th, ux, uy, dx, dy });
+        }
+        for (let ring = 0; !chosen && ring < NAME_SEARCH_RINGS; ring++) {
+            for (let j = 0; !chosen && j <= 16; j++) {
+                if (ring === 0 && j === 0) continue;                // that is `pref`
+                const D = dirs[j];
+                const dx = D.dx + D.ux * ring * h * 0.75, dy = D.dy + D.uy * ring * h * 0.75;
+                const cost = nameBoxCost(near, owner, nodeIdx, boxAt(dx, dy), bestCost);
+                if (cost === 0) chosen = { dx, dy, angle: D.th };
+                else if (cost < bestCost) { bestCost = cost; best = { dx, dy, angle: D.th }; }
+            }
+        }
+    }
+    if (!chosen) chosen = best;
+    const b = boxAt(chosen.dx, chosen.dy);
+    avoid.boxes.push({ owner, u0: b.u0 + pad, u1: b.u1 - pad, v0: b.v0 + pad, v1: b.v1 - pad });
+    return chosen;
+}
+
+/**
+ * Distance from the node (the origin) to a label's box, drawn `textAlign:
+ * 'left'`, `textBaseline: 'bottom'` at (dx, dy): the box is [dx, dx + w] x
+ * [dy - h, dy]. 0 when the box covers the node's centre.
+ */
+function labelBoxDistance(dx, dy, w, h) {
+    var cx = 0 < dx ? dx : (0 > dx + w ? dx + w : 0);
+    var cy = 0 < dy - h ? dy - h : (0 > dy ? dy : 0);
+    return Math.sqrt(cx * cx + cy * cy);
+}
+
+/**
+ * The clearance a node's name keeps from its node (`computeLabelOffset`'s
+ * `clearance`): the reach of the largest node shape (`drawNodeShape`'s
+ * diamond, 1.4 x the node size; a circle's is 1 x), half the name's outline,
+ * and a pixel.
+ */
+function nodeNameClearance(nodeSize, fontSize) {
+    return nodeSize * 1.4 + Math.max(1, Math.round(fontSize * 0.15)) / 2 + 1;
+}
+
+/**
  * Compute label offset for a node using SLEAP-style placement.
  * Finds the largest arc gap between connected edges and places the label
  * at the bisector angle of that gap.
@@ -706,9 +935,15 @@ export function complementaryColor(hex) {
  * @param {number} fontSize - Font size in canvas pixels
  * @param {CanvasRenderingContext2D} ctx - Canvas context (for text measurement)
  * @param {number} [rotationDeg] - the view's rotation; 0 / omitted = unrotated
+ * @param {number} [clearance] - keep the label's box at least this far (canvas
+ *   px) from the node's centre: the node's radius plus the text outline. SLEAP's
+ *   shift factors alone can leave a corner of the label on the node (a gap
+ *   pointing down-right puts the box's corner at the centre), so the label
+ *   is moved on along the same bisector until it clears. Omitted or 0: the
+ *   plain SLEAP placement.
  * @returns {{dx: number, dy: number}} Offset from node position
  */
-export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, fontSize, ctx, rotationDeg) {
+export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, fontSize, ctx, rotationDeg, clearance) {
     var cp = canvasPoints[nodeIdx];
     if (!cp) return { dx: fontSize * 0.3, dy: -fontSize * 0.3 };
 
@@ -768,7 +1003,15 @@ export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, f
     var shiftX = (Math.cos(placeAngle) * 0.6) - 0.5;
     var shiftY = (Math.sin(placeAngle) * 0.6) - 0.5;
 
-    return { dx: labelWidth * shiftX, dy: labelHeight * shiftY };
+    var dx = labelWidth * shiftX, dy = labelHeight * shiftY;
+    if (clearance > 0) {
+        var ux = Math.cos(placeAngle), uy = Math.sin(placeAngle);
+        for (var k = 0; k < 600 && labelBoxDistance(dx, dy, labelWidth, labelHeight) < clearance; k++) {
+            dx += ux * 0.5;
+            dy += uy * 0.5;
+        }
+    }
+    return { dx: dx, dy: dy, angle: placeAngle };
 }
 
 // ============================================
@@ -881,6 +1124,9 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
     const alpha = options.alpha != null ? options.alpha : 1.0;
     const labelAlpha = options.labelAlpha != null ? options.labelAlpha : 1.0;
     const showLabels = !!options.showLabels;
+    // Where each node name lands, for grabbing a node by its name
+    // (`ui/node-label-hits.js`); only the live app passes it.
+    const labelHits = Array.isArray(options.labelHits) ? options.labelHits : null;
     const lineStyle = options.lineStyle || (options.dashed ? 'dashed' : 'solid');
     const dashPattern = getLineDashPattern(lineStyle);
 
@@ -992,12 +1238,24 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
     }
 
     // --- 3. Optional labels (SLEAP-style with dark outline) ---
-    if (showLabels) {
-        var savedAlpha = ctx.globalAlpha;
-        ctx.globalAlpha = labelAlpha;
+    // Drawn on top of every pose: with `options.nameLayer` (an array, as
+    // `drawFrameOverlays` passes) they are queued there and painted after all
+    // poses and the drag preview, so no node, of this pose or another, covers
+    // a name. Without it they are painted here, as before.
+    const nameAvoid = Array.isArray(options.nameLayer) ? (options.nameLayer.avoid || null) : null;
+    // The selected pose's names take a light tint of its colour (`nameColor`),
+    // every other name is white.
+    const nameColor = options.nameColor || '#ffffff';
+    if (nameAvoid) {
+        registerPoseObstacles(nameAvoid, instance, canvasPoints, showEdges ? skeleton.edges : null,
+            nodeNameClearance(nodeSize, adjustedLabelSize), Math.max(lineWidth / 2, wedgeHalf) + 1, showNodes);
+    }
+    const paintNames = () => {
         // Use independent label size (scaled to canvas coordinates)
         var fontSize = adjustedLabelSize;
-        if (fontSize <= 0) { ctx.globalAlpha = savedAlpha; ctx.restore(); return; }
+        if (fontSize <= 0) return;
+        ctx.save();
+        ctx.globalAlpha = labelAlpha;
         ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.15));
         ctx.font = 'bold ' + fontSize + 'px sans-serif';
         ctx.textBaseline = 'bottom';
@@ -1008,14 +1266,15 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
             var isNulled = nulledNodes && nulledNodes.has(li);
             var node = skeleton.nodes ? skeleton.nodes[li] : undefined;
             var name = typeof node === 'string' ? node : (node && node.name ? node.name : 'node_' + li);
-            var labelOff = computeLabelOffset(li, canvasPoints, skeleton, name, fontSize, ctx, labelRotationDeg);
+            var labelOff = placeNodeName(nameAvoid, instance, li, canvasPoints, skeleton, name, fontSize, ctx,
+                labelRotationDeg, nodeNameClearance(nodeSize, fontSize));
             if (isNulled) {
                 ctx.globalAlpha = 0.4 * labelAlpha;
                 ctx.fillStyle = '#888888';
                 ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
             } else {
                 ctx.globalAlpha = labelAlpha;
-                ctx.fillStyle = '#ffffff';
+                ctx.fillStyle = nameColor;
                 ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
             }
             // Offsets are relative to the node inside the upright frame, so the
@@ -1026,11 +1285,22 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
             ctx.strokeText(name, tx, ty);
             ctx.fillText(name, tx, ty);
             ctx.restore();
+            if (labelHits) {
+                labelHits.push({ instance: instance, nodeIdx: li,
+                    corners: labelCornerOffsets(labelOff.dx, labelOff.dy, ctx.measureText(name).width,
+                        fontSize, uprightRad, scale, ctx.lineWidth) });
+            }
         }
-        ctx.globalAlpha = savedAlpha;
-    }
+        ctx.restore();
+    };
 
     ctx.restore();
+    if (showLabels) {
+        if (Array.isArray(options.nameLayer)) {
+            paintNames.first = !!options.namesFirst;   // the selected pose's names are placed first
+            options.nameLayer.push(paintNames);
+        } else paintNames();
+    }
 }
 
 /**
@@ -1193,174 +1463,50 @@ export function drawReprojectionErrors(ctx, observedPoints, reprojectedPoints, o
 // ============================================
 
 /**
- * Draw a bright, thicker highlight of the selected instance's skeleton.
- * Adds glow behind nodes, a dashed bounding box, and an optional bright
- * ring around the specifically selected node.
+ * The selection box, as SLEAP 1.6.5 draws it (`QtInstance.updateBox`): a
+ * dashed rectangle round the pose's points in the pose's own colour at 0.8
+ * opacity. The pose itself is left as drawn, in its own colours.
  *
  * @param {CanvasRenderingContext2D} ctx
  * @param {(number[]|null)[]} points - Instance points in video coords
- * @param {Object} skeleton - Skeleton with .nodes and .edges
  * @param {Object} [options]
- * @param {string}  [options.color]          - Track color for glow tinting
- * @param {number}  [options.selectedNodeIdx] - Index of specifically selected node, or -1
- * @param {number}  [options.nodeSize]       - Base node radius (video px, default 4)
- * @param {number}  [options.lineWidth]      - Base line width (video px, default 2)
+ * @param {string}  [options.color]     - The pose's colour
+ * @param {number}  [options.nodeSize]  - Base node radius (backing px, default 4); the box sits 3 radii out
+ * @param {number}  [options.lineWidth] - The pose's line width (backing px, default 2)
  * @param {number}  [options.videoWidth]
  * @param {number}  [options.videoHeight]
  * @param {number}  [options.canvasWidth]
  * @param {number}  [options.canvasHeight]
  */
-export function drawSelectionHighlight(ctx, points, skeleton, options) {
+export function drawSelectionBox(ctx, points, options) {
     options = options || {};
     if (!points || points.length === 0) return;
-
-    const color = options.color || '#667eea';
-    const selectedNodeIdx = options.selectedNodeIdx != null ? options.selectedNodeIdx : -1;
-    const baseNodeSize = options.nodeSize != null ? options.nodeSize : 4;
-    const baseLineWidth = options.lineWidth != null ? options.lineWidth : 2;
-
-    const vw = options.videoWidth;
-    const vh = options.videoHeight;
+    const vw = options.videoWidth, vh = options.videoHeight;
     const cw = options.canvasWidth != null ? options.canvasWidth : ctx.canvas.width;
     const ch = options.canvasHeight != null ? options.canvasHeight : ctx.canvas.height;
-
-    const needsTransform = vw != null && vh != null;
-    const toCanvas = needsTransform
-        ? makeVideoToCanvasTransform(vw, vh, cw, ch)
-        : null;
+    const toCanvas = vw != null && vh != null ? makeVideoToCanvasTransform(vw, vh, cw, ch) : null;
     const scale = toCanvas ? toCanvas.scale : 1;
-
-    const nodeSize = baseNodeSize;
-    const lineWidth = baseLineWidth;
-
-    // Pre-compute canvas positions
-    const canvasPoints = new Array(points.length);
+    const nodeSize = options.nodeSize != null ? options.nodeSize : 4;
+    const lineWidth = options.lineWidth != null ? options.lineWidth : 2;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (let i = 0; i < points.length; i++) {
         const pt = points[i];
-        if (pt == null) { canvasPoints[i] = null; continue; }
-        if (toCanvas) {
-            canvasPoints[i] = toCanvas(pt[0], pt[1]);
-        } else {
-            canvasPoints[i] = { x: pt[0], y: pt[1] };
-        }
-        const cp = canvasPoints[i];
+        if (pt == null || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+        const cp = toCanvas ? toCanvas(pt[0], pt[1]) : { x: pt[0], y: pt[1] };
         if (cp.x < minX) minX = cp.x;
         if (cp.y < minY) minY = cp.y;
         if (cp.x > maxX) maxX = cp.x;
         if (cp.y > maxY) maxY = cp.y;
     }
-
+    if (!(minX < Infinity)) return;
+    const pad = nodeSize * 3;
     ctx.save();
-
-    const nulledNodes = options.nulledNodes || null;
-
-    // --- 1. Glow circles behind nodes ---
-    const rgb = hexToRgb(color);
-    const glowRadius = nodeSize * 1.4;
-    ctx.fillStyle = 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',0.25)';
-    for (let i = 0; i < canvasPoints.length; i++) {
-        const cp = canvasPoints[i];
-        if (!cp) continue;
-        if (nulledNodes && nulledNodes.has(i)) continue;
-        ctx.beginPath();
-        ctx.arc(cp.x, cp.y, glowRadius, 0, Math.PI * 2);
-        ctx.fill();
-    }
-
-    // --- 2. Thicker, brighter edges ---
-    if (skeleton.edges) {
-        // Retrace wedges as wedges. `wedgeNodeSize` is the size the instance drew
-        // them at, because a selected prediction's size is not this `nodeSize`.
-        const wedgeHalf = options.lineStyle === 'wedge'
-            ? wedgeHalfWidth(options.wedgeNodeSize != null ? options.wedgeNodeSize : nodeSize) : 0;
-        ctx.lineWidth = lineWidth * 2;
-        ctx.lineCap = 'round';
-        // Two-pass: normal edges, then grayed (nulled) edges
-        for (var ePass = 0; ePass < 2; ePass++) {
-            ctx.beginPath();
-            var hasEdgeStrokes = false;
-            for (let i = 0; i < skeleton.edges.length; i++) {
-                const edge = skeleton.edges[i];
-                const src = canvasPoints[edge[0]];
-                const dst = canvasPoints[edge[1]];
-                if (!src || !dst) continue;
-                var srcNulled = nulledNodes && nulledNodes.has(edge[0]);
-                var dstNulled = nulledNodes && nulledNodes.has(edge[1]);
-                var edgeGray = srcNulled || dstNulled;
-                if (ePass === 0 && !edgeGray) {
-                    traceEdge(ctx, src, dst, wedgeHalf);
-                    hasEdgeStrokes = true;
-                } else if (ePass === 1 && edgeGray) {
-                    traceEdge(ctx, src, dst, wedgeHalf);
-                    hasEdgeStrokes = true;
-                }
-            }
-            if (hasEdgeStrokes) {
-                if (ePass === 0) {
-                    ctx.strokeStyle = '#ffffff';
-                    ctx.globalAlpha = 0.8;
-                } else {
-                    ctx.strokeStyle = '#888888';
-                    ctx.globalAlpha = 0.8 * 0.4;
-                }
-                paintEdges(ctx, wedgeHalf);
-            }
-        }
-        ctx.globalAlpha = 1.0;
-    }
-
-    // --- 3. Brighter nodes ---
-    // Normal (non-nulled) nodes
-    ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < canvasPoints.length; i++) {
-        const cp = canvasPoints[i];
-        if (!cp) continue;
-        if (nulledNodes && nulledNodes.has(i)) continue;
-        ctx.beginPath();
-        ctx.arc(cp.x, cp.y, nodeSize * 1.1, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    // Grayed-out (nulled) nodes
-    if (nulledNodes && nulledNodes.size > 0) {
-        ctx.fillStyle = '#aaaaaa';
-        ctx.globalAlpha = 0.55;
-        for (const ni of nulledNodes) {
-            const cp = canvasPoints[ni];
-            if (!cp) continue;
-            ctx.beginPath();
-            ctx.arc(cp.x, cp.y, nodeSize * 1.1, 0, Math.PI * 2);
-            ctx.fill();
-        }
-        ctx.globalAlpha = 1.0;
-    }
-
-    // --- 4. Dashed bounding box ---
-    if (minX < Infinity) {
-        const pad = nodeSize * 3;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-        ctx.lineWidth = 1 * scale;
-        ctx.setLineDash([4 * scale, 4 * scale]);
-        ctx.strokeRect(minX - pad, minY - pad, (maxX - minX) + 2 * pad, (maxY - minY) + 2 * pad);
-        ctx.setLineDash([]);
-    }
-
-    // --- 5. Bright ring on specifically selected node ---
-    if (selectedNodeIdx >= 0 && selectedNodeIdx < canvasPoints.length && canvasPoints[selectedNodeIdx]) {
-        const cp = canvasPoints[selectedNodeIdx];
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2 * scale;
-        ctx.beginPath();
-        ctx.arc(cp.x, cp.y, nodeSize * 2, 0, Math.PI * 2);
-        ctx.stroke();
-        // Inner colored ring
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.5 * scale;
-        ctx.beginPath();
-        ctx.arc(cp.x, cp.y, nodeSize * 2.5, 0, Math.PI * 2);
-        ctx.stroke();
-    }
-
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = options.color || '#ffffff';
+    ctx.lineWidth = Math.max(1 * scale, lineWidth * 0.75);
+    ctx.setLineDash([6 * scale, 4 * scale]);
+    ctx.strokeRect(minX - pad, minY - pad, (maxX - minX) + 2 * pad, (maxY - minY) + 2 * pad);
+    ctx.setLineDash([]);
     ctx.restore();
 }
 
@@ -1438,7 +1584,9 @@ export function drawHoverHighlight(ctx, point, nodeIdx, options) {
  * @param {number[]} dragPos - [u, v] current drag position in video coords
  * @param {Object} skeleton - Skeleton with .nodes and .edges
  * @param {Object} [options]
- * @param {string}  [options.color]       - Track color
+ * @param {string}  [options.color]       - Track color (the lines)
+ * @param {string}  [options.nodeColor]   - The nodes' colour (default `color`);
+ *   `drawFrameOverlays` passes `poseNodeColor(color)`, as for any pose
  * @param {number}  [options.nodeSize]    - Base node radius (video px, default 4)
  * @param {number}  [options.lineWidth]   - Base line width (video px, default 2)
  * @param {number}  [options.videoWidth]
@@ -1515,7 +1663,7 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
     }
 
     // --- 2. Draw nodes ---
-    ctx.fillStyle = color;
+    ctx.fillStyle = options.nodeColor || color;
     for (let i = 0; i < canvasPoints.length; i++) {
         const cp = canvasPoints[i];
         if (!cp) continue;
@@ -1524,18 +1672,58 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
         ctx.fill();
     }
 
-    // --- 3. Highlight the dragged node ---
-    if (canvasPoints[dragNodeIdx]) {
-        const dp = canvasPoints[dragNodeIdx];
-        ctx.globalAlpha = 0.7;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(dp.x, dp.y, nodeSize * 1.5, 0, Math.PI * 2);
-        ctx.stroke();
-    }
+    // No ring round the dragged node: it covered the spot being placed, and
+    // the drag magnifier (ui/drag-magnifier.js) shows where the node is.
 
     ctx.restore();
+}
+
+/**
+ * Where a pose's name pill goes: below the pose, at its left, as SLEAP 1.6.5
+ * puts its track label (`QtInstance.updateBox`: the bounding box's
+ * bottom-left, then a gap). Above the first node, where it used to go, it
+ * covered that node's own name. Below the lowest node only a name can be, and
+ * only so far: `computeLabelOffset` puts a name at most 0.1 x the font size
+ * below its node, or, when it moves one off its node, with its top at most
+ * its clearance (+ a half-pixel step) below it; `poseNamePillPad` keeps the
+ * pill below both.
+ *
+ * "Below" and "left" are on screen: the extremes are taken in the frame
+ * `beginUprightFrame` draws the pill in, so a rotated view's pill also sits
+ * under the pose as the user sees it.
+ *
+ * @param {({x:number,y:number}|null)[]} canvasPoints - the pose's nodes, canvas px
+ * @param {number} rad - from `uprightLabelRadians`; 0 = unrotated view
+ * @param {number} pad - clearance from the outermost nodes, canvas px
+ * @returns {{x:number,y:number}|null} the anchor in canvas px, for
+ *   `drawNamePill(..., below = true)`; null when no node is placed
+ */
+export function poseNamePillAnchor(canvasPoints, rad, pad) {
+    const c = rad ? Math.cos(rad) : 1, sn = rad ? Math.sin(rad) : 0;
+    let minU = Infinity, maxV = -Infinity;
+    for (let i = 0; i < canvasPoints.length; i++) {
+        const p = canvasPoints[i];
+        if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+        // The upright frame's axes in canvas space are R(rad) applied to x, y.
+        const u = p.x * c + p.y * sn, v = -p.x * sn + p.y * c;
+        if (u < minU) minU = u;
+        if (v > maxV) maxV = v;
+    }
+    if (!(minU < Infinity)) return null;
+    const u = minU - pad, v = maxV + pad;
+    return { x: u * c - v * sn, y: u * sn + v * c };
+}
+
+/**
+ * The clearance a pose's name pill keeps below its nodes
+ * (`poseNamePillAnchor`): the selection box's margin (3 x the node size,
+ * `drawSelectionBox`), and never less than the farthest a node's name can
+ * reach below its node (its clearance, a half-pixel step and its height),
+ * plus its outline.
+ */
+function poseNamePillPad(nodeSize, fontSize) {
+    const lw = Math.max(1, Math.round(fontSize * 0.15));
+    return Math.max(nodeSize * 3, nodeNameClearance(nodeSize, fontSize) + 0.5 + fontSize + lw / 2);
 }
 
 /**
@@ -1565,8 +1753,10 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
  * @param {string} color
  * @param {number} fontSize - already display-scaled; <= 0 draws nothing
  * @param {number} [uprightRad] - from `uprightLabelRadians`; 0 = unrotated view
+ * @param {boolean} [below] - hang the pill below `cp` (its top a few px under
+ *   it), as for a `poseNamePillAnchor`; otherwise it sits above `cp`
  */
-function drawNamePill(ctx, cp, text, color, fontSize, uprightRad) {
+function drawNamePill(ctx, cp, text, color, fontSize, uprightRad, below, avoid) {
     if (!cp || !text || !(fontSize > 0)) return;
 
     const rad = uprightRad || 0;
@@ -1579,7 +1769,7 @@ function drawNamePill(ctx, cp, text, color, fontSize, uprightRad) {
 
     const textWidth = ctx.measureText(text).width;
     const pillPad = 3;
-    const labelYOffset = fontSize * 1.5;
+    const labelYOffset = below ? -(pillPad * 2 + fontSize) : fontSize * 1.5;
     const pillX = ox - pillPad;
     const pillY = oy - labelYOffset - fontSize - pillPad;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
@@ -1590,6 +1780,12 @@ function drawNamePill(ctx, cp, text, color, fontSize, uprightRad) {
         ctx.rect(pillX, pillY, textWidth + pillPad * 2, fontSize + pillPad * 2);
     }
     ctx.fill();
+    // Node names keep clear of the pill (`placeNodeName`).
+    if (avoid) {
+        const at = avoidUp(avoid, cp.x, cp.y);
+        avoid.boxes.push({ owner: null, u0: at.u + pillX - ox, u1: at.u + pillX - ox + textWidth + pillPad * 2,
+            v0: at.v + pillY - oy, v1: at.v + pillY - oy + fontSize + pillPad * 2 });
+    }
 
     ctx.fillStyle = color;
     ctx.fillText(text, ox, oy - labelYOffset);
@@ -1820,7 +2016,14 @@ export function drawInstanceLabels(ctx, instances, skeleton, viewName, options) 
 
         var fontSize = adjustedLabelSize;
         if (fontSize <= 0) continue; // label size 0 = hidden
-        drawNamePill(ctx, firstCp, trackName, color, fontSize, uprightRad);
+        var pillPts = new Array(inst.numNodes);
+        for (let n = 0; n < inst.numNodes; n++) {
+            if (!inst.hasPoint(n)) { pillPts[n] = null; continue; }
+            pillPts[n] = toCanvas ? toCanvas(inst.getX(n), inst.getY(n)) : { x: inst.getX(n), y: inst.getY(n) };
+        }
+        drawNamePill(ctx, poseNamePillAnchor(pillPts, uprightRad, poseNamePillPad(nodeSize, fontSize)) || firstCp,
+            trackName, color, fontSize, uprightRad, true,
+            Array.isArray(options.nameLayer) ? options.nameLayer.avoid || null : null);
 
         // Draw node name labels for the selected instance
         if (instIdx === selectedInstanceIdx && skeleton && skeleton.nodes) {
@@ -1858,7 +2061,8 @@ export function drawInstanceLabels(ctx, instances, skeleton, viewName, options) 
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
                     }
                     var loff = computeLabelOffset(n, instCanvasPoints, skeleton, nodeName,
-                                                  nodeFontSize, ctx, labelRotationDeg);
+                                                  nodeFontSize, ctx, labelRotationDeg,
+                                                  nodeNameClearance(nodeSize, nodeFontSize));
                     beginUprightFrame(ctx, uprightRad, cp.x, cp.y);
                     var lx = uprightOriginX(uprightRad, cp.x) + loff.dx;
                     var ly = uprightOriginY(uprightRad, cp.y) + loff.dy;
@@ -1968,12 +2172,19 @@ export function drawInstanceTypeIndicator(ctx, points, type, options) {
 // Unlinked instance rendering
 // ============================================
 
+/** How much thicker a selected-for-grouping ungrouped pose's lines are. */
+export const ASSIGN_SELECTED_EDGE_SCALE = 2;
+
 /**
  * Draw unlinked instances with a visually distinct style:
  *   - Dashed skeleton edges
  *   - Semi-transparent nodes
  *   - "?" badge to indicate unlinked status
- *   - During assignment mode: highlighted border if selected
+ *   - Selected for grouping: the whole pose in the assignment colour (amber),
+ *     opaque, its lines `ASSIGN_SELECTED_EDGE_SCALE` times as thick, and no
+ *     ring round its nodes (removed at the owner's request: the rings covered
+ *     what was around each node; the thicker lines are the owner's choice in
+ *     their place, so amber-like track colours still show the selection)
  *
  * @param {CanvasRenderingContext2D} ctx
  * @param {UnlinkedInstance[]} unlinkedInstances - Array of UnlinkedInstance objects
@@ -2000,6 +2211,10 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
     const baseLineWidth = options.lineWidth != null ? options.lineWidth : 2;
     const baseLabelSize = options.labelSize != null ? options.labelSize : 11;
     const showLabels = options.showLabels !== false; // default true for unlinked
+    // See `drawSkeleton`'s `labelHits`.
+    const ulLabelHits = Array.isArray(options.labelHits) ? options.labelHits : null;
+    // See `drawSkeleton`'s `nameAvoid`.
+    const ulAvoid = Array.isArray(options.nameLayer) ? options.nameLayer.avoid || null : null;
     const assignmentSelectedIds = options.assignmentSelectedIds || [];
     const assignmentColor = options.assignmentColor || '#fbbf24';
     const ulColorByIdentity = !!options.colorByIdentity;
@@ -2007,7 +2222,7 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
     const ulFrameIdx = options.frameIdx != null ? options.frameIdx : null;
     // Plumbed from `InteractionManager.selectedUnlinked` but deliberately not
     // drawn: clicking an unlinked instance always adds it to
-    // `assignmentSelection` too, so the amber ring below already marks it, and
+    // `assignmentSelection` too, so its amber colour already marks it, and
     // `addToAssignmentSelection`'s toggle-off now clears both together. Kept as
     // the hook for ever distinguishing the PRIMARY (Delete-target) selection
     // from the rest of a multi-camera selection.
@@ -2082,7 +2297,12 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             ulSession, ul.cameraName, ulColorByIdentity, ulFrameIdx);
         const color = isAssignSelected ? assignmentColor : (isPredicted ? desaturateColor(baseTrackColor, 0.15) : baseTrackColor);
         const ulEdgeColor = isPredicted && !isAssignSelected ? desaturateColor(baseTrackColor, 0.3) : color;
-        const alpha = isSelected ? 0.95 : (isPredicted ? 0.8 : 0.5);
+        // While another pose is selected this one is dimmed (`dimOthers`),
+        // so the selected pose stands out by its nodes, lines and names.
+        const alpha = isSelected ? 0.95
+            : Math.min(isPredicted ? 0.8 : 0.5, options.dimOthers ? DIMMED_POSE_ALPHA : 1);
+        const ulNameColor = isSelected ? selectedNameColor(color) : '#ffffff';
+        const ulNameAlpha = !isSelected && options.dimOthers ? DIMMED_NAME_ALPHA : 1.0;
 
         // Pre-compute canvas positions
         const canvasPoints = new Array(nUlPts);
@@ -2093,6 +2313,11 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
         }
 
         const nulledNodes = instance.nulledNodes || null;
+        if (ulAvoid) {
+            const ulEdgeW = isSelected ? instLineWidth * ASSIGN_SELECTED_EDGE_SCALE : instLineWidth;
+            registerPoseObstacles(ulAvoid, instance, canvasPoints, skeleton.edges,
+                nodeNameClearance(instNodeSize, adjustedLabelSize), ulEdgeW / 2 + 1);
+        }
 
         ctx.save();
         ctx.globalAlpha = alpha;
@@ -2104,7 +2329,10 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             const instDashPattern = getLineDashPattern(instLineStyle);
             const instWedgeHalf = instLineStyle === 'wedge' ? wedgeHalfWidth(instNodeSize) : 0;
             drawSymmetryEdges(ctx, canvasPoints, nulledNodes, options);
-            ctx.lineWidth = instLineWidth;
+            // Selected for grouping: lines twice as thick, as well as amber
+            // and opaque, so the selection shows on an amber-like track
+            // colour too, without circling the nodes.
+            ctx.lineWidth = isSelected ? instLineWidth * ASSIGN_SELECTED_EDGE_SCALE : instLineWidth;
             ctx.lineCap = 'round';
             if (instDashPattern.length) ctx.setLineDash(instDashPattern);
             // Two-pass: normal edges, then grayed (nulled) edges
@@ -2146,7 +2374,7 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             const cp = canvasPoints[i];
             if (!cp) continue;
             if (nulledNodes && nulledNodes.has(i)) continue;
-            drawNodeShape(ctx, cp.x, cp.y, instNodeShape, instNodeSize, color);
+            drawNodeShape(ctx, cp.x, cp.y, instNodeShape, instNodeSize, poseNodeColor(color));
         }
         // Grayed-out (nulled) nodes
         if (nulledNodes && nulledNodes.size > 0) {
@@ -2207,17 +2435,20 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                                               ulColorByIdentity, ulFrameIdx);
             if (ulName) {
                 ctx.globalAlpha = 1.0;
-                drawNamePill(ctx, anchorCp, ulName, color, adjustedLabelSize, uprightRad);
+                drawNamePill(ctx,
+                    poseNamePillAnchor(canvasPoints, uprightRad, poseNamePillPad(instNodeSize, adjustedLabelSize)) || anchorCp,
+                    ulName, color, adjustedLabelSize, uprightRad, true, ulAvoid);
                 ctx.globalAlpha = alpha;
             }
         }
 
-        // Node name labels (never for predicted instances)
-        if (showLabels && !isPredicted) {
-            ctx.globalAlpha = 1.0;
-            ctx.fillStyle = '#ffffff';
+        // Node name labels (never for predicted instances); on top of every
+        // pose through `options.nameLayer`, as in `drawSkeleton`.
+        const paintUlNames = (fontSize) => {
+            ctx.save();
+            ctx.globalAlpha = ulNameAlpha;
+            ctx.fillStyle = ulNameColor;
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-            var fontSize = adjustedLabelSize;
             if (fontSize > 0) {
                 ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.15));
                 ctx.font = 'bold ' + fontSize + 'px sans-serif';
@@ -2229,15 +2460,16 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     var isLabelNulled = nulledNodes && nulledNodes.has(li);
                     var node2 = skeleton.nodes ? skeleton.nodes[li] : undefined;
                     var lname = typeof node2 === 'string' ? node2 : (node2 && node2.name ? node2.name : 'node_' + li);
-                    var labelOff2 = computeLabelOffset(li, canvasPoints, skeleton, lname,
-                                                       fontSize, ctx, labelRotationDeg);
+                    var labelOff2 = placeNodeName(ulAvoid, instance, li, canvasPoints, skeleton, lname,
+                                                  fontSize, ctx, labelRotationDeg,
+                                                  nodeNameClearance(instNodeSize, fontSize));
                     if (isLabelNulled) {
-                        ctx.globalAlpha = 0.4;
+                        ctx.globalAlpha = 0.4 * ulNameAlpha;
                         ctx.fillStyle = '#888888';
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
                     } else {
-                        ctx.globalAlpha = 1.0;
-                        ctx.fillStyle = '#ffffff';
+                        ctx.globalAlpha = ulNameAlpha;
+                        ctx.fillStyle = ulNameColor;
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
                     }
                     beginUprightFrame(ctx, uprightRad, lp.x, lp.y);
@@ -2246,22 +2478,24 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     ctx.strokeText(lname, ltx, lty);
                     ctx.fillText(lname, ltx, lty);
                     ctx.restore();
+                    if (ulLabelHits) {
+                        ulLabelHits.push({ instance: instance, nodeIdx: li,
+                            corners: labelCornerOffsets(labelOff2.dx, labelOff2.dy,
+                                ctx.measureText(lname).width, fontSize, uprightRad, scale,
+                                ctx.lineWidth) });
+                    }
                 }
             }
-        }
-
-        // Selection ring (assignment mode only)
-        if (isSelected) {
-            ctx.globalAlpha = 0.8;
-            ctx.strokeStyle = assignmentColor;
-            ctx.lineWidth = 2;
-            for (let i = 0; i < canvasPoints.length; i++) {
-                const cp = canvasPoints[i];
-                if (!cp) continue;
-                ctx.beginPath();
-                ctx.arc(cp.x, cp.y, instNodeSize * 2, 0, Math.PI * 2);
-                ctx.stroke();
+            ctx.restore();
+        };
+        if (showLabels && !isPredicted) {
+            const fs = adjustedLabelSize;
+            if (Array.isArray(options.nameLayer)) {
+                const paint = () => paintUlNames(fs);
+                paint.first = isSelected;
+                options.nameLayer.push(paint);
             }
+            else paintUlNames(fs);
         }
 
         ctx.restore();
@@ -2297,7 +2531,6 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
  * @param {boolean} [options.showLabels]      - Show node labels (default false)
  * @param {boolean} [options.showLegend]      - Show legend (default true)
  * @param {Object|null}  [options.selectedInstanceGroup] - Currently selected InstanceGroup, or null
- * @param {number}       [options.selectedNodeIdx]       - Currently selected node index, or -1
  * @param {Object|null}  [options.hoveredNode]           - { viewName, instanceGroupIdx, nodeIdx } or null
  * @param {Object|null}  [options.dragInfo]              - { viewName, nodeIdx, currentPos } or null
  * @param {UnlinkedInstance[]} [options.unlinkedInstances] - Unlinked instances for this view
@@ -2328,6 +2561,38 @@ export const TRAIL_SHADES = [
  * color, so it reads as part of the current skeleton.
  */
 export const DEFAULT_TRAIL_SHADE = 'dark';
+
+/**
+ * The shade a pose's NODES are drawn in, against its lines in the pose's own
+ * colour, so nodes stand out from edges: the same 'dark' shade as the default
+ * node trail and the reprojections' "Dark" node colour (`trailColor`). Used
+ * for labelled poses, predictions and ungrouped poses; reprojections keep
+ * their own Node Color setting.
+ */
+export const POSE_NODE_SHADE = 'dark';
+
+/**
+ * While a pose is selected every other pose is drawn at this opacity, and its
+ * names at `DIMMED_NAME_ALPHA`, so the selected pose's nodes, lines and names
+ * stand out without changing its colours (the owner chose this over bigger
+ * nodes or a border). Nothing selected: nothing is dimmed.
+ */
+export const DIMMED_POSE_ALPHA = 0.4;
+export const DIMMED_NAME_ALPHA = 0.6;
+
+/**
+ * The selected pose's node names: a light tint of its colour (`hex` 60 % of
+ * the way to white), with the same dark outline as every name, where every
+ * other name is white.
+ */
+export function selectedNameColor(hex) {
+    return brightenColor(hex, 0.6);
+}
+
+/** A pose's node colour for its colour `hex`: `hex` in `POSE_NODE_SHADE`. */
+export function poseNodeColor(hex) {
+    return trailColor(hex, POSE_NODE_SHADE);
+}
 
 /** The TRAIL_SHADES entry named `key`, or null. */
 export function trailShadeFor(key) {
@@ -2649,6 +2914,20 @@ export function groupReprojection(group, viewName, camera) {
 }
 
 /**
+ * Whether the selected animal (`group`, an InstanceGroup) is drawn in
+ * `viewName`: a pose of it there, or its reprojection there while
+ * reprojections are shown. Other animals are dimmed only then.
+ */
+function selectedAnimalInView(group, viewName, showReprojected) {
+    if (!group) return false;
+    if (group.getInstance && group.getInstance(viewName)) return true;
+    if (!showReprojected) return false;
+    if (group.getReprojectedInstance && group.reprojectedInstances && group.reprojectedInstances.size > 0 &&
+        group.getReprojectedInstance(viewName)) return true;
+    return !!(group.reprojections && group.reprojections[viewName]);
+}
+
+/**
  * The trail window: the last `trailLength`+1 PRESENT frames <= `frameIdx`,
  * nearest first (index 0 = current) — sparse-aware, like SLEAP.
  *
@@ -2718,7 +2997,6 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
     const selectedInstanceGroup = options.selectedInstanceGroup || null;
     const selectedReprojected   = options.selectedReprojected || false;
-    const selectedNodeIdx       = options.selectedNodeIdx != null ? options.selectedNodeIdx : -1;
     const hoveredNode           = options.hoveredNode || null;
     const dragInfo              = options.dragInfo || null;
 
@@ -2757,8 +3035,25 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
     const symmetryLineWidth = scaleSize(options.symmetryEdgeWeight, 1);
 
     // Build per-type render option sets with geometry info
+    // Node names, queued by every pose's draw and painted after step 7, so no
+    // node (another pose's, or the drag preview's) covers a name.
+    // Names also keep clear of every pose's nodes and lines, of each other and
+    // of the track-name pills (`placeNodeName`); the selected pose's are
+    // placed first, so they keep their usual spots.
+    const nameLayer = [];
+    nameLayer.avoid = makeNameAvoid(uprightLabelRadians(geoOpts));
+    // A selected animal (its pose or its reprojection) dims every OTHER
+    // animal's poses, as the owner chose: only in a view where the selected
+    // animal is drawn (else nothing would stand out), never its own pose or
+    // reprojection, and not while grouping, where the poses left to click
+    // must stay plain. See DIMMED_POSE_ALPHA.
+    const grouping = !!options.assignmentMode ||
+        (Array.isArray(options.assignmentSelectedIds) && options.assignmentSelectedIds.length > 0);
+    const dimOthers = !grouping && selectedAnimalInView(selectedInstanceGroup, viewName, showReprojected);
+    const otherAnimal = (group) => dimOthers && group !== selectedInstanceGroup;
     function makeRenderOpts(typeOpts) {
         const o = Object.assign({}, typeOpts, geoOpts);
+        o.nameLayer = nameLayer;
         if (sizeScale !== 1) {
             o.nodeSize = scaleSize(o.nodeSize, 4);
             o.lineWidth = scaleSize(o.lineWidth, 2);
@@ -2850,22 +3145,27 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 // Shared by both branches below (materialized Instance vs. raw
                 // reprojection fallback) so the Visibility panel's reprojection
                 // color setting applies regardless of which one a group takes.
+                // A selected reprojection is drawn as any other, plus a dashed
+                // box in its group's colour (below), as a selected pose is
+                // (step 5). It used to be repainted white.
                 var isSelected = selectedReprojected && selectedInstanceGroup && selectedInstanceGroup === group;
-                var reprojXColor = isSelected ? '#ffffff'
-                    : reprojNodeColor === 'black' ? '#000000'
+                var reprojXColor = reprojNodeColor === 'black' ? '#000000'
                     : reprojNodeColor === 'track' ? reprojTrackColor
                     // From the Brightness-adjusted color, so nodes stay darker
                     // than their edges at any Brightness.
                     : reprojNodeColor === 'dark' ? trailColor(reprojTrackColor, 'dark')
                     : '#ffffff';
 
+                var reprojDim = otherAnimal(group);
                 if (reprojInst) {
                     drawSkeleton(ctx, reprojInst, skeleton, Object.assign({}, reprojRender, {
                         color: reprojXColor,
-                        edgeColor: isSelected ? '#ffffff' : reprojTrackColor,
+                        edgeColor: reprojTrackColor,
                         lineStyle: reprojOpts.lineStyle || 'solid',
                         nodeShape: reprojOpts.nodeStyle || 'circle',
-                    }));
+                    }, reprojDim ? { alpha: Math.min(reprojRender.alpha != null ? reprojRender.alpha : 1, DIMMED_POSE_ALPHA),
+                        labelAlpha: DIMMED_NAME_ALPHA } : null,
+                    isSelected ? { nameColor: selectedNameColor(reprojTrackColor), namesFirst: true } : null));
 
                     if (reprojOpts.showLabels) {
                         const trackNames = session && session.tracks ? session.tracks : [];
@@ -2886,6 +3186,15 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                             color: reprojXColor,
                             edgeColor: reprojTrackColor,
                             nodeShape: reprojOpts.nodeStyle || 'circle',
+                        }, reprojDim ? { alpha: Math.min(reprojRender.alpha != null ? reprojRender.alpha : 0.85, DIMMED_POSE_ALPHA) } : null));
+                    }
+                }
+                if (isSelected) {
+                    var selReprojPts = reprojInst ? reprojInst.toPointsArray()
+                        : (group.reprojections ? group.reprojections[viewName] : null);
+                    if (selReprojPts) {
+                        drawSelectionBox(ctx, selReprojPts, Object.assign({}, reprojRender, {
+                            color: trackBaseColor,
                         }));
                     }
                 }
@@ -2930,15 +3239,18 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             var isSelected = !selectedReprojected && selectedInstanceGroup &&
                 selectedInstanceGroup.getInstance &&
                 selectedInstanceGroup.getInstance(viewName) === inst;
-            var drawColor = isSelected ? '#ffffff' : desaturateColor(baseColor, 0.2);
-            var drawAlpha = isSelected ? 1.0 : 0.85;
+            // A selected pose keeps its colours, as in SLEAP 1.6.5; the
+            // selection box (step 5) marks it.
+            var drawColor = poseNodeColor(desaturateColor(baseColor, 0.2));
+            var drawAlpha = isSelected ? 1.0 : (otherAnimal(parentGroup || null) ? DIMMED_POSE_ALPHA : 0.85);
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, predictedRender, {
                 color: drawColor,
-                edgeColor: isSelected ? '#ffffff' : desaturateColor(baseColor, 0.4),
+                edgeColor: desaturateColor(baseColor, 0.4),
                 alpha: drawAlpha,
                 lineStyle: predictedOpts.postLineStyle || 'solid',
                 nodeShape: predictedOpts.nodeStyle || 'x',
-            }));
+            }, isSelected ? { nameColor: selectedNameColor(baseColor), namesFirst: true }
+                : otherAnimal(parentGroup || null) ? { labelAlpha: DIMMED_NAME_ALPHA } : null));
 
             predictedInstances.push(inst);
             predictedBaseColors.push(baseColor);
@@ -2977,7 +3289,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
     // 3b. Unlinked predicted instances
     if (unlinkedInstances.length > 0) {
-        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, {
+        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, { dimOthers: dimOthers,
             typeFilter: 'predicted',
             colorByIdentity: colorByIdentity,
             session: session,
@@ -2996,15 +3308,20 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
             var parentGroup = instToGroup.get(inst);
             var baseColor = parentGroup ? getGroupColor(parentGroup, session, colorByIdentity, _frameIdx, viewName) : getInstanceColor(inst, session, viewName, colorByIdentity, _frameIdx);
-            var isSelected = !selectedReprojected && selectedInstanceGroup &&
+            // A selected pose keeps its colours, as in SLEAP 1.6.5; the
+            // selection box (step 5) marks it, the other poses are dimmed and
+            // its names take a tint of its colour.
+            var userSelected = !selectedReprojected && selectedInstanceGroup &&
                 selectedInstanceGroup.getInstance &&
                 selectedInstanceGroup.getInstance(viewName) === inst;
-            var drawColor = isSelected ? '#ffffff' : baseColor;
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, userRender, {
-                color: drawColor,
+                color: poseNodeColor(baseColor),    // nodes darker than ...
+                edgeColor: baseColor,               // ... the lines
                 lineStyle: userOpts.postLineStyle || 'solid',
                 nodeShape: userOpts.nodeStyle || 'circle',
-            }));
+                labelHits: options.labelHits || null,
+            }, userSelected ? { nameColor: selectedNameColor(baseColor), namesFirst: true }
+                : otherAnimal(parentGroup || null) ? { alpha: DIMMED_POSE_ALPHA, labelAlpha: DIMMED_NAME_ALPHA } : null));
 
             userInstances.push(inst);
             userBaseColors.push(baseColor);
@@ -3042,49 +3359,45 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
 
     // 4b. Unlinked user instances
     if (unlinkedInstances.length > 0) {
-        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, {
+        drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, Object.assign({}, userRender, unlinkedOpts, { dimOthers: dimOthers,
             typeFilter: 'user',
+            labelHits: options.labelHits || null,
             colorByIdentity: colorByIdentity,
             session: session,
             frameIdx: _frameIdx,
         }));
     }
 
-    // The highlight retraces a group member's edges, so it takes that member's
-    // edge style and, for a wedge, its width.
-    const highlightEdgeOpts = (inst) => {
-        const isPredicted = inst.type === 'predicted';
-        return {
-            lineStyle: (isPredicted ? predictedOpts : userOpts).postLineStyle,
-            wedgeNodeSize: (isPredicted ? predictedRender : userRender).nodeSize,
-        };
-    };
-
-    // 5. Selection highlight
-    if (selectedInstanceGroup && !selectedReprojected) {
+    // 5. Selection: as in SLEAP 1.6.5, a dashed box round the pose in its own
+    // colour; the pose itself is drawn as it always is (steps 3 and 4). It used
+    // to be repainted white, which the owner did not like.
+    const selColor = selectedInstanceGroup
+        ? getGroupColor(selectedInstanceGroup, session, colorByIdentity, _frameIdx, viewName)
+        : null;
+    const selBoxed = !!(selectedInstanceGroup && !selectedReprojected);
+    if (selBoxed) {
         const selInst = selectedInstanceGroup.getInstance
             ? selectedInstanceGroup.getInstance(viewName)
             : (selectedInstanceGroup.instances ? selectedInstanceGroup.instances[viewName] : null);
         if (selInst && selInst.numNodes > 0) {
-            drawSelectionHighlight(ctx, selInst.toPointsArray(), skeleton, Object.assign({}, userRender, highlightEdgeOpts(selInst), {
-                color: '#ffffff',
-                selectedNodeIdx: selectedNodeIdx,
-                nulledNodes: selInst.nulledNodes || null,
+            drawSelectionBox(ctx, selInst.toPointsArray(), Object.assign({}, userRender, {
+                color: selColor,
             }));
         }
     }
 
-    // 5b. Edit Group highlight — white ring around all group member instances
+    // 5b. Edit Group: the group being edited is marked as a selection is (step
+    // 5), with a dashed box in its own colour, and drawn as it always is. It
+    // used to be repainted white, as a selected pose was. One box only when it
+    // is also the selected group.
     var editGroupTarget = options.editGroupTarget || null;
-    if (editGroupTarget) {
+    if (editGroupTarget && !(selBoxed && editGroupTarget === selectedInstanceGroup)) {
         var egInst = editGroupTarget.getInstance
             ? editGroupTarget.getInstance(viewName)
             : null;
         if (egInst && egInst.numNodes > 0) {
-            drawSelectionHighlight(ctx, egInst.toPointsArray(), skeleton, Object.assign({}, userRender, highlightEdgeOpts(egInst), {
-                color: '#ffffff',
-                selectedNodeIdx: -1,
-                nulledNodes: egInst.nulledNodes || null,
+            drawSelectionBox(ctx, egInst.toPointsArray(), Object.assign({}, userRender, {
+                color: getGroupColor(editGroupTarget, session, colorByIdentity, _frameIdx, viewName),
             }));
         }
     }
@@ -3098,9 +3411,17 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             : (selectedInstanceGroup.instances ? selectedInstanceGroup.instances[viewName] : null);
         if (dragInst && dragInst.numNodes > 0) {
             drawDragPreview(ctx, dragInst.toPointsArray(), dragInfo.nodeIdx, dragInfo.currentPos, skeleton,
-                Object.assign({}, userRender, { color: '#ffffff' }));
+                Object.assign({}, userRender, {
+                    color: selColor || '#ffffff',
+                    nodeColor: selColor ? poseNodeColor(selColor) : '#ffffff',
+                }));
         }
     }
+
+    // 7.1 Node names, on top of everything above: the selected pose's first,
+    // so they take their usual spots and the others make way.
+    for (let i = 0; i < nameLayer.length; i++) if (nameLayer[i].first) nameLayer[i]();
+    for (let i = 0; i < nameLayer.length; i++) if (!nameLayer[i].first) nameLayer[i]();
 
     // 7.4 The 2D pose check's marks (Track All; pose/pose-check.js): "?" by an
     // uncommon prediction, "✕" and a dashed box around an outlier. On the

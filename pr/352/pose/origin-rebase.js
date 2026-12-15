@@ -66,9 +66,9 @@
 //
 // DOM-free, so it is testable directly.
 
-import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics } from './origin-frame.js?v=895efb84b914';
+import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics, cageInOriginFrame } from './origin-frame.js?v=d8e117bba97f';
 import { points3dNodeCount, hasPoint3d, pooledPoints3d, isPoints3dFromFile, markPoints3dFromFile,
-    unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js?v=895efb84b914';
+    unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js?v=d8e117bba97f';
 
 /**
  * The SESSION-scoped tally fields — exactly what one `perSession` record
@@ -411,6 +411,8 @@ export async function planOriginRebase(sessions, model, frame, opts) {
     var cameraPlans = [];
     /** @type {Array<{instance3d:Object, next:Float64Array, nextUnsmoothed:Float64Array|null}>} */
     var outsideGroupPlans = [];
+    /** @type {Array<{session:Object, next:Object}>} */
+    var cagePlans = [];
 
     var cancelled = false;
     async function tick() {
@@ -497,6 +499,11 @@ export async function planOriginRebase(sessions, model, frame, opts) {
     for (var sj = 0; sj < list.length && !cancelled; sj++) {
         var s2 = list[sj];
         if (!s2 || !s2.cameras) continue;
+        // A campy cage (`session.campyCage`) is in its calibration's world, so
+        // it moves with the cameras: corners as points, up as a direction.
+        // Left behind, the 3D view would stand on a floor in the old frame and
+        // the outlines' mirrors would be in the wrong place.
+        if (s2.campyCage) cagePlans.push({ session: s2, next: cageInOriginFrame(s2.campyCage, frame) });
         for (var ci = 0; ci < s2.cameras.length && !cancelled; ci++) {
             var cam = s2.cameras[ci];
             var reb = rebaseExtrinsics(cam.rotationMatrix, cam.tvec, frame);
@@ -525,6 +532,7 @@ export async function planOriginRebase(sessions, model, frame, opts) {
         tally: tally,
         groups: groupPlans,
         outsideGroups: outsideGroupPlans,
+        cages: cagePlans,
         nodes: nodePlans,
         fits: fitPlans,
         cameras: cameraPlans,
@@ -572,6 +580,9 @@ export function applyOriginRebase(plan) {
         var f = plan.fits[i];
         f.plane.planeFit.centroid = f.centroid;
         f.plane.planeFit.normal = f.normal;
+    }
+    for (i = 0; i < (plan.cages || []).length; i++) {
+        plan.cages[i].session.campyCage = plan.cages[i].next;
     }
     for (i = 0; i < plan.cameras.length; i++) {
         // Through `setExtrinsics`, which drops the memoized rotation /

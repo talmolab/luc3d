@@ -1,9 +1,21 @@
-"""End-to-end check on a synthetic 3-camera rig: simulate a board (random motion, plus a
-still test recording), run the study, and require the calibration to come back close
-to the truth. About two minutes on 8+ cores."""
+"""End-to-end checks.
+
+1. A synthetic 3-camera rig: simulate a board (random motion, plus a still test
+   recording), run the study, and require the calibration to come back close to the
+   truth. About two minutes on 8+ cores. The simulation writes detections, not videos,
+   so it never decodes a video.
+2. With a calibrat3 checkout (``--calibrat3``): real pixels in HEVC, as campy records.
+   calibrat3's ``sample_session`` (4 cameras, 21 frames of a printed board) is re-encoded
+   with x265 (B-frames, fragmented MP4) into campy's layout,
+   ``<camera>/calibration_images/0.mp4``, and run through the study with both engines and
+   2 splits. Every calibration must succeed with a low reprojection error, and calibrat3
+   must read the HEVC videos themselves (linked; the splits by ``--frames``), never an
+   H.264 copy. About a minute. Needs ffmpeg with libx265."""
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import tempfile
 from argparse import Namespace
 from pathlib import Path
@@ -26,9 +38,44 @@ def _look_at(pos, target):
     return cv2.Rodrigues(R)[0].ravel(), -R @ pos
 
 
-def main(keep: Path | None = None) -> bool:
+def main(keep: Path | None = None, calibrat3: Path | None = None) -> bool:
     root = keep or Path(tempfile.mkdtemp(prefix="board_study_selftest_"))
     root.mkdir(parents=True, exist_ok=True)
+    ok = cpus()
+    ok = simulated(root) and ok
+    if calibrat3 is None:
+        print("HEVC check skipped: give --calibrat3 <checkout> (its sample_session is the footage)")
+    else:
+        ok = hevc(root, Path(calibrat3).expanduser()) and ok
+    print("SELFTEST", "PASSED" if ok else "FAILED", f"(files in {root})")
+    (root / "selftest.json").write_text(json.dumps({"ok": bool(ok)}))
+    return bool(ok)
+
+
+def cpus() -> bool:
+    """Worker pools take the CPUs this process was given, not the whole machine's (a Slurm
+    job of 16 CPUs on a 144-CPU node). Checked where the share can be set (Linux)."""
+    import os
+    import detect
+    if not hasattr(os, "sched_setaffinity"):
+        print("CPU share check skipped: this system has no sched_setaffinity (Linux only)")
+        return True
+    before = os.sched_getaffinity(0)
+    if len(before) < 3:
+        print(f"CPU share check skipped: only {len(before)} CPUs here")
+        return True
+    try:
+        os.sched_setaffinity(0, sorted(before)[:2])
+        got = detect.default_workers()
+    finally:
+        os.sched_setaffinity(0, before)
+    ok = got == 1
+    print(f"CPU share: given 2 of {os.cpu_count()} CPUs, detection would start {got} worker(s)"
+          + ("" if ok else "  <- FAILED (expected 1)"))
+    return ok
+
+
+def simulated(root: Path) -> bool:
     K = np.array([[900.0, 0, 640], [0, 900, 512], [0, 0, 1]])
     cams = []
     for i, ang in enumerate((0, 120, 240)):
@@ -50,6 +97,65 @@ def main(keep: Path | None = None) -> bool:
         print(f"{c['take']}: 3D error vs truth {t:.3f} mm, held-out ruler error {g:.3f} %, "
               f"reprojection {c['self']['median_px']:.3f} px")
         ok &= t < 0.5 and g < 0.5 and c["self"]["median_px"] < 0.5
-    print("SELFTEST", "PASSED" if ok else "FAILED", f"(files in {root})")
-    (root / "selftest.json").write_text(json.dumps({"ok": bool(ok)}))
+    print("simulated rig:", "passed" if ok else "FAILED")
+    return bool(ok)
+
+
+def _probe(video: Path) -> dict:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=codec_name,has_b_frames,nb_read_frames", "-count_frames", "-of", "json", str(video)],
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out)["streams"][0]
+
+
+def hevc(root: Path, calibrat3: Path) -> bool:
+    """calibrat3's sample session as campy-style HEVC, through the study with both engines."""
+    src = calibrat3 / "sample_session"
+    vids = sorted(src.glob("*.mp4"))
+    if not vids or not (src / "board.toml").exists():
+        print(f"HEVC check FAILED: no sample_session videos and board.toml in {src}")
+        return False
+    enc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    if "libx265" not in enc:
+        print("HEVC check FAILED: this ffmpeg has no libx265 encoder")
+        return False
+    take = root / "hevc" / "sample-hevc"
+    if take.exists():
+        shutil.rmtree(take)
+    for v in vids:
+        dst = take / v.stem / "calibration_images" / "0.mp4"  # campy names every video 0.mp4
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(v), "-an", "-c:v", "libx265", "-crf", "10",
+                        "-x265-params", "bframes=3:log-level=error", "-pix_fmt", "yuv420p", "-tag:v", "hvc1",
+                        "-movflags", "frag_keyframe+empty_moov", str(dst)], check=True)
+    shutil.copy(src / "board.toml", take / "board.toml")
+    ok = True
+    for v in vids:
+        want = _probe(v)["nb_read_frames"]
+        got = _probe(take / v.stem / "calibration_images" / "0.mp4")
+        good = got["codec_name"] == "hevc" and int(got["has_b_frames"]) > 0 and got["nb_read_frames"] == want
+        print(f"  {v.stem}: {got['codec_name']}, B-frames {got['has_b_frames']}, {got['nb_read_frames']} of {want} frames")
+        ok &= good
+    (root / "hevc" / "study.toml").write_text(f'[study]\nname = "self-test: HEVC"\n\n[[take]]\nid = "sample-hevc"\n'
+                                              f'rig = "sample"\nsession = "sample"\npath = "{take}"\n')
+    res = study.run(root / "hevc" / "study.toml", root / "hevc" / "out", ("anipose", "calibrat3"), splits=2,
+                    block_s=0.2, prefixes=(), calibrat3=calibrat3)
+    recs = res["calibrations"]
+    want_variants = {("anipose", "full"), ("calibrat3", "full"), ("calibrat3", "split1of2"), ("calibrat3", "split2of2")}
+    have = {(c["engine"], c["variant"]) for c in recs if not c.get("failed")}
+    if not want_variants <= have:
+        print("  missing or failed:", sorted(want_variants - have), [c.get("failed") for c in recs if c.get("failed")])
+        ok = False
+    for c in recs:
+        if c.get("failed"):
+            continue
+        line = f"  {c['engine']}/{c['variant']}: study reprojection {c['self']['median_px']:.3f} px"
+        good = c["self"]["median_px"] < 1.0
+        if c["engine"] == "calibrat3":
+            own = c.get("calibrat3_reprojection_median_px", float("nan"))
+            line += f", calibrat3's own {own:.3f} px, input: {c.get('calibrat3_input')}"
+            good &= own < 0.2 and c.get("calibrat3_input") == "linked videos"
+        print(line + ("" if good else "  <- FAILED"))
+        ok &= good
+    print("HEVC:", "passed" if ok else "FAILED")
     return bool(ok)

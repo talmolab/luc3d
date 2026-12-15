@@ -658,6 +658,30 @@ console.log('\n14. 3D read from a file is still marked as from a file');
     check(!isPoints3dFromFile(p.groups.gUser.points3d), 'and a group that was not from a file does not gain it');
 }
 
+console.log('\n15. A campy cage moves with its cameras');
+{
+    // `session.campyCage` (the arena floor, pose/cage-mirrors.js) is in the
+    // calibration's world: the 3D view stands on it and the outlines mirror
+    // across it. Corners take p' = R·p + t, up only R, so every corner keeps
+    // its place in front of each camera. A session left out keeps its cage.
+    const p = buildProject();
+    const cage = { corners: [[-50, -40, 230], [50, -40, 228], [50, 40, 226], [-50, 40, 228]], up: [0, 0.02, -0.9998], height: 100, units: 'mm' };
+    p.sessions[0].campyCage = cage;
+    p.sessions[1].campyCage = JSON.parse(JSON.stringify(cage));
+    const camA = p.sessions[0].cameras[0];
+    const before = cage.corners.map(c => toCamera(camA, c));
+    const plan = await planOriginRebase([p.sessions[0]], p.model, FRAME);
+    check(p.sessions[0].campyCage === cage && cage.corners[0][2] === 230, 'planning leaves the cage alone');
+    applyOriginRebase(plan);
+    const moved = p.sessions[0].campyCage;
+    check(moved !== cage && moved.height === 100 && moved.units === 'mm', 'the session gets a new cage, its height and units kept');
+    check(moved.corners.every((c, i) => toCamera(camA, c).every((v, j) => near(v, before[i][j], 1e-6))),
+        'each corner is where it was in front of the camera');
+    const wantUp = mulMat3Vec3(FRAME.R, cage.up);
+    check(moved.up.every((v, j) => near(v, wantUp[j], 1e-12)), 'up is rotated, not translated');
+    check(p.sessions[1].campyCage.corners[0][2] === 230, 'a session left out keeps its cage where it was');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 console.log(failed === 0 ? 'PASS' : 'FAIL');
 process.exit(failed === 0 ? 0 : 1);
