@@ -6288,7 +6288,7 @@ same instance, so nothing is armed for **Delete** without the amber colour sayin
 amber colour and lines `ASSIGN_SELECTED_EDGE_SCALE` (2) times as thick already
 mark it, the thick lines so an amber-like track colour still shows it; the amber ring that once circled each of its
 nodes was removed at the owner's request, as was the white pair of rings
-`drawSelectionHighlight` drew round a grouped pose's last-clicked node: they
+the since-removed `drawSelectionHighlight` drew round a grouped pose's last-clicked node: they
 covered what was around the node. Test: `tests/test-selection-no-rings.mjs`); it is kept as the hook for a PRIMARY selection
 within a multi-camera one. Tests: `tests/test-assignment.js` "Assignment -
 deselect clears the Delete target too".
@@ -7361,8 +7361,7 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   as a triangle from its source node to a tip on its destination:
   `wedgeHalfWidth(nodeSize)` (half the node radius) each side at the source,
   half-opacity fill, full-colour outline at the edge weight. `drawSkeleton`,
-  `drawReprojectedSkeleton`, `drawUnlinkedInstances` and
-  `drawSelectionHighlight` (`options.wedgeNodeSize`) share `traceEdge` +
+  `drawReprojectedSkeleton` and `drawUnlinkedInstances` share `traceEdge` +
   `paintEdges`; `drawDragPreview` stays lines. `ui/interaction.js` hit-tests the
   same shape. Test: `tests/e2e/edge-style-wedge.mjs`.
 - Symmetry edges: `symmetricNodePairs(names)` finds left/right node pairs from
@@ -7471,21 +7470,20 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   axis-aligned bounding box). Covered by `tests/test-labels.js` and
   `tests/e2e/label-size-rotation-invariant.mjs`.
 - Skeleton drawing: `drawSkeleton`, `drawReprojectedSkeleton`,
-  `drawReprojectionErrors`, `drawSelectionHighlight`, `drawSelectionBox`,
+  `drawReprojectionErrors`, `drawSelectionBox`,
   `drawHoverHighlight`, `drawDragPreview`, `drawInstanceLabels`,
   `drawInstanceTypeIndicator`, `drawUnlinkedInstances`, `drawViewNameLabel`.
   **A selected pose keeps its own colours**, as in SLEAP 1.6.5: steps 3 and 4
   of `drawFrameOverlays` draw it as any other, and step 5 adds
   `drawSelectionBox` (a dashed box round its points in its `getGroupColor`
   colour, 0.8 opacity, SLEAP's `QtInstance.updateBox`); the drag preview takes
-  that colour too. It used to be repainted white (`drawSelectionHighlight`),
+  that colour too. It used to be repainted white (`drawSelectionHighlight`,
+  removed once nothing called it),
   which the owner did not like. The group being edited in Edit Group mode is
   marked the same way (step 5b: one box, also when it is the selected group).
   So is a selected reprojection (step 2: drawn with its own Node Color and
   line colour, plus the box in its group's colour). Nothing selected is
-  painted white any more. The app no longer calls `drawSelectionHighlight`; it stays
-  exported because `tests/test-2026-03-09-changes.js` and the rings test call
-  it. Test:
+  painted white any more. Test:
   `tests/test-selection-no-rings.mjs` §3–5.
   **A pose's nodes are darker than its lines** (`POSE_NODE_SHADE` = 'dark',
   `poseNodeColor(hex)` = `trailColor(hex, 'dark')`: the default node trail's
