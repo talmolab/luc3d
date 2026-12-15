@@ -263,6 +263,9 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
             // which leaves `shape` empty (patch `(video frame count)`).
             fileFrames: (v.backendMetadata && v.backendMetadata.lucidFileFrames) || 0,
             embedded: embedded,
+            // An image sequence's whole list (`filename` above is its first image), for
+            // the load's status and a save (import-export/image-list-video.js).
+            imageFiles: !embedded && Array.isArray(v.filename) ? v.filename.slice() : null,
             dataset: (v.backendMetadata && v.backendMetadata.dataset) != null ? v.backendMetadata.dataset : null,
             // The whole record, for a video a save writes back as it found it
             // (outside-frames.js).

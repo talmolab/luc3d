@@ -11,6 +11,7 @@ import {
     getInstanceGroupsForFrame, ensureLazyFrameData,
 } from '../pose/triangulation.js';
 import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js';
+import { imageListOf, imageListNote } from './image-list-video.js';
 import { parseSlpViaSleapIO, parsePoints3dH5, pickFiles } from './file-io.js';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
@@ -352,6 +353,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var openedSessions = [];
         // Picked videos that matched no camera, per session, for the status.
         var unboundVideoWarn = [];
+        // Cameras left without images because their video is a list of image files, per session.
+        var imageListWarn = [];
         for (var slpSessIdx = 0; slpSessIdx < numSlpSessions; slpSessIdx++) {
         showLoading('Building session ' + (slpSessIdx + 1) + '/' + numSlpSessions + '...');
         await new Promise(function (r) { setTimeout(r, 0); });
@@ -490,7 +493,15 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             // Prompt for session folder — with parent directory option for multi-session
             var videoFiles;
             var currentSessName = session.name || 'Session';
-            if (slpParentFilesMap && slpParentFilesMap.has(currentSessName)) {
+            // Every camera's video is a list of separate images (SLEAP's ImageVideo):
+            // the prompt keeps only video files, so no answer could give them their
+            // images. The final status says why there are none (image-list-video.js).
+            var allImageLists = cameras.length > 0 && cameras.every(function (c) {
+                return !!imageListOf(session.fileVideos && session.fileVideos.get(c.name));
+            });
+            if (allImageLists) {
+                videoFiles = null;
+            } else if (slpParentFilesMap && slpParentFilesMap.has(currentSessName)) {
                 // Already resolved from parent directory pick
                 videoFiles = slpParentFilesMap.get(currentSessName);
             } else if (slpParentFilesMap) {
@@ -792,6 +803,15 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 session.videoFileIndices.push(svfi);
             }
         }
+        // Cameras still without a video whose video is a list of image files: say why.
+        var listNote = imageListNote(session.fileVideos, cameras.map(function (c) { return c.name; })
+            .filter(function (cn) {
+                return !session.videoFileIndices.some(function (k) {
+                    var vfk = state.videoFiles[k];
+                    return (vfk.assignedCamera || vfk.name) === cn;
+                });
+            }));
+        if (listNote) imageListWarn.push({ session: session, text: listNote });
 
         } // end session loop
 
@@ -918,6 +938,11 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         });
         var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
         if (outsideNote) loadWarn.push(outsideNote);
+        // Cameras whose video is a list of separate images, which LUC3D does not show.
+        imageListWarn.forEach(function (u) {
+            if (state.sessions.indexOf(u.session) < 0) return;
+            loadWarn.push(state.sessions.length > 1 ? u.session.name + ': ' + u.text : u.text);
+        });
         // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
         state.sessions.forEach(function (cs) {
             var cageNote = provenanceCageNote(cs, state.sessions.length > 1);
