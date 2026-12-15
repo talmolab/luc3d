@@ -12,10 +12,11 @@
  * rested for 200 ms: "latency with changes to the node label text size".
  *
  * Measured here through the real wheel handler and the real render path:
- *   1. the frame painted right after one wheel step shows the names at their
- *      size (read in a rAF queued from a bubble-phase wheel listener, which
- *      runs after any rAF the app queued from its own handler), and how long
- *      the names took to get back to their size;
+ *   1. the frame painted right after one wheel step already shows the names
+ *      at the size they settle at for that zoom (read in a rAF queued from a
+ *      bubble-phase wheel listener, which runs after any rAF the app queued
+ *      from its own handler; settled = 400 ms later, past the old debounce),
+ *      and how long they took to get there;
  *   2. a wheel step over one view redraws that view only (a redraw per step
  *      must not redraw every camera of an 8-camera project);
  *   3. a burst of wheel events within one frame redraws once;
@@ -36,7 +37,12 @@ const server = await startServer(repoRoot);
 const PORT = server.port;
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
-const TOL = 0.02; // 2 %: one wheel notch is 10 %
+// Names are drawn in whole backing pixels, so at a given zoom their size can
+// sit ~2 % off the label size (12.24 px for 12 at zoom 1.21); "at size" allows
+// 5 %. Lag is checked against the size the names settle at, at the same zoom
+// (LAG_TOL): one wheel notch is 10 %, the zooms in §3–§4 25–46 %.
+const TOL = 0.05;
+const LAG_TOL = 0.005;
 
 let browser;
 try {
@@ -142,20 +148,19 @@ try {
 
     // ---- 1. one wheel step: the next painted frame has the names at size ----
     async function wheelStep(deltaY) {
-        await page.evaluate(({ want, TOL }) => {
+        await page.evaluate(({ LAG_TOL }) => {
             window.__drawsBefore = Object.assign({}, window.__draws);
             window.__watch = new Promise((resolve) => {
                 const onWheel = () => {
                     window.removeEventListener('wheel', onWheel);
                     const t0 = performance.now();
-                    let first = null;
+                    const samples = [];
                     const tick = () => {
-                        const px = window.__namePx('camA');
-                        if (first == null) first = px;
-                        const dt = performance.now() - t0;
-                        if (Math.abs(px - want) <= want * TOL) resolve({ first, settledMs: dt });
-                        else if (dt > 1500) resolve({ first, settledMs: Infinity });
-                        else requestAnimationFrame(tick);
+                        samples.push([performance.now() - t0, window.__namePx('camA')]);
+                        if (samples[samples.length - 1][0] < 400) { requestAnimationFrame(tick); return; }
+                        const settled = samples[samples.length - 1][1];
+                        const at = samples.find(([, px]) => Math.abs(px - settled) <= settled * LAG_TOL);
+                        resolve({ first: samples[0][1], settled, settledMs: at ? at[0] : Infinity });
                     };
                     requestAnimationFrame(tick);
                 };
@@ -163,7 +168,7 @@ try {
                 // handler, so this rAF is queued after any the app queued.
                 window.addEventListener('wheel', onWheel);
             });
-        }, { want, TOL });
+        }, { LAG_TOL });
         const [x, y] = await cellCentre('camA');
         await page.mouse.move(x, y);
         await page.mouse.wheel(0, deltaY);
@@ -174,10 +179,12 @@ try {
         const zBefore = await page.evaluate(() => window.__view('camA').zoom.scale);
         const r = await wheelStep(dy);
         const zAfter = await page.evaluate(() => window.__view('camA').zoom.scale);
-        console.log(`  wheel ${label}: zoom ${zBefore.toFixed(3)} → ${zAfter.toFixed(3)}; names in the next frame ${r.first.toFixed(2)} px (want ${want}); back to size after ${r.settledMs === Infinity ? '> 1500' : r.settledMs.toFixed(1)} ms`);
+        console.log(`  wheel ${label}: zoom ${zBefore.toFixed(3)} → ${zAfter.toFixed(3)}; names in the next frame ${r.first.toFixed(2)} px, settled ${r.settled.toFixed(2)} px (label size ${want}); at their settled size after ${r.settledMs === Infinity ? '> 400' : r.settledMs.toFixed(1)} ms`);
         check(zAfter !== zBefore, `precondition: the wheel ${label} changed camA's zoom`);
-        check(Math.abs(r.first - want) <= want * TOL,
-            `wheel ${label}: the frame painted after the step shows names at ${want} px (got ${r.first.toFixed(2)})`);
+        check(Math.abs(r.first - r.settled) <= r.settled * LAG_TOL,
+            `wheel ${label}: the frame painted after the step shows names at their settled size (${r.first.toFixed(2)} vs ${r.settled.toFixed(2)} px)`);
+        check(Math.abs(r.settled - want) <= want * TOL,
+            `wheel ${label}: … which is the label size, ${want} px (got ${r.settled.toFixed(2)})`);
     }
 
     // ---- 2. only the zoomed view is redrawn ----
