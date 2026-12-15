@@ -259,8 +259,11 @@ try {
     check(J(st4.untouched) === '[1]', `the dragged node is touched, the other not (untouched: ${J(st4.untouched)})`);
     const n0 = await pg.evaluate(() => window.__name(0));
     const n1 = await pg.evaluate(() => window.__name(1));
-    check(n0 && n0.green > 10 && n0.red === 0 && n0.white === 0, `the dragged node's name is green (${J(n0)})`);
-    check(n1 && n1.red > 10 && n1.green === 0 && n1.white === 0, `the untouched node's name is red (${J(n1)})`);
+    // A name's box can take in a pixel or two of its pose's own line, so the
+    // name's colour must outnumber each other state colour 20 to 1.
+    const mostly = (c, k) => c && c[k] > 10 && ['red', 'green', 'grey', 'white'].every(o => o === k || c[o] * 20 < c[k]);
+    check(mostly(n0, 'green'), `the dragged node's name is green (${J(n0)})`);
+    check(mostly(n1, 'red'), `the untouched node's name is red (${J(n1)})`);
 
     // Right-click node 1's name: hidden (grey) and touched; again: shown, green.
     const rightClickName = async () => {
@@ -275,10 +278,10 @@ try {
         untouched: window.__t.pred.untouchedNodes() }));
     const nh = await pg.evaluate(() => window.__name(1));
     check(hid.nulled && hid.untouched === null, `hiding node 1 touches it (${J(hid)})`);
-    check(nh && nh.grey > 3 && nh.red === 0 && nh.green === 0, `the hidden node's name is grey (${J(nh)})`);
+    check(mostly(nh, 'grey'), `the hidden node's name is grey (${J(nh)})`);
     await rightClickName();
     const ns = await pg.evaluate(() => window.__name(1));
-    check(ns && ns.green > 10 && ns.red === 0, `shown again, its name is green (${J(ns)})`);
+    check(mostly(ns, 'green'), `shown again, its name is green (${J(ns)})`);
     await pg.close();
 } catch (e) {
     console.log('  ✗ threw:', e && e.stack || e);
