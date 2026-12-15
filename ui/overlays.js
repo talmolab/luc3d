@@ -727,48 +727,74 @@ export function registerPoseObstacles(avoid, owner, canvasPoints, edges, reach, 
     }
 }
 
-/** Distance from a segment to an axis-aligned box (0 if they meet). */
-function segBoxDistance(sg, b) {
-    const inside = (u, v) => u >= b.u0 && u <= b.u1 && v >= b.v0 && v <= b.v1;
-    if (inside(sg.u1, sg.v1) || inside(sg.u2, sg.v2)) return 0;
-    const corners = [[b.u0, b.v0], [b.u1, b.v0], [b.u1, b.v1], [b.u0, b.v1]];
-    const cross = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    for (let k = 0; k < 4; k++) {
-        const [px, py] = corners[k], [qx, qy] = corners[(k + 1) % 4];
-        const d1 = cross(sg.u1, sg.v1, sg.u2, sg.v2, px, py), d2 = cross(sg.u1, sg.v1, sg.u2, sg.v2, qx, qy);
-        const d3 = cross(px, py, qx, qy, sg.u1, sg.v1), d4 = cross(px, py, qx, qy, sg.u2, sg.v2);
-        if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
-    }
-    const ptSeg = (x, y) => {
-        const dx = sg.u2 - sg.u1, dy = sg.v2 - sg.v1, L = dx * dx + dy * dy;
-        let t = L > 0 ? ((x - sg.u1) * dx + (y - sg.v1) * dy) / L : 0;
-        t = t < 0 ? 0 : (t > 1 ? 1 : t);
-        return Math.hypot(x - (sg.u1 + t * dx), y - (sg.v1 + t * dy));
-    };
-    const ptBox = (x, y) => Math.hypot(Math.max(b.u0 - x, 0, x - b.u1), Math.max(b.v0 - y, 0, y - b.v1));
-    let d = Math.min(ptBox(sg.u1, sg.v1), ptBox(sg.u2, sg.v2));
-    for (let k = 0; k < 4; k++) d = Math.min(d, ptSeg(corners[k][0], corners[k][1]));
-    return d;
+/**
+ * True when segment `sg` comes within `sg.hw` of box `b`: the segment is
+ * clipped (Liang-Barsky) against the box grown by `hw` on every side. The
+ * grown box's corners are square, so a line passing a corner diagonally can
+ * count up to 0.42 x hw nearer than it is; a name then keeps a little more
+ * room than needed, never less. No allocation: this runs for every candidate
+ * spot of every name on every redraw.
+ */
+function segHitsBox(sg, b) {
+    const hw = sg.hw;
+    const x0 = b.u0 - hw, x1 = b.u1 + hw, y0 = b.v0 - hw, y1 = b.v1 + hw;
+    const ax = sg.u1, ay = sg.v1, dx = sg.u2 - ax, dy = sg.v2 - ay;
+    let t0 = 0, t1 = 1;
+    // Each pair: p, q for the four sides (left, right, top, bottom).
+    let p = -dx, q = ax - x0;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    p = dx; q = x1 - ax;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    p = -dy; q = ay - y0;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    p = dy; q = y1 - ay;
+    if (p === 0) { if (q < 0) return false; } else { const r = q / p; if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } }
+    return t0 <= t1;
 }
 
-/** True when the box `b` (upright frame) meets anything in `avoid` it must not. */
-function nameBoxCollides(avoid, owner, nodeIdx, b) {
+/** True when the box `b` (upright frame) meets anything in `near` it must not. */
+function nameBoxCollides(near, owner, nodeIdx, b) {
+    const discs = near.discs, segs = near.segs, boxes = near.boxes;
+    for (let i = 0; i < discs.length; i++) {
+        const d = discs[i];
+        if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
+        const cx = d.u < b.u0 ? b.u0 - d.u : (d.u > b.u1 ? d.u - b.u1 : 0);
+        const cy = d.v < b.v0 ? b.v0 - d.v : (d.v > b.v1 ? d.v - b.v1 : 0);
+        if (cx * cx + cy * cy < d.r * d.r) return true;
+    }
+    for (let i = 0; i < segs.length; i++) {
+        if (segs[i].owner !== owner && segHitsBox(segs[i], b)) return true;
+    }
+    for (let i = 0; i < boxes.length; i++) {
+        const o = boxes[i];
+        if (b.u0 < o.u1 && o.u0 < b.u1 && b.v0 < o.v1 && o.v0 < b.v1) return true;
+    }
+    return false;
+}
+
+/**
+ * The obstacles of `avoid` that a name searched for round (u, v) out to
+ * `reach` could touch: a pile-up of 5 animals has hundreds, a name's
+ * neighbourhood a few dozen.
+ */
+function nearObstacles(avoid, owner, u, v, reach) {
+    const out = { discs: [], segs: [], boxes: [] };
     for (let i = 0; i < avoid.discs.length; i++) {
         const d = avoid.discs[i];
-        if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
-        const cx = Math.min(Math.max(d.u, b.u0), b.u1), cy = Math.min(Math.max(d.v, b.v0), b.v1);
-        if (Math.hypot(cx - d.u, cy - d.v) < d.r) return true;
+        if (Math.abs(d.u - u) < reach + d.r && Math.abs(d.v - v) < reach + d.r) out.discs.push(d);
     }
     for (let i = 0; i < avoid.segs.length; i++) {
         const sg = avoid.segs[i];
         if (sg.owner === owner) continue;
-        if (segBoxDistance(sg, b) < sg.hw) return true;
+        const r = reach + sg.hw;
+        if (Math.min(sg.u1, sg.u2) < u + r && Math.max(sg.u1, sg.u2) > u - r &&
+            Math.min(sg.v1, sg.v2) < v + r && Math.max(sg.v1, sg.v2) > v - r) out.segs.push(sg);
     }
     for (let i = 0; i < avoid.boxes.length; i++) {
         const o = avoid.boxes[i];
-        if (b.u0 < o.u1 && o.u0 < b.u1 && b.v0 < o.v1 && o.v0 < b.v1) return true;
+        if (o.u0 < u + reach && o.u1 > u - reach && o.v0 < v + reach && o.v1 > v - reach) out.boxes.push(o);
     }
-    return false;
+    return out;
 }
 
 /**
@@ -799,19 +825,29 @@ export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, tex
     const pad = Math.max(1, Math.round(fontSize * 0.15)) / 2 + 1;   // outline + a pixel
     const at = avoidUp(avoid, cp.x, cp.y);
     const boxAt = (dx, dy) => ({ u0: at.u + dx - pad, u1: at.u + dx + w + pad, v0: at.v + dy - h - pad, v1: at.v + dy + pad });
+    // Only what the search can reach: its farthest box is within this of the node.
+    const reach = clearance + (NAME_SEARCH_RINGS - 1) * h * 0.75 + w + h + 2 * pad + 2;
+    const near = nearObstacles(avoid, owner, at.u, at.v, reach);
     let chosen = null;
-    if (!nameBoxCollides(avoid, owner, nodeIdx, boxAt(pref.dx, pref.dy))) chosen = pref;
-    for (let ring = 0; !chosen && ring < NAME_SEARCH_RINGS; ring++) {
-        for (let j = 0; !chosen && j <= 16; j++) {
-            if (ring === 0 && j === 0) continue;                    // that is `pref`
+    if (!nameBoxCollides(near, owner, nodeIdx, boxAt(pref.dx, pref.dy))) chosen = pref;
+    if (!chosen) {
+        // The 17 directions' spots just off the node, then each farther out.
+        const dirs = [];
+        for (let j = 0; j <= 16; j++) {
             const step = (j % 2 ? 1 : -1) * Math.ceil(j / 2);
             const th = pref.angle + step * Math.PI / 8;
             const ux = Math.cos(th), uy = Math.sin(th);
             let dx = w * (ux * 0.6 - 0.5), dy = h * (uy * 0.6 - 0.5);
             for (let k = 0; k < 600 && labelBoxDistance(dx, dy, w, h) < clearance; k++) { dx += ux * 0.5; dy += uy * 0.5; }
-            dx += ux * ring * h * 0.75;
-            dy += uy * ring * h * 0.75;
-            if (!nameBoxCollides(avoid, owner, nodeIdx, boxAt(dx, dy))) chosen = { dx, dy, angle: th };
+            dirs.push({ th, ux, uy, dx, dy });
+        }
+        for (let ring = 0; !chosen && ring < NAME_SEARCH_RINGS; ring++) {
+            for (let j = 0; !chosen && j <= 16; j++) {
+                if (ring === 0 && j === 0) continue;                // that is `pref`
+                const D = dirs[j];
+                const dx = D.dx + D.ux * ring * h * 0.75, dy = D.dy + D.uy * ring * h * 0.75;
+                if (!nameBoxCollides(near, owner, nodeIdx, boxAt(dx, dy))) chosen = { dx, dy, angle: D.th };
+            }
         }
     }
     if (!chosen) chosen = pref;
@@ -2779,6 +2815,20 @@ export function groupReprojection(group, viewName, camera) {
 }
 
 /**
+ * Whether the selected animal (`group`, an InstanceGroup) is drawn in
+ * `viewName`: a pose of it there, or its reprojection there while
+ * reprojections are shown. Other animals are dimmed only then.
+ */
+function selectedAnimalInView(group, viewName, showReprojected) {
+    if (!group) return false;
+    if (group.getInstance && group.getInstance(viewName)) return true;
+    if (!showReprojected) return false;
+    if (group.getReprojectedInstance && group.reprojectedInstances && group.reprojectedInstances.size > 0 &&
+        group.getReprojectedInstance(viewName)) return true;
+    return !!(group.reprojections && group.reprojections[viewName]);
+}
+
+/**
  * The trail window: the last `trailLength`+1 PRESENT frames <= `frameIdx`,
  * nearest first (index 0 = current) — sparse-aware, like SLEAP.
  *
@@ -2893,10 +2943,15 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
     // placed first, so they keep their usual spots.
     const nameLayer = [];
     nameLayer.avoid = makeNameAvoid(uprightLabelRadians(geoOpts));
-    // A selected pose (grouped, a reprojection, or ungrouped ones picked for
-    // grouping) dims every other pose; see DIMMED_POSE_ALPHA.
-    const dimOthers = !!selectedInstanceGroup ||
+    // A selected animal (its pose or its reprojection) dims every OTHER
+    // animal's poses, as the owner chose: only in a view where the selected
+    // animal is drawn (else nothing would stand out), never its own pose or
+    // reprojection, and not while grouping, where the poses left to click
+    // must stay plain. See DIMMED_POSE_ALPHA.
+    const grouping = !!options.assignmentMode ||
         (Array.isArray(options.assignmentSelectedIds) && options.assignmentSelectedIds.length > 0);
+    const dimOthers = !grouping && selectedAnimalInView(selectedInstanceGroup, viewName, showReprojected);
+    const otherAnimal = (group) => dimOthers && group !== selectedInstanceGroup;
     function makeRenderOpts(typeOpts) {
         const o = Object.assign({}, typeOpts, geoOpts);
         o.nameLayer = nameLayer;
@@ -3002,7 +3057,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                     : reprojNodeColor === 'dark' ? trailColor(reprojTrackColor, 'dark')
                     : '#ffffff';
 
-                var reprojDim = dimOthers && !isSelected;
+                var reprojDim = otherAnimal(group);
                 if (reprojInst) {
                     drawSkeleton(ctx, reprojInst, skeleton, Object.assign({}, reprojRender, {
                         color: reprojXColor,
@@ -3088,7 +3143,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             // A selected pose keeps its colours, as in SLEAP 1.6.5; the
             // selection box (step 5) marks it.
             var drawColor = poseNodeColor(desaturateColor(baseColor, 0.2));
-            var drawAlpha = isSelected ? 1.0 : (dimOthers ? DIMMED_POSE_ALPHA : 0.85);
+            var drawAlpha = isSelected ? 1.0 : (otherAnimal(parentGroup || null) ? DIMMED_POSE_ALPHA : 0.85);
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, predictedRender, {
                 color: drawColor,
                 edgeColor: desaturateColor(baseColor, 0.4),
@@ -3096,7 +3151,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 lineStyle: predictedOpts.postLineStyle || 'solid',
                 nodeShape: predictedOpts.nodeStyle || 'x',
             }, isSelected ? { nameColor: selectedNameColor(baseColor), namesFirst: true }
-                : dimOthers ? { labelAlpha: DIMMED_NAME_ALPHA } : null));
+                : otherAnimal(parentGroup || null) ? { labelAlpha: DIMMED_NAME_ALPHA } : null));
 
             predictedInstances.push(inst);
             predictedBaseColors.push(baseColor);
@@ -3167,7 +3222,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 nodeShape: userOpts.nodeStyle || 'circle',
                 labelHits: options.labelHits || null,
             }, userSelected ? { nameColor: selectedNameColor(baseColor), namesFirst: true }
-                : dimOthers ? { alpha: DIMMED_POSE_ALPHA, labelAlpha: DIMMED_NAME_ALPHA } : null));
+                : otherAnimal(parentGroup || null) ? { alpha: DIMMED_POSE_ALPHA, labelAlpha: DIMMED_NAME_ALPHA } : null));
 
             userInstances.push(inst);
             userBaseColors.push(baseColor);

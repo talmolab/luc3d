@@ -7551,14 +7551,22 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   is in it, else tries directions round the node in 22.5° steps either side
   of that gap, then farther out (`NAME_SEARCH_RINGS`: up to ~41 px past
   the usual spot at 11 px); with no free spot it keeps SLEAP's.
-  It does not avoid its own pose's lines (the gap already does). The
+  It does not avoid its own pose's lines (the gap already does). Per name it
+  first keeps only the obstacles its search can reach (`nearObstacles`), and
+  tests lines with an allocation-free clip (`segHitsBox`): a 5-mouse, 15-node
+  pile-up draws in 1.6 ms per view, against 10.2 ms without these and 0.1 ms
+  with no placement at all (`tests/e2e/_diag-pose-look.mjs --bench-only`). The
   selected pose's names are placed first (`paint.first`), so they keep their
-  usual spots. **A selected pose stands out:** while one is selected (a
-  grouped pose, a reprojection, or ungrouped ones picked for grouping), every
-  other pose is drawn at `DIMMED_POSE_ALPHA` (0.4) and its names at
-  `DIMMED_NAME_ALPHA` (0.6), and the selected pose's names are filled in
+  usual spots. **A selected animal stands out:** while one is selected (its
+  pose or its reprojection), every OTHER animal's poses, predictions,
+  reprojections and the ungrouped poses are drawn at `DIMMED_POSE_ALPHA`
+  (0.4) and their names at `DIMMED_NAME_ALPHA` (0.6); the selected animal's
+  own pose and reprojection are not. Only in a view where the selected animal
+  is drawn (`selectedAnimalInView`: a pose there, or its reprojection while
+  reprojections are shown), and never while grouping (`assignmentMode` or
+  poses picked for grouping). The selected pose's names are filled in
   `selectedNameColor` (its colour 60 % toward white). Test:
-  `tests/test-name-avoid.mjs`. Gating
+  `tests/test-name-avoid.mjs` §2, §5. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
