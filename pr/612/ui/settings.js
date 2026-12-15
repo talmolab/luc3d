@@ -17,7 +17,7 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=8104067d9df9';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=206a76093439';
 
 const STORAGE_KEY = 'lucid.settings.v1';
 
@@ -73,6 +73,9 @@ const ACTION_CATALOG = [
     // their handlers live in `ui/interaction.js`.
     { id: 'moveInstance', label: 'Move whole instance (drag a node)', category: 'Editing', binding: 'Alt+Drag', editable: false, dispatched: false },
     { id: 'rotateInstance', label: 'Rotate instance about the node under the cursor', category: 'Editing', binding: 'Alt+Wheel', editable: false, dispatched: false },
+    // As in SLEAP 1.6.5 (ui/pose-copy.js): Ctrl+click, Cmd+click on a Mac,
+    // where Ctrl+click is the right-click that hides / shows a node.
+    { id: 'copyPose', label: 'Copy the pose under the cursor (drag to place it)', category: 'Editing', binding: 'Mod+Click', editable: false, dispatched: false },
 
     // --- Selection (as in SLEAP 1.6.5; ui/pose-pick.js) ---
     // In the view under the pointer, else the active one: N picks the Nth pose
@@ -106,6 +109,7 @@ const ACTION_CATALOG = [
     { id: 'zoomIn', label: 'Zoom in videos', category: 'View', binding: '+ / =', editable: false, dispatched: false },
     { id: 'zoomOut', label: 'Zoom out videos', category: 'View', binding: '− / _', editable: false, dispatched: false },
     { id: 'zoomReset', label: 'Reset video zoom', category: 'View', binding: '0', editable: false, dispatched: false },
+    { id: 'zoomResetView', label: 'Reset the zoom of the view clicked (Alt is Option on a Mac)', category: 'View', binding: 'Alt+Double-click', editable: false, dispatched: false },
     { id: 'nativeResolution', label: 'Native video resolution (1:1) on / off', category: 'View', binding: 'Shift+0', editable: false, dispatched: false },
     { id: 'rotateVideo', label: 'Rotate active video (hold)', category: 'View', binding: 'Shift+R + ← / →', editable: false, dispatched: false },
     { id: 'toggleUser', label: 'Toggle User keypoints', category: 'View', binding: 'u', editable: true, dispatched: true },

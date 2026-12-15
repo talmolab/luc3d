@@ -56,7 +56,10 @@ console.log('3. stepMagnifierZoom');
 
 console.log('4. magnifierSide');
 {
+    check(MAGNIFIER_SIZE === 270, `the full size is 270 CSS px, 1.5x the old 180 (got ${MAGNIFIER_SIZE})`);
     check(magnifierSide(1200, 900) === MAGNIFIER_SIZE, 'a big pane gets the full size');
+    check(magnifierSide(800, 600) === 270, `a 600-px-high pane fits the full size (got ${magnifierSide(800, 600)})`);
+    check(magnifierSide(900, 500) === 225, `a 500-px-high pane gets 45% of it, not the full size (got ${magnifierSide(900, 500)})`);
     check(magnifierSide(300, 400) === 135, `a small pane gets 45% of its smaller side (got ${magnifierSide(300, 400)})`);
     check(magnifierSide(100, 100) === MAGNIFIER_MIN_SIZE, 'never below the least size');
     check(magnifierSide(0, 0) === MAGNIFIER_SIZE && magnifierSide(NaN, 5) === MAGNIFIER_SIZE,

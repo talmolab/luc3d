@@ -16,13 +16,13 @@
 //             (`drawAllOverlays`), pose/outline-edits.js,
 //             import-export/save-load.js (`markDirty`, `setStatus`)
 
-import { state, interactionManager } from './app-state.js?v=8104067d9df9';
-import { drawnOutlines, setOutlinePaintHook, outlinesEnabled, entryLabels } from './animal-outlines.js?v=8104067d9df9';
-import { drawAllOverlays } from './rendering.js?v=8104067d9df9';
+import { state, interactionManager } from './app-state.js?v=206a76093439';
+import { drawnOutlines, setOutlinePaintHook, outlinesEnabled, entryLabels } from './animal-outlines.js?v=206a76093439';
+import { drawAllOverlays } from './rendering.js?v=206a76093439';
 import {
     BRUSH_MIN, BRUSH_MAX, beginOutlineEdit, outlineEditAt, paintSegment, pushStroke, undoStroke,
-} from '../pose/outline-edits.js?v=8104067d9df9';
-import { markDirty, setStatus } from '../import-export/save-load.js?v=8104067d9df9';
+} from '../pose/outline-edits.js?v=206a76093439';
+import { markDirty, setStatus } from '../import-export/save-load.js?v=206a76093439';
 
 var PREFS_KEY = 'lucid.outlineBrush';
 
