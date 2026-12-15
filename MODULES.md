@@ -7471,9 +7471,17 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   axis-aligned bounding box). Covered by `tests/test-labels.js` and
   `tests/e2e/label-size-rotation-invariant.mjs`.
 - Skeleton drawing: `drawSkeleton`, `drawReprojectedSkeleton`,
-  `drawReprojectionErrors`, `drawSelectionHighlight`,
+  `drawReprojectionErrors`, `drawSelectionHighlight`, `drawSelectionBox`,
   `drawHoverHighlight`, `drawDragPreview`, `drawInstanceLabels`,
   `drawInstanceTypeIndicator`, `drawUnlinkedInstances`, `drawViewNameLabel`.
+  **A selected pose keeps its own colours**, as in SLEAP 1.6.5: steps 3 and 4
+  of `drawFrameOverlays` draw it as any other, and step 5 adds
+  `drawSelectionBox` (a dashed box round its points in its `getGroupColor`
+  colour, 0.8 opacity, SLEAP's `QtInstance.updateBox`); the drag preview takes
+  that colour too. It used to be repainted white (`drawSelectionHighlight`),
+  which the owner did not like; that white repaint stays only for Edit Group's
+  member highlight (step 5b) and a selected reprojection. Test:
+  `tests/test-selection-no-rings.mjs` §3.
   **`drawViewNameLabel(ctx, text, options)`** draws a camera name **top-left**
   for "Export Video Overlays" ▸ Layers ▸ **Render Video Names**
   (`layers.videoNames`, **default ON**: the dock's name chips are never

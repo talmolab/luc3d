@@ -7,7 +7,10 @@
  *     at 2.5x the node's size (`drawSelectionHighlight`);
  *   - every node of an ungrouped pose selected for grouping got an amber
  *     ring at 2x (`drawUnlinkedInstances`).
- * The owner had both removed. The selected pose is still marked: the grouped
+ * The owner had both removed, and then the white the selected pose was
+ * repainted in (section 3): it keeps its own colours now, with a dashed box
+ * round it in that colour, as SLEAP 1.6.5 draws a selection.
+ * The owner had both rings removed. The selected pose is still marked: the grouped
  * one by its white highlight and dashed box, the ungrouped one by being drawn
  * in amber, opaque, with lines twice as thick (the owner's choice in place of
  * the rings, so amber-like track colours still show it).
@@ -93,6 +96,72 @@ console.log('2. an ungrouped pose selected for grouping');
     const wPlain = Math.max(...plain.lineStrokes), wSel = Math.max(...selected.lineStrokes);
     check(plain.lineStrokes.length > 0 && wSel === wPlain * ov.ASSIGN_SELECTED_EDGE_SCALE && wSel > wPlain,
         `selected: its lines are ${ov.ASSIGN_SELECTED_EDGE_SCALE}x as thick (${wPlain} -> ${wSel})`);
+}
+
+console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEAP 1.6.5)');
+{
+    const WHITE = /^(#fff(fff)?|white|rgba?\(\s*255\s*,\s*255\s*,\s*255\b)/i;
+    // A context that records the colour of every fill and stroke, and every
+    // strokeRect with its dash; anything else it is asked to do is a no-op.
+    const paintLog = () => {
+        let dash = [];
+        const log = { fills: [], strokes: [], rects: [] };
+        const base = {
+            canvas: { width: 640, height: 480 }, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
+            globalAlpha: 1, font: '10px sans-serif',
+            measureText: (t) => ({ width: String(t).length * 6 }),
+            getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+            getLineDash: () => dash.slice(),
+            setLineDash: (d) => { dash = d.slice(); },
+            createLinearGradient: () => ({ addColorStop() {} }),
+            fill() { log.fills.push(String(base.fillStyle)); },
+            stroke() { log.strokes.push(String(base.strokeStyle)); },
+            strokeRect() { log.rects.push({ style: String(base.strokeStyle), dashed: dash.length > 0 }); },
+        };
+        const ctx = new Proxy(base, {
+            get: (t, k) => (k in t ? t[k] : () => undefined),
+            set: (t, k, v) => { t[k] = v; return true; },
+        });
+        return { ctx, log };
+    };
+    const K = [[600, 0, 320], [0, 600, 240], [0, 0, 1]];
+    const cams = [new pd.Camera('cam1', K, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480])];
+    for (const type of ['user', 'predicted']) {
+        const sess = new pd.Session(cams, new pd.Skeleton('sk', skeleton.nodes, skeleton.edges), ['track_0']);
+        const fg = new pd.FrameGroup(0);
+        const inst = new pd.Instance(points.map(p => p.slice()), 0, type, 1);
+        fg.addInstance('cam1', inst);
+        sess.addFrameGroup(fg);
+        const group = new pd.InstanceGroup(1, 0);
+        group.addInstance('cam1', inst);
+        sess.instanceGroups.set(0, [group]);
+        const draw = (selected) => {
+            const { ctx, log } = paintLog();
+            ov.drawFrameOverlays(ctx, 'cam1', fg, [group], sess, {
+                showDetected: true, showReprojected: false, showErrors: false, showLabels: false,
+                showUser: true, showPredicted: true,
+                nodeSize: 5, videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
+                selectedInstanceGroup: selected ? group : null, hoveredNode: null, dragInfo: null,
+                unlinkedInstances: [], assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0,
+            });
+            return log;
+        };
+        const plain = draw(false), sel = draw(true);
+        const colour = ov.getGroupColor(group, sess, false, 0, 'cam1');
+        const whites = sel.fills.concat(sel.strokes).filter(c => WHITE.test(c));
+        check(whites.length === 0,
+            `${type}: nothing of the selected pose is painted white (got ${whites.length}: ${[...new Set(whites)].join(', ')})`);
+        // Predictions draw their nodes as stroked x's, so compare fills and
+        // strokes together.
+        const paints = (l) => JSON.stringify({ fills: l.fills, strokes: l.strokes });
+        check(plain.fills.length + plain.strokes.length > 0 && paints(sel) === paints(plain),
+            `${type}: it is painted exactly as when not selected` +
+            (paints(sel) === paints(plain) ? '' : ` (not selected ${paints(plain)}, selected ${paints(sel)})`));
+        const boxes = sel.rects.filter(r => r.dashed);
+        check(boxes.length === 1 && boxes[0].style.toLowerCase() === String(colour).toLowerCase(),
+            `${type}: one dashed box in the pose's own colour ${colour} (got ${JSON.stringify(sel.rects)})`);
+        check(plain.rects.filter(r => r.dashed).length === 0, `${type}: no box when not selected`);
+    }
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
