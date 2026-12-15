@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=a99ce54348d0';
+import { labelCornerOffsets } from './node-label-hits.js?v=a2dbe8f75a04';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -1898,14 +1898,19 @@ export function drawInstanceTypeIndicator(ctx, points, type, options) {
 // Unlinked instance rendering
 // ============================================
 
+/** How much thicker a selected-for-grouping ungrouped pose's lines are. */
+export const ASSIGN_SELECTED_EDGE_SCALE = 2;
+
 /**
  * Draw unlinked instances with a visually distinct style:
  *   - Dashed skeleton edges
  *   - Semi-transparent nodes
  *   - "?" badge to indicate unlinked status
  *   - Selected for grouping: the whole pose in the assignment colour (amber),
- *     with no ring round its nodes (removed at the owner's request: the rings
- *     covered what was around each node)
+ *     opaque, its lines `ASSIGN_SELECTED_EDGE_SCALE` times as thick, and no
+ *     ring round its nodes (removed at the owner's request: the rings covered
+ *     what was around each node; the thicker lines are the owner's choice in
+ *     their place, so amber-like track colours still show the selection)
  *
  * @param {CanvasRenderingContext2D} ctx
  * @param {UnlinkedInstance[]} unlinkedInstances - Array of UnlinkedInstance objects
@@ -2038,7 +2043,10 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             const instDashPattern = getLineDashPattern(instLineStyle);
             const instWedgeHalf = instLineStyle === 'wedge' ? wedgeHalfWidth(instNodeSize) : 0;
             drawSymmetryEdges(ctx, canvasPoints, nulledNodes, options);
-            ctx.lineWidth = instLineWidth;
+            // Selected for grouping: lines twice as thick, as well as amber
+            // and opaque, so the selection shows on an amber-like track
+            // colour too, without circling the nodes.
+            ctx.lineWidth = isSelected ? instLineWidth * ASSIGN_SELECTED_EDGE_SCALE : instLineWidth;
             ctx.lineCap = 'round';
             if (instDashPattern.length) ctx.setLineDash(instDashPattern);
             // Two-pass: normal edges, then grayed (nulled) edges

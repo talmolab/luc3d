@@ -9,7 +9,8 @@
  *     ring at 2x (`drawUnlinkedInstances`).
  * The owner had both removed. The selected pose is still marked: the grouped
  * one by its white highlight and dashed box, the ungrouped one by being drawn
- * in amber.
+ * in amber, opaque, with lines twice as thick (the owner's choice in place of
+ * the rings, so amber-like track colours still show it).
  *
  * A recording canvas context notes every circle that is STROKED (a ring);
  * circles that are filled (nodes, glows, the "?" badge's disc) are fine.
@@ -31,7 +32,7 @@ function recordingContext(w = 640, h = 480) {
     let path = [];
     const ctx = {
         canvas: { width: w, height: h },
-        strokedCircles: [], filledCircles: 0, strokeStyles: [],
+        strokedCircles: [], filledCircles: 0, strokeStyles: [], lineStrokes: [], lineWidth: 1,
         save() {}, restore() {}, setTransform() {}, translate() {}, rotate() {}, scale() {},
         setLineDash() {}, clip() {}, rect() {}, strokeRect() {}, fillRect() {}, clearRect() {},
         fillText() {}, strokeText() {}, closePath() {}, quadraticCurveTo() {}, bezierCurveTo() {},
@@ -43,6 +44,7 @@ function recordingContext(w = 640, h = 480) {
         fill() { ctx.filledCircles += path.length; },
         stroke() {
             for (const c of path) ctx.strokedCircles.push({ ...c, style: ctx.strokeStyle });
+            if (!path.length) ctx.lineStrokes.push(ctx.lineWidth);
         },
         getTransform() { return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }; },
         createLinearGradient() { return { addColorStop() {} }; },
@@ -87,6 +89,10 @@ console.log('2. an ungrouped pose selected for grouping');
         'selected draws as many stroked circles as unselected');
     check(selected.filledCircles === plain.filledCircles && selected.filledCircles >= points.length,
         `its nodes are still drawn (${selected.filledCircles} filled circles)`);
+    // In the rings' place (the owner's choice): its lines twice as thick.
+    const wPlain = Math.max(...plain.lineStrokes), wSel = Math.max(...selected.lineStrokes);
+    check(plain.lineStrokes.length > 0 && wSel === wPlain * ov.ASSIGN_SELECTED_EDGE_SCALE && wSel > wPlain,
+        `selected: its lines are ${ov.ASSIGN_SELECTED_EDGE_SCALE}x as thick (${wPlain} -> ${wSel})`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
