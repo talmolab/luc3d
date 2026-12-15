@@ -19,7 +19,9 @@
  *      with every node untouched; the dragged node is touched. On the canvas
  *      the dragged node's name is green and the other's red; hiding a node
  *      (right-click on its name) makes its name grey and touches it, and
- *      showing it again leaves it green.
+ *      showing it again leaves it green. Then, on the pose
+ *      now the user's with every node untouched again, a node drag touches
+ *      that node too.
  * Fails on main: 1–3 read every placed node complete, 4 finds white names.
  *
  * Run: node tests/e2e/node-name-states.mjs   (serves the app itself via tests/e2e/lib/harness.mjs)
@@ -282,6 +284,21 @@ try {
     await rightClickName();
     const ns = await pg.evaluate(() => window.__name(1));
     check(mostly(ns, 'green'), `shown again, its name is green (${J(ns)})`);
+
+    // A pose that is the user's already (as one opened from a file with no
+    // node complete): dragging a node touches it too.
+    await pg.evaluate(() => { window.__t.pred.markAllUntouched(); window.__t.R.drawAllOverlays(0); });
+    const [ux, uy] = await pg.evaluate(() => window.__videoToClient(window.__t.pred.getX(0), window.__t.pred.getY(0)));
+    await pg.mouse.move(ux, uy);
+    await pg.mouse.down();
+    for (let s = 1; s <= 5; s++) await pg.mouse.move(ux - 6 * s, uy - 4 * s);
+    await pg.mouse.up();
+    await pg.evaluate(() => window.__t.R.drawAllOverlays(0));
+    await pg.waitForTimeout(100);
+    const st5 = await pg.evaluate(() => ({ type: window.__t.pred.type, untouched: window.__t.pred.untouchedNodes() }));
+    check(st5.type === 'user' && J(st5.untouched) === '[1]',
+        `dragging a node of a user pose touches it (untouched: ${J(st5.untouched)})`);
+    check(mostly(await pg.evaluate(() => window.__name(0)), 'green'), "that node's name is green");
     await pg.close();
 } catch (e) {
     console.log('  ✗ threw:', e && e.stack || e);
