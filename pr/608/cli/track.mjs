@@ -20,8 +20,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { registerImportMap } from './node-resolve.mjs?v=44120eb5b75f';
-import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs?v=44120eb5b75f';
+import { registerImportMap } from './node-resolve.mjs?v=aa3e3f5d11f8';
+import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs?v=aa3e3f5d11f8';
 
 const HELP = `LUCID command line: Track All, then Triangulate All, then Temporal Smoothing, then save —
 no browser, no video.
@@ -175,31 +175,31 @@ export async function main(argv) {
     registerImportMap();
     const { baseURI } = installNodePlatform();
     setWorkerConsoleQuiet(!opts.verbose);
-    const SIO = await import(new URL('lib/sleap-io/index.browser.js?v=44120eb5b75f', baseURI).href);
+    const SIO = await import(new URL('lib/sleap-io/index.browser.js?v=aa3e3f5d11f8', baseURI).href);
     globalThis.SleapIO = SIO;   // the app reads it from window.SleapIO
-    const { setAppBaseURI } = await import('../import-export/slp-read.js?v=44120eb5b75f');
+    const { setAppBaseURI } = await import('../import-export/slp-read.js?v=aa3e3f5d11f8');
     setAppBaseURI(baseURI);
 
-    const settings = await import('../ui/settings.js?v=44120eb5b75f');
+    const settings = await import('../ui/settings.js?v=aa3e3f5d11f8');
     if (opts.settings) settings.useSettingsSnapshot(readSettingsFile(opts.settings, settings.SETTINGS_STORAGE_KEY));
-    const { Skeleton, Session } = await import('../pose/pose-data.js?v=44120eb5b75f');
-    const build = await import('../import-export/slp-session-build.js?v=44120eb5b75f');
-    const { parseSlpH5 } = await import('../import-export/slp-read.js?v=44120eb5b75f');
-    const { parseCalibrationTOML, parseCalibrationJSON } = await import('../import-export/calibration-parse.js?v=44120eb5b75f');
-    const { resetPlaneState } = await import('../import-export/plane-metadata.js?v=44120eb5b75f');
-    const { unionTrackNames } = await import('../loading/track-union.js?v=44120eb5b75f');
-    const { hasRealCalibration } = await import('../pose/placeholder-cameras.js?v=44120eb5b75f');
-    const trackCore = await import('../pose/track-all-core.js?v=44120eb5b75f');
-    const { checkSizeSwitches } = await import('../pose/id-switch-check.js?v=44120eb5b75f');
-    const switchReview = await import('../ui/id-switch-review.js?v=44120eb5b75f');
-    const triCore = await import('../pose/triangulate-all-core.js?v=44120eb5b75f');
-    const smoothing = await import('../pose/temporal-smoothing.js?v=44120eb5b75f');
-    const { noteSmoothingRun } = await import('../import-export/smoothing-metadata.js?v=44120eb5b75f');
-    const { createGroupSolver } = await import('../pose/triangulation-pool.js?v=44120eb5b75f');
-    const { buildProjectSlpLabels } = await import('../import-export/slp-labels-build.js?v=44120eb5b75f');
-    const { cameraOfClaimedVideos } = await import('../import-export/slp-merge.js?v=44120eb5b75f');
-    const { readCameraPosesByName } = await import('../loading/folder-skeleton.js?v=44120eb5b75f');
-    const { keepCameraOnOtherNodes } = await import('../import-export/outside-frames.js?v=44120eb5b75f');
+    const { Skeleton, Session } = await import('../pose/pose-data.js?v=aa3e3f5d11f8');
+    const build = await import('../import-export/slp-session-build.js?v=aa3e3f5d11f8');
+    const { parseSlpH5 } = await import('../import-export/slp-read.js?v=aa3e3f5d11f8');
+    const { parseCalibrationTOML, parseCalibrationJSON } = await import('../import-export/calibration-parse.js?v=aa3e3f5d11f8');
+    const { resetPlaneState } = await import('../import-export/plane-metadata.js?v=aa3e3f5d11f8');
+    const { unionTrackNames } = await import('../loading/track-union.js?v=aa3e3f5d11f8');
+    const { hasRealCalibration } = await import('../pose/placeholder-cameras.js?v=aa3e3f5d11f8');
+    const trackCore = await import('../pose/track-all-core.js?v=aa3e3f5d11f8');
+    const { checkSizeSwitches } = await import('../pose/id-switch-check.js?v=aa3e3f5d11f8');
+    const switchReview = await import('../ui/id-switch-review.js?v=aa3e3f5d11f8');
+    const triCore = await import('../pose/triangulate-all-core.js?v=aa3e3f5d11f8');
+    const smoothing = await import('../pose/temporal-smoothing.js?v=aa3e3f5d11f8');
+    const { noteSmoothingRun } = await import('../import-export/smoothing-metadata.js?v=aa3e3f5d11f8');
+    const { createGroupSolver } = await import('../pose/triangulation-pool.js?v=aa3e3f5d11f8');
+    const { buildProjectSlpLabels } = await import('../import-export/slp-labels-build.js?v=aa3e3f5d11f8');
+    const { cameraOfClaimedVideos } = await import('../import-export/slp-merge.js?v=aa3e3f5d11f8');
+    const { readCameraPosesByName } = await import('../loading/folder-skeleton.js?v=aa3e3f5d11f8');
+    const { keepCameraOnOtherNodes } = await import('../import-export/outside-frames.js?v=aa3e3f5d11f8');
 
     // --- load ---
     const inputs = opts.slp.map(splitCameraArg);

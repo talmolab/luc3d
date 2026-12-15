@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=44120eb5b75f';
+import { labelCornerOffsets } from './node-label-hits.js?v=aa3e3f5d11f8';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -2136,7 +2136,7 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             const cp = canvasPoints[i];
             if (!cp) continue;
             if (nulledNodes && nulledNodes.has(i)) continue;
-            drawNodeShape(ctx, cp.x, cp.y, instNodeShape, instNodeSize, color);
+            drawNodeShape(ctx, cp.x, cp.y, instNodeShape, instNodeSize, poseNodeColor(color));
         }
         // Grayed-out (nulled) nodes
         if (nulledNodes && nulledNodes.size > 0) {
@@ -2309,6 +2309,20 @@ export const TRAIL_SHADES = [
  * color, so it reads as part of the current skeleton.
  */
 export const DEFAULT_TRAIL_SHADE = 'dark';
+
+/**
+ * The shade a pose's NODES are drawn in, against its lines in the pose's own
+ * colour, so nodes stand out from edges: the same 'dark' shade as the default
+ * node trail and the reprojections' "Dark" node colour (`trailColor`). Used
+ * for labelled poses, predictions and ungrouped poses; reprojections keep
+ * their own Node Color setting.
+ */
+export const POSE_NODE_SHADE = 'dark';
+
+/** A pose's node colour for its colour `hex`: `hex` in `POSE_NODE_SHADE`. */
+export function poseNodeColor(hex) {
+    return trailColor(hex, POSE_NODE_SHADE);
+}
 
 /** The TRAIL_SHADES entry named `key`, or null. */
 export function trailShadeFor(key) {
@@ -2912,7 +2926,7 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 selectedInstanceGroup.getInstance(viewName) === inst;
             // A selected pose keeps its colours, as in SLEAP 1.6.5; the
             // selection box (step 5) marks it.
-            var drawColor = desaturateColor(baseColor, 0.2);
+            var drawColor = poseNodeColor(desaturateColor(baseColor, 0.2));
             var drawAlpha = isSelected ? 1.0 : 0.85;
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, predictedRender, {
                 color: drawColor,
@@ -2981,7 +2995,8 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             // A selected pose keeps its colours, as in SLEAP 1.6.5; the
             // selection box (step 5) marks it.
             drawSkeleton(ctx, inst, skeleton, Object.assign({}, userRender, {
-                color: baseColor,
+                color: poseNodeColor(baseColor),    // nodes darker than ...
+                edgeColor: baseColor,               // ... the lines
                 lineStyle: userOpts.postLineStyle || 'solid',
                 nodeShape: userOpts.nodeStyle || 'circle',
                 labelHits: options.labelHits || null,
