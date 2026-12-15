@@ -6364,6 +6364,9 @@ the in-memory edit applies. Covered by
   (the node tooltip's color; `overlays.js` imports only the import-free
   `node-label-hits.js`, so no cycle).
 - `./node-label-hits.js` — `findLabelHit`.
+- `./drag-magnifier.js` — `showDragMagnifier` (`_showMagnifier`, from
+  `_onDragMove`), `releaseDragMagnifier` (`_endDrag`), `hideDragMagnifiers`
+  (`onMouseDown`).
 
 **Imported by.** `pose/initialization.js`, `ui/info-panel.js`.
 
@@ -7945,6 +7948,8 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
 - `./node-tooltip.js` — `syncNodeTooltipFrame`, first thing in
   `drawAllOverlays`: a node tooltip about another frame names a node that has
   moved out from under the pointer.
+- `./drag-magnifier.js` — `syncDragMagnifierFrame`, right after it: a drag
+  magnifier left up after a drag shows the old frame's video.
 
 **Node name boxes.** Each view's draw sets `view.nodeLabelHits =
 {frameIdx, entries}` and passes `entries` to `drawFrameOverlays` as
@@ -13806,6 +13811,57 @@ check's GPU time / CPU time ⓘ).
 Coverage: `tests/e2e/info-tip.mjs` (incl. that the status bar is left untouched
 and that an element created after startup is served with no wiring),
 `tests/e2e/plane-section-info.mjs`.
+
+### ui/drag-magnifier.js
+
+**Purpose.** While a node is dragged, a zoomed inset in the view's top-right
+corner shows the VIDEO under it (not the overlay: the node's own marker is
+what hides the feature being labelled), with a crosshair where the node is,
+turned the way the view is turned. − / + step the zoom.
+
+**Key exports.** Pure: `magnifierTransform({px, py, cssPerVideo, zoom,
+rotationDeg, size, dpr})` (video px → the inset's backing px, the node in the
+centre, clockwise like CSS `rotate()`), `stepMagnifierZoom(zoom, dir)`
+(through `MAGNIFIER_ZOOM_STEPS` 1.5/2/3/4/6/8, clamped), `MAGNIFIER_DEFAULT_ZOOM`
+(2), `MAGNIFIER_LINGER_MS` (2500), `magnifierSide(w, h)` (45 % of the pane's
+smaller side, 96–180 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
+`MAGNIFIER_SIZE`), `MAGNIFIER_ZOOM_KEY`. DOM: `showDragMagnifier(view, point, {cssPerVideo,
+frameIdx, color, clientX, clientY})`, `releaseDragMagnifier(viewName)`,
+`hideDragMagnifiers()`, `syncDragMagnifierFrame(frameIdx)`, `magnifierZoom()`,
+`magnifierEnabled()`. Nothing runs at import, so Node loads it.
+
+**Rules.**
+- Pane chrome, like the legend: a child of the `.video-cell`, never inside
+  `.canvas-wrapper` (which `applyZoom` rotates), so it stays upright and one
+  size at every view zoom. The picture is drawn from `view.canvas` (whole
+  video box, the CSS brightness/contrast filter copied), unsmoothed.
+- Magnified relative to what is on screen (`cssPerVideo` from
+  `InteractionManager._displayToVideo`), so 2× is twice what the user sees at
+  any view zoom.
+- Shown from `_onDragMove` once a drag passes its dead zone (never on a plain
+  click), centred on the grabbed node read off the instance after it moved,
+  so a drag by the node's name shows the node, not the cursor; an Alt+drag
+  shows its pivot node. `_endDrag` calls `releaseDragMagnifier`: the inset
+  stays `MAGNIFIER_LINGER_MS` (test knob `__lucidMagnifierLingerMs`) so its
+  buttons can be clicked, longer while the pointer is on it. A frame change
+  hides a lingering one (`drawAllOverlays` → `syncDragMagnifierFrame`). One
+  inset at a time.
+- When the cursor comes within 24 px of it, it moves to the top-left corner
+  (`drag-magnifier-left`), so it never covers the node being placed.
+- **It must never block a click on the video.** The picture is
+  `pointer-events: none`; only the − / + bar takes the mouse, and it sits
+  along the inset's top edge, by the pane's other corner controls (at the
+  bottom edge it sat over plane nodes `define-plane-mode.mjs` presses right
+  after a drag). `InteractionManager.onMouseDown` hides a lingering inset
+  (`hideDragMagnifiers`); a new drag brings it back.
+- Display taste, browser-local: zoom in `localStorage`
+  (`lucidDragMagnifierZoom`), on/off as Visibility ▸ User ▸ "Magnifier while
+  dragging" (`visDragMagnifier`, in `visCheckIds`). Never in the `.slp`.
+
+**Imported by.** `ui/interaction.js` (`showDragMagnifier`,
+`releaseDragMagnifier`, `hideDragMagnifiers` on each press), `ui/rendering.js` (`syncDragMagnifierFrame`),
+`ui/ui-wiring.js` (`hideDragMagnifiers`, when the switch is turned off).
+Tests: `tests/test-drag-magnifier.mjs`, `tests/e2e/drag-magnifier.mjs`.
 
 ### ui/node-label-hits.js
 
