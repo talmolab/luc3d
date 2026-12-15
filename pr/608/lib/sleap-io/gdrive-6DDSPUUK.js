@@ -4,7 +4,7 @@ import {
   openGdrive,
   parseGdrive,
   urlFromConfirmation
-} from "./chunk-YS7Q6CO6.js?v=df56ad488b09";
+} from "./chunk-YS7Q6CO6.js?v=a68706170626";
 export {
   DEFAULT_MAX_BYTES,
   checkDownloadHost,

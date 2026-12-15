@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=df56ad488b09';
+import { labelCornerOffsets } from './node-label-hits.js?v=a68706170626';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -3049,23 +3049,14 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
         }));
     }
 
-    // The highlight retraces a group member's edges, so it takes that member's
-    // edge style and, for a wedge, its width.
-    const highlightEdgeOpts = (inst) => {
-        const isPredicted = inst.type === 'predicted';
-        return {
-            lineStyle: (isPredicted ? predictedOpts : userOpts).postLineStyle,
-            wedgeNodeSize: (isPredicted ? predictedRender : userRender).nodeSize,
-        };
-    };
-
     // 5. Selection: as in SLEAP 1.6.5, a dashed box round the pose in its own
     // colour; the pose itself is drawn as it always is (steps 3 and 4). It used
     // to be repainted white, which the owner did not like.
     const selColor = selectedInstanceGroup
         ? getGroupColor(selectedInstanceGroup, session, colorByIdentity, _frameIdx, viewName)
         : null;
-    if (selectedInstanceGroup && !selectedReprojected) {
+    const selBoxed = !!(selectedInstanceGroup && !selectedReprojected);
+    if (selBoxed) {
         const selInst = selectedInstanceGroup.getInstance
             ? selectedInstanceGroup.getInstance(viewName)
             : (selectedInstanceGroup.instances ? selectedInstanceGroup.instances[viewName] : null);
@@ -3076,16 +3067,18 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
         }
     }
 
-    // 5b. Edit Group highlight — white ring around all group member instances
+    // 5b. Edit Group: the group being edited is marked as a selection is (step
+    // 5), with a dashed box in its own colour, and drawn as it always is. It
+    // used to be repainted white, as a selected pose was. One box only when it
+    // is also the selected group.
     var editGroupTarget = options.editGroupTarget || null;
-    if (editGroupTarget) {
+    if (editGroupTarget && !(selBoxed && editGroupTarget === selectedInstanceGroup)) {
         var egInst = editGroupTarget.getInstance
             ? editGroupTarget.getInstance(viewName)
             : null;
         if (egInst && egInst.numNodes > 0) {
-            drawSelectionHighlight(ctx, egInst.toPointsArray(), skeleton, Object.assign({}, userRender, highlightEdgeOpts(egInst), {
-                color: '#ffffff',
-                nulledNodes: egInst.nulledNodes || null,
+            drawSelectionBox(ctx, egInst.toPointsArray(), Object.assign({}, userRender, {
+                color: getGroupColor(editGroupTarget, session, colorByIdentity, _frameIdx, viewName),
             }));
         }
     }

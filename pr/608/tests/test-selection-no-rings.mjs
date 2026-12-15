@@ -98,7 +98,7 @@ console.log('2. an ungrouped pose selected for grouping');
         `selected: its lines are ${ov.ASSIGN_SELECTED_EDGE_SCALE}x as thick (${wPlain} -> ${wSel})`);
 }
 
-console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEAP 1.6.5)');
+console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEAP 1.6.5); 4. so does the group in Edit Group mode');
 {
     const WHITE = /^(#fff(fff)?|white|rgba?\(\s*255\s*,\s*255\s*,\s*255\b)/i;
     // A context that records the colour of every fill and stroke, and every
@@ -135,7 +135,7 @@ console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEA
         const group = new pd.InstanceGroup(1, 0);
         group.addInstance('cam1', inst);
         sess.instanceGroups.set(0, [group]);
-        const draw = (selected) => {
+        const draw = (selected, editing = false) => {
             const { ctx, log } = paintLog();
             ov.drawFrameOverlays(ctx, 'cam1', fg, [group], sess, {
                 showDetected: true, showReprojected: false, showErrors: false, showLabels: false,
@@ -143,6 +143,7 @@ console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEA
                 nodeSize: 5, videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
                 selectedInstanceGroup: selected ? group : null, hoveredNode: null, dragInfo: null,
                 unlinkedInstances: [], assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0,
+                editGroupTarget: editing ? group : null,
             });
             return log;
         };
@@ -161,6 +162,21 @@ console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEA
         check(boxes.length === 1 && boxes[0].style.toLowerCase() === String(colour).toLowerCase(),
             `${type}: one dashed box in the pose's own colour ${colour} (got ${JSON.stringify(sel.rects)})`);
         check(plain.rects.filter(r => r.dashed).length === 0, `${type}: no box when not selected`);
+
+        // 4. The group being edited in Edit Group mode is marked the same way,
+        // not repainted white; selected as well, it still gets one box.
+        for (const selected of [false, true]) {
+            const ed = draw(selected, true);
+            const what = `${type}, Edit Group${selected ? ' + selected' : ''}`;
+            const edWhites = ed.fills.concat(ed.strokes).filter(c => WHITE.test(c));
+            check(edWhites.length === 0,
+                `${what}: nothing is painted white (got ${edWhites.length}: ${[...new Set(edWhites)].join(', ')})`);
+            check(paints(ed) === paints(plain), `${what}: it is painted exactly as when not edited` +
+                (paints(ed) === paints(plain) ? '' : ` (plain ${paints(plain)}, edited ${paints(ed)})`));
+            const edBoxes = ed.rects.filter(r => r.dashed);
+            check(edBoxes.length === 1 && edBoxes[0].style.toLowerCase() === String(colour).toLowerCase(),
+                `${what}: one dashed box in its own colour ${colour} (got ${JSON.stringify(ed.rects)})`);
+        }
     }
 }
 
