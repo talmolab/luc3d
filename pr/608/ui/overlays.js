@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=aa3e3f5d11f8';
+import { labelCornerOffsets } from './node-label-hits.js?v=df56ad488b09';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -1478,7 +1478,9 @@ export function drawHoverHighlight(ctx, point, nodeIdx, options) {
  * @param {number[]} dragPos - [u, v] current drag position in video coords
  * @param {Object} skeleton - Skeleton with .nodes and .edges
  * @param {Object} [options]
- * @param {string}  [options.color]       - Track color
+ * @param {string}  [options.color]       - Track color (the lines)
+ * @param {string}  [options.nodeColor]   - The nodes' colour (default `color`);
+ *   `drawFrameOverlays` passes `poseNodeColor(color)`, as for any pose
  * @param {number}  [options.nodeSize]    - Base node radius (video px, default 4)
  * @param {number}  [options.lineWidth]   - Base line width (video px, default 2)
  * @param {number}  [options.videoWidth]
@@ -1555,7 +1557,7 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
     }
 
     // --- 2. Draw nodes ---
-    ctx.fillStyle = color;
+    ctx.fillStyle = options.nodeColor || color;
     for (let i = 0; i < canvasPoints.length; i++) {
         const cp = canvasPoints[i];
         if (!cp) continue;
@@ -3097,7 +3099,10 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             : (selectedInstanceGroup.instances ? selectedInstanceGroup.instances[viewName] : null);
         if (dragInst && dragInst.numNodes > 0) {
             drawDragPreview(ctx, dragInst.toPointsArray(), dragInfo.nodeIdx, dragInfo.currentPos, skeleton,
-                Object.assign({}, userRender, { color: selColor || '#ffffff' }));
+                Object.assign({}, userRender, {
+                    color: selColor || '#ffffff',
+                    nodeColor: selColor ? poseNodeColor(selColor) : '#ffffff',
+                }));
         }
     }
 
