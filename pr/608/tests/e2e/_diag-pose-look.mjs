@@ -1,0 +1,208 @@
+/**
+ * _diag-pose-look.mjs — pictures of how poses are drawn, on real footage, and
+ * the time the name drawing takes. An investigation tool, not a test.
+ *
+ * Pictures: opens the demo project (`?demo`, the SLAP-2M clip: 8 cameras,
+ * two mice), finds the frame where the two animals' poses are closest in any
+ * camera, marks that frame's poses as labelled (in memory, so their node
+ * names show), selects the first animal, turns reprojections on, and writes
+ * one picture per camera, `<out>/cam-<n>-<name>.png`.
+ *
+ * Timing (`--bench`): draws a 5-mouse, 15-node pile-up with `drawFrameOverlays`
+ * on a real canvas, names on and off, one animal selected and none, and
+ * prints the ms per view (median of 200 draws each).
+ *
+ * Run (under the rig lock):
+ *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--bench | --bench-only]
+ */
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { startServer, launchBrowser } from './lib/harness.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const arg = (name, dflt) => {
+    const i = process.argv.indexOf(name);
+    return i >= 0 ? process.argv[i + 1] : dflt;
+};
+const outDir = path.resolve(arg('--out', 'pose-look'));
+const wantFrame = arg('--frame', null);
+const benchOnly = process.argv.includes('--bench-only');
+const bench = benchOnly || process.argv.includes('--bench');
+fs.mkdirSync(outDir, { recursive: true });
+
+const server = await startServer(repoRoot);
+const browser = await launchBrowser();
+try {
+    // --wide: a 4800 x 3000 window, so each camera is drawn ~4x larger while
+    // names keep their size on screen, as when zoomed in to label.
+    const wide = process.argv.includes('--wide');
+    const page = await browser.newPage(wide ? { viewport: { width: 4800, height: 3000 }, deviceScaleFactor: 1 }
+        : { viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
+    page.on('pageerror', e => console.log('page error:', e.message));
+
+    if (bench) {
+        await page.goto(`http://localhost:${server.port}/index.html`);
+        await page.waitForFunction(() => window.__lucid && window.__lucid.state, null, { timeout: 30000 });
+        const rows = await page.evaluate(async () => {
+            const base = document.baseURI;
+            const pd = await import(new URL('pose/pose-data.js', base).href);
+            const OV = await import(new URL('ui/overlays.js', base).href);
+            const N = 15, ANIMALS = 5;
+            const names = Array.from({ length: N }, (_, i) => 'node_' + i);
+            const edges = Array.from({ length: N - 1 }, (_, i) => [i, i + 1]);
+            const sk = new pd.Skeleton('mouse', names, edges);
+            const K = [[600, 0, 320], [0, 600, 240], [0, 0, 1]];
+            const cams = [new pd.Camera('cam1', K, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480])];
+            const sess = new pd.Session(cams, sk, names.slice(0, ANIMALS));
+            sess.tracks = Array.from({ length: ANIMALS }, (_, i) => 'mouse_' + (i + 1));
+            const fg = new pd.FrameGroup(0);
+            sess.addFrameGroup(fg);
+            // Five mice lying across one another round one spot.
+            const groups = [];
+            for (let a = 0; a < ANIMALS; a++) {
+                const th = a * Math.PI / ANIMALS;
+                const pts = names.map((_, i) => [320 + Math.cos(th) * (i - 7) * 9 + a * 3,
+                                                 240 + Math.sin(th) * (i - 7) * 9 + Math.sin(i) * 4]);
+                const inst = new pd.Instance(pts, a, 'user', 1);
+                fg.addInstance('cam1', inst);
+                const g = new pd.InstanceGroup(a + 1, a);
+                g.addInstance('cam1', inst);
+                groups.push(g);
+            }
+            sess.instanceGroups.set(0, groups);
+            const canvas = document.createElement('canvas');
+            canvas.width = 640; canvas.height = 480;
+            const ctx = canvas.getContext('2d');
+            const time = (labels, selected) => {
+                const opts = {
+                    showDetected: true, showReprojected: false, showErrors: false,
+                    userOpts: { nodeSize: 4, lineWidth: 2, labelSize: 12, alpha: 1, showLabels: labels },
+                    nodeSize: 4, videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
+                    selectedInstanceGroup: selected ? groups[0] : null, hoveredNode: null, dragInfo: null,
+                    assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0, unlinkedInstances: [],
+                };
+                for (let i = 0; i < 20; i++) OV.drawFrameOverlays(ctx, 'cam1', fg, groups, sess, opts);
+                const ms = [];
+                for (let i = 0; i < 200; i++) {
+                    const t0 = performance.now();
+                    OV.drawFrameOverlays(ctx, 'cam1', fg, groups, sess, opts);
+                    ms.push(performance.now() - t0);
+                }
+                ms.sort((a, b) => a - b);
+                return { median: ms[100], p95: ms[190] };
+            };
+            return [
+                ['names off, nothing selected', time(false, false)],
+                ['names on, nothing selected', time(true, false)],
+                ['names on, one selected', time(true, true)],
+            ];
+        });
+        console.log('Timing: 5 mice x 15 nodes piled up, one view, ms per draw (median / 95th percentile)');
+        for (const [what, t] of rows) console.log(`  ${what}: ${t.median.toFixed(3)} / ${t.p95.toFixed(3)}`);
+    }
+
+    if (benchOnly) process.exit(0);
+    await page.goto(`http://localhost:${server.port}/index.html?demo`);
+    await page.waitForFunction(() => window.__lucid && window.__lucid.state.session &&
+        window.__lucid.state.views.length === 8, null, { timeout: 180000 });
+    const picked = await page.evaluate(async (want) => {
+        const L = window.__lucid, ses = L.state.session;
+        // A view's poses in a frame: grouped members and ungrouped ones.
+        const posesIn = (fg, view) => {
+            const own = (fg.instances instanceof Map ? fg.instances.get(view) : fg.instances && fg.instances[view]) || [];
+            const ul = ((fg.unlinkedInstances && fg.unlinkedInstances.get(view)) || []).map(u => u.instance || u);
+            return own.concat(ul);
+        };
+        // What the project holds, for the log.
+        let nGroups = 0, framesWithGroups = 0;
+        for (const list of ses.instanceGroups.values()) { if (list && list.length) { framesWithGroups++; nGroups += list.length; } }
+        const info = `${ses.frameGroups.size} frames, ${framesWithGroups} with groups (${nGroups} groups)`;
+        let best = null;
+        for (const [f, fg] of ses.frameGroups) {
+            if (want != null && f !== +want) continue;
+            for (const v of L.state.views) {
+                const ins = posesIn(fg, v.name);
+                if (ins.length < 2) continue;
+                const c = ins.map(inst => {
+                    let x = 0, y = 0, n = 0;
+                    for (let i = 0; i < inst.numNodes; i++) if (inst.hasPoint(i)) { x += inst.getX(i); y += inst.getY(i); n++; }
+                    return n ? [x / n, y / n] : null;
+                });
+                if (!c[0] || !c[1]) continue;
+                const d = Math.hypot(c[0][0] - c[1][0], c[0][1] - c[1][1]);
+                if (!best || d < best.d) best = { f, d, view: v.name };
+            }
+        }
+        if (!best) return { info };
+        best.info = info;
+        // The demo comes ungrouped: track (and triangulate) that one frame,
+        // as Track ▸ This frame and Triangulate ▸ This frame do.
+        await L.videoController.seekToFrame(best.f);
+        if (!(ses.instanceGroups.get(best.f) || []).length) {
+            if (ses.numAnimals == null) ses.numAnimals = 2;
+            const tr = await import(new URL('pose/tracker.js', document.baseURI).href);
+            await tr.trackCurrentFrame();
+        }
+        try {
+            const tg = await import(new URL('pose/triangulation.js', document.baseURI).href);
+            const st = await import(new URL('ui/settings.js', document.baseURI).href);
+            const method = st.getDefaultTriangulationMethod ? st.getDefaultTriangulationMethod() : undefined;
+            await tg.triangulateCurrentFrame(method);
+        } catch (e) { best.info += '; triangulate failed: ' + e.message; }
+        const list = ses.instanceGroups.get(best.f) || [];
+        if (!list.length) { best.info += '; tracking made no group'; return best; }
+        const fgb = ses.frameGroups.get(best.f);
+        for (const v of L.state.views) {
+            for (const inst of posesIn(fgb, v.name)) inst.type = 'user';
+        }
+        const selected = list.find(g => g.getInstance && g.getInstance(best.view)) || list[0];
+        // Labelled poses (their names) and reprojections on.
+        for (const id of ['visUser', 'visReprojections']) {
+            const vis = document.getElementById(id);
+            if (vis && !vis.checked) { vis.checked = true; vis.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        await L.videoController.seekToFrame(best.f);
+        L.interactionManager.selectedInstanceGroup = selected;
+        L.interactionManager.selectedReprojected = false;
+        return best;
+    }, wantFrame);
+    if (!picked || picked.f == null) throw new Error('no frame with a group and two poses in one camera: ' + (picked && picked.info));
+    console.log(picked.info);
+    console.log(`Frame ${picked.f}: the two animals are ${picked.d.toFixed(0)} px apart in ${picked.view}`);
+    await page.evaluate(async (f) => { await window.__lucid.videoController.seekToFrame(f); }, picked.f);
+    await page.waitForTimeout(1500);
+    // Each camera cropped to its poses (with 60 px round them), or the whole
+    // cell when it has none. The overlay canvas spans the video, unzoomed.
+    const cells = await page.evaluate((f) => {
+        const L = window.__lucid, ses = L.state.session, fg = ses.frameGroups.get(f);
+        return L.state.views.map((v, i) => {
+            const cv = v.overlayCanvas;
+            const cell = cv && cv.closest('.video-cell');
+            if (!cell) return null;
+            const cr = cell.getBoundingClientRect(), r = cv.getBoundingClientRect();
+            const own = (fg.instances instanceof Map ? fg.instances.get(v.name) : fg.instances && fg.instances[v.name]) || [];
+            const ul = ((fg.unlinkedInstances && fg.unlinkedInstances.get(v.name)) || []).map(u => u.instance || u);
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const inst of own.concat(ul)) for (let k = 0; k < inst.numNodes; k++) {
+                if (!inst.hasPoint(k)) continue;
+                const x = r.x + inst.getX(k) * r.width / v.videoWidth, y = r.y + inst.getY(k) * r.height / v.videoHeight;
+                x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+            }
+            if (!(x1 > x0)) return { i, name: v.name, x: cr.x, y: cr.y, width: cr.width, height: cr.height };
+            const X0 = Math.max(cr.x, x0 - 60), Y0 = Math.max(cr.y, y0 - 60);
+            const X1 = Math.min(cr.x + cr.width, x1 + 60), Y1 = Math.min(cr.y + cr.height, y1 + 60);
+            return { i, name: v.name, x: X0, y: Y0, width: X1 - X0, height: Y1 - Y0 };
+        }).filter(c => c && c.width > 0 && c.height > 0);
+    }, picked.f);
+    for (const c of cells) {
+        const file = path.join(outDir, `cam-${c.i}-${c.name}.png`);
+        await page.screenshot({ path: file, clip: { x: c.x, y: c.y, width: c.width, height: c.height } });
+        console.log('wrote', file);
+    }
+    await page.screenshot({ path: path.join(outDir, 'all.png') });
+    console.log('wrote', path.join(outDir, 'all.png'));
+} finally {
+    await browser.close();
+    server.kill();
+}

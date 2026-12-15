@@ -16,7 +16,16 @@
  *      colour, every other name white;
  *   4. a lone pose's names are where they were (`computeLabelOffset`, SLEAP's
  *      placement kept off its own node): `placeNodeName` moves a name only
- *      when something else is in its way.
+ *      when something else is in its way;
+ *   5. what dims, as the owner chose ("only other animals, only in cameras
+ *      where the selected one is drawn, and not while grouping"), path by
+ *      path: another animal's prediction, reprojection (as an Instance and
+ *      as raw points) and ungrouped pose dim; the selected animal's own
+ *      reprojection, and its pose when its reprojection is selected, do not;
+ *      nothing dims in a camera without the selected animal, or while
+ *      grouping;
+ *   6. a name moved off another pose is still where a click grabs it to drag
+ *      its node (`labelHits`, `findLabelHit`).
  */
 import { pathToFileURL } from 'url';
 import path from 'path';
@@ -245,6 +254,122 @@ console.log("4. a lone pose's names stay at SLEAP's spots");
     } else {
         check(false, 'placeNodeName and makeNameAvoid are exported');
     }
+}
+
+console.log('5. what dims, path by path');
+{
+    // Two animals in cam1, apart, so each node is told apart by place. Dots
+    // are matched to a pose by position; `alphaAt` gives every alpha seen
+    // for a pose's node dots.
+    const A = [[150, 150], [180, 170], [210, 190], [240, 210], [270, 230]];
+    const B = [[400, 300], [430, 320], [460, 340], [490, 360], [520, 380]];
+    const shift = (pts, d) => pts.map(([x, y]) => [x + d, y + d]);
+    const alphaAt = (log, pts) => [...new Set(log.dots.filter(d =>
+        pts.some(p => Math.hypot(d.x - p[0], d.y - p[1]) < 0.01)).map(d => d.alpha))];
+    const run = ({ typeB = 'user', reprojA = null, reprojB = null, rawReproj = false, select = 'A',
+                   selectReproj = false, aCam = 'cam1', ungroupedB = false, extra = {} }) => {
+        const sess = new pd.Session(cams, sk, ['a', 'b']);
+        sess.tracks = ['a', 'b'];
+        const fg = new pd.FrameGroup(0);
+        sess.addFrameGroup(fg);
+        const ia = new pd.Instance(A.map(p => p.slice()), 0, 'user', 1);
+        const ib = new pd.Instance(B.map(p => p.slice()), 1, typeB, 1);
+        const ga = new pd.InstanceGroup(1, 0), gb = new pd.InstanceGroup(2, 1);
+        if (aCam === 'cam1') fg.addInstance('cam1', ia);
+        ga.addInstance(aCam, ia);
+        const groups = [ga];
+        const unlinked = [];
+        if (ungroupedB) unlinked.push(new pd.UnlinkedInstance(ib, 'cam1'));
+        else { fg.addInstance('cam1', ib); gb.addInstance('cam1', ib); groups.push(gb); }
+        const putReproj = (g, pts) => {
+            if (!pts) return;
+            if (rawReproj) g.reprojections = { cam1: pts.map(p => p.slice()) };
+            else g.addReprojectedInstance('cam1', new pd.Instance(pts.map(p => p.slice()), g === ga ? 0 : 1, 'user', 1));
+        };
+        putReproj(ga, reprojA);
+        if (!ungroupedB) putReproj(gb, reprojB);
+        sess.instanceGroups.set(0, groups);
+        const { ctx, log } = recorder();
+        ov.drawFrameOverlays(ctx, 'cam1', fg, groups, sess, Object.assign({}, DRAW, {
+            showReprojected: !!(reprojA || reprojB),
+            reprojOpts: { nodeSize: 4, lineWidth: 2, labelSize: 11, alpha: 1, showLabels: false },
+            // Round nodes, so the recorder sees them as dots (the default is an x).
+            predictedOpts: { nodeSize: 4, lineWidth: 2, labelSize: 11, alpha: 1, showLabels: false, nodeStyle: 'circle' },
+            unlinkedInstances: unlinked,
+            selectedInstanceGroup: select === 'A' ? ga : null,
+            selectedReprojected: selectReproj,
+        }, extra));
+        return log;
+    };
+    const D = ov.DIMMED_POSE_ALPHA;
+    const is = (got, want) => got.length > 0 && got.every(a => a === want);
+    const isDim = (got) => got.length > 0 && got.every(a => a <= D + 1e-9);
+    const notDim = (got) => got.length > 0 && got.every(a => a > D + 1e-9);
+    const show = (g) => g.join(', ') || 'none drawn';
+
+    let log = run({ typeB: 'predicted' });
+    check(isDim(alphaAt(log, B)), `another animal's prediction is dimmed (${show(alphaAt(log, B))})`);
+    check(is(alphaAt(log, A), 1), `the selected pose is not (${show(alphaAt(log, A))})`);
+
+    for (const raw of [false, true]) {
+        const kind = raw ? 'raw reprojected points' : 'a reprojected Instance';
+        log = run({ reprojA: shift(A, 7), reprojB: shift(B, 7), rawReproj: raw });
+        check(notDim(alphaAt(log, shift(A, 7))), `${kind}: the selected animal's own reprojection is not dimmed (${show(alphaAt(log, shift(A, 7)))})`);
+        check(isDim(alphaAt(log, shift(B, 7))), `${kind}: another animal's reprojection is (${show(alphaAt(log, shift(B, 7)))})`);
+        log = run({ reprojA: shift(A, 7), reprojB: shift(B, 7), rawReproj: raw, selectReproj: true });
+        check(is(alphaAt(log, A), 1), `${kind}: with its reprojection selected, the animal's own pose is not dimmed (${show(alphaAt(log, A))})`);
+        check(isDim(alphaAt(log, B)), `${kind}: with its reprojection selected, another animal's pose is (${show(alphaAt(log, B))})`);
+    }
+
+    log = run({ ungroupedB: true });
+    check(isDim(alphaAt(log, B)), `an ungrouped pose is dimmed while a grouped one is selected (${show(alphaAt(log, B))})`);
+
+    log = run({ aCam: 'cam2' });
+    check(is(alphaAt(log, B), 1), `a camera where the selected animal is not drawn dims nothing (${show(alphaAt(log, B))})`);
+    log = run({ aCam: 'cam2', reprojA: shift(A, 7) });
+    check(isDim(alphaAt(log, B)), `...but its reprojection there counts as drawn: the others dim (${show(alphaAt(log, B))})`);
+
+    log = run({ extra: { assignmentMode: true } });
+    check(is(alphaAt(log, B), 1), `nothing dims while grouping (assignment mode) (${show(alphaAt(log, B))})`);
+    log = run({ ungroupedB: true, extra: { assignmentSelectedIds: ['x'] } });
+    check(notDim(alphaAt(log, B)), `nothing dims once poses are picked for grouping (${show(alphaAt(log, B))})`);
+}
+
+console.log('6. a moved name is still where a click grabs it');
+{
+    const hits = await import(pathToFileURL(path.resolve('ui/node-label-hits.js')).href);
+    const sess = new pd.Session(cams, sk, ['mouse_1', 'mouse_2']);
+    sess.tracks = ['mouse_1', 'mouse_2'];
+    const fg = new pd.FrameGroup(0);
+    sess.addFrameGroup(fg);
+    const insts = [MOUSE_1, MOUSE_2].map((pts, i) => new pd.Instance(pts.map(p => p.slice()), i, 'user', 1));
+    const groups = insts.map((inst, i) => {
+        fg.addInstance('cam1', inst);
+        const g = new pd.InstanceGroup(i + 1, i);
+        g.addInstance('cam1', inst);
+        return g;
+    });
+    sess.instanceGroups.set(0, groups);
+    const labelHits = [];
+    const { ctx, log } = recorder();
+    ov.drawFrameOverlays(ctx, 'cam1', fg, groups, sess, Object.assign({}, DRAW, {
+        unlinkedInstances: [], selectedInstanceGroup: groups[0], labelHits }));
+    const { names } = clashes(log, [MOUSE_1, MOUSE_2]);
+    const cps = MOUSE_2.map(([x, y]) => ({ x, y }));
+    const off = ov.computeLabelOffset(2, cps, sk, 'neck', 11, ctx, 0, 4 * 1.4 + 2 / 2 + 1);
+    const moved = names.find(n => n.owner === 1 && n.text === 'neck');
+    check(!!moved && Math.hypot(moved.x - (MOUSE_2[2][0] + off.dx), moved.y - (MOUSE_2[2][1] + off.dy)) > 1,
+        "mouse_2's neck name was moved off mouse_1 (the case this checks)");
+    const wrong = [];
+    for (const n of names) {
+        const cx = (n.box.x0 + n.box.x1) / 2, cy = (n.box.y0 + n.box.y1) / 2;
+        const h = hits.findLabelHit(labelHits, cx, cy);
+        if (!h || h.instance !== insts[n.owner] || h.nodeIdx !== NODES.indexOf(n.text)) {
+            wrong.push(`mouse_${n.owner + 1}'s ${n.text}`);
+        }
+    }
+    check(names.length === 10 && wrong.length === 0, 'a click on the middle of every drawn name grabs that name\'s node' +
+        (wrong.length ? ` (wrong: ${wrong.join(', ')})` : ''));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
