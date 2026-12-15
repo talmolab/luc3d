@@ -210,6 +210,9 @@
                                 class="trail-check"></span>Native Resolution (1:1)</span> <span
                             class="shortcut-hint">Shift+0</span></div>
                     <div class="menu-separator"></div>
+                    <div class="menu-dropdown-item" id="menuAlignToCage"
+                        title="When the session has a campy cage file beside its calibration, stand the 3D view on the arena's floor. Only the view turns: no 3D point, camera or calibration changes."><span><span
+                                class="trail-check"></span>Align 3D View to Cage</span></div>
                     <div class="menu-dropdown-item" id="menuResetView">Reset 3D View</div>
                     <div class="menu-dropdown-item" id="menuFitScene">Fit 3D to Scene</div>
                     <div class="menu-separator"></div>
@@ -604,6 +607,13 @@
                         <span>Label Transparency</span>
                         <input type="range" id="visUserLabelAlpha" min="0" max="1" value="1" step="0.01">
                         <span class="vis-val" id="visUserLabelAlphaVal">1.00</span>
+                    </div>
+                    <div class="vis-slider-row">
+                        <span title="While you drag a node, a zoomed view of the video under it in the view's corner, so the node does not hide what you are placing it on. Its − / + buttons change the zoom.">Magnifier while dragging</span>
+                        <label class="toggle-switch" style="margin-left:auto;">
+                            <input type="checkbox" id="visDragMagnifier" checked>
+                            <span class="slider"></span>
+                        </label>
                     </div>
                     <div class="vis-line-style-row">
                         <span>Pre-ID Edge</span>
@@ -1116,11 +1126,12 @@
                             <div><kbd>Enter</kbd> Create group (assign)</div>
                             <div><kbd>Alt+Drag</kbd> Move whole instance</div>
                             <div><kbd>Alt+Wheel</kbd> Rotate instance about node</div>
+                            <div><kbd>Ctrl+Click</kbd> Copy pose (Cmd+Click on a Mac)</div>
                             <div><kbd>Space</kbd> Play/Pause</div>
                             <div><kbd>Left/Right</kbd> Prev/Next frame</div>
                             <div>Drag empty: Box zoom / Pan</div>
                             <div>Double-click: Reset zoom / Convert</div>
-                            <div>Right-click: Toggle node visibility</div>
+                            <div>Right-click: Toggle node visibility (also Ctrl+Click on a Mac)</div>
                         </div>
                     </div>
                 </div>
@@ -1473,7 +1484,7 @@
                             <summary>Danger Zone</summary>
                             <div class="plane-details-body">
                                 <div class="panel-button-row">
-                                    <button class="panel-btn" id="btnExportCalibration" title="Download calibration-updated.toml: every camera's extrinsics re-expressed in the defined origin">Export New Calibration</button>
+                                    <button class="panel-btn" id="btnExportCalibration" title="Download calibration-rebased.toml: every camera's extrinsics re-expressed in the defined origin (and the campy cage, when the session has one)">Export New Calibration</button>
                                 </div>
                                 <div class="panel-button-row">
                                     <button class="panel-btn panel-btn-danger" id="btnSetCalibration" title="Re-base every 3D point in the project onto the defined origin and export a new calibration file to match. Your calibration.toml is not overwritten.">Set as New Calibration</button>
