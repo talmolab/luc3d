@@ -7635,8 +7635,20 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   lines as it is drawn (`registerPoseObstacles`), each pill its box, and each
   name its box once placed. `placeNodeName` keeps SLEAP's spot when nothing
   is in it, else tries directions round the node in 22.5° steps either side
-  of that gap, then farther out (`NAME_SEARCH_RINGS`: up to ~41 px past
-  the usual spot at 11 px); with no free spot it keeps SLEAP's.
+  of that gap, then two rings farther out (`NAME_SEARCH_RINGS` = 3: at most
+  1.5 x the font size past the spot just off its node, ~17 px at 11 px); with
+  no free spot it takes the spot among those that overlaps least
+  (`nameBoxCost`: `NAME_ON_NAME` (10) x the share of another name it covers,
+  `NAME_ON_NODE` (0.2) per other node, `NAME_ON_LINE` (0.05) per other pose's
+  line), so a name stays by its node and may sit over a node or line, rarely
+  on text. #608 searched 6 rings (up to ~41 px) for a spot touching nothing,
+  and a name could sit so far off that it read as another node's; the owner:
+  "It's ok if they overlap a little." On the demo clip zoomed in to label
+  (`_diag-pose-look.mjs --wide`, which prints each camera's name gaps and
+  overlaps), the farthest name 56 → 30 px, the worst name-on-name overlap
+  33 → 15 %; in small grid cells, where a mouse is ~40 px across, names are
+  nearer but more of them sit on each other (`tests/test-name-avoid.mjs` §1,
+  §7).
   It does not avoid its own pose's lines (the gap already does). Per name it
   first keeps only the obstacles its search can reach (`nearObstacles`), and
   tests lines with an allocation-free clip (`segHitsBox`): a 5-mouse, 15-node

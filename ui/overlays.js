@@ -752,24 +752,41 @@ function segHitsBox(sg, b) {
     return t0 <= t1;
 }
 
-/** True when the box `b` (upright frame) meets anything in `near` it must not. */
-function nameBoxCollides(near, owner, nodeIdx, b) {
+/**
+ * How badly the box `b` (upright frame) sits on things in `near`: 0 when it
+ * meets nothing it should keep off. Text on text is what makes names
+ * unreadable, so it counts far the most: `NAME_ON_NAME` x the share of the
+ * box's area another name covers. Over another node, `NAME_ON_NODE` each;
+ * across another pose's line, `NAME_ON_LINE` each: the "little overlap" a name
+ * may take to stay by its node (`placeNodeName`). Weights chosen on the demo
+ * clip (8 cameras, two mice) among rings 2-4 and heavier or lighter node and
+ * line weights: zoomed in to label, these left no name covered over a third
+ * by another (worst 15 %) with every name within 30 px of its node.
+ */
+const NAME_ON_NAME = 10;
+const NAME_ON_NODE = 0.2;
+const NAME_ON_LINE = 0.05;
+function nameBoxCost(near, owner, nodeIdx, b) {
     const discs = near.discs, segs = near.segs, boxes = near.boxes;
+    let cost = 0;
     for (let i = 0; i < discs.length; i++) {
         const d = discs[i];
         if (d.owner === owner && d.nodeIdx === nodeIdx) continue;   // its own node: `clearance`
         const cx = d.u < b.u0 ? b.u0 - d.u : (d.u > b.u1 ? d.u - b.u1 : 0);
         const cy = d.v < b.v0 ? b.v0 - d.v : (d.v > b.v1 ? d.v - b.v1 : 0);
-        if (cx * cx + cy * cy < d.r * d.r) return true;
+        if (cx * cx + cy * cy < d.r * d.r) cost += NAME_ON_NODE;
     }
     for (let i = 0; i < segs.length; i++) {
-        if (segs[i].owner !== owner && segHitsBox(segs[i], b)) return true;
+        if (segs[i].owner !== owner && segHitsBox(segs[i], b)) cost += NAME_ON_LINE;
     }
+    const area = (b.u1 - b.u0) * (b.v1 - b.v0);
     for (let i = 0; i < boxes.length; i++) {
         const o = boxes[i];
-        if (b.u0 < o.u1 && o.u0 < b.u1 && b.v0 < o.v1 && o.v0 < b.v1) return true;
+        const ou = Math.min(b.u1, o.u1) - Math.max(b.u0, o.u0);
+        const ov = Math.min(b.v1, o.v1) - Math.max(b.v0, o.v0);
+        if (ou > 0 && ov > 0) cost += NAME_ON_NAME * (area > 0 ? (ou * ov) / area : 1);
     }
-    return false;
+    return cost;
 }
 
 /**
@@ -798,22 +815,27 @@ function nearObstacles(avoid, owner, u, v, reach) {
 }
 
 /**
- * How far `placeNodeName` looks for a free spot: 6 rings, so 5 steps of 3/4
- * of the font size past the usual spot. 4 left one name of three crossing
- * mice on another mouse's node (`tests/test-name-avoid.mjs` §1); 6 found a
- * spot for every name there.
+ * How far `placeNodeName` moves a name: 3 rings, so at most 1.5 x the font
+ * size past the spot just off its node (~17 px at 11 px). #608 searched 6
+ * rings (up to ~41 px) for a spot touching nothing, and a name could end up
+ * so far from its node that it read as another node's (the owner's picture of
+ * one mouse, its Neck name ~4 font heights above the neck): "prevent text
+ * labels from getting pushed so far from their nodes. It's ok if they overlap
+ * a little." 2 rings put names on names (worst 85 % covered on the demo
+ * clip); 4 moved them up to 39 px away.
  */
-const NAME_SEARCH_RINGS = 6;
+const NAME_SEARCH_RINGS = 3;
 
 /**
  * Where a node's name goes when other things are on screen: SLEAP's spot
  * (`computeLabelOffset`, kept off its own node by `clearance`) when nothing
  * in `avoid` is there; otherwise the nearest free spot, trying directions
  * round the node in 22.5-degree steps either side of that gap, then each
- * farther out, in steps of 3/4 of the font size, `NAME_SEARCH_RINGS` times
- * (at 11 px, up to ~41 px past the usual spot). If none is free it keeps
- * SLEAP's spot. The chosen box
- * is added to `avoid.boxes`, so later names keep clear of it.
+ * farther out by 3/4 of the font size, `NAME_SEARCH_RINGS` times. If none is
+ * free, the spot among those that overlaps least (`nameBoxCost`; the nearer
+ * on a tie), so a name stays by its node and overlaps a little rather than
+ * moving far away. The chosen box is added to `avoid.boxes`, so later names
+ * keep clear of it.
  *
  * @returns {{dx:number, dy:number}} offset from the node in the upright frame
  */
@@ -829,7 +851,8 @@ export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, tex
     const reach = clearance + (NAME_SEARCH_RINGS - 1) * h * 0.75 + w + h + 2 * pad + 2;
     const near = nearObstacles(avoid, owner, at.u, at.v, reach);
     let chosen = null;
-    if (!nameBoxCollides(near, owner, nodeIdx, boxAt(pref.dx, pref.dy))) chosen = pref;
+    let best = pref, bestCost = nameBoxCost(near, owner, nodeIdx, boxAt(pref.dx, pref.dy));
+    if (bestCost === 0) chosen = pref;
     if (!chosen) {
         // The 17 directions' spots just off the node, then each farther out.
         const dirs = [];
@@ -846,11 +869,13 @@ export function placeNodeName(avoid, owner, nodeIdx, canvasPoints, skeleton, tex
                 if (ring === 0 && j === 0) continue;                // that is `pref`
                 const D = dirs[j];
                 const dx = D.dx + D.ux * ring * h * 0.75, dy = D.dy + D.uy * ring * h * 0.75;
-                if (!nameBoxCollides(near, owner, nodeIdx, boxAt(dx, dy))) chosen = { dx, dy, angle: D.th };
+                const cost = nameBoxCost(near, owner, nodeIdx, boxAt(dx, dy));
+                if (cost === 0) chosen = { dx, dy, angle: D.th };
+                else if (cost < bestCost) { bestCost = cost; best = { dx, dy, angle: D.th }; }
             }
         }
     }
-    if (!chosen) chosen = pref;
+    if (!chosen) chosen = best;
     const b = boxAt(chosen.dx, chosen.dy);
     avoid.boxes.push({ owner, u0: b.u0 + pad, u1: b.u1 - pad, v0: b.v0 + pad, v1: b.v1 - pad });
     return chosen;
