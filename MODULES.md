@@ -17591,7 +17591,10 @@ How it behaves:
   itself waits for the cell's `dblclick`, after the release, because an
   Alt+press on a user pose or a plane node starts a whole-pose drag stored in
   video pixels, which a zoom change mid-drag would carry off. A second press
-  that travels more than `ALT_DOUBLE_SLOP` (4 CSS px) resets nothing. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
+  whose pointer got `ALT_DOUBLE_SLOP` (3 CSS px, the drag deadzone of
+  `ui/interaction.js`) or more from where it went down, at any moment (a
+  capture-phase `mousemove` on window, ahead of the drag's own, which stops
+  propagation), was a drag and resets nothing. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
   `visibleBoxRect(view)` (the part of the
   canvas box the cell shows, `{x0, y0, x1, y1}` in box CSS px: `_boxPointAt`
   of the cell's corners, rotation included; null without zoom state or layout —

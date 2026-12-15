@@ -29,6 +29,11 @@
  *      pixels; a reset during that press (the first version of this change)
  *      moved the whole pose by the zoom change.
  *   9. The same over a plane node in Define Planes (Alt+drag moves the plane).
+ *  10. Over a user pose, the second press drifting 3.5 px: past the 3 px drag
+ *      deadzone, so it is an Alt+drag of the pose, and the zoom stays. (With a
+ *      4 px slop it moved the pose AND reset the zoom.)
+ *  11. A second press that wanders 4 px away and comes back to 1 px before the
+ *      release was a drag too: the zoom stays.
  *
  * Run: node tests/e2e/alt-double-click-zoom-reset.mjs
  */
@@ -135,6 +140,20 @@ async function altDoubleWithDrift(page, x, y) {
     await page.waitForTimeout(50);
     await page.mouse.move(x + 1, y + 1);
     await page.mouse.move(x + 2, y);
+    await page.mouse.up({ clickCount: 2 });
+    await page.keyboard.up('Alt');
+    await page.waitForTimeout(100);
+}
+
+/** Alt+double-click at (x, y), the second press moving through `path` (px offsets). */
+async function altDoubleAlong(page, x, y, path) {
+    await page.keyboard.down('Alt');
+    await page.mouse.move(x, y);
+    await page.mouse.down({ clickCount: 1 });
+    await page.mouse.up({ clickCount: 1 });
+    await page.mouse.down({ clickCount: 2 });
+    await page.waitForTimeout(50);
+    for (const [dx, dy] of path) await page.mouse.move(x + dx, y + dy);
     await page.mouse.up({ clickCount: 2 });
     await page.keyboard.up('Alt');
     await page.waitForTimeout(100);
@@ -318,6 +337,38 @@ try {
         const P = await import('/ui/plane-definition.js');
         if (P.planeState.active) P.togglePlaneMode();
     });
+    await page.waitForTimeout(400);   // the panel resizes the view: let that settle
+
+    /** A user pose with node `a` under page point (x, y), kept as window.__userPose. */
+    const putUserPose = (x, y) => page.evaluate(async ([x, y]) => {
+        const AS = await import('/ui/app-state.js');
+        const { Instance } = await import('/pose/pose-data.js');
+        const p = AS.interactionManager.canvasToVideo(x, y, 'camA');
+        const fg = AS.state.session.getFrameGroup(0);
+        if (fg) for (const u of [...fg.getUnlinkedInstances('camA')]) fg.removeUnlinkedById(u.id);
+        const inst = new Instance([[p[0], p[1]], [p[0] + 15, p[1]]], null, 'user');
+        AS.state.session.addUnlinkedInstance(0, 'camA', inst);
+        window.__userPose = inst;
+    }, [x, y]);
+
+    console.log('10. Over a user pose, the second press drifting 3.5 px');
+    await page.waitForTimeout(600);
+    [cx, cy] = await zoomIn(page);
+    await putUserPose(cx, cy);
+    const ux0 = await xy();
+    await altDoubleAlong(page, cx, cy, [[2, 0], [3.5, 0]]);
+    z = await zoomState(page);
+    const ux1 = await xy();
+    check(z.scale > 1.5 && z.resets === 0, `a drag past the 3 px deadzone keeps the zoom (scale ${z.scale.toFixed(2)}, ${z.resets} resets)`);
+    check(ux1[0] !== ux0[0], `and it was an Alt+drag of the pose (node a x ${ux0[0].toFixed(2)} -> ${ux1[0].toFixed(2)})`);
+
+    console.log('11. A second press that wanders 4 px and comes back');
+    await page.waitForTimeout(600);
+    [cx, cy] = await zoomIn(page);
+    await putUserPose(cx - 200, cy - 200);           // off the point used: empty picture
+    await altDoubleAlong(page, cx + 40, cy + 40, [[2, 0], [4, 0], [2, 0], [1, 0]]);
+    z = await zoomState(page);
+    check(z.scale > 1.5 && z.resets === 0, `released 1 px from the press after 4 px away: zoom kept (scale ${z.scale.toFixed(2)}, ${z.resets} resets)`);
 } finally {
     await browser.close();
     server.kill();
