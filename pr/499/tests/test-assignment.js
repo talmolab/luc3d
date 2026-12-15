@@ -574,12 +574,18 @@
             var inst = new Instance([[100, 100], [150, 150]], 0, 'user', 1.0);
             var ul = new UnlinkedInstance(inst, 'cam1');
 
-            // Spy on fillStyle to detect assignment color
+            // Spy on fillStyle (nodes) and strokeStyle (lines)
             var fillStyles = [];
+            var strokeStyles = [];
             var origArc = ctx.arc.bind(ctx);
+            var origStroke = ctx.stroke.bind(ctx);
             ctx.arc = function (x, y, r, sa, ea) {
                 fillStyles.push(ctx.fillStyle);
                 return origArc(x, y, r, sa, ea);
+            };
+            ctx.stroke = function () {
+                strokeStyles.push(ctx.strokeStyle);
+                return origStroke.apply(null, arguments);
             };
 
             // Draw with assignment selection
@@ -592,14 +598,22 @@
             });
 
             ctx.arc = origArc;
+            ctx.stroke = origStroke;
 
-            // The fill style for nodes should be the assignment color (#fbbf24)
+            // A pose's nodes are drawn the dark shade of its colour
+            // (`poseNodeColor`, ui/overlays.js) and its lines in the colour
+            // itself; selected for grouping, that colour is the assignment
+            // colour (#fbbf24).
+            var nodeShade = poseNodeColor('#fbbf24');
             var hasAssignColor = fillStyles.some(function (s) {
-                return s === '#fbbf24';
+                return s === nodeShade;
             });
             assertTrue(hasAssignColor,
-                'should use assignment color #fbbf24 for selected unlinked. Got styles: [' +
-                fillStyles.join(', ') + ']');
+                'nodes of a selected unlinked pose should be ' + nodeShade + ', the dark shade of the ' +
+                'assignment color #fbbf24. Got styles: [' + fillStyles.join(', ') + ']');
+            assertTrue(strokeStyles.indexOf('#fbbf24') >= 0,
+                'lines of a selected unlinked pose should be the assignment color #fbbf24. Got: [' +
+                strokeStyles.join(', ') + ']');
         });
 
         it('drawUnlinkedInstances uses default color for unselected', function () {
@@ -615,10 +629,16 @@
             var ul = new UnlinkedInstance(inst, 'cam1');
 
             var fillStyles = [];
+            var strokeStyles = [];
             var origArc = ctx.arc.bind(ctx);
+            var origStroke = ctx.stroke.bind(ctx);
             ctx.arc = function (x, y, r, sa, ea) {
                 fillStyles.push(ctx.fillStyle);
                 return origArc(x, y, r, sa, ea);
+            };
+            ctx.stroke = function () {
+                strokeStyles.push(ctx.strokeStyle);
+                return origStroke.apply(null, arguments);
             };
 
             // Draw without assignment selection (empty array)
@@ -630,11 +650,14 @@
             });
 
             ctx.arc = origArc;
+            ctx.stroke = origStroke;
 
-            // Should NOT use assignment color
+            // Should NOT use the assignment color: not for its nodes (drawn
+            // in a color's dark shade, `poseNodeColor`) nor its lines.
+            var nodeShade = poseNodeColor('#fbbf24');
             var hasAssignColor = fillStyles.some(function (s) {
-                return s === '#fbbf24';
-            });
+                return s === nodeShade || s === '#fbbf24';
+            }) || strokeStyles.indexOf('#fbbf24') >= 0;
             assertFalse(hasAssignColor,
                 'should NOT use assignment color for unselected unlinked');
         });

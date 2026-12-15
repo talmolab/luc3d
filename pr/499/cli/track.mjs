@@ -20,8 +20,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { registerImportMap } from './node-resolve.mjs?v=993af62ff763';
-import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs?v=993af62ff763';
+import { registerImportMap } from './node-resolve.mjs?v=e50298148ea8';
+import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs?v=e50298148ea8';
 
 const HELP = `LUCID command line: Track All, then Triangulate All, then Temporal Smoothing, then save —
 no browser, no video.
@@ -63,6 +63,11 @@ Options:
   --no-smooth               do not run Temporal Smoothing after Triangulate All
                             (the toolbar's Smooth, all frames: by default the
                             Adaptive method, as Settings > Temporal Smoothing says)
+  --ids-to-tracks           last, before the save: Tracks > Propagate IDs -> Tracks.
+                            Every pose's track becomes its animal's identity (one
+                            track per identity, named after it); a pose in no
+                            group with an identity is left with no track. Off by
+                            default: the poses keep the tracks they came with.
   --settings <file.json>    tracking / triangulation / smoothing settings: the JSON
                             the app keeps in its browser storage under
                             "lucid.settings.v1" (Settings > Tracking Wizard,
@@ -87,7 +92,7 @@ function fail(msg, code) {
 /** Parse argv into options (exits on a usage error). */
 export function parseArgs(argv) {
     const o = { slp: [], calibration: null, numAnimals: undefined, out: null, frames: null,
-        triangulate: true, smooth: true, settings: null, fps: null, sizeCheck: true, quiet: false, verbose: false, help: false };
+        triangulate: true, smooth: true, idsToTracks: false, settings: null, fps: null, sizeCheck: true, quiet: false, verbose: false, help: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         const value = () => {
@@ -118,6 +123,7 @@ export function parseArgs(argv) {
         } else if (a === '--no-size-check') o.sizeCheck = false;
         else if (a === '--no-triangulate') o.triangulate = false;
         else if (a === '--no-smooth') o.smooth = false;
+        else if (a === '--ids-to-tracks') o.idsToTracks = true;
         else if (a === '--settings') o.settings = value();
         else if (a === '--quiet') o.quiet = true;
         else if (a === '--verbose') o.verbose = true;
@@ -169,31 +175,31 @@ export async function main(argv) {
     registerImportMap();
     const { baseURI } = installNodePlatform();
     setWorkerConsoleQuiet(!opts.verbose);
-    const SIO = await import(new URL('lib/sleap-io/index.browser.js?v=993af62ff763', baseURI).href);
+    const SIO = await import(new URL('lib/sleap-io/index.browser.js?v=e50298148ea8', baseURI).href);
     globalThis.SleapIO = SIO;   // the app reads it from window.SleapIO
-    const { setAppBaseURI } = await import('../import-export/slp-read.js?v=993af62ff763');
+    const { setAppBaseURI } = await import('../import-export/slp-read.js?v=e50298148ea8');
     setAppBaseURI(baseURI);
 
-    const settings = await import('../ui/settings.js?v=993af62ff763');
+    const settings = await import('../ui/settings.js?v=e50298148ea8');
     if (opts.settings) settings.useSettingsSnapshot(readSettingsFile(opts.settings, settings.SETTINGS_STORAGE_KEY));
-    const { Skeleton, Session } = await import('../pose/pose-data.js?v=993af62ff763');
-    const build = await import('../import-export/slp-session-build.js?v=993af62ff763');
-    const { parseSlpH5 } = await import('../import-export/slp-read.js?v=993af62ff763');
-    const { parseCalibrationTOML, parseCalibrationJSON } = await import('../import-export/calibration-parse.js?v=993af62ff763');
-    const { resetPlaneState } = await import('../import-export/plane-metadata.js?v=993af62ff763');
-    const { unionTrackNames } = await import('../loading/track-union.js?v=993af62ff763');
-    const { hasRealCalibration } = await import('../pose/placeholder-cameras.js?v=993af62ff763');
-    const trackCore = await import('../pose/track-all-core.js?v=993af62ff763');
-    const { checkSizeSwitches } = await import('../pose/id-switch-check.js?v=993af62ff763');
-    const switchReview = await import('../ui/id-switch-review.js?v=993af62ff763');
-    const triCore = await import('../pose/triangulate-all-core.js?v=993af62ff763');
-    const smoothing = await import('../pose/temporal-smoothing.js?v=993af62ff763');
-    const { noteSmoothingRun } = await import('../import-export/smoothing-metadata.js?v=993af62ff763');
-    const { createGroupSolver } = await import('../pose/triangulation-pool.js?v=993af62ff763');
-    const { buildProjectSlpLabels } = await import('../import-export/slp-labels-build.js?v=993af62ff763');
-    const { cameraOfClaimedVideos } = await import('../import-export/slp-merge.js?v=993af62ff763');
-    const { readCameraPosesByName } = await import('../loading/folder-skeleton.js?v=993af62ff763');
-    const { keepCameraOnOtherNodes } = await import('../import-export/outside-frames.js?v=993af62ff763');
+    const { Skeleton, Session } = await import('../pose/pose-data.js?v=e50298148ea8');
+    const build = await import('../import-export/slp-session-build.js?v=e50298148ea8');
+    const { parseSlpH5 } = await import('../import-export/slp-read.js?v=e50298148ea8');
+    const { parseCalibrationTOML, parseCalibrationJSON } = await import('../import-export/calibration-parse.js?v=e50298148ea8');
+    const { resetPlaneState } = await import('../import-export/plane-metadata.js?v=e50298148ea8');
+    const { unionTrackNames } = await import('../loading/track-union.js?v=e50298148ea8');
+    const { hasRealCalibration } = await import('../pose/placeholder-cameras.js?v=e50298148ea8');
+    const trackCore = await import('../pose/track-all-core.js?v=e50298148ea8');
+    const { checkSizeSwitches } = await import('../pose/id-switch-check.js?v=e50298148ea8');
+    const switchReview = await import('../ui/id-switch-review.js?v=e50298148ea8');
+    const triCore = await import('../pose/triangulate-all-core.js?v=e50298148ea8');
+    const smoothing = await import('../pose/temporal-smoothing.js?v=e50298148ea8');
+    const { noteSmoothingRun } = await import('../import-export/smoothing-metadata.js?v=e50298148ea8');
+    const { createGroupSolver } = await import('../pose/triangulation-pool.js?v=e50298148ea8');
+    const { buildProjectSlpLabels } = await import('../import-export/slp-labels-build.js?v=e50298148ea8');
+    const { cameraOfClaimedVideos } = await import('../import-export/slp-merge.js?v=e50298148ea8');
+    const { readCameraPosesByName } = await import('../loading/folder-skeleton.js?v=e50298148ea8');
+    const { keepCameraOnOtherNodes } = await import('../import-export/outside-frames.js?v=e50298148ea8');
 
     // --- load ---
     const inputs = opts.slp.map(splitCameraArg);
@@ -418,6 +424,26 @@ export async function main(argv) {
             log(label + 'Temporal Smoothing: ' + st.frames.toLocaleString('en-US') + ' poses across ' +
                 st.tracks.toLocaleString('en-US') + ' track' + (st.tracks === 1 ? '' : 's') + ' (' + described + windowNote +
                 ') in ' + ((performance.now() - ts) / 1000).toFixed(1) + ' s');
+        }
+    }
+
+    // --- Propagate IDs -> Tracks (Tracks menu, ui/ui-wiring.js menuPropagateIdsToTracks) ---
+    if (opts.idsToTracks) {
+        for (const session of sessions) {
+            const label = sessions.length > 1 ? '[' + session.name + '] ' : '';
+            const res = session.propagateIdentitiesToTracks();
+            // With no identity assigned it changes nothing (the menu item says the same).
+            if (res.tracks === 0) {
+                log(label + 'Propagate IDs -> Tracks: skipped — no group has an identity; the tracks are left as they were');
+                continue;
+            }
+            if (res.lazyErrorRows > 0) {
+                fail(label + 'Propagate IDs -> Tracks: ' + res.lazyErrorRows + ' row(s) failed to remap; nothing written', 1);
+            }
+            log(label + 'Propagate IDs -> Tracks: ' + res.tracks + ' track' + (res.tracks === 1 ? '' : 's') + ' (' +
+                session.tracks.join(', ') + '), ' + res.instances.toLocaleString('en-US') + ' poses changed track');
+            // res.ambiguousRawKeys is always 0 here: it counts store rows left trackless,
+            // and the CLI's sessions are eager (no store).
         }
     }
 

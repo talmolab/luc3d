@@ -179,11 +179,12 @@ try {
         return { openBefore, atInit, madeInit, stepOk: st.ok, stepAfterLoad: st.at >= canplayAt, openBefore2, atSwitch, madeSwitch, after };
     });
     console.log('\n• a camera loading while the others step');
-    check(r2.openBefore >= 8, `stepping held WebCodecs decoders before the load (${r2.openBefore})`);
+    // at least 4: the stepping budget (16 at 8 cameras) closes idle step streams to make room for chunks and prefetches
+    check(r2.openBefore >= 4, `stepping held WebCodecs decoders before the load (${r2.openBefore})`);
     check(r2.atInit.length === 1 && r2.atInit[0] === 0, `init(): none open when its <video> starts loading (${JSON.stringify(r2.atInit)})`);
     check(r2.madeInit === 0, `none opened until it could play (${r2.madeInit})`);
     check(r2.stepOk && r2.stepAfterLoad, 'a step asked for meanwhile waited for the <video>, then decoded its frame');
-    check(r2.openBefore2 >= 8 && r2.atSwitch.length === 1 && r2.atSwitch[0] === 0 && r2.madeSwitch === 0,
+    check(r2.openBefore2 >= 4 && r2.atSwitch.length === 1 && r2.atSwitch[0] === 0 && r2.madeSwitch === 0,
         `switchSource(): ${r2.openBefore2} open before, ${JSON.stringify(r2.atSwitch)} when its <video> started loading, ${r2.madeSwitch} opened meanwhile`);
     check(r2.after, 'stepping goes on afterwards');
 
