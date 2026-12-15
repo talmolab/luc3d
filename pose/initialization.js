@@ -37,7 +37,7 @@ import {
     setupPlaneDefinition, planeInteractionCallbacks, syncPlanes3D, refreshPlanePanel,
 } from '../ui/plane-definition.js';
 import { setupSplitHandles } from '../ui/layout-controls.js';
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform, noteOverlayZoomChange } from '../ui/rendering.js';
 import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js';
 import {
     manualAssignState, getTotalUnlinkedCount, cleanupManualAssignment, startManualAssignment,
@@ -105,7 +105,6 @@ async function init() {
 /**
  * Create a minimal video controller for empty state (no views loaded yet).
  */
-var _zoomRedrawTimer = null;
 function setupEmptyVideoController() {
     setVideoController(new VideoController(state, {
         updateSeekbar: updateSeekbar,
@@ -113,12 +112,9 @@ function setupEmptyVideoController() {
         isViewShown: isViewDocked,
         onPlaybackStateChange: onPlaybackStateChange,
         log: window.logMessage,
-        onZoomChange: function () {
-            clearTimeout(_zoomRedrawTimer);
-            _zoomRedrawTimer = setTimeout(function () {
-                drawAllOverlays(state.currentFrame);
-            }, 200);
-        },
+        // Redraws the views that zoomed before the next paint, so names keep
+        // their size through a wheel zoom (was a 200 ms debounce).
+        onZoomChange: noteOverlayZoomChange,
         onViewTransform: noteOverlayViewTransform,
     }));
 }
