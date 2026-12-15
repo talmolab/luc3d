@@ -12,8 +12,8 @@
  * Depends on: (sleap-io.js on globalThis.SleapIO), loading/slp-import-worker.js,
  *   loading/slp-format-check.js, import-export/detection-labels.js
  */
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=bd9a2c906d33';
-import { typedFileLabels } from './detection-labels.js?v=bd9a2c906d33';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=71d7501a3336';
+import { typedFileLabels } from './detection-labels.js?v=71d7501a3336';
 
 var _baseURI = null;
 
@@ -92,7 +92,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await globalThis.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=bd9a2c906d33', appBaseURI()).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=71d7501a3336', appBaseURI()).href,
         });
     } catch (e) {
         return false;
@@ -187,7 +187,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI (appBaseURI()) keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=bd9a2c906d33', appBaseURI()).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=71d7501a3336', appBaseURI()).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -263,6 +263,9 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
             // which leaves `shape` empty (patch `(video frame count)`).
             fileFrames: (v.backendMetadata && v.backendMetadata.lucidFileFrames) || 0,
             embedded: embedded,
+            // An image sequence's whole list (`filename` above is its first image), for
+            // the load's status and a save (import-export/image-list-video.js).
+            imageFiles: !embedded && Array.isArray(v.filename) ? v.filename.slice() : null,
             dataset: (v.backendMetadata && v.backendMetadata.dataset) != null ? v.backendMetadata.dataset : null,
             // The whole record, for a video a save writes back as it found it
             // (outside-frames.js).

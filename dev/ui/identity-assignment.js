@@ -5,12 +5,12 @@
 // purgeTriangulationDataForGroup, the detach-reprojection helper every
 // grouping workflow needs after unlinking/removing a group.
 
-import { state, interactionManager, viewport3d, timeline } from './app-state.js?v=bd9a2c906d33';
-import { UnlinkedInstance } from '../pose/pose-data.js?v=bd9a2c906d33';
-import { getInstanceGroupsForFrame, updateTimelineForFrame } from '../pose/triangulation.js?v=bd9a2c906d33';
-import { drawAllOverlays } from './rendering.js?v=bd9a2c906d33';
-import { updateInfoPanel } from './info-panel.js?v=bd9a2c906d33';
-import { markDirty, setStatus } from '../import-export/save-load.js?v=bd9a2c906d33';
+import { state, interactionManager, viewport3d, timeline } from './app-state.js?v=71d7501a3336';
+import { UnlinkedInstance } from '../pose/pose-data.js?v=71d7501a3336';
+import { getInstanceGroupsForFrame, updateTimelineForFrame } from '../pose/triangulation.js?v=71d7501a3336';
+import { drawAllOverlays } from './rendering.js?v=71d7501a3336';
+import { updateInfoPanel } from './info-panel.js?v=71d7501a3336';
+import { markDirty, setStatus } from '../import-export/save-load.js?v=71d7501a3336';
 
 // ============================================
 // Track/Identity helpers (top-level so all code can access)

@@ -6,7 +6,7 @@
  *
  * Depends on: pose/pose-data.js
  */
-import { Camera } from '../pose/pose-data.js?v=bd9a2c906d33';
+import { Camera } from '../pose/pose-data.js?v=71d7501a3336';
 
 /**
  * Parse a sleap-io format TOML calibration string into Camera objects.

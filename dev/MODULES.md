@@ -18380,6 +18380,33 @@ suggestions.
 **Tests.** `tests/e2e/eager-save-keeps-suggestions.mjs`,
 `tests/e2e/lazy-save-keeps-suggestions.mjs`.
 
+### import-export/image-list-video.js
+
+**Purpose.** A `.slp` video that is a list of separate image files (SLEAP's
+`ImageVideo`: its file name is the list, as when the frames to label were exported as
+images). LUC3D reads videos and images embedded in a `.slp`, not image files, so such a
+video gets no view. `handleLoadSlpFile` does not ask for a video folder for it (the
+prompt keeps only video files, so no answer could help) and its final status says why
+there are no images; a save writes the video back as the same list, so SLEAP still
+finds every image. Before this, a save wrote the list's first image as the whole video.
+DOM-free.
+
+**Key exports.**
+- `imageListOf(video)` — the images of a reader's video record
+  (`parseSlpViaSleapIO`'s `videos[].imageFiles`), or null.
+- `imageListNote(fileVideos, cameraNames)` — the load's status note for those cameras
+  whose video is an image list, or `''`.
+- `imageListSioVideo(SIO, fileVideo, shape)` — the `SIO.Video` a save writes for one:
+  the list as file name and the backend record Python sleap-io writes for an
+  `ImageVideo` (`type`, `shape`, `filename`, `filenames`, `height_`, `width_`,
+  `channels_`, `grayscale`, `fps`), built from the shape, since the reader keeps none
+  of the file's record.
+
+**Imported by.** `import-export/slp-import.js`, `import-export/slp-labels-build.js`.
+
+**Tests.** `tests/test-image-list-video.mjs`, `tests/e2e/slp-image-list.mjs` (fixture
+`tests/fixtures/slp-image-list/`, `make_fixture.py`).
+
 ### import-export/slp-provenance.js
 
 **Purpose.** Keeps a loaded `.slp`'s `provenance` dict through LUC3D's project
@@ -19415,7 +19442,9 @@ from: `parseSlpViaSleapIO` (sleap-io.js's streaming reader, from
 `globalThis.SleapIO`), `parseSlpH5` (the raw `loading/slp-import-worker.js`,
 `{ columnar: true }` for per-camera folders), `parseSlpWithRawFallback` (the
 streaming reader, then the raw one when it can stand in), plus the dedup matchers
-`instancePointsMatch` / `instanceMatchesPoints`. Moved unchanged from
+`instancePointsMatch` / `instanceMatchesPoints`. A video record's `filename` is
+one string; an image sequence's whole list is `imageFiles` (else null,
+`import-export/image-list-video.js`). Moved unchanged from
 `import-export/file-io.js` (which re-exports them). Both readers run in a Worker
 whose files resolve against `document.baseURI`, or without a page against
 `setAppBaseURI(url)` (`appBaseURI()`). DOM-free.
@@ -19492,7 +19521,8 @@ unchanged (`tests/e2e/save-golden-digest.mjs`).
 
 **Imports.** the `metadata.lucid` writers, `./slp-provenance.js`,
 `./detection-labels.js`, `./outside-frames.js`, `./kept-suggestions.js`,
-`./unopened-sessions.js`, `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
+`./unopened-sessions.js`, `./image-list-video.js` (a camera whose video is a list of
+image files, not loaded, is written back as that list), `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
 `import-export/save-load.js`, `cli/track.mjs`.
 
 
@@ -19507,6 +19537,11 @@ loader share. `reconstructInstanceGroupsFromSessionLazy` takes a null session,
 and returns its usual result with nothing restored.
 
 **Session building moved to `import-export/slp-session-build.js`** (DOM-free, shared with the command-line LUCID): `parseSlpForImport`, the grouping reconstructors, `restoreGroupingAndUnlink` (re-exported here) `buildSessionFromSlpData` (each session's cameras, tracks, `metadata.lucid` readers, 2D and grouping), which `handleLoadSlpFile` calls per session before opening its videos, and `keepWhatNoSessionShows`, which it calls after the last.
+
+**Videos that are image lists.** When every camera of a session has a video that is a
+list of image files (`import-export/image-list-video.js`), `handleLoadSlpFile` skips the
+video prompt, and the final status names those cameras and says LUC3D cannot show
+separate images.
 
 **Compact copies.** `handleLoadSlpFile`'s end-of-load status goes through `withCompactNote` (`import-export/compact-save.js`): a compact copy opens with a warning saying what was rounded.
 
