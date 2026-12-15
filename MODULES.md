@@ -7524,9 +7524,17 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   **`drawUnlinkedInstances` draws the track/identity NAME pill**, so the name
   survives an ungroup (the ID-correction workflow, luc3d #201: ungroup, fix a
   view, regroup). It shares the module-private **`drawNamePill(ctx, cp, text,
-  color, fontSize)`** with `drawInstanceLabels`, so linked and unlinked put the
+  color, fontSize, uprightRad, below)`** with `drawInstanceLabels`, so linked and unlinked put the
   SAME pill at the SAME anchor; it save/restores `textAlign`/`textBaseline`
-  (the unlinked caller interleaves center- and left-aligned text). Gating
+  (the unlinked caller interleaves center- and left-aligned text). **The pill
+  sits below the pose, at its left** (`poseNamePillAnchor(canvasPoints, rad,
+  pad)`, exported; `drawNamePill`'s `below`), as SLEAP 1.6.5 puts its track
+  label: above the first node, where it used to be, it covered that node's
+  name. Nothing of the pose's own is below its lowest node, since
+  `computeLabelOffset` never puts a name more than 0.1 x the font size below
+  its node; the pad is the selection box's (3 x the node size). Taken in the
+  upright frame, so it holds on a rotated view. Test:
+  `tests/test-name-pill-placement.mjs`. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**

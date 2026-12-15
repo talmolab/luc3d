@@ -1418,6 +1418,51 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
 }
 
 /**
+ * Where a pose's name pill goes: below the pose, at its left, as SLEAP 1.6.5
+ * puts its track label (`QtInstance.updateBox`: the bounding box's
+ * bottom-left, then a gap). Above the first node, where it used to go, it
+ * covered that node's own name. Below the lowest node nothing of the pose's
+ * own can be: no node's name reaches more than a tenth of the font size below
+ * its node (`computeLabelOffset`'s dy is at most 0.1 x the font size), and
+ * `pad` keeps it clear of that and of the nodes.
+ *
+ * "Below" and "left" are on screen: the extremes are taken in the frame
+ * `beginUprightFrame` draws the pill in, so a rotated view's pill also sits
+ * under the pose as the user sees it.
+ *
+ * @param {({x:number,y:number}|null)[]} canvasPoints - the pose's nodes, canvas px
+ * @param {number} rad - from `uprightLabelRadians`; 0 = unrotated view
+ * @param {number} pad - clearance from the outermost nodes, canvas px
+ * @returns {{x:number,y:number}|null} the anchor in canvas px, for
+ *   `drawNamePill(..., below = true)`; null when no node is placed
+ */
+export function poseNamePillAnchor(canvasPoints, rad, pad) {
+    const c = rad ? Math.cos(rad) : 1, sn = rad ? Math.sin(rad) : 0;
+    let minU = Infinity, maxV = -Infinity;
+    for (let i = 0; i < canvasPoints.length; i++) {
+        const p = canvasPoints[i];
+        if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+        // The upright frame's axes in canvas space are R(rad) applied to x, y.
+        const u = p.x * c + p.y * sn, v = -p.x * sn + p.y * c;
+        if (u < minU) minU = u;
+        if (v > maxV) maxV = v;
+    }
+    if (!(minU < Infinity)) return null;
+    const u = minU - pad, v = maxV + pad;
+    return { x: u * c - v * sn, y: u * sn + v * c };
+}
+
+/**
+ * The clearance a pose's name pill keeps below its nodes
+ * (`poseNamePillAnchor`): the selection box's margin (3 x the node size,
+ * `drawSelectionBox`), and never less than a node name can reach below its
+ * node plus its outline.
+ */
+function poseNamePillPad(nodeSize, fontSize) {
+    return Math.max(nodeSize * 3, fontSize * 0.25 + 2);
+}
+
+/**
  * Draw ONE track/identity name pill anchored above a canvas point.
  *
  * Factored out of `drawInstanceLabels` so the LINKED and UNLINKED paths draw
@@ -1444,8 +1489,10 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
  * @param {string} color
  * @param {number} fontSize - already display-scaled; <= 0 draws nothing
  * @param {number} [uprightRad] - from `uprightLabelRadians`; 0 = unrotated view
+ * @param {boolean} [below] - hang the pill below `cp` (its top a few px under
+ *   it), as for a `poseNamePillAnchor`; otherwise it sits above `cp`
  */
-function drawNamePill(ctx, cp, text, color, fontSize, uprightRad) {
+function drawNamePill(ctx, cp, text, color, fontSize, uprightRad, below) {
     if (!cp || !text || !(fontSize > 0)) return;
 
     const rad = uprightRad || 0;
@@ -1458,7 +1505,7 @@ function drawNamePill(ctx, cp, text, color, fontSize, uprightRad) {
 
     const textWidth = ctx.measureText(text).width;
     const pillPad = 3;
-    const labelYOffset = fontSize * 1.5;
+    const labelYOffset = below ? -(pillPad * 2 + fontSize) : fontSize * 1.5;
     const pillX = ox - pillPad;
     const pillY = oy - labelYOffset - fontSize - pillPad;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
@@ -1637,7 +1684,13 @@ export function drawInstanceLabels(ctx, instances, skeleton, viewName, options) 
 
         var fontSize = adjustedLabelSize;
         if (fontSize <= 0) continue; // label size 0 = hidden
-        drawNamePill(ctx, firstCp, trackName, color, fontSize, uprightRad);
+        var pillPts = new Array(inst.numNodes);
+        for (let n = 0; n < inst.numNodes; n++) {
+            if (!inst.hasPoint(n)) { pillPts[n] = null; continue; }
+            pillPts[n] = toCanvas ? toCanvas(inst.getX(n), inst.getY(n)) : { x: inst.getX(n), y: inst.getY(n) };
+        }
+        drawNamePill(ctx, poseNamePillAnchor(pillPts, uprightRad, poseNamePillPad(nodeSize, fontSize)) || firstCp,
+            trackName, color, fontSize, uprightRad, true);
 
         // Draw node name labels for the selected instance
         if (instIdx === selectedInstanceIdx && skeleton && skeleton.nodes) {
@@ -2036,7 +2089,9 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                                               ulColorByIdentity, ulFrameIdx);
             if (ulName) {
                 ctx.globalAlpha = 1.0;
-                drawNamePill(ctx, anchorCp, ulName, color, adjustedLabelSize, uprightRad);
+                drawNamePill(ctx,
+                    poseNamePillAnchor(canvasPoints, uprightRad, poseNamePillPad(instNodeSize, adjustedLabelSize)) || anchorCp,
+                    ulName, color, adjustedLabelSize, uprightRad, true);
                 ctx.globalAlpha = alpha;
             }
         }
