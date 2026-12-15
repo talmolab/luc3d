@@ -6285,7 +6285,8 @@ selection. `addToAssignmentSelection`'s toggle-off branch (a plain re-click,
 via `_unlinkedWasSelected`) also clears `selectedUnlinked` when it names the
 same instance, so nothing is armed for **Delete** without the amber colour saying so.
 `drawUnlinkedInstances`' `selectedUnlinkedId` stays deliberately undrawn (its
-amber colour already marks it; the amber ring that once circled each of its
+amber colour and lines `ASSIGN_SELECTED_EDGE_SCALE` (2) times as thick already
+mark it, the thick lines so an amber-like track colour still shows it; the amber ring that once circled each of its
 nodes was removed at the owner's request, as was the white pair of rings
 `drawSelectionHighlight` drew round a grouped pose's last-clicked node: they
 covered what was around the node. Test: `tests/test-selection-no-rings.mjs`); it is kept as the hook for a PRIMARY selection
