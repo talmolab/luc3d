@@ -492,6 +492,18 @@ export function setupInteraction() {
             update3DViewport(state.currentFrame);
         },
 
+        // Ctrl+click (Cmd+click on a Mac) copied a pose (ui/pose-copy.js):
+        // a new user pose is new annotation, so the project is dirty, and its
+        // frame now holds a user pose (which keeps a lazy frame resident).
+        onPoseCopied: function (viewName, unlinked) {
+            markDirty();
+            recordUserPoints(viewName, unlinked.instance.toPointsArray());
+            if (timeline) timeline.setFrameModified(state.currentFrame, true);
+            updateTimelineForFrame(state.currentFrame);
+            updateInfoPanel();
+            setStatus('Copied pose in ' + viewName + ': drag to place it', 'success');
+        },
+
         onUserInstanceCreated: function (viewName, points) {
             recordUserPoints(viewName, points);
             // Refresh timeline track bars so the new user instance is

@@ -23,6 +23,7 @@ import { findLabelHit } from './node-label-hits.js';
 import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js';
 import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js';
 import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js';
+import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js';
 
 // ============================================
 // Alt + wheel instance rotation
@@ -1108,8 +1109,21 @@ export class InteractionManager {
         var vx = coords[0], vy = coords[1];
         var frameIdx = state.currentFrame;
 
-        // --- Right-click / Ctrl+click (macOS trackpad): toggle node null ---
-        if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+        // --- Ctrl+click (Cmd+click on a Mac): copy the pose under the
+        // pointer, as in SLEAP 1.6.5 (ui/pose-copy.js). The copy follows the
+        // mouse until the button is let go. Off in Defining Plane Mode (which
+        // locks Add Instance) and Edit Group mode (clicks edit the group):
+        // there it is a plain click.
+        if (isCopyPoseClick(e) && this._copyPoseAt(viewName, vx, vy, frameIdx)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e._consumedByInteraction = true;
+            this._requestRedraw();
+            return;
+        }
+
+        // --- Right-click / Ctrl+click on a Mac (its right-click): toggle node null ---
+        if (isNodeToggleClick(e)) {
             e.preventDefault();
 
             // Planes take priority while Defining Plane Mode is on. Outside
@@ -2717,6 +2731,63 @@ export class InteractionManager {
         }
 
         this._requestRedraw();
+    }
+
+    /**
+     * Copy the pose under the pointer in `viewName` (Ctrl+click, Cmd+click on
+     * a Mac; ui/pose-copy.js): a new ungrouped user pose on the same spot,
+     * selected as a click on an ungrouped pose selects it, and dragged whole
+     * from the clicked node until the button is let go, as SLEAP grabs its
+     * copy. The source is the pose a plain click would take, a prediction or a
+     * reprojection too, and is left as it was.
+     *
+     * @returns {boolean} whether a copy was made
+     * @private
+     */
+    _copyPoseAt(viewName, vx, vy, frameIdx) {
+        if (this.editGroupMode) return false;
+        if (this.callbacks.isPlaneEditMode && this.callbacks.isPlaneEditMode()) return false;
+        var state = this._getState();
+        if (!state || !state.session) return false;
+
+        var linkedHit = this.findNearestNode(vx, vy, viewName, frameIdx);
+        var ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+        // The plain click's choice: a grouped pose wins over an ungrouped
+        // prediction, else the nearer, an ungrouped one on a tie (drawn on top).
+        if (linkedHit && ulHit) {
+            var ulPredicted = ulHit.unlinked.instance && ulHit.unlinked.instance.type === 'predicted';
+            if (ulPredicted || linkedHit.distance < ulHit.distance) ulHit = null;
+            else linkedHit = null;
+        }
+        var source = null;
+        if (linkedHit) {
+            source = linkedHit.hitReprojected
+                ? (linkedHit.instanceGroup.reprojectedInstances
+                    ? linkedHit.instanceGroup.reprojectedInstances.get(viewName) : null)
+                : linkedHit.instanceGroup.getInstance(viewName);
+        } else if (ulHit) {
+            source = ulHit.unlinked.instance;
+        }
+        var copy = copyPose(source);
+        if (!copy) return false;
+
+        var ul = state.session.addUnlinkedInstance(frameIdx, viewName, copy);
+        this.select(null, -1);
+        this.selectedUnlinked = ul;
+        if (!this.assignmentMode) {
+            this.assignmentMode = true;
+            this.assignmentSelection = [];
+        }
+        this.addToAssignmentSelection(ul);
+        if (this.callbacks.onPoseCopied) this.callbacks.onPoseCopied(viewName, ul, source);
+
+        var nodeIdx = this._resolveNearestNode(copy, vx, vy);
+        if (nodeIdx >= 0) {
+            this._unlinkedWasSelected = false;
+            this._unlinkedClickTarget = ul;
+            this._startDrag(viewName, -1, nodeIdx, vx, vy, ul, ul);
+        }
+        return true;
     }
 
     /**
