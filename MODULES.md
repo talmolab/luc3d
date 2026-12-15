@@ -6279,13 +6279,17 @@ so a plane node on top of a pose instance is still grabbable, and a MISS falls
 through to the normal handling so pose editing keeps working.
 `tests/e2e/define-plane-mode.mjs` pins both directions of that gate.
 **Deselecting an unlinked instance clears the Delete target too.**
-`assignmentSelection` (the amber ring / Ungrouped Instances highlight) and
+`assignmentSelection` (the pose drawn amber / Ungrouped Instances highlight) and
 `selectedUnlinked` (what `_deleteSelected` acts on) both track an unlinked
 selection. `addToAssignmentSelection`'s toggle-off branch (a plain re-click,
 via `_unlinkedWasSelected`) also clears `selectedUnlinked` when it names the
-same instance, so nothing is armed for **Delete** without a ring saying so.
-`drawUnlinkedInstances`' `selectedUnlinkedId` stays deliberately undrawn (the
-amber ring already marks it); it is kept as the hook for a PRIMARY selection
+same instance, so nothing is armed for **Delete** without the amber colour saying so.
+`drawUnlinkedInstances`' `selectedUnlinkedId` stays deliberately undrawn (its
+amber colour and lines `ASSIGN_SELECTED_EDGE_SCALE` (2) times as thick already
+mark it, the thick lines so an amber-like track colour still shows it; the amber ring that once circled each of its
+nodes was removed at the owner's request, as was the white pair of rings
+the since-removed `drawSelectionHighlight` drew round a grouped pose's last-clicked node: they
+covered what was around the node. Test: `tests/test-selection-no-rings.mjs`); it is kept as the hook for a PRIMARY selection
 within a multi-camera one. Tests: `tests/test-assignment.js` "Assignment -
 deselect clears the Delete target too".
 
@@ -6361,9 +6365,33 @@ the in-memory edit applies. Covered by
 - `./node-tooltip.js` — `nodeTooltipText`, `setNodeTooltipTarget`,
   `hideNodeTooltip`.
 - `./overlays.js` — `getGroupColor`, `unlinkedDupIndices`, `unlinkedBaseColor`
-  (the node tooltip's color; `overlays.js` imports nothing, so no cycle).
+  (the node tooltip's color; `overlays.js` imports only the import-free
+  `node-label-hits.js`, so no cycle).
+- `./node-label-hits.js` — `findLabelHit`.
+- `./drag-magnifier.js` — `showDragMagnifier` (`_showMagnifier`, from
+  `_onDragMove`), `releaseDragMagnifier` (`_endDrag`), `hideDragMagnifiers`
+  (`onMouseDown`).
 
 **Imported by.** `pose/initialization.js`, `ui/info-panel.js`.
+
+**A node's name grabs the node, as in SLEAP 1.6.5** (`QtNodeLabel` hands its
+mouse events to its node). `findNearestNode` / `findNearestUnlinkedNode` run
+their node-then-edge test (`_findNearestNodeShape` / `_findNearestUnlinkedShape`);
+when that finds no USER node, the name label under the cursor
+(`_findNodeLabel`, from `view.nodeLabelHits` that `ui/rendering.js` refills
+every draw, same frame only) wins over an edge or a prediction beneath it and
+returns that node with `viaLabel: true` and `distance: Number.MAX_VALUE`, so in
+`onMouseDown`'s grouped-vs-ungrouped comparison any node or edge of the other
+kind wins and two labels go to the ungrouped one (drawn on top); the hover
+applies the same rule. So press, drag, right-click (hide), double-click and
+Alt+wheel all work from a name. A drag started on a name keeps the node's
+offset from the cursor (`_grabByLabel` → `dragInfo.grabOffset`) instead of
+jumping the node under it; a press on the node itself still snaps. Every
+reader of a single-node drag's position goes through `_nodeDragTarget` (the
+moves, the release, `onNodeMoved`), and the overlay's drag preview reads
+`dragPreviewInfo()` (`ui/rendering.js`), never `dragInfo.currentPos`, which is
+the cursor. No node tooltip over a name. Tests:
+`tests/test-node-label-hits.mjs`, `tests/e2e/node-label-drag.mjs`.
 
 **The node tooltip is fed from the hover.** `onMouseMove` hands
 `_nodeTooltipTarget(state, view, frame, hit, ulHit)` to
@@ -6375,7 +6403,7 @@ the instance a click would select (grouped wins over ungrouped).
 `onMouseLeave` hides it. See `ui/node-tooltip.js`.
 
 **User-facing features.** Click-to-select skeleton nodes, drag to move
-keypoints, Alt+drag to move a whole instance, Alt+wheel to rotate one about a
+keypoints (from the node or its name label), Alt+drag to move a whole instance, Alt+wheel to rotate one about a
 node, double-click to convert predicted → user, shift-drag to add
 to manual-assignment selection, right-click to null/restore nodes,
 keyboard shortcuts (delete, alt-drag clone, etc.).
@@ -7333,8 +7361,7 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   as a triangle from its source node to a tip on its destination:
   `wedgeHalfWidth(nodeSize)` (half the node radius) each side at the source,
   half-opacity fill, full-colour outline at the edge weight. `drawSkeleton`,
-  `drawReprojectedSkeleton`, `drawUnlinkedInstances` and
-  `drawSelectionHighlight` (`options.wedgeNodeSize`) share `traceEdge` +
+  `drawReprojectedSkeleton` and `drawUnlinkedInstances` share `traceEdge` +
   `paintEdges`; `drawDragPreview` stays lines. `ui/interaction.js` hit-tests the
   same shape. Test: `tests/e2e/edge-style-wedge.mjs`.
 - Symmetry edges: `symmetricNodePairs(names)` finds left/right node pairs from
@@ -7443,9 +7470,33 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   axis-aligned bounding box). Covered by `tests/test-labels.js` and
   `tests/e2e/label-size-rotation-invariant.mjs`.
 - Skeleton drawing: `drawSkeleton`, `drawReprojectedSkeleton`,
-  `drawReprojectionErrors`, `drawSelectionHighlight`,
+  `drawReprojectionErrors`, `drawSelectionBox`,
   `drawHoverHighlight`, `drawDragPreview`, `drawInstanceLabels`,
   `drawInstanceTypeIndicator`, `drawUnlinkedInstances`, `drawViewNameLabel`.
+  **A selected pose keeps its own colours**, as in SLEAP 1.6.5: steps 3 and 4
+  of `drawFrameOverlays` draw it as any other, and step 5 adds
+  `drawSelectionBox` (a dashed box round its points in its `getGroupColor`
+  colour, 0.8 opacity, SLEAP's `QtInstance.updateBox`); the drag preview takes
+  that colour too. It used to be repainted white (`drawSelectionHighlight`,
+  removed once nothing called it),
+  which the owner did not like. The group being edited in Edit Group mode is
+  marked the same way (step 5b: one box, also when it is the selected group).
+  So is a selected reprojection (step 2: drawn with its own Node Color and
+  line colour, plus the box in its group's colour). Nothing selected is
+  painted white any more. Test:
+  `tests/test-selection-no-rings.mjs` §3–5.
+  **A pose's nodes are darker than its lines** (`POSE_NODE_SHADE` = 'dark',
+  `poseNodeColor(hex)` = `trailColor(hex, 'dark')`: the default node trail's
+  shade, and the reprojections' "Dark" node colour), so nodes stand out from
+  edges: labelled poses (`drawSkeleton`'s `color` dark, `edgeColor` the pose's
+  colour), predictions, ungrouped poses (`drawUnlinkedInstances`' nodes) and
+  the drag preview (`drawDragPreview`'s `nodeColor`);
+  names, boxes and lines keep the pose's colour. Reprojections keep their own
+  Node Color. Overlay exports draw the same. Test:
+  `tests/test-pose-node-shade.mjs`.
+  **The drag preview draws no ring round the dragged node** (it drew a white
+  one at 1.5x the node's size, over the spot being placed; the drag magnifier
+  shows where the node is). Test: `tests/test-pose-node-shade.mjs` §5.
   **`drawViewNameLabel(ctx, text, options)`** draws a camera name **top-left**
   for "Export Video Overlays" ▸ Layers ▸ **Render Video Names**
   (`layers.videoNames`, **default ON**: the dock's name chips are never
@@ -7473,9 +7524,49 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   **`drawUnlinkedInstances` draws the track/identity NAME pill**, so the name
   survives an ungroup (the ID-correction workflow, luc3d #201: ungroup, fix a
   view, regroup). It shares the module-private **`drawNamePill(ctx, cp, text,
-  color, fontSize)`** with `drawInstanceLabels`, so linked and unlinked put the
+  color, fontSize, uprightRad, below)`** with `drawInstanceLabels`, so linked and unlinked put the
   SAME pill at the SAME anchor; it save/restores `textAlign`/`textBaseline`
-  (the unlinked caller interleaves center- and left-aligned text). Gating
+  (the unlinked caller interleaves center- and left-aligned text). **The pill
+  sits below the pose, at its left** (`poseNamePillAnchor(canvasPoints, rad,
+  pad)`, exported; `drawNamePill`'s `below`), as SLEAP 1.6.5 puts its track
+  label: above the first node, where it used to be, it covered that node's
+  name. Below its lowest node only a name can reach, and only as far as
+  `poseNamePillPad` allows for (the name's clearance plus its height); at
+  least the selection box's margin (3 x the node size). Taken in the upright
+  frame, so it holds on a rotated view. Test:
+  `tests/test-name-pill-placement.mjs`.
+  **Node names never cover a node and no node covers a name.**
+  `computeLabelOffset(..., clearance)` moves a name on along its bisector
+  until its box is `nodeNameClearance` from its node's centre (the largest
+  node shape's reach, 1.4 x the node size, plus the outline); without
+  `clearance` it is SLEAP's placement unchanged. Every pose's names go into
+  `drawFrameOverlays`' name layer (`options.nameLayer`, set by
+  `makeRenderOpts`), painted after all poses, the selection boxes and the
+  drag preview (step 7.1); a caller without one paints them at once. Tests:
+  `tests/test-node-names-on-top.mjs`, `tests/test-name-pill-placement.mjs` §4.
+  **Names keep clear of other poses too.** The layer carries `avoid`
+  (`makeNameAvoid`, in the upright frame): each pose registers its nodes and
+  lines as it is drawn (`registerPoseObstacles`), each pill its box, and each
+  name its box once placed. `placeNodeName` keeps SLEAP's spot when nothing
+  is in it, else tries directions round the node in 22.5° steps either side
+  of that gap, then farther out (`NAME_SEARCH_RINGS`: up to ~41 px past
+  the usual spot at 11 px); with no free spot it keeps SLEAP's.
+  It does not avoid its own pose's lines (the gap already does). Per name it
+  first keeps only the obstacles its search can reach (`nearObstacles`), and
+  tests lines with an allocation-free clip (`segHitsBox`): a 5-mouse, 15-node
+  pile-up draws in 1.6 ms per view, against 10.2 ms without these and 0.1 ms
+  with no placement at all (`tests/e2e/_diag-pose-look.mjs --bench-only`). The
+  selected pose's names are placed first (`paint.first`), so they keep their
+  usual spots. **A selected animal stands out:** while one is selected (its
+  pose or its reprojection), every OTHER animal's poses, predictions,
+  reprojections and the ungrouped poses are drawn at `DIMMED_POSE_ALPHA`
+  (0.4) and their names at `DIMMED_NAME_ALPHA` (0.6); the selected animal's
+  own pose and reprojection are not. Only in a view where the selected animal
+  is drawn (`selectedAnimalInView`: a pose there, or its reprojection while
+  reprojections are shown), and never while grouping (`assignmentMode` or
+  poses picked for grouping). The selected pose's names are filled in
+  `selectedNameColor` (its colour 60 % toward white). Test:
+  `tests/test-name-avoid.mjs` §2, §5. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
@@ -7588,8 +7679,18 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   `if`/`else` so both branches honour the Visibility panel. Test:
   `tests/e2e/reprojection-fallback-color-setting.mjs`.
 - Misc: `drawLegend`, `getFrameStats`.
+- Grabbing a node by its name: `drawSkeleton` and `drawUnlinkedInstances` take
+  `options.labelHits` (an array; `drawFrameOverlays` forwards it to the USER
+  instances' draws, linked and ungrouped, the only ones with node names) and
+  push one `{instance, nodeIdx, corners}` per node name they paint: the text's
+  box, rotation included, as video-px offsets from its node
+  (`labelCornerOffsets`, `ui/node-label-hits.js`). Without the option nothing
+  is recorded, so every export draws as before. Test:
+  `tests/e2e/node-label-drag.mjs`.
 
-**Imports from project modules.** None.
+**Imports from project modules.** `./node-label-hits.js`
+(`labelCornerOffsets`; import-free itself, so `overlays.js` still loads alone
+in Node and adds no cycle).
 
 **Imported by.** `pose/initialization.js`, `ui/timeline.js`,
 `ui/rendering.js`, `ui/info-panel.js`, `ui/app-state.js` (`DEFAULT_TRAIL_SHADE`),
@@ -7914,6 +8015,13 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
 - `./node-tooltip.js` — `syncNodeTooltipFrame`, first thing in
   `drawAllOverlays`: a node tooltip about another frame names a node that has
   moved out from under the pointer.
+- `./drag-magnifier.js` — `syncDragMagnifierFrame`, right after it: a drag
+  magnifier left up after a drag shows the old frame's video.
+
+**Node name boxes.** Each view's draw sets `view.nodeLabelHits =
+{frameIdx, entries}` and passes `entries` to `drawFrameOverlays` as
+`labelHits`, so `ui/interaction.js` can grab a node by its name
+(`ui/node-label-hits.js`).
 
 **Imported by.** `pose/triangulation.js`, `pose/tracker.js`,
 `pose/initialization.js`, `import-export/save-load.js`,
@@ -13770,6 +13878,74 @@ check's GPU time / CPU time ⓘ).
 Coverage: `tests/e2e/info-tip.mjs` (incl. that the status bar is left untouched
 and that an element created after startup is served with no wiring),
 `tests/e2e/plane-section-info.mjs`.
+
+### ui/drag-magnifier.js
+
+**Purpose.** While a node is dragged, a zoomed inset in the view's top-right
+corner shows the VIDEO under it (not the overlay: the node's own marker is
+what hides the feature being labelled), with a crosshair where the node is,
+turned the way the view is turned. − / + step the zoom.
+
+**Key exports.** Pure: `magnifierTransform({px, py, cssPerVideo, zoom,
+rotationDeg, size, dpr})` (video px → the inset's backing px, the node in the
+centre, clockwise like CSS `rotate()`), `stepMagnifierZoom(zoom, dir)`
+(through `MAGNIFIER_ZOOM_STEPS` 1.5/2/3/4/6/8, clamped), `MAGNIFIER_DEFAULT_ZOOM`
+(2), `MAGNIFIER_LINGER_MS` (2500), `magnifierSide(w, h)` (45 % of the pane's
+smaller side, 96–180 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
+`MAGNIFIER_SIZE`), `MAGNIFIER_ZOOM_KEY`. DOM: `showDragMagnifier(view, point, {cssPerVideo,
+frameIdx, color, clientX, clientY})`, `releaseDragMagnifier(viewName)`,
+`hideDragMagnifiers()`, `syncDragMagnifierFrame(frameIdx)`, `magnifierZoom()`,
+`magnifierEnabled()`. Nothing runs at import, so Node loads it.
+
+**Rules.**
+- Pane chrome, like the legend: a child of the `.video-cell`, never inside
+  `.canvas-wrapper` (which `applyZoom` rotates), so it stays upright and one
+  size at every view zoom. The picture is drawn from `view.canvas` (whole
+  video box, the CSS brightness/contrast filter copied), unsmoothed.
+- Magnified relative to what is on screen (`cssPerVideo` from
+  `InteractionManager._displayToVideo`), so 2× is twice what the user sees at
+  any view zoom.
+- Shown from `_onDragMove` once a drag passes its dead zone (never on a plain
+  click), centred on the grabbed node read off the instance after it moved,
+  so a drag by the node's name shows the node, not the cursor; an Alt+drag
+  shows its pivot node. `_endDrag` calls `releaseDragMagnifier`: the inset
+  stays `MAGNIFIER_LINGER_MS` (test knob `__lucidMagnifierLingerMs`) so its
+  buttons can be clicked, longer while the pointer is on it. A frame change
+  hides a lingering one (`drawAllOverlays` → `syncDragMagnifierFrame`). One
+  inset at a time.
+- When the cursor comes within 24 px of it, it moves to the top-left corner
+  (`drag-magnifier-left`), so it never covers the node being placed.
+- **It must never block a click on the video.** The picture is
+  `pointer-events: none`; only the − / + bar takes the mouse, and it sits
+  along the inset's top edge, by the pane's other corner controls (at the
+  bottom edge it sat over plane nodes `define-plane-mode.mjs` presses right
+  after a drag). `InteractionManager.onMouseDown` hides a lingering inset
+  (`hideDragMagnifiers`); a new drag brings it back.
+- Display taste, browser-local: zoom in `localStorage`
+  (`lucidDragMagnifierZoom`), on/off as Visibility ▸ User ▸ "Magnifier while
+  dragging" (`visDragMagnifier`, in `visCheckIds`). Never in the `.slp`.
+
+**Imported by.** `ui/interaction.js` (`showDragMagnifier`,
+`releaseDragMagnifier`, `hideDragMagnifiers` on each press), `ui/rendering.js` (`syncDragMagnifierFrame`),
+`ui/ui-wiring.js` (`hideDragMagnifiers`, when the switch is turned off).
+Tests: `tests/test-drag-magnifier.mjs`, `tests/e2e/drag-magnifier.mjs`.
+
+### ui/node-label-hits.js
+
+**Purpose.** Where each node's name label was drawn, so a press on the name
+acts on the node, as SLEAP 1.6.5's `QtNodeLabel` does. Import-free and
+DOM-free.
+
+**Key exports.** `labelCornerOffsets(dx, dy, width, height, rad, scale, pad?)`
+(the box of a label drawn `left`/`bottom` at (dx, dy) canvas px in a frame
+rotated by `rad`, as 8 video-px offsets from its node), `pointInQuad(q, x, y)`
+(either winding, edges in, NaN never), `findLabelHit(entries, vx, vy,
+accept?)` (searched from the end, since later labels are drawn on top; reads
+each box off the node's CURRENT position, so a node moved since the draw
+still finds its label, and a node with no point has none).
+
+**Imported by.** `ui/overlays.js` (records), `ui/interaction.js` (hit tests).
+Tests: `tests/test-node-label-hits.mjs`, `tests/e2e/node-label-drag.mjs`.
 
 ### ui/node-tooltip.js
 

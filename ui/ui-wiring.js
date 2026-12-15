@@ -131,6 +131,7 @@ import {
 import { setSessionRotation } from './video-filters.js';
 import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js';
 import { toggleOutlineBrush } from './outline-brush.js';
+import { hideDragMagnifiers } from './drag-magnifier.js';
 
 /**
  * The handle File ▸ Save may write back to for a file opened with
@@ -2630,6 +2631,12 @@ export function setupUI() {
         refreshOutlinePanel();
     });
 
+    // The drag magnifier: turning it off hides one still showing.
+    var visDragMagnifierEl = document.getElementById('visDragMagnifier');
+    if (visDragMagnifierEl) visDragMagnifierEl.addEventListener('change', function () {
+        if (!visDragMagnifierEl.checked) hideDragMagnifiers();
+    });
+
     // Checkbox toggles. `visUnlinkedBadge` only changes what is PAINTED — it
     // cannot hide the instance a selection points at, so the deselect sweep below
     // is a no-op for it; it rides along purely for the redraw.
@@ -2723,7 +2730,7 @@ export function setupUI() {
         'visOutlineFill',
     ];
     var visCheckIds = ['visLegend', 'visUser', 'visPredicted', 'visReprojections', 'visErrors',
-        'visUnlinkedBadge', 'visSymmetryEdges', 'visOutlines',
+        'visUnlinkedBadge', 'visSymmetryEdges', 'visOutlines', 'visDragMagnifier',
         'vis3dLabelShow', 'vis3dSphereShow', 'vis3dPyramidShow',
         'vis3dNodeShow', 'vis3dEdgeShow'].concat(planeVisCheckIds);
     var visStyleIds = [
