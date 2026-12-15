@@ -687,6 +687,27 @@ export function complementaryColor(hex) {
 // ============================================
 
 /**
+ * Distance from the node (the origin) to a label's box, drawn `textAlign:
+ * 'left'`, `textBaseline: 'bottom'` at (dx, dy): the box is [dx, dx + w] x
+ * [dy - h, dy]. 0 when the box covers the node's centre.
+ */
+function labelBoxDistance(dx, dy, w, h) {
+    var cx = 0 < dx ? dx : (0 > dx + w ? dx + w : 0);
+    var cy = 0 < dy - h ? dy - h : (0 > dy ? dy : 0);
+    return Math.sqrt(cx * cx + cy * cy);
+}
+
+/**
+ * The clearance a node's name keeps from its node (`computeLabelOffset`'s
+ * `clearance`): the reach of the largest node shape (`drawNodeShape`'s
+ * diamond, 1.4 x the node size; a circle's is 1 x), half the name's outline,
+ * and a pixel.
+ */
+function nodeNameClearance(nodeSize, fontSize) {
+    return nodeSize * 1.4 + Math.max(1, Math.round(fontSize * 0.15)) / 2 + 1;
+}
+
+/**
  * Compute label offset for a node using SLEAP-style placement.
  * Finds the largest arc gap between connected edges and places the label
  * at the bisector angle of that gap.
@@ -707,9 +728,15 @@ export function complementaryColor(hex) {
  * @param {number} fontSize - Font size in canvas pixels
  * @param {CanvasRenderingContext2D} ctx - Canvas context (for text measurement)
  * @param {number} [rotationDeg] - the view's rotation; 0 / omitted = unrotated
+ * @param {number} [clearance] - keep the label's box at least this far (canvas
+ *   px) from the node's centre: the node's radius plus the text outline. SLEAP's
+ *   shift factors alone can leave a corner of the label on the node (a gap
+ *   pointing down-right puts the box's corner at the centre), so the label
+ *   is moved on along the same bisector until it clears. Omitted or 0: the
+ *   plain SLEAP placement.
  * @returns {{dx: number, dy: number}} Offset from node position
  */
-export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, fontSize, ctx, rotationDeg) {
+export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, fontSize, ctx, rotationDeg, clearance) {
     var cp = canvasPoints[nodeIdx];
     if (!cp) return { dx: fontSize * 0.3, dy: -fontSize * 0.3 };
 
@@ -769,7 +796,15 @@ export function computeLabelOffset(nodeIdx, canvasPoints, skeleton, labelText, f
     var shiftX = (Math.cos(placeAngle) * 0.6) - 0.5;
     var shiftY = (Math.sin(placeAngle) * 0.6) - 0.5;
 
-    return { dx: labelWidth * shiftX, dy: labelHeight * shiftY };
+    var dx = labelWidth * shiftX, dy = labelHeight * shiftY;
+    if (clearance > 0) {
+        var ux = Math.cos(placeAngle), uy = Math.sin(placeAngle);
+        for (var k = 0; k < 600 && labelBoxDistance(dx, dy, labelWidth, labelHeight) < clearance; k++) {
+            dx += ux * 0.5;
+            dy += uy * 0.5;
+        }
+    }
+    return { dx: dx, dy: dy };
 }
 
 // ============================================
@@ -996,12 +1031,16 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
     }
 
     // --- 3. Optional labels (SLEAP-style with dark outline) ---
-    if (showLabels) {
-        var savedAlpha = ctx.globalAlpha;
-        ctx.globalAlpha = labelAlpha;
+    // Drawn on top of every pose: with `options.nameLayer` (an array, as
+    // `drawFrameOverlays` passes) they are queued there and painted after all
+    // poses and the drag preview, so no node, of this pose or another, covers
+    // a name. Without it they are painted here, as before.
+    const paintNames = () => {
         // Use independent label size (scaled to canvas coordinates)
         var fontSize = adjustedLabelSize;
-        if (fontSize <= 0) { ctx.globalAlpha = savedAlpha; ctx.restore(); return; }
+        if (fontSize <= 0) return;
+        ctx.save();
+        ctx.globalAlpha = labelAlpha;
         ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.15));
         ctx.font = 'bold ' + fontSize + 'px sans-serif';
         ctx.textBaseline = 'bottom';
@@ -1012,7 +1051,8 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
             var isNulled = nulledNodes && nulledNodes.has(li);
             var node = skeleton.nodes ? skeleton.nodes[li] : undefined;
             var name = typeof node === 'string' ? node : (node && node.name ? node.name : 'node_' + li);
-            var labelOff = computeLabelOffset(li, canvasPoints, skeleton, name, fontSize, ctx, labelRotationDeg);
+            var labelOff = computeLabelOffset(li, canvasPoints, skeleton, name, fontSize, ctx, labelRotationDeg,
+                nodeNameClearance(nodeSize, fontSize));
             if (isNulled) {
                 ctx.globalAlpha = 0.4 * labelAlpha;
                 ctx.fillStyle = '#888888';
@@ -1036,10 +1076,14 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
                         fontSize, uprightRad, scale, ctx.lineWidth) });
             }
         }
-        ctx.globalAlpha = savedAlpha;
-    }
+        ctx.restore();
+    };
 
     ctx.restore();
+    if (showLabels) {
+        if (Array.isArray(options.nameLayer)) options.nameLayer.push(paintNames);
+        else paintNames();
+    }
 }
 
 /**
@@ -1421,10 +1465,11 @@ export function drawDragPreview(ctx, points, dragNodeIdx, dragPos, skeleton, opt
  * Where a pose's name pill goes: below the pose, at its left, as SLEAP 1.6.5
  * puts its track label (`QtInstance.updateBox`: the bounding box's
  * bottom-left, then a gap). Above the first node, where it used to go, it
- * covered that node's own name. Below the lowest node nothing of the pose's
- * own can be: no node's name reaches more than a tenth of the font size below
- * its node (`computeLabelOffset`'s dy is at most 0.1 x the font size), and
- * `pad` keeps it clear of that and of the nodes.
+ * covered that node's own name. Below the lowest node only a name can be, and
+ * only so far: `computeLabelOffset` puts a name at most 0.1 x the font size
+ * below its node, or, when it moves one off its node, with its top at most
+ * its clearance (+ a half-pixel step) below it; `poseNamePillPad` keeps the
+ * pill below both.
  *
  * "Below" and "left" are on screen: the extremes are taken in the frame
  * `beginUprightFrame` draws the pill in, so a rotated view's pill also sits
@@ -1455,11 +1500,13 @@ export function poseNamePillAnchor(canvasPoints, rad, pad) {
 /**
  * The clearance a pose's name pill keeps below its nodes
  * (`poseNamePillAnchor`): the selection box's margin (3 x the node size,
- * `drawSelectionBox`), and never less than a node name can reach below its
- * node plus its outline.
+ * `drawSelectionBox`), and never less than the farthest a node's name can
+ * reach below its node (its clearance, a half-pixel step and its height),
+ * plus its outline.
  */
 function poseNamePillPad(nodeSize, fontSize) {
-    return Math.max(nodeSize * 3, fontSize * 0.25 + 2);
+    const lw = Math.max(1, Math.round(fontSize * 0.15));
+    return Math.max(nodeSize * 3, nodeNameClearance(nodeSize, fontSize) + 0.5 + fontSize + lw / 2);
 }
 
 /**
@@ -1728,7 +1775,8 @@ export function drawInstanceLabels(ctx, instances, skeleton, viewName, options) 
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
                     }
                     var loff = computeLabelOffset(n, instCanvasPoints, skeleton, nodeName,
-                                                  nodeFontSize, ctx, labelRotationDeg);
+                                                  nodeFontSize, ctx, labelRotationDeg,
+                                                  nodeNameClearance(nodeSize, nodeFontSize));
                     beginUprightFrame(ctx, uprightRad, cp.x, cp.y);
                     var lx = uprightOriginX(uprightRad, cp.x) + loff.dx;
                     var ly = uprightOriginY(uprightRad, cp.y) + loff.dy;
@@ -2096,12 +2144,13 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
             }
         }
 
-        // Node name labels (never for predicted instances)
-        if (showLabels && !isPredicted) {
+        // Node name labels (never for predicted instances); on top of every
+        // pose through `options.nameLayer`, as in `drawSkeleton`.
+        const paintUlNames = (fontSize) => {
+            ctx.save();
             ctx.globalAlpha = 1.0;
             ctx.fillStyle = '#ffffff';
             ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-            var fontSize = adjustedLabelSize;
             if (fontSize > 0) {
                 ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.15));
                 ctx.font = 'bold ' + fontSize + 'px sans-serif';
@@ -2114,7 +2163,8 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     var node2 = skeleton.nodes ? skeleton.nodes[li] : undefined;
                     var lname = typeof node2 === 'string' ? node2 : (node2 && node2.name ? node2.name : 'node_' + li);
                     var labelOff2 = computeLabelOffset(li, canvasPoints, skeleton, lname,
-                                                       fontSize, ctx, labelRotationDeg);
+                                                       fontSize, ctx, labelRotationDeg,
+                                                       nodeNameClearance(instNodeSize, fontSize));
                     if (isLabelNulled) {
                         ctx.globalAlpha = 0.4;
                         ctx.fillStyle = '#888888';
@@ -2138,6 +2188,12 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     }
                 }
             }
+            ctx.restore();
+        };
+        if (showLabels && !isPredicted) {
+            const fs = adjustedLabelSize;
+            if (Array.isArray(options.nameLayer)) options.nameLayer.push(() => paintUlNames(fs));
+            else paintUlNames(fs);
         }
 
         ctx.restore();
@@ -2645,8 +2701,12 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
     const symmetryLineWidth = scaleSize(options.symmetryEdgeWeight, 1);
 
     // Build per-type render option sets with geometry info
+    // Node names, queued by every pose's draw and painted after step 7, so no
+    // node (another pose's, or the drag preview's) covers a name.
+    const nameLayer = [];
     function makeRenderOpts(typeOpts) {
         const o = Object.assign({}, typeOpts, geoOpts);
+        o.nameLayer = nameLayer;
         if (sizeScale !== 1) {
             o.nodeSize = scaleSize(o.nodeSize, 4);
             o.lineWidth = scaleSize(o.lineWidth, 2);
@@ -3001,6 +3061,9 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
                 }));
         }
     }
+
+    // 7.1 Node names, on top of everything above.
+    for (let i = 0; i < nameLayer.length; i++) nameLayer[i]();
 
     // 7.5 Tracking-excluded grey-out. When this view is turned off in the
     // Tracking Wizard (Camera Views → 0), recolor everything drawn so far to a

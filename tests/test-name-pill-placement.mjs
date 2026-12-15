@@ -13,7 +13,11 @@
  *      pill overlaps no node name and sits below every node;
  *   2. the same for an ungrouped pose (`drawUnlinkedInstances`);
  *   3. on a rotated view the anchor is below and left of the pose on SCREEN
- *      (in the upright frame the pill is drawn in).
+ *      (in the upright frame the pill is drawn in);
+ *   4. no node's name covers its own node (§1 and §2's poses): the owner
+ *      asked that the text not occlude the node. SLEAP's placement alone put
+ *      the corner of a name whose gap points down-right on its node
+ *      ("tail_base" in the drag picture).
  *
  * A recording context notes each fillText (text, position, font size) and
  * each roundRect (the pill); nothing else is drawn. Unrotated views use no
@@ -31,7 +35,8 @@ const check = (cond, msg) => {
 };
 
 function recorder() {
-    const log = { texts: [], pills: [] };
+    let arcs = [];
+    const log = { texts: [], pills: [], dots: [] };
     const base = {
         canvas: { width: 640, height: 480 }, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
         globalAlpha: 1, font: '11px sans-serif',
@@ -41,6 +46,9 @@ function recorder() {
         createLinearGradient: () => ({ addColorStop() {} }),
         fillText(t, x, y) { log.texts.push({ text: String(t), x, y, size: fontPx(base.font), width: base.measureText(t).width }); },
         roundRect(x, y, w, h) { log.pills.push({ x0: x, y0: y, x1: x + w, y1: y + h }); },
+        beginPath() { arcs = []; },
+        arc(x, y, r) { arcs.push({ x, y, r }); },
+        fill() { for (const a of arcs) log.dots.push(a); },
     };
     const ctx = new Proxy(base, {
         get: (t, k) => (k in t ? t[k] : () => undefined),
@@ -71,7 +79,19 @@ const DRAW = {
     assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0, showUnlinkedBadge: false,
 };
 
+const covered = [];   // §4, filled by judge
 const judge = (what, log, pts) => {
+    // §4: each name's box against its own node's dot (the largest filled
+    // circle drawn at that node, plus the name's outline).
+    const nameTexts = log.texts.filter(t => NODES.includes(t.text));
+    for (const t of nameTexts) {
+        const [nx, ny] = pts[NODES.indexOf(t.text)];
+        const r = Math.max(0, ...log.dots.filter(d => Math.hypot(d.x - nx, d.y - ny) < 0.01).map(d => d.r));
+        const b = nameBox(t);
+        const cx = Math.min(Math.max(nx, b.x0), b.x1), cy = Math.min(Math.max(ny, b.y0), b.y1);
+        const dist = Math.hypot(cx - nx, cy - ny);
+        covered.push({ what, name: t.text, ok: r > 0 && dist >= r, dist, r });
+    }
     const pill = log.pills[0];
     const names = log.texts.filter(t => NODES.includes(t.text)).map(nameBox);
     check(log.pills.length === 1 && names.length === NODES.length,
@@ -109,6 +129,15 @@ for (const [what, pts] of Object.entries(POSES)) {
     ov.drawFrameOverlays(ctx, 'cam1', fg, [], sess,
         Object.assign({}, DRAW, { unlinkedInstances: [new pd.UnlinkedInstance(inst, 'cam1')] }));
     judge(what, log, pts);
+}
+
+console.log('4. no name covers its own node (the poses above)');
+{
+    const bad = covered.filter(c => !c.ok);
+    check(covered.length === 2 * Object.keys(POSES).length * NODES.length,
+        `every name of every pose was measured (${covered.length})`);
+    check(bad.length === 0, `no name's box reaches its node's dot` +
+        (bad.length ? `: ${bad.map(c => `${c.what} / ${c.name} (${c.dist.toFixed(1)} px from the centre, dot ${c.r})`).join('; ')}` : ''));
 }
 
 console.log('3. a rotated view: below and left on screen');

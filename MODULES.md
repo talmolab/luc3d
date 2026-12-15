@@ -7530,11 +7530,20 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   sits below the pose, at its left** (`poseNamePillAnchor(canvasPoints, rad,
   pad)`, exported; `drawNamePill`'s `below`), as SLEAP 1.6.5 puts its track
   label: above the first node, where it used to be, it covered that node's
-  name. Nothing of the pose's own is below its lowest node, since
-  `computeLabelOffset` never puts a name more than 0.1 x the font size below
-  its node; the pad is the selection box's (3 x the node size). Taken in the
-  upright frame, so it holds on a rotated view. Test:
-  `tests/test-name-pill-placement.mjs`. Gating
+  name. Below its lowest node only a name can reach, and only as far as
+  `poseNamePillPad` allows for (the name's clearance plus its height); at
+  least the selection box's margin (3 x the node size). Taken in the upright
+  frame, so it holds on a rotated view. Test:
+  `tests/test-name-pill-placement.mjs`.
+  **Node names never cover a node and no node covers a name.**
+  `computeLabelOffset(..., clearance)` moves a name on along its bisector
+  until its box is `nodeNameClearance` from its node's centre (the largest
+  node shape's reach, 1.4 x the node size, plus the outline); without
+  `clearance` it is SLEAP's placement unchanged. Every pose's names go into
+  `drawFrameOverlays`' name layer (`options.nameLayer`, set by
+  `makeRenderOpts`), painted after all poses, the selection boxes and the
+  drag preview (step 7.1); a caller without one paints them at once. Tests:
+  `tests/test-node-names-on-top.mjs`, `tests/test-name-pill-placement.mjs` §4. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
