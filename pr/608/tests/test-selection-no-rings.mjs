@@ -4,16 +4,16 @@
  *
  * Two kinds of ring used to circle nodes and cover what was around them:
  *   - a grouped pose's last-clicked node got a white ring at 2x and another
- *     at 2.5x the node's size (`drawSelectionHighlight`);
+ *     at 2.5x the node's size (the white repaint `drawSelectionHighlight`,
+ *     since removed);
  *   - every node of an ungrouped pose selected for grouping got an amber
  *     ring at 2x (`drawUnlinkedInstances`).
- * The owner had both removed, and then the white the selected pose was
- * repainted in (section 3): it keeps its own colours now, with a dashed box
- * round it in that colour, as SLEAP 1.6.5 draws a selection.
- * The owner had both rings removed. The selected pose is still marked: the grouped
- * one by its white highlight and dashed box, the ungrouped one by being drawn
- * in amber, opaque, with lines twice as thick (the owner's choice in place of
- * the rings, so amber-like track colours still show it).
+ * The owner had both removed. A grouped selected pose keeps its own colours,
+ * with a dashed box round it in that colour, as SLEAP 1.6.5 draws a selection
+ * (section 3); so do the group Edit Group edits (4) and a selected
+ * reprojection (5). An ungrouped pose selected for grouping is drawn in amber,
+ * opaque, with lines twice as thick (the owner's choice in place of the
+ * rings, so amber-like track colours still show it).
  *
  * A recording canvas context notes every circle that is STROKED (a ring);
  * circles that are filled (nodes, glows, the "?" badge's disc) are fine.
@@ -58,18 +58,33 @@ function recordingContext(w = 640, h = 480) {
 const skeleton = { nodes: ['nose', 'head', 'tail'], edges: [[0, 1], [1, 2]] };
 const points = [[200, 200], [240, 220], [300, 260]];
 
-console.log('1. a grouped pose\'s selected node');
+console.log('1. a selected grouped pose');
 {
-    for (const sel of [0, 1, 2]) {
-        const ctx = recordingContext();
-        ov.drawSelectionHighlight(ctx, points, skeleton, {
-            color: '#ffffff', selectedNodeIdx: sel, nodeSize: 5, lineWidth: 2,
-            videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
-        });
-        check(ctx.strokedCircles.length === 0,
-            `node ${sel} selected: no ring is stroked (got ${JSON.stringify(ctx.strokedCircles.map(c => c.r))})`);
-        check(ctx.filledCircles > 0, `node ${sel} selected: the highlight still draws its nodes`);
-    }
+    const K = [[600, 0, 320], [0, 600, 240], [0, 0, 1]];
+    const cams = [new pd.Camera('cam1', K, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480])];
+    const sess = new pd.Session(cams, new pd.Skeleton('sk', skeleton.nodes, skeleton.edges), ['track_0']);
+    const fg = new pd.FrameGroup(0);
+    const inst = new pd.Instance(points.map(p => p.slice()), 0, 'user', 1);
+    fg.addInstance('cam1', inst);
+    sess.addFrameGroup(fg);
+    const group = new pd.InstanceGroup(1, 0);
+    group.addInstance('cam1', inst);
+    sess.instanceGroups.set(0, [group]);
+    // The recording context, with a no-op for anything else asked of it.
+    const rec = recordingContext();
+    const ctx = new Proxy(rec, {
+        get: (t, k) => (k in t ? t[k] : () => undefined),
+        set: (t, k, v) => { t[k] = v; return true; },
+    });
+    ov.drawFrameOverlays(ctx, 'cam1', fg, [group], sess, {
+        showDetected: true, showReprojected: false, showErrors: false, showLabels: false,
+        nodeSize: 5, videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
+        selectedInstanceGroup: group, hoveredNode: null, dragInfo: null,
+        unlinkedInstances: [], assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0,
+    });
+    check(rec.strokedCircles.length === 0,
+        `no ring is stroked round its nodes (got ${JSON.stringify(rec.strokedCircles.map(c => c.r))})`);
+    check(rec.filledCircles >= points.length, `its nodes are still drawn (${rec.filledCircles} filled circles)`);
 }
 
 console.log('2. an ungrouped pose selected for grouping');

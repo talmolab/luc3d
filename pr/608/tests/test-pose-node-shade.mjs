@@ -8,7 +8,7 @@
  * Draws a frame (`drawFrameOverlays`) with a grouped labelled pose, a grouped
  * prediction and an ungrouped labelled pose, on a context that records the
  * colour of every fill and stroke, and checks (§5: also the drag preview of a
- * selected pose):
+ * selected pose, and that it draws no ring round the dragged node):
  *   - nodes (filled circles, or a prediction's stroked x's) are in the dark
  *     shade of the pose's colour;
  *   - its lines are in the pose's colour itself;
@@ -153,6 +153,11 @@ console.log('5. the drag preview of a selected pose');
     const previewLines = dragging.strokes.slice(still.strokes.length).filter(s => !s.circle && s.lines > 0).map(s => s.colour);
     check(previewLines.length > 0 && previewLines.every(c => c === colour),
         `its lines stay ${colour} (got ${JSON.stringify([...new Set(previewLines)])})`);
+    // No ring round the dragged node: it covered the spot being placed (the
+    // magnifier shows where the node is).
+    const previewRings = dragging.strokes.slice(still.strokes.length).filter(s => s.circle);
+    check(previewRings.length === 0,
+        `no ring round the dragged node (got ${previewRings.length}: ${JSON.stringify(previewRings.map(r => r.colour))})`);
 }
 
 console.log('4. the shade is the reprojections\' "Dark" node colour');

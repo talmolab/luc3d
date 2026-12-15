@@ -16,7 +16,7 @@
 // because the binding is read INSIDE the function body, never at module top
 // level, where a circular import is still `undefined`.
 
-import { planeState } from './plane-definition.js?v=c1a468606821';
+import { planeState } from './plane-definition.js?v=a518d1c91e4b';
 
 /**
  * The toolbar buttons Defining Plane Mode blocks.
