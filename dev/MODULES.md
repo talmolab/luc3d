@@ -6227,6 +6227,20 @@ edit-group mode, keyboard shortcuts.
   occlusion and it is saved visible again.
 - `isInteractiveClickTarget(target)` — used by other UI to skip
   click-through on form controls.
+- **Picking a pose by keyboard** (keys 1–9 and `` ` ``, as in SLEAP 1.6.5):
+  `posesInView(viewName)` lists the poses drawn in a view on the current frame
+  (`ui/pose-pick.js`, with the User / Predictions / Reprojections checkboxes);
+  `selectPoseByNumber(viewName, n)` and `selectNextPose(viewName)` pick from it
+  and return the pose, or null (past the last pose nothing changes). They
+  select as a click does (`_selectPoseEntry`), minus a click's edit (a click on
+  a grouped prediction turns it into a user pose): a group becomes
+  `selectedInstanceGroup`, so the dashed box and the dimming follow; an
+  ungrouped pose becomes `selectedUnlinked` and joins `assignmentSelection`
+  (replacing that view's pose there), never toggled off by a key. Both set
+  `lastInteractedView`, and pick nothing in Edit Group mode, where a click on a
+  pose edits the group instead (the wiring says so in the status bar). Wired in `ui/ui-wiring.js` (`selectPose1`–`9`,
+  `selectNextPose`). They replace the old `_cycleSelection`, which nothing
+  called.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -6419,6 +6433,32 @@ The primary group (`Shift+G`) and ungroup (`Shift+U`) shortcuts are
 delegates to that module's `unlinkGroup` (the complete path: data-model
 `Session.unlinkGroup` + triangulation purge + overlay/3D/timeline/info-panel
 refresh).
+
+---
+
+### ui/pose-pick.js
+
+**Purpose.** Which pose keys 1–9 and `` ` `` pick in a view, as in SLEAP
+1.6.5: the Nth pose drawn there, and the one after the selection, wrapping
+from the last to the first (the first with nothing, or a pose of another view,
+selected). Import-free and DOM-free (Node tests load it).
+
+**Exports.**
+- `posesInView(groups, unlinked, viewName, shown)` — the poses a view draws,
+  in counting order: the frame's grouped poses in group order, then the view's
+  ungrouped ones in theirs; only with a placed point, and only kinds `shown`
+  (`{ user, predicted, reprojected }`, missing = shown). A group's
+  reprojection is not a pose of the view and is not counted. Entries are
+  `{ group }` or `{ unlinked }`.
+- `poseNumber(poses, n)` — entry `n` (1-based), or null past the end, for 0 or
+  for a non-number.
+- `nextPose(poses, current)` — the entry after `current` (`{ group }` matched
+  by object, `{ unlinked }` by id), wrapping; the first when `current` is not
+  among them; null for an empty list.
+
+**Depended on by.** `ui/interaction.js` (`posesInView`, `selectPoseByNumber`,
+`selectNextPose`). Test: `tests/test-pose-pick.mjs`; e2e
+`tests/e2e/pose-pick-keys.mjs`.
 
 ---
 
@@ -11467,7 +11507,7 @@ Keyboard Shortcuts panel — see the keyboard-shortcuts note in `CLAUDE.md`.
 **Catalog entries.** `{ id, label, category, binding, editable, dispatched }`.
 `binding` is a "+"-joined accelerator (modifier tokens: `Mod` = Ctrl-or-Cmd,
 `Ctrl`, `Cmd`/`Meta`, `Shift`, `Alt`/`Option`/`Opt`; last token is the key) for
-dispatched entries, or a free-form display string (e.g. `← / →`, `1 – 9`) for
+dispatched entries, or a free-form display string (e.g. `← / →`, `Alt+1 – 9`) for
 fixed reference entries. `dispatched:true` → matched live and needs a runtime
 handler via `setHandler`; `dispatched:false` → handled by its own dedicated
 handler elsewhere and listed for reference only. The two **mouse gestures** on
@@ -13497,9 +13537,16 @@ shortcut is dispatched (`setHandler(id, fn)` + one `keydown` listener calling
 toggles (`u`/`p`/`r`/`e`, `v`, `g`, `t`, `n`, `i`, `\`, `?`, `Shift+G`,
 `Shift+U`, `f`), `Shift+T`, `Mod+Shift+T`, `Mod+Shift+I`, `Mod+I`, `Mod+,`,
 `Mod+O`. `Shift+G` calls the **same** `performGroupButtonAction()` as the
-toolbar Group button. The rest keep dedicated handlers and are **fixed**
-reference entries: `Mod+S` (works while typing), transport (`←/→`, `Space`,
-`Home`/`End`, `Opt+←/→`), `1–9` / `Shift+1–9`, zoom (`+`/`-`/`0`, `Shift+0`),
+toolbar Group button. Keys `1`–`9` and `` ` `` (`selectPose1`–`9`,
+`selectNextPose`, category Selection) pick a pose as in SLEAP 1.6.5, in the
+view under the pointer (`lastInteractedView` while `lastCursorPos` is set),
+else the solo view, else the active pane, else the first view
+(`poseKeyView`); a number past the last pose says so in the status bar. The
+rest keep dedicated handlers and are **fixed** reference entries: `Mod+S`
+(works while typing), transport (`←/→`, `Space`, `Home`/`End`, `Opt+←/→`),
+`Alt+1–9` (assign identity; read by `e.code`, since Option+digit types another
+character on a Mac; it was the bare digits until they went to picking poses) /
+`Shift+1–9` (assign track), zoom (`+`/`-`/`0`, `Shift+0`),
 `Shift+R`+rotate, `Delete` and the legacy `c` (`groupConfirmLegacy`, in
 `interaction.js`), and `Mod+J`/`Mod+Shift+J` (timeline-controller).
 `Enter`/`Escape` remain hard-coded modal-button cases.

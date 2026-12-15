@@ -6,39 +6,39 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=b11f9ff896c2';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=b11f9ff896c2';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=b11f9ff896c2';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=0bb9cc7fd41a';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=0bb9cc7fd41a';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=0bb9cc7fd41a';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=b11f9ff896c2';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=b11f9ff896c2';
-import { drawFrameOverlays } from './overlays.js?v=b11f9ff896c2';
-import { syncViewLegends } from './view-legend.js?v=b11f9ff896c2';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=b11f9ff896c2';
+} from '../pose/triangulation.js?v=0bb9cc7fd41a';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=0bb9cc7fd41a';
+import { drawFrameOverlays } from './overlays.js?v=0bb9cc7fd41a';
+import { syncViewLegends } from './view-legend.js?v=0bb9cc7fd41a';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=0bb9cc7fd41a';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=b11f9ff896c2';
-import { drawAnimalOutlines } from './animal-outlines.js?v=b11f9ff896c2';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=0bb9cc7fd41a';
+import { drawAnimalOutlines } from './animal-outlines.js?v=0bb9cc7fd41a';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=b11f9ff896c2';
-import { syncTailMarkField } from './tail-mark-field.js?v=b11f9ff896c2';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=b11f9ff896c2';
-import { syncDragMagnifierFrame } from './drag-magnifier.js?v=b11f9ff896c2';
-import { syncSmoothingButton } from './smoothing-button.js?v=b11f9ff896c2';
-import { syncRunButtons } from './run-buttons.js?v=b11f9ff896c2';
+import { syncAnimalCountField } from './animal-count-field.js?v=0bb9cc7fd41a';
+import { syncTailMarkField } from './tail-mark-field.js?v=0bb9cc7fd41a';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=0bb9cc7fd41a';
+import { syncDragMagnifierFrame } from './drag-magnifier.js?v=0bb9cc7fd41a';
+import { syncSmoothingButton } from './smoothing-button.js?v=0bb9cc7fd41a';
+import { syncRunButtons } from './run-buttons.js?v=0bb9cc7fd41a';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=b11f9ff896c2';
-import { updateFrameInfo } from './info-panel.js?v=b11f9ff896c2';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=0bb9cc7fd41a';
+import { updateFrameInfo } from './info-panel.js?v=0bb9cc7fd41a';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=b11f9ff896c2';
+} from './frame-counters.js?v=0bb9cc7fd41a';
 
 // ============================================
 // Reproj/Error visibility
