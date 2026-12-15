@@ -14,13 +14,14 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=4be4fae0043e';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=4be4fae0043e';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=4be4fae0043e';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=4be4fae0043e';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=4be4fae0043e';
-import { findLabelHit } from './node-label-hits.js?v=4be4fae0043e';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=4be4fae0043e';
+import { Instance } from '../pose/pose-data.js?v=3c662047ebe0';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=3c662047ebe0';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=3c662047ebe0';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=3c662047ebe0';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=3c662047ebe0';
+import { findLabelHit } from './node-label-hits.js?v=3c662047ebe0';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=3c662047ebe0';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=3c662047ebe0';
 
 // ============================================
 // Alt + wheel instance rotation
@@ -1088,6 +1089,10 @@ export class InteractionManager {
         this._commitRotateGesture();
 
         this.lastInteractedView = viewName;
+
+        // A magnifier left up from the last drag shows a node this press is
+        // moving on from; a new drag brings it back.
+        hideDragMagnifiers();
 
         // Guard: clean up any stale drag state from a missed mouseup
         if (this.isDragging) {
@@ -2591,9 +2596,34 @@ export class InteractionManager {
             }
         }
 
+        this._showMagnifier(info, instance, state, e);
+
         e.preventDefault();
         e.stopPropagation();
         this._requestRedraw();
+    }
+
+    /**
+     * The drag magnifier (`ui/drag-magnifier.js`): the video under the
+     * grabbed node, zoomed, in the view's corner, where the node's own marker
+     * does not hide it. The grabbed node is `info.nodeIdx` for a node drag
+     * and the pivot of an Alt+drag; both are read off the instance after it
+     * moved, so the inset follows the node, not the cursor.
+     * @private
+     */
+    _showMagnifier(info, instance, state, e) {
+        if (!instance || !(info.nodeIdx >= 0) || typeof instance.hasPoint !== 'function' ||
+            !(info.nodeIdx < instance.numNodes) || !instance.hasPoint(info.nodeIdx)) return;
+        if (!state) state = this._getState();
+        const view = state ? this._findView(state, info.viewName) : null;
+        if (!view) return;
+        const d2v = this._displayToVideo(state, info.viewName);
+        showDragMagnifier(view, [instance.getX(info.nodeIdx), instance.getY(info.nodeIdx)], {
+            cssPerVideo: d2v > 0 ? 1 / d2v : 1,
+            frameIdx: state.currentFrame,
+            clientX: e ? e.clientX : NaN,
+            clientY: e ? e.clientY : NaN,
+        });
     }
 
     /**
@@ -2618,6 +2648,8 @@ export class InteractionManager {
      * @private
      */
     _endDrag() {
+        // The magnifier stays a moment so its − / + can be clicked.
+        if (this.dragInfo) releaseDragMagnifier(this.dragInfo.viewName);
         this.isDragging = false;
         this.dragInfo = null;
         window.__mvguiDragging = false;
