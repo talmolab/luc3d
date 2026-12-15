@@ -7543,7 +7543,22 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   `drawFrameOverlays`' name layer (`options.nameLayer`, set by
   `makeRenderOpts`), painted after all poses, the selection boxes and the
   drag preview (step 7.1); a caller without one paints them at once. Tests:
-  `tests/test-node-names-on-top.mjs`, `tests/test-name-pill-placement.mjs` §4. Gating
+  `tests/test-node-names-on-top.mjs`, `tests/test-name-pill-placement.mjs` §4.
+  **Names keep clear of other poses too.** The layer carries `avoid`
+  (`makeNameAvoid`, in the upright frame): each pose registers its nodes and
+  lines as it is drawn (`registerPoseObstacles`), each pill its box, and each
+  name its box once placed. `placeNodeName` keeps SLEAP's spot when nothing
+  is in it, else tries directions round the node in 22.5° steps either side
+  of that gap, then farther out (`NAME_SEARCH_RINGS`: up to ~41 px past
+  the usual spot at 11 px); with no free spot it keeps SLEAP's.
+  It does not avoid its own pose's lines (the gap already does). The
+  selected pose's names are placed first (`paint.first`), so they keep their
+  usual spots. **A selected pose stands out:** while one is selected (a
+  grouped pose, a reprojection, or ungrouped ones picked for grouping), every
+  other pose is drawn at `DIMMED_POSE_ALPHA` (0.4) and its names at
+  `DIMMED_NAME_ALPHA` (0.6), and the selected pose's names are filled in
+  `selectedNameColor` (its colour 60 % toward white). Test:
+  `tests/test-name-avoid.mjs`. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
