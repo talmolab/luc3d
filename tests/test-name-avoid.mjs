@@ -6,9 +6,12 @@
  * selected instance from nodes of other instances" (they chose: dim the other
  * poses) and "make the text of nodes for the selected instance visually
  * different, too". Checks, through `drawFrameOverlays`:
- *   1. two crossing poses (the picture's), and three piled up: no node name
- *      touches another pose's line or node, any pose's other node, another
- *      name or a track-name pill;
+ *   1. two crossing poses (the picture's): no node name touches another
+ *      pose's line or node, any pose's other node, another name or a
+ *      track-name pill; three piled up: every name still by its node (below),
+ *      and none on another name by more than a third of its own area — the
+ *      owner, later: "prevent text labels from getting pushed so far from
+ *      their nodes. It's ok if they overlap a little.";
  *   2. with one pose selected, every other pose's nodes are drawn at
  *      DIMMED_POSE_ALPHA and its names at DIMMED_NAME_ALPHA; the selected
  *      pose's at full opacity; with nothing selected nothing is dimmed;
@@ -25,7 +28,11 @@
  *      nothing dims in a camera without the selected animal, or while
  *      grouping;
  *   6. a name moved off another pose is still where a click grabs it to drag
- *      its node (`labelHits`, `findLabelHit`).
+ *      its node (`labelHits`, `findLabelHit`);
+ *   7. one mouse curled up, 15 nodes (laid out like the owner's picture,
+ *      where the neck's name sat ~4 font heights above the neck): every name
+ *      within `NEAR_PX` of its node, the most `placeNodeName` moves one
+ *      (3 rings).
  */
 import { pathToFileURL } from 'url';
 import path from 'path';
@@ -179,17 +186,58 @@ function clashes(log, poseList) {
     return { out, names };
 }
 
-console.log('1. names keep off other poses, other names and the pills');
-for (const [what, poseList, sel] of [
-    ['two crossing poses, mouse_1 selected (the picture)', [MOUSE_1, MOUSE_2], 0],
-    ['two crossing poses, nothing selected', [MOUSE_1, MOUSE_2], null],
-    ['three piled up, mouse_2 selected', [MOUSE_1, MOUSE_2, MOUSE_3], 1],
+// The farthest a name's box may be from its node: the clearance it keeps off
+// its own node (`nodeNameClearance(4, 11)`: 4 x 1.4 + 1 + 1), then at most two
+// rings of 3/4 of the font size farther (`NAME_SEARCH_RINGS` = 3), and the
+// half-pixel steps that find the spot just off the node (up to 0.5 px past
+// the clearance; 1 px allowed). Before, up to five rings.
+const CLEAR = 4 * 1.4 + 2 / 2 + 1;
+const NEAR_PX = CLEAR + 2 * 0.75 * 11 + 1;
+/** Names farther from their own node than `NEAR_PX`, as "name 12.3 px". */
+function farNames(names, poseList, nodeNames) {
+    const far = [];
+    for (const n of names) {
+        const q = poseList[n.owner][nodeNames.indexOf(n.text)];
+        const d = ptBox(q[0], q[1], n.box);
+        if (!(d <= NEAR_PX)) far.push(`${n.text} ${d.toFixed(1)} px`);
+    }
+    return far;
+}
+/** The largest share of a name's area another name covers. */
+function worstNameOverlap(names) {
+    let worst = 0;
+    for (const n of names) for (const m of names) {
+        if (m === n) continue;
+        const ou = Math.min(n.box.x1, m.box.x1) - Math.max(n.box.x0, m.box.x0);
+        const ovv = Math.min(n.box.y1, m.box.y1) - Math.max(n.box.y0, m.box.y0);
+        if (ou > 0 && ovv > 0) {
+            const share = (ou * ovv) / ((n.box.x1 - n.box.x0) * (n.box.y1 - n.box.y0));
+            if (!(share <= worst)) worst = share;
+        }
+    }
+    return worst;
+}
+
+console.log('1. names keep off other poses, other names and the pills, and stay by their nodes');
+for (const [what, poseList, sel, clean] of [
+    ['two crossing poses, mouse_1 selected (the picture)', [MOUSE_1, MOUSE_2], 0, true],
+    ['two crossing poses, nothing selected', [MOUSE_1, MOUSE_2], null, true],
+    ['three piled up, mouse_2 selected', [MOUSE_1, MOUSE_2, MOUSE_3], 1, false],
 ]) {
     const { log } = scene(poseList, sel);
     const { out, names } = clashes(log, poseList);
     check(names.length === poseList.length * NODES.length, `${what}: every name drawn (${names.length})`);
-    check(out.length === 0, `${what}: no name touches another pose, a name or a pill` +
-        (out.length ? `: ${out.join('; ')}` : ''));
+    if (clean) {
+        check(out.length === 0, `${what}: no name touches another pose, a name or a pill` +
+            (out.length ? `: ${out.join('; ')}` : ''));
+    } else {
+        console.log(`    (${out.length} overlap(s) allowed here: ${out.join('; ') || 'none'})`);
+        const worst = worstNameOverlap(names);
+        check(worst <= 1 / 3, `${what}: no name covers more than a third of another (worst ${(100 * worst).toFixed(0)} %)`);
+    }
+    const far = farNames(names, poseList, NODES);
+    check(far.length === 0, `${what}: every name within ${NEAR_PX.toFixed(2)} px of its node` +
+        (far.length ? ` (far: ${far.join(', ')})` : ''));
 }
 
 console.log('2. a selected pose: the others are dimmed');
@@ -370,6 +418,44 @@ console.log('6. a moved name is still where a click grabs it');
     }
     check(names.length === 10 && wrong.length === 0, 'a click on the middle of every drawn name grabs that name\'s node' +
         (wrong.length ? ` (wrong: ${wrong.join(', ')})` : ''));
+}
+
+console.log('7. one mouse curled up: every name by its node');
+{
+    // The owner's picture (a top camera, one mouse, 15 nodes), its pixel
+    // positions scaled so its names are 11 px as here (they were ~20 there).
+    const N15 = ['Nose', 'Head', 'Ear_L', 'Ear_R', 'Neck', 'Shoulder_left', 'Shoulder_right',
+        'Haunch_left', 'Haunch_right', 'Trunk', 'TTI', 'Tail_0', 'Tail_1', 'Tail_2', 'TailTip'];
+    const AT = {
+        Nose: [240, 388], Head: [320, 285], Ear_L: [352, 318], Ear_R: [285, 222], Neck: [338, 262],
+        Shoulder_left: [307, 347], Shoulder_right: [247, 267], Haunch_left: [390, 333],
+        Haunch_right: [342, 207], Trunk: [535, 263], TTI: [435, 255], Tail_0: [537, 230],
+        Tail_1: [607, 210], Tail_2: [705, 195], TailTip: [800, 188],
+    };
+    const E = [['Head', 'Nose'], ['Head', 'Ear_L'], ['Head', 'Ear_R'], ['Head', 'Shoulder_left'],
+        ['Head', 'Shoulder_right'], ['Head', 'Neck'], ['Neck', 'TTI'], ['TTI', 'Haunch_left'],
+        ['TTI', 'Haunch_right'], ['TTI', 'Trunk'], ['TTI', 'Tail_0'], ['Tail_0', 'Tail_1'],
+        ['Tail_1', 'Tail_2'], ['Tail_2', 'TailTip']].map(([a, b]) => [N15.indexOf(a), N15.indexOf(b)]);
+    const sk15 = new pd.Skeleton('mouse15', N15, E);
+    const pts = N15.map(n => [AT[n][0] * 0.55 + 10, AT[n][1] * 0.55 + 60]);
+    const sess = new pd.Session(cams, sk15, ['track_0']);
+    sess.tracks = ['track_0'];
+    const fg = new pd.FrameGroup(0);
+    sess.addFrameGroup(fg);
+    const inst = new pd.Instance(pts.map(p => p.slice()), 0, 'user', 1);
+    fg.addInstance('cam1', inst);
+    const g = new pd.InstanceGroup(1, 0);
+    g.addInstance('cam1', inst);
+    sess.instanceGroups.set(0, [g]);
+    const { ctx, log } = recorder();
+    ov.drawFrameOverlays(ctx, 'cam1', fg, [g], sess, Object.assign({}, DRAW, { unlinkedInstances: [] }));
+    const names = log.texts.filter(t => N15.includes(t.text)).map(t => Object.assign({ owner: 0, box: nameBox(t) }, t));
+    check(names.length === 15, `every name drawn (${names.length})`);
+    const far = farNames(names, [pts], N15);
+    check(far.length === 0, `every name within ${NEAR_PX.toFixed(2)} px of its node` +
+        (far.length ? ` (far: ${far.join(', ')})` : ''));
+    const worst = worstNameOverlap(names);
+    check(worst <= 1 / 3, `no name covers more than a third of another (worst ${(100 * worst).toFixed(0)} %)`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

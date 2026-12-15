@@ -18,6 +18,11 @@
  *
  * Run (under the rig lock):
  *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--press <key>] [--bench | --bench-only]
+ *
+ * It also prints, per camera, how far each name is from its node on screen
+ * (the farthest three, and how many are past 16 CSS px), and how much names
+ * cover each other (the largest share, and how many are covered over a third;
+ * the boxes include the text's outline).
  */
 import path from 'node:path';
 import fs from 'node:fs';
@@ -198,6 +203,66 @@ try {
             return { poses: list.length, picked: n + 1 };
         }, picked.view);
         console.log(`Pressed ${pressKey} over ${picked.view}: pose ${got.picked} of ${got.poses} selected`);
+    }
+    // How far each name is from its node, on screen (CSS px): the gap between
+    // the node and its name's box (`view.nodeLabelHits`, video px relative to
+    // the node), per camera the farthest and the names past 16 px.
+    const gaps = await page.evaluate(() => {
+        const L = window.__lucid;
+        const segDist = (ax, ay, bx, by) => {
+            const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+            const t = l2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+            return Math.hypot(ax + t * dx, ay + t * dy);
+        };
+        return L.state.views.map(v => {
+            const hits = v.nodeLabelHits && v.nodeLabelHits.entries;
+            const cv = v.overlayCanvas;
+            if (!hits || !cv) return null;
+            // CSS px per video px on screen (an unzoomed view's rect is the video).
+            const k = cv.getBoundingClientRect().width / v.videoWidth;
+            const ds = [];
+            for (const e of hits) {
+                const q = e.corners;
+                let inside = true, sign = 0, d = Infinity;
+                for (let i = 0; i < 4; i++) {
+                    const j = (i + 1) % 4;
+                    const cross = (q[2 * j] - q[2 * i]) * (0 - q[2 * i + 1]) - (q[2 * j + 1] - q[2 * i + 1]) * (0 - q[2 * i]);
+                    const sg = cross > 0 ? 1 : (cross < 0 ? -1 : 0);
+                    if (sg && sign && sg !== sign) inside = false;
+                    if (sg) sign = sg;
+                    d = Math.min(d, segDist(q[2 * i], q[2 * i + 1], q[2 * j], q[2 * j + 1]));
+                }
+                const nd = L.state.session.skeleton.nodes[e.nodeIdx];
+                const name = nd == null ? e.nodeIdx : (nd.name || nd);
+                ds.push({ name: String(name), px: inside ? 0 : d * k });
+            }
+            ds.sort((a, b) => b.px - a.px);
+            // Name on name: each name's box (video px, its node + corners), and
+            // the largest share of one name another covers.
+            const boxes = hits.map(e => {
+                const q = e.corners, x = e.instance.getX(e.nodeIdx), y = e.instance.getY(e.nodeIdx);
+                const xs = [q[0], q[2], q[4], q[6]].map(u => u + x), ys = [q[1], q[3], q[5], q[7]].map(u => u + y);
+                return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+            });
+            let worst = 0, over3 = 0;
+            for (let i = 0; i < boxes.length; i++) {
+                let mine = 0;
+                for (let j = 0; j < boxes.length; j++) {
+                    if (i === j) continue;
+                    const a = boxes[i], b = boxes[j];
+                    const ou = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), ovv = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+                    if (ou > 0 && ovv > 0) mine = Math.max(mine, ou * ovv / ((a.x1 - a.x0) * (a.y1 - a.y0)));
+                }
+                if (mine > 1 / 3) over3++;
+                worst = Math.max(worst, mine);
+            }
+            return { view: v.name, names: ds.length, far: ds.filter(x => x.px > 16).length, top: ds.slice(0, 3), worst, over3 };
+        }).filter(Boolean);
+    });
+    console.log('Name gaps (CSS px from node to its name):');
+    for (const g of gaps) {
+        console.log(`  ${g.view}: ${g.names} names, ${g.far} past 16 px; farthest ${g.top.map(t => `${t.name} ${t.px.toFixed(1)}`).join(', ')}; ` +
+            `name on name: worst ${(100 * g.worst).toFixed(0)} %, ${g.over3} covered over a third`);
     }
     // Each camera cropped to its poses (with 60 px round them), or the whole
     // cell when it has none. The overlay canvas spans the video, unzoomed.
