@@ -12,8 +12,11 @@
  *   2. with one pose selected, every other pose's nodes are drawn at
  *      DIMMED_POSE_ALPHA and its names at DIMMED_NAME_ALPHA; the selected
  *      pose's at full opacity; with nothing selected nothing is dimmed;
- *   3. the selected pose's names are filled in `selectedNameColor` of its
- *      colour, every other name white;
+ *   3. a user pose's names are coloured by what the user did to each node
+ *      (`nodeNameStyle`, SLEAP 1.6.5's rule), selected or not: the selection
+ *      no longer tints them (it did in #608), since SLEAP's selection changes
+ *      no name colour; the selected pose stands out by its dashed box and by
+ *      the other poses' dimmed names (2);
  *   4. a lone pose's names are where they were (`computeLabelOffset`, SLEAP's
  *      placement kept off its own node): `placeNodeName` moves a name only
  *      when something else is in its way;
@@ -214,19 +217,20 @@ console.log('2. a selected pose: the others are dimmed');
     check(none.texts.filter(t => NODES.includes(t.text)).every(t => t.alpha === 1), 'nothing selected: no name is dimmed');
 }
 
-console.log('3. a selected pose: its names in a tint of its colour');
+console.log('3. a selected pose: its names keep the node-state colours');
 {
-    const { log, colors } = scene([MOUSE_1, MOUSE_2], 0);
+    const { log } = scene([MOUSE_1, MOUSE_2], 0);
     const { names } = clashes(log, [MOUSE_1, MOUSE_2]);
-    const want = ov.selectedNameColor ? ov.selectedNameColor(colors[0]).toLowerCase() : '(no selectedNameColor)';
+    // Every node of these user poses is touched: SLEAP's green.
+    const want = ov.NODE_NAME_TOUCHED || '(no NODE_NAME_TOUCHED)';
     const selFills = [...new Set(names.filter(n => n.owner === 0).map(n => n.fill))];
     const otherFills = [...new Set(names.filter(n => n.owner === 1).map(n => n.fill))];
     check(selFills.length === 1 && selFills[0] === want,
-        `the selected pose's names are ${want}, a tint of its colour ${colors[0]} (got ${selFills.join(', ')})`);
-    check(want !== '#ffffff' && otherFills.length === 1 && otherFills[0] === '#ffffff',
-        `the other pose's names stay white (got ${otherFills.join(', ')})`);
+        `the selected pose's names are ${want}, as every touched node's (got ${selFills.join(', ')})`);
+    check(otherFills.length === 1 && otherFills[0] === want,
+        `the other pose's names too (got ${otherFills.join(', ')})`);
     const none = scene([MOUSE_1, MOUSE_2], null).log;
-    check(none.texts.filter(t => NODES.includes(t.text)).every(t => t.fill === '#ffffff'), 'nothing selected: every name is white');
+    check(none.texts.filter(t => NODES.includes(t.text)).every(t => t.fill === want), 'nothing selected: the same');
 }
 
 console.log("4. a lone pose's names stay at SLEAP's spots");
