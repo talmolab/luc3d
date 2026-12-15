@@ -180,5 +180,75 @@ console.log('3. a selected pose keeps its colours, with a dashed box (as in SLEA
     }
 }
 
+console.log('5. a selected reprojection keeps its colours too, with a dashed box');
+{
+    const WHITE = /^(#fff(fff)?|white|rgba?\(\s*255\s*,\s*255\s*,\s*255\b)/i;
+    const paintLog = () => {
+        let dash = [];
+        const log = { fills: [], strokes: [], rects: [] };
+        const base = {
+            canvas: { width: 640, height: 480 }, fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
+            globalAlpha: 1, font: '10px sans-serif',
+            measureText: (t) => ({ width: String(t).length * 6 }),
+            getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+            getLineDash: () => dash.slice(),
+            setLineDash: (d) => { dash = d.slice(); },
+            createLinearGradient: () => ({ addColorStop() {} }),
+            fill() { log.fills.push(String(base.fillStyle)); },
+            stroke() { log.strokes.push(String(base.strokeStyle)); },
+            strokeRect() { log.rects.push({ style: String(base.strokeStyle), dashed: dash.length > 0 }); },
+        };
+        const ctx = new Proxy(base, {
+            get: (t, k) => (k in t ? t[k] : () => undefined),
+            set: (t, k, v) => { t[k] = v; return true; },
+        });
+        return { ctx, log };
+    };
+    const K = [[600, 0, 320], [0, 600, 240], [0, 0, 1]];
+    const cams = [new pd.Camera('cam1', K, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480])];
+    const reproj = points.map(p => [p[0] + 30, p[1] + 10]);
+    // 'instance': a materialized reprojected Instance; 'raw': only the
+    // reprojected points, as Triangulate All stores them.
+    for (const kind of ['instance', 'raw']) {
+        const sess = new pd.Session(cams, new pd.Skeleton('sk', skeleton.nodes, skeleton.edges), ['track_0']);
+        const fg = new pd.FrameGroup(0);
+        const inst = new pd.Instance(points.map(p => p.slice()), 0, 'user', 1);
+        fg.addInstance('cam1', inst);
+        sess.addFrameGroup(fg);
+        const group = new pd.InstanceGroup(1, 0);
+        group.addInstance('cam1', inst);
+        if (kind === 'instance') group.addReprojectedInstance('cam1', new pd.Instance(reproj.map(p => p.slice()), 0, 'user', 1));
+        else group.reprojections = { cam1: reproj.map(p => p.slice()) };
+        sess.instanceGroups.set(0, [group]);
+        const draw = (selected) => {
+            const { ctx, log } = paintLog();
+            ov.drawFrameOverlays(ctx, 'cam1', fg, [group], sess, {
+                // Only the reprojection is drawn, so every paint is its own.
+                showDetected: false, showReprojected: true, showErrors: false, showLabels: false,
+                showUser: false, showPredicted: false,
+                reprojNodeColor: 'dark',
+                nodeSize: 5, videoWidth: 640, videoHeight: 480, canvasWidth: 640, canvasHeight: 480,
+                selectedInstanceGroup: selected ? group : null, selectedReprojected: selected,
+                hoveredNode: null, dragInfo: null,
+                unlinkedInstances: [], assignmentSelectedIds: [], assignmentMode: false, frameIdx: 0,
+            });
+            return log;
+        };
+        const plain = draw(false), sel = draw(true);
+        const colour = ov.getGroupColor(group, sess, false, 0, 'cam1');
+        const whites = sel.fills.concat(sel.strokes).filter(c => WHITE.test(c));
+        check(whites.length === 0,
+            `${kind}: nothing of the selected reprojection is painted white (got ${whites.length}: ${[...new Set(whites)].join(', ')})`);
+        const paints = (l) => JSON.stringify({ fills: l.fills, strokes: l.strokes });
+        check(plain.fills.length + plain.strokes.length > 0 && paints(sel) === paints(plain),
+            `${kind}: it is painted exactly as when not selected` +
+            (paints(sel) === paints(plain) ? '' : ` (not selected ${paints(plain)}, selected ${paints(sel)})`));
+        const boxes = sel.rects.filter(r => r.dashed);
+        check(boxes.length === 1 && boxes[0].style.toLowerCase() === String(colour).toLowerCase(),
+            `${kind}: one dashed box in its group's colour ${colour} (got ${JSON.stringify(sel.rects)})`);
+        check(plain.rects.filter(r => r.dashed).length === 0, `${kind}: no box when not selected`);
+    }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

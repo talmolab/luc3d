@@ -7481,11 +7481,12 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   that colour too. It used to be repainted white (`drawSelectionHighlight`),
   which the owner did not like. The group being edited in Edit Group mode is
   marked the same way (step 5b: one box, also when it is the selected group).
-  Only a selected reprojection is still drawn white (step 2's
-  `reprojXColor`). The app no longer calls `drawSelectionHighlight`; it stays
+  So is a selected reprojection (step 2: drawn with its own Node Color and
+  line colour, plus the box in its group's colour). Nothing selected is
+  painted white any more. The app no longer calls `drawSelectionHighlight`; it stays
   exported because `tests/test-2026-03-09-changes.js` and the rings test call
   it. Test:
-  `tests/test-selection-no-rings.mjs` §3–4.
+  `tests/test-selection-no-rings.mjs` §3–5.
   **A pose's nodes are darker than its lines** (`POSE_NODE_SHADE` = 'dark',
   `poseNodeColor(hex)` = `trailColor(hex, 'dark')`: the default node trail's
   shade, and the reprojections' "Dark" node colour), so nodes stand out from
