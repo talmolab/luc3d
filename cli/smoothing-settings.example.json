@@ -1,0 +1,11 @@
+{
+  "smoothingParams": {
+    "smoothingMethod": 0,
+    "smoothMedianWindow": 5,
+    "smoothGaussianWindow": 9,
+    "smoothMaxGap": 5,
+    "smoothMinSegment": 5,
+    "smoothAtaK": 3,
+    "smoothAtaHmax": 15
+  }
+}

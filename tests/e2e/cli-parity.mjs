@@ -1,9 +1,9 @@
 /**
  * cli-parity.mjs — the command-line LUCID (cli/track.mjs) writes the same
- * project as the app: Track All, then the toolbar's Triangulate All, then its
- * Smooth (Temporal Smoothing, all frames, Adaptive by default), then File ▸
- * Save, in a headless browser, against the CLI in plain Node on the same
- * input. Both files are read back with the app's reader and compared as a
+ * project as the app: Track All, then Tracks ▸ Propagate IDs → Tracks, then the
+ * toolbar's Triangulate All, then its Smooth (Temporal Smoothing, all frames,
+ * Adaptive by default; the CLI's `--smooth`), then File ▸ Save, in a headless
+ * browser, against the CLI in plain Node on the same input. Both files are read back with the app's reader and compared as a
  * digest of every identity, per-frame identity entry, group member, unlinked
  * pose and 3D coordinate, smoothed and as saved from before smoothing
  * (tests/e2e/fixtures/slp-digest.mjs). The same code runs
@@ -17,12 +17,13 @@
  * Input: sample_session's four cameras (their clips, the demo rig's
  * calibration) with seeded, untidy 3-animal predictions, one `.slp` per camera
  * (tests/e2e/fixtures/cli-scene.mjs).
- *  A. Per-camera files, Load Session Folder in the app (videos deferred) vs
- *     `--slp <cam files> --calibration`: Triangulate All runs Group by
- *     Identity & Triangulate (DLT, the default).
+ *  A. A session folder, Load Single Session Folder in the app (videos
+ *     deferred) vs `--session <folder>`, with the node weight of tail_tip set
+ *     to 0 (the Tracking Wizard vs `--node-weights`): Triangulate All runs
+ *     Group by Identity & Triangulate (DLT, the default).
  *  B. A project `.slp` (that folder, loaded and saved by the app untracked),
  *     File ▸ Load SLP vs `--slp project.slp`, with the Refined method
- *     (`--settings`): Triangulate All runs `triangulateAllFrames('ba')`.
+ *     (`--method ba`): Triangulate All runs `triangulateAllFrames('ba')`.
  *  C. The same project, Track Frame Range 100–299 then Triangulate All vs
  *     `--frames 100-299`.
  *  D. Track All's ID-switch check by body size: a 120 s scene on a skeleton
@@ -31,8 +32,11 @@
  *     in the digest). Without `--fps` the CLI skips the check and saves none.
  *  E. Negative control: B's CLI output against a DLT run of the CLI on the
  *     same project differs (the comparison sees the 3D), and A's against C's.
- *  F. Without smoothing: A's app file saved before Smooth against
- *     `--no-smooth`, and the smoothed files' saved source against those.
+ *  F. Without smoothing (the CLI's default): A's app file saved before Smooth
+ *     against a run without `--smooth`, and the smoothed files' saved source
+ *     against those.
+ *  G. `--no-ids-to-tracks` against the app without Propagate IDs → Tracks, per-camera
+ *     files and `--calibration` (`--slp`), and `--settings` for the node weight.
  * Not compared: video paths and shapes (the app writes the videos it opened,
  * the CLI the ones the input referenced) and provenance timestamps.
  *
@@ -130,6 +134,35 @@ try {
             null, { timeout: 120000 });
         return page.evaluate(() => document.getElementById('statusText').textContent);
     }
+    // Tracks ▸ Propagate IDs → Tracks, until its status line.
+    async function propagateIdsToTracks(page) {
+        await page.evaluate(() => {
+            document.getElementById('statusText').textContent = '';
+            document.getElementById('menuPropagateIdsToTracks').click();
+        });
+        await page.waitForFunction(() => /^Propagate IDs/.test(document.getElementById('statusText').textContent),
+            null, { timeout: 60000 });
+        return page.evaluate(() => document.getElementById('statusText').textContent);
+    }
+    // File ▸ Load Single Session Folder (videos deferred); resolves to the frame count.
+    async function loadFolder(page, dir) {
+        await page.evaluate(() => {
+            const inp = document.createElement('input');
+            inp.type = 'file'; inp.multiple = true; inp.webkitdirectory = true; inp.id = '__dir';
+            inp.style.cssText = 'position:fixed;left:-9999px';
+            document.body.appendChild(inp);
+        });
+        await page.setInputFiles('#__dir', dir);
+        return page.evaluate(async () => {
+            const sl = await import('/loading/session-loader.js');
+            await sl.handleLoadSessionFolderPerCamera(Array.from(document.getElementById('__dir').files), true);
+            return window.__lucid.state.session ? window.__lucid.state.session.frameGroups.size : null;
+        });
+    }
+    // Settings ▸ Tracking Wizard's node weights.
+    async function setNodeWeights(page, weights) {
+        await page.evaluate(async (w) => { (await import('/ui/settings.js')).updateNodeWeights(w); }, weights);
+    }
     // The toolbar's Smooth button (all frames), until the run's status line.
     async function smoothAll(page) {
         await page.evaluate(() => {
@@ -161,8 +194,8 @@ try {
         return 'timeout';
     }
 
-    // ---- A. per-camera files, Track All, Triangulate All (DLT) ----
-    console.log('\n-- A. per-camera .slp files (Load Session Folder) --');
+    // ---- A. a session folder: Track All, Propagate IDs → Tracks, Triangulate All (DLT) ----
+    console.log('\n-- A. a session folder (Load Single Session Folder), node weight tail_tip 0 --');
     let page = await openApp();
     await page.evaluate(() => {
         const inp = document.createElement('input');
@@ -180,7 +213,10 @@ try {
     check(loaded && loaded.cams.length === 4 && loaded.frames === scene.frames,
         'the app loaded the folder: ' + JSON.stringify(loaded));
     const projectFile = await save(page, out('project-untracked.slp'));   // B's and C's input
+    await setNodeWeights(page, { tail_tip: 0 });
     check(await trackAll(page, scene.animals), 'app: Track All finished');
+    const propA = await propagateIdsToTracks(page);
+    check(/^Propagate IDs → Tracks: 3 tracks/.test(propA), 'app: Propagate IDs → Tracks: ' + propA.slice(0, 120));
     const triA = await triangulateAll(page);
     check(/^Grouped/.test(triA), 'app: Triangulate All grouped by identity (DLT): ' + triA.slice(0, 120));
     await save(page, out('A-app-unsmoothed.slp'));   // F's
@@ -190,9 +226,9 @@ try {
     check(page.errs.length === 0, 'app: no page errors', page.errs);
     await page.context().close();
 
-    let r = cli(['--slp', ...camFiles, '--calibration', path.join(sceneDir, 'calibration.toml'),
-        '--num-animals', String(scene.animals), '--out', out('A-cli.slp'), '--quiet']);
-    check(r.status === 0, 'CLI: per-camera run exited 0');
+    let r = cli(['--session', sceneDir, '--num-animals', String(scene.animals), '--node-weights', 'tail_tip=0',
+        '--smooth', '--out', out('A-cli.slp'), '--quiet']);
+    check(r.status === 0, 'CLI: --session run exited 0');
     const A = await compare('A', out('A-app.slp'), out('A-cli.slp'));
     check(A.a.with3d > 0 && A.a.identities.length === scene.animals, 'A: tracked ' + scene.animals + ' identities with 3D');
 
@@ -202,6 +238,7 @@ try {
     check((await loadProject(page, projectFile)) === true, 'app: File ▸ Load SLP opened the untracked project');
     await page.evaluate(async () => { (await import('/ui/settings.js')).setDefaultTriangulationMethod('ba'); });
     check(await trackAll(page, scene.animals), 'app: Track All finished');
+    await propagateIdsToTracks(page);
     const triB = await triangulateAll(page);
     check(/^Triangulated/.test(triB) && /Refined/.test(triB), 'app: Triangulate All ran Refined on every group: ' + triB.slice(0, 120));
     await smoothAll(page);
@@ -209,8 +246,7 @@ try {
     check(page.errs.length === 0, 'app: no page errors', page.errs);
     await page.context().close();
 
-    fs.writeFileSync(out('ba.json'), JSON.stringify({ triangulationMethod: 'ba' }));
-    r = cli(['--slp', projectFile, '--num-animals', String(scene.animals), '--settings', out('ba.json'), '--out', out('B-cli.slp'), '--quiet']);
+    r = cli(['--slp', projectFile, '--num-animals', String(scene.animals), '--method', 'ba', '--smooth', '--out', out('B-cli.slp'), '--quiet']);
     check(r.status === 0, 'CLI: project run (Refined) exited 0');
     const B = await compare('B', out('B-app.slp'), out('B-cli.slp'));
 
@@ -225,11 +261,12 @@ try {
         return res && res.ok && res.start === 100 && res.end === 299;
     });
     check(rangeOk, 'app: Track Frame Range 100-299 finished');
+    await propagateIdsToTracks(page);
     await triangulateAll(page);
     await smoothAll(page);
     await save(page, out('C-app.slp'));
     await page.context().close();
-    r = cli(['--slp', projectFile, '--num-animals', '3', '--frames', '100-299', '--out', out('C-cli.slp'), '--quiet']);
+    r = cli(['--slp', projectFile, '--num-animals', '3', '--frames', '100-299', '--smooth', '--out', out('C-cli.slp'), '--quiet']);
     check(r.status === 0, 'CLI: --frames run exited 0');
     const C = await compare('C', out('C-app.slp'), out('C-cli.slp'));
     // A frame's digest block: its index, its group lines (none when untracked), its unlinked line.
@@ -258,6 +295,7 @@ try {
     });
     check(appFps > 0, 'app: loaded the 120 s scene, fps ' + appFps);
     check(await trackAll(page, sizeScene.animals), 'app: Track All finished (and ran its size check)');
+    await propagateIdsToTracks(page);
     await triangulateAll(page);
     await smoothAll(page);
     await save(page, out('D-app.slp'));
@@ -265,7 +303,7 @@ try {
     await page.context().close();
     const sizeFiles = sizeScene.cameras.map(c => path.join(sizeDir, c, c + '.predictions.slp'));
     r = cli(['--slp', ...sizeFiles, '--calibration', path.join(sizeDir, 'calibration.toml'),
-        '--num-animals', String(sizeScene.animals), '--fps', String(appFps), '--out', out('D-cli.slp')]);
+        '--num-animals', String(sizeScene.animals), '--fps', String(appFps), '--smooth', '--out', out('D-cli.slp')]);
     check(r.status === 0 && /ID-switch check \(body size\): .* close encounters at /.test(r.stderr),
         'CLI: --fps ran the size check: ' + ((r.stderr.match(/ID-switch check.*$/m) || [''])[0]));
     const D = await compare('D', out('D-app.slp'), out('D-cli.slp'));
@@ -281,20 +319,37 @@ try {
 
     // ---- E. negative controls ----
     console.log('\n-- E. negative controls --');
-    r = cli(['--slp', projectFile, '--num-animals', '3', '--out', out('B-cli-dlt.slp'), '--quiet']);
+    r = cli(['--slp', projectFile, '--num-animals', '3', '--smooth', '--out', out('B-cli-dlt.slp'), '--quiet']);
     const dlt = await digestSlp(out('B-cli-dlt.slp'));
     check(!compare3d(dlt, B.b, REL_TOL_3D).ok, 'a DLT run differs from the Refined one in 3D (the comparison sees the 3D)');
     check(firstDifference(A.b.text, C.b.text) != null, 'a frame-range run differs from a whole-project run');
 
     // ---- F. without smoothing ----
-    console.log('\n-- F. without smoothing (--no-smooth) --');
-    r = cli(['--slp', ...camFiles, '--calibration', path.join(sceneDir, 'calibration.toml'),
-        '--num-animals', String(scene.animals), '--no-smooth', '--out', out('A-cli-unsmoothed.slp'), '--quiet']);
-    check(r.status === 0, 'CLI: --no-smooth run exited 0');
+    console.log('\n-- F. without smoothing (no --smooth) --');
+    r = cli(['--session', sceneDir, '--num-animals', String(scene.animals), '--node-weights', 'tail_tip=0',
+        '--out', out('A-cli-unsmoothed.slp'), '--quiet']);
+    check(r.status === 0, 'CLI: run without --smooth exited 0');
     const F = await compare('F', out('A-app-unsmoothed.slp'), out('A-cli-unsmoothed.slp'));
     check(F.a.smoothed === 0 && A.a.smoothed > 0, 'F: nothing smoothed there; A smoothed ' + A.a.smoothed.toLocaleString('en-US') + ' groups');
     check(compare3d(A.b, F.b, 0, 'unsmoothed3d').ok && !compare3d(A.b, F.b, REL_TOL_3D).ok,
-        'F: the source A\'s CLI file saved with its smoothed 3D is --no-smooth\'s 3D, bit for bit, and the smoothing moved it');
+        'F: the source A\'s CLI file saved with its smoothed 3D is the unsmoothed run\'s 3D, bit for bit, and the smoothing moved it');
+
+    // ---- G. without Propagate IDs → Tracks ----
+    console.log('\n-- G. without Propagate IDs → Tracks (--no-ids-to-tracks), per-camera files, --settings --');
+    page = await openApp();
+    check((await loadFolder(page, sceneDir)) === scene.frames, 'app: loaded the session folder');
+    await setNodeWeights(page, { tail_tip: 0 });
+    check(await trackAll(page, scene.animals), 'app: Track All finished');
+    await triangulateAll(page);
+    await save(page, out('G-app.slp'));
+    await page.context().close();
+    fs.writeFileSync(out('weights.json'), JSON.stringify({ nodeWeights: { tail_tip: 0 } }));
+    r = cli(['--slp', ...camFiles, '--calibration', path.join(sceneDir, 'calibration.toml'), '--num-animals', String(scene.animals),
+        '--settings', out('weights.json'), '--no-ids-to-tracks', '--out', out('G-cli.slp'), '--quiet']);
+    check(r.status === 0, 'CLI: --no-ids-to-tracks run exited 0');
+    const G = await compare('G', out('G-app.slp'), out('G-cli.slp'));
+    check(/^tracks track_0,track_1,track_2$/m.test(F.b.text) && !/^tracks track_0,track_1,track_2$/m.test(G.b.text),
+        'G: the tracks are the input\'s, not one per identity as with Propagate IDs → Tracks');
 } finally {
     if (browser) await browser.close();
     server.kill();

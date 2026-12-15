@@ -16,11 +16,13 @@
  *
  * `installNodePlatform()` sets `globalThis.Worker` (only if absent) and returns
  * the repository root URL, which stands in for `document.baseURI`.
+ * `installH5wasmGlobal()` gives the page's global `h5wasm` (the H5 exports).
  *
  * Depends on: cli/node-worker-bootstrap.mjs (the worker side)
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { Worker as ThreadWorker } from 'node:worker_threads';
 import { resolveObjectURL } from 'node:buffer';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -157,6 +159,17 @@ export class NodeWebWorker extends EventTarget {
         this._dead = true;
         if (this._thread) this._thread.terminate();
     }
+}
+
+/**
+ * The page's global `h5wasm`: index.html's `<script src="lib/h5wasm/h5wasm.iife.js">`,
+ * run the same way here. The H5 exports (import-export/points-h5.js) write with it.
+ * Its own instance, as in the page: sleap-io.js's writer uses the ESM build.
+ */
+export function installH5wasmGlobal() {
+    if (globalThis.h5wasm) return;
+    const file = path.join(HERE, '..', 'lib', 'h5wasm', 'h5wasm.iife.js');
+    vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
 }
 
 /**
