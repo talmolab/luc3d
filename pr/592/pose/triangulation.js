@@ -11,30 +11,30 @@ import {
     mat3x3Multiply, Camera, FrameGroup, Instance, UnlinkedInstance, InstanceGroup,
     makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d,
     clearPoint3d, someValidPoint3d, countPoints3d,
-} from './pose-data.js?v=112e8adfc51e';
+} from './pose-data.js?v=b15ef0a64d86';
 // The Jacobi eigensolver and the least-squares plane fit live in
 // `pose/plane-fit.js`, so `pose/plane-data.js` can reach the fit without
 // importing this module — and the whole UI with it. `fitPlaneToPoints3d` is
 // re-exported unchanged, because every existing caller and test reads it here.
-import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=112e8adfc51e';
+import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=b15ef0a64d86';
 export { fitPlaneToPoints3d };
-import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=112e8adfc51e';
+import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=b15ef0a64d86';
 // Pass 3i-2: triangulation orchestration moved out of app.js
-import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=112e8adfc51e';
-import { updateTriangulationBadge } from '../ui/info-panel.js?v=112e8adfc51e';
-import { getDefaultTriangulationMethod } from '../ui/settings.js?v=112e8adfc51e';
-import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=112e8adfc51e';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=112e8adfc51e';
-import { createGroupSolver } from './triangulation-pool.js?v=112e8adfc51e';
-import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=112e8adfc51e';
-import { cameraSkeletonFit, chooseFolderSkeleton } from '../loading/folder-skeleton.js?v=112e8adfc51e';
+import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=b15ef0a64d86';
+import { updateTriangulationBadge } from '../ui/info-panel.js?v=b15ef0a64d86';
+import { getDefaultTriangulationMethod } from '../ui/settings.js?v=b15ef0a64d86';
+import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=b15ef0a64d86';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=b15ef0a64d86';
+import { createGroupSolver } from './triangulation-pool.js?v=b15ef0a64d86';
+import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=b15ef0a64d86';
+import { cameraSkeletonFit, chooseFolderSkeleton } from '../loading/folder-skeleton.js?v=b15ef0a64d86';
 import { evictLazyFrameGroups, holdLazyResidency, releaseLazyResidency, releaseFrameMembers2d,
-         dropDerivedReprojections, lazyRowInstance, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=112e8adfc51e';
+         dropDerivedReprojections, lazyRowInstance, adoptMemberRow, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=b15ef0a64d86';
 // Pass 3i-3: update3DViewport moved to pose/initialization.js.
-import { update3DViewport } from './initialization.js?v=112e8adfc51e';
-import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=112e8adfc51e';
+import { update3DViewport } from './initialization.js?v=b15ef0a64d86';
+import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=b15ef0a64d86';
 import { skeletonCheckForRun, invalidateSkeletonCheck, groupNeedsSkeletonCheck, framesNeedingSkeletonCheck }
-    from './skeleton-check-run.js?v=112e8adfc51e';
+    from './skeleton-check-run.js?v=b15ef0a64d86';
 // The pure math (DLT, refinement, reprojection, triangulateAndReproject) lives
 // in ./triangulation-core.js so a worker can load it; re-exported below so every
 // existing import of these names from this module keeps working.
@@ -53,7 +53,7 @@ import {
     hungarianAlgorithm, cameraCenter, backProjectToRay, backProjectToRays,
     pointToRayDistance, pointsToRayDistances,
     computeFundamentalMatrix, epipolarError, epipolarErrorMatrix,
-} from './triangulation-core.js?v=112e8adfc51e';
+} from './triangulation-core.js?v=b15ef0a64d86';
 export {
     triangulatePointDLT, triangulatePoints, clearPointsBehindEveryView, BA_ROBUST_SCALE_PX,
     triangulatePointBA, triangulatePointsBA,
@@ -74,8 +74,7 @@ import {
     triangulateGroupStep as _triangulateGroupStep, prepareGroupStep as _prepareGroupStep,
     applyGroupStep as _applyGroupStep, framesToTriangulate, dropGroupsDerivedReprojections,
     triangulateFramesEager, findEquivalentPriorGroup, adoptPrior3d, sweepResidentFrames,
-    resolveGroupCameraKeys,
-} from './triangulate-all-core.js?v=112e8adfc51e';
+} from './triangulate-all-core.js?v=b15ef0a64d86';
 export { triangulationSettingsKey, ensureGroupsFromIdentities, findEquivalentPriorGroup, adoptPrior3d };
 
 /**
@@ -1383,12 +1382,18 @@ export class LazyFrameLoader {
                         var cb3 = self._pending.get(msg.requestId);
                         if (cb3) { self._pending.delete(msg.requestId); cb3.reject(new Error(msg.message)); return; }
                     }
+                    // A camera that failed to open is never registered, so
+                    // nothing else would ever end its worker (#415).
+                    if (self.workers.get(cameraName) !== worker) { try { worker.terminate(); } catch (e) { /* gone */ } }
                     reject(new Error(msg.message));
                 } else if (msg.type === 'progress' && onProgress) {
                     onProgress(msg.message);
                 }
             };
-            worker.onerror = function (e) { reject(new Error('Worker error: ' + e.message)); };
+            worker.onerror = function (e) {
+                if (self.workers.get(cameraName) !== worker) { try { worker.terminate(); } catch (e2) { /* gone */ } }
+                reject(new Error('Worker error: ' + e.message));
+            };
             worker.postMessage({ type: 'open', file: file });
         });
     }
@@ -1614,9 +1619,9 @@ function finalizeLazyFrameGroup(session, fg, frameIdx) {
             var member = mm2 ? mm2.get(built[bi]._rawInstIndex) : undefined;
             if (member) {
                 if (member._lazy2d) {
-                    // Hydrate the member's 2D from the store instance at this row.
-                    member.adoptPointsFrom(built[bi]);
-                    member._lazy2d = false;
+                    // Hydrate the member's 2D from the store instance at this row
+                    // (and, for a user member, its hidden nodes from the row).
+                    adoptMemberRow(member, built[bi]);
                 }
                 grouped.push(member);
             } else {
@@ -2279,10 +2284,23 @@ export function triangulateCurrentFrame(method) {
     for (const group of frameGroupsList) {
             // Resolve any camera name mismatches in this group
             // (e.g., instances keyed by video name "CamA" but camera named "A")
-            const keyMoves = resolveGroupCameraKeys(group, cameras);
-            if (keyMoves) {
-                for (const [gk, camName] of keyMoves) {
-                    console.log('[triangulate] Resolved instance key "' + gk + '" -> "' + camName + '"');
+            const groupKeys = group.cameraNames;
+            for (const gk of groupKeys) {
+                if (!cameras.some(c => c.name === gk)) {
+                    // This key doesn't match any camera - try to resolve
+                    const gkLower = gk.toLowerCase();
+                    for (const cam of cameras) {
+                        const camLower = cam.name.toLowerCase();
+                        if (gkLower === camLower || gkLower.indexOf(camLower) >= 0 || camLower.indexOf(gkLower) >= 0) {
+                            if (!group.getInstance(cam.name)) {
+                                const inst = group.getInstance(gk);
+                                group.instances.delete(gk);
+                                group.instances.set(cam.name, inst);
+                                console.log('[triangulate] Resolved instance key "' + gk + '" -> "' + cam.name + '"');
+                                break;
+                            }
+                        }
+                    }
                 }
             }
 

@@ -2,20 +2,11 @@
  * video-file-pick.js — which of a camera's candidate videos is the session
  * recording.
  *
- * DOM-free, and its one import (`pose/camera-name-match.js`) is import-free, on
- * purpose, like `loading/calibration-pick.js`: `session-loader.js` reaches
- * Three.js through a CDN specifier and so cannot be loaded by a Node test, while
- * the decision made here is pure and worth pinning.
+ * DOM-free and IMPORT-FREE on purpose, exactly like `loading/calibration-pick.js`:
+ * `session-loader.js` reaches Three.js through a CDN specifier and so cannot be
+ * loaded by a Node test, while the decision made here is pure and worth pinning.
  *
- * Which camera a video is: by its folder, its exact name, the name the project
- * references, and only then a camera name inside its name, scored so that
- * `backL-0001.mp4` is camera backL's and not back's (`pose/camera-name-match.js`).
- * Several videos are placed together (`assignVideosToCameras`,
- * `assignFolderVideos`): one video per camera, strongest match first, so the
- * answer does not depend on the order the videos or the cameras are listed in.
- *
- * About calibration-named videos, TWO rules, and the split between them is the
- * whole point:
+ * TWO rules, and the split between them is the whole point:
  *
  * - `isCalibrationImagesVideo` is a HARD exclusion. A clip under a
  *   `calibration_images/` path segment is a per-camera calibration recording
@@ -39,8 +30,6 @@
  * which "is there a better candidate?" is a meaningful question. A folder-wide
  * rule would let one camera's plain video suppress another camera's only video.
  */
-
-import { cameraNameScore, takeStrongestPairs } from '../pose/camera-name-match.js?v=112e8adfc51e';
 
 /**
  * True for a per-camera calibration clip, identified by a `calibration_images`
@@ -93,11 +82,10 @@ export function preferNonCalibrationVideos(files, groupKeyFn) {
 }
 
 /**
- * The camera a video belongs to: the camera `assignVideosToCameras` would give
- * it if it were the only video (see there for the signals). Null when nothing
- * matches. For one video alone, e.g. the group key of
- * `preferNonCalibrationVideos`; several videos competing for the cameras are
- * placed together by `assignVideosToCameras`, which gives each camera one.
+ * The camera a video belongs to, by the three signals every load path shares:
+ * the parent directory name, the camera name the filename stem names best
+ * (`bestCameraName`: `backL-1.mp4` goes to camera backL, not back), and the video filename the project file references for that camera.
+ * All comparisons are case-insensitive. Returns null when nothing matches.
  *
  * @param {File} file
  * @param {string[]} cameraNames
@@ -106,103 +94,58 @@ export function preferNonCalibrationVideos(files, groupKeyFn) {
  */
 export function matchVideoToCamera(file, cameraNames, refBaseByCam) {
     if (!file || !cameraNames || cameraNames.length === 0) return null;
-    return assignVideosToCameras([file], cameraNames, refBaseByCam).cameraOf.get(file) || null;
+    var rel = (file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
+    var parts = rel.split('/');
+    var parentDir = parts.length >= 2 ? parts[parts.length - 2].toLowerCase() : null;
+    var stem = String(file.name || '').replace(/\.[^.]+$/, '').toLowerCase();
+
+    var ci;
+    for (ci = 0; ci < cameraNames.length; ci++) {
+        if (parentDir && parentDir === cameraNames[ci].toLowerCase()) return cameraNames[ci];
+    }
+    for (ci = 0; ci < cameraNames.length; ci++) {
+        if (stem === cameraNames[ci].toLowerCase()) return cameraNames[ci];
+    }
+    var named = bestCameraName(stem, cameraNames);
+    if (named) return named;
+    if (refBaseByCam) {
+        for (ci = 0; ci < cameraNames.length; ci++) {
+            var refBase = refBaseByCam.get(cameraNames[ci]);
+            if (!refBase) continue;
+            if (stem === refBase || stem.indexOf(refBase) >= 0 || refBase.indexOf(stem) >= 0) return cameraNames[ci];
+        }
+    }
+    return null;
 }
 
 /**
- * One video per camera from videos picked one by one or from one flat folder,
- * by the signals every such load path shares, strongest first (all
- * case-insensitive):
- *  1. the video's folder is named like the camera;
- *  2. the stem is the camera name (so `clip10.mp4` is camera clip10's, not clip1's);
- *  3. the stem is the one the project references for the camera, and no other
- *     given video's stem is;
- *  4. the camera name is in the stem — a whole token beats one touching a
- *     letter or digit, then the longer name (`pose/camera-name-match.js`), so
- *     `backL-0001.mp4` is camera backL's, not back's;
- *  5. the referenced stem is in the stem, or the stem in it, scored the same.
- * Pairs are taken strongest first (a `-calibration` stem loses a tie, as in
- * `preferNonCalibrationVideos`, then the order given), and each video goes to
- * one camera at most and each camera gets one video at most. A video goes only
- * to a camera it names most strongly: `backL-take2.mp4` is left out, not given
- * to camera back, when backL took `backL-take1.mp4`.
- *
- * @param {ArrayLike<File>} files
- * @param {string[]} cameraNames
- * @param {Map<string,string>} [refBaseByCam] camera name -> referenced video
- *   basename, already lowercased and stripped of its extension.
- * @returns {{cameraOf: Map<File,string>, assigned: File[], unused: File[], lost: File[]}}
- *   `assigned` in camera order, `unused` in the order given; `lost` is the
- *   part of `unused` that names a camera, whose camera took a better video.
+ * How strongly `text` names camera `cam` (0 = not at all): the same name, then
+ * the name as a whole word, then touching a letter or digit, then inside a
+ * word; then the longer name. So `backL-0001` names backL, not back.
  */
-export function assignVideosToCameras(files, cameraNames, refBaseByCam) {
-    var list = files ? Array.prototype.slice.call(files) : [];
-    var cams = cameraNames || [];
-    var info = list.map(function (file) {
-        var segs = pathSegments(file && (file.webkitRelativePath || file.name));
-        var name = String((file && file.name) || segs[segs.length - 1] || '');
-        return {
-            stem: name.replace(/\.[^.]+$/, '').toLowerCase(),
-            dir: segs.length >= 2 ? segs[segs.length - 2].toLowerCase() : null,
-        };
+export function cameraNameScore(text, cam) {
+    var t = String(text || '').toLowerCase();
+    var c = String(cam || '').toLowerCase();
+    if (!t || !c) return 0;
+    if (t === c) return 4000;
+    var best = 0;
+    for (var at = t.indexOf(c); at >= 0; at = t.indexOf(c, at + 1)) {
+        var tier = 3 - (/[\p{L}\p{N}]/u.test(t.charAt(at - 1)) ? 1 : 0)
+            - (/[\p{L}\p{N}]/u.test(t.charAt(at + c.length)) ? 1 : 0);
+        best = Math.max(best, tier * 1000 + Math.min(c.length, 999));
+    }
+    return best;
+}
+
+/** The camera `text` names most strongly (`cameraNameScore`), or null. */
+export function bestCameraName(text, cameraNames) {
+    var best = null;
+    var bestScore = 0;
+    (cameraNames || []).forEach(function (cam) {
+        var s = cameraNameScore(text, cam);
+        if (s > bestScore) { bestScore = s; best = cam; }
     });
-    var refs = cams.map(function (cam) {
-        var r = refBaseByCam ? refBaseByCam.get(cam) : null;
-        return r ? String(r).toLowerCase() : null;
-    });
-    function stemsEqualTo(ref) {
-        var n = 0;
-        for (var i = 0; i < info.length; i++) if (info[i].stem === ref) n++;
-        return n;
-    }
-
-    var pairs = [];
-    for (var fi = 0; fi < list.length; fi++) {
-        var v = info[fi];
-        for (var ci = 0; ci < cams.length; ci++) {
-            var cam = String(cams[ci] == null ? '' : cams[ci]).toLowerCase();
-            var ref = refs[ci];
-            var rank = 0;
-            var score = 0;
-            if (cam && v.dir && v.dir === cam) rank = 1;
-            else if (cam && v.stem === cam) rank = 2;
-            else if (ref && v.stem === ref && stemsEqualTo(ref) === 1) rank = 3;
-            else if ((score = cameraNameScore(v.stem, cam, { reverse: false }))) rank = 4;
-            else if (ref && v.stem !== ref && (score = cameraNameScore(v.stem, ref))) rank = 5;
-            if (rank) pairs.push({ item: fi, cam: ci, rank: rank, score: score, calib: hasCalibrationStem(list[fi]) ? 1 : 0 });
-        }
-    }
-    return assignmentOf(list, cams, pairs, takeStrongestPairs(pairs, strongestFirst, sameStrength));
-}
-
-/** Pair order for both assigners: rank, then score, then a plain name, then the order given. */
-function strongestFirst(a, b) {
-    return (a.rank - b.rank) || (b.score - a.score) || (a.calib - b.calib)
-        || (a.item - b.item) || (a.cam - b.cam);
-}
-
-/** A video goes only to a camera it names as strongly as its strongest. */
-function sameStrength(a, b) {
-    return a.rank === b.rank && a.score === b.score;
-}
-
-/** `{cameraOf, assigned, unused, lost}` from file index -> camera index. */
-function assignmentOf(list, cams, pairs, camOfItem) {
-    var named = new Set();
-    for (var pi = 0; pi < pairs.length; pi++) named.add(pairs[pi].item);
-    var fileOfCam = new Map();
-    camOfItem.forEach(function (ci, fi) { fileOfCam.set(ci, fi); });
-    var cameraOf = new Map();
-    var assigned = [];
-    for (var cj = 0; cj < cams.length; cj++) {
-        if (!fileOfCam.has(cj)) continue;
-        var file = list[fileOfCam.get(cj)];
-        cameraOf.set(file, cams[cj]);
-        assigned.push(file);
-    }
-    var unused = list.filter(function (_, i) { return !camOfItem.has(i); });
-    var lost = list.filter(function (_, i) { return !camOfItem.has(i) && named.has(i); });
-    return { cameraOf: cameraOf, assigned: assigned, unused: unused, lost: lost };
+    return best;
 }
 
 /** The video extensions every folder prompt keeps. */
@@ -245,20 +188,18 @@ function pathSegments(p) {
  *     references for the camera (`.../Camera1_topB/0.mp4`);
  *  3. the file stem is the camera name;
  *  4. the file name is the referenced one, and no other picked video has it;
- *  5. the camera name appears in the stem, scored as in `assignVideosToCameras`
- *     (`backL-0001.mp4` is camera backL's, not back's);
+ *  5. the camera name appears in the stem;
  *  6. the referenced stem appears in the stem, and in no other picked video's.
  * Each camera takes the strongest candidate (a `-calibration` stem loses a tie,
- * as in `preferNonCalibrationVideos`, then the order given), each video goes to
- * one camera at most, and only to a camera it names most strongly.
+ * as in `preferNonCalibrationVideos`, then the order given), and each video
+ * goes to one camera at most.
  *
  * @param {ArrayLike<File>} files - the folder's videos
  * @param {string[]} cameraNames
  * @param {Map<string,string>} [refPathByCam] camera name -> the video path the
  *   project references for it (as written; '' or '.' = none)
- * @returns {{cameraOf: Map<File,string>, assigned: File[], unused: File[], lost: File[]}}
- *   `assigned` in camera order, `unused` in the order given, `lost` as in
- *   `assignVideosToCameras`.
+ * @returns {{cameraOf: Map<File,string>, assigned: File[], unused: File[]}}
+ *   `assigned` in camera order, `unused` in the order given.
  */
 export function assignFolderVideos(files, cameraNames, refPathByCam) {
     var list = files ? Array.prototype.slice.call(files) : [];
@@ -303,11 +244,32 @@ export function assignFolderVideos(files, cameraNames, refPathByCam) {
             else if (v.stem === cam) rank = 3;
             else if (ref && v.base === ref.base
                 && countWhere(function (o) { return o.base === ref.base; }) === 1) rank = 4;
-            else if ((score = cameraNameScore(v.stem, cam, { reverse: false }))) rank = 5;
-            else if (ref && ref.stem && (score = cameraNameScore(v.stem, ref.stem, { reverse: false }))
+            else if ((score = cameraNameScore(v.stem, cam))) rank = 5;
+            else if (ref && ref.stem && v.stem.indexOf(ref.stem) >= 0
                 && countWhere(function (o) { return o.stem.indexOf(ref.stem) >= 0; }) === 1) rank = 6;
-            if (rank) pairs.push({ item: fi, cam: ci, rank: rank, score: score, calib: hasCalibrationStem(list[fi]) ? 1 : 0 });
+            if (rank) pairs.push({ rank: rank, score: score, calib: hasCalibrationStem(list[fi]) ? 1 : 0, fi: fi, ci: ci });
         }
     }
-    return assignmentOf(list, cams, pairs, takeStrongestPairs(pairs, strongestFirst, sameStrength));
+    pairs.sort(function (a, b) {
+        return (a.rank - b.rank) || (b.score - a.score) || (a.calib - b.calib) || (a.fi - b.fi) || (a.ci - b.ci);
+    });
+
+    var fileTaken = new Array(list.length);
+    var camFile = new Array(cams.length);
+    for (var pi = 0; pi < pairs.length; pi++) {
+        var pr = pairs[pi];
+        if (fileTaken[pr.fi] || camFile[pr.ci] !== undefined) continue;
+        fileTaken[pr.fi] = true;
+        camFile[pr.ci] = pr.fi;
+    }
+
+    var cameraOf = new Map();
+    var assigned = [];
+    for (var cj = 0; cj < cams.length; cj++) {
+        if (camFile[cj] === undefined) continue;
+        cameraOf.set(list[camFile[cj]], cams[cj]);
+        assigned.push(list[camFile[cj]]);
+    }
+    var unused = list.filter(function (_, i) { return !fileTaken[i]; });
+    return { cameraOf: cameraOf, assigned: assigned, unused: unused };
 }

@@ -10,8 +10,9 @@
  *  1. Every edge-style row in the Visibility panel offers it, and it persists.
  *  2. The shape: wide at the source, tip at the destination, half-opacity fill.
  *  3. Overlaps fill evenly whichever way the crossing edges point.
- *  4. Reprojections (both paths), unlinked instances and the selection highlight
- *     draw wedges too, each with its own type's node size.
+ *  4. Reprojections (both paths) and unlinked instances draw wedges too, each
+ *     with its own type's node size. (A selected pose is drawn as any other,
+ *     with a dashed box, so it has no wedge path of its own.)
  *  5. Solid edges are pixel-identical to a plain stroked line.
  *  6. A click on the wide part of a wedge hits the instance; with lines it doesn't.
  *  7. Export Video Overlays is seeded with it and offers it.
@@ -180,29 +181,16 @@ try {
         const ulPred = ul('predicted', 'solid', 'wedge');
         const ulSolid = ul('user', 'solid', 'solid');
 
-        const sel = (opts) => {
-            const ctx = canvas();
-            overlays.drawSelectionHighlight(ctx, [[20, 50], [180, 50]], SKEL, Object.assign(
-                { color: '#ffffff', nodeSize: 2, lineWidth: 1 }, opts));
-            return ctx;
-        };
         return {
             reprojSrc: columnExtent(reproj, 25), reprojDst: columnExtent(reproj, 175),
             reprojNoStyleSrc: columnExtent(reprojNoStyle, 40), reprojNoStyleDst: columnExtent(reprojNoStyle, 160),
             ulUser: columnExtent(ulUser, 50), ulPred: columnExtent(ulPred, 50), ulSolid: columnExtent(ulSolid, 50),
-            selWedge: columnExtent(sel({ lineStyle: 'wedge', wedgeNodeSize: 40 }), 50),
-            selOwnSize: columnExtent(sel({ lineStyle: 'wedge' }), 50),
-            selLine: columnExtent(sel({}), 50),
         };
     });
     check(paths.reprojSrc > paths.reprojDst + 10, `reprojection fallback path draws a wedge (${paths.reprojSrc} → ${paths.reprojDst} px)`);
     check(paths.reprojNoStyleSrc <= 3 && paths.reprojNoStyleDst <= 3, 'with no style passed it keeps its thin dashed line');
     check(paths.ulUser > paths.ulSolid + 5, `unlinked user instance: pre-ID wedge (${paths.ulUser} px vs ${paths.ulSolid} solid)`);
     check(paths.ulPred > paths.ulUser + 5, `unlinked prediction: wedge at the predicted node size (${paths.ulPred} px vs ${paths.ulUser})`);
-    check(paths.selWedge > 20, `selection highlight retraces the wedge at the instance's size (${paths.selWedge} px)`);
-    check(paths.selOwnSize < paths.selWedge, 'and that size comes from wedgeNodeSize, not the highlight node size');
-    // 2 px of edge plus the 2 px top and bottom of the selection's dashed box.
-    check(paths.selLine <= 6, `selection on line edges stays a thin line (${paths.selLine} px, box included)`);
 
     // ---- §5 lines unchanged ----
     console.log('§5 Lines unchanged');

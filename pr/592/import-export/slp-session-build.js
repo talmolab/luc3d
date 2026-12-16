@@ -19,27 +19,27 @@ import {
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
     markPoints3dFromFile,
-} from '../pose/pose-data.js?v=112e8adfc51e';
-import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js?v=112e8adfc51e';
-import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion } from './import-track-resolve.js?v=112e8adfc51e';
-import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=112e8adfc51e';
-import { readVisibilityMetadata } from './visibility-metadata.js?v=112e8adfc51e';
-import { readPlaneMetadata, planeMetadataConflict } from './plane-metadata.js?v=112e8adfc51e';
-import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=112e8adfc51e';
-import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=112e8adfc51e';
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=112e8adfc51e';
-import { remapTrackIdx } from '../loading/track-union.js?v=112e8adfc51e';
-import { adoptTypedLabels, adoptIdentityMetadata } from './detection-labels.js?v=112e8adfc51e';
+} from '../pose/pose-data.js?v=b15ef0a64d86';
+import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js?v=b15ef0a64d86';
+import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion, fileNulledNodes } from './import-track-resolve.js?v=b15ef0a64d86';
+import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=b15ef0a64d86';
+import { readVisibilityMetadata } from './visibility-metadata.js?v=b15ef0a64d86';
+import { readPlaneMetadata, planeMetadataConflict } from './plane-metadata.js?v=b15ef0a64d86';
+import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=b15ef0a64d86';
+import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=b15ef0a64d86';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=b15ef0a64d86';
+import { remapTrackIdx } from '../loading/track-union.js?v=b15ef0a64d86';
+import { adoptTypedLabels, adoptIdentityMetadata } from './detection-labels.js?v=b15ef0a64d86';
 import { reconcileSessionIdentities, typedSessionGroups, applyMovedGroupIdentities,
-         reconcileSessionTracks, remapFrameIdentityTrackSlots } from './file-edits.js?v=112e8adfc51e';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=112e8adfc51e';
+         reconcileSessionTracks, remapFrameIdentityTrackSlots } from './file-edits.js?v=b15ef0a64d86';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=b15ef0a64d86';
 import { sessionSkeletonEntry, fileSkeletons, noteVideoReaders, keepOutsideFrames, keepOtherSkeletonFrames,
          ownVideoOfColumnar, ownVideoOfFrames, keepOutsideColumnarFrames, keepCameraOtherSkeletonFrames,
-         groupLinksPoseNotShown, keepGroupAside } from './outside-frames.js?v=112e8adfc51e';
-import { videosClaimedBy } from './slp-merge.js?v=112e8adfc51e';
-import { keepSuggestions } from './kept-suggestions.js?v=112e8adfc51e';
-import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js?v=112e8adfc51e';
-import { adoptProvenanceCage } from '../pose/cage-mirrors.js?v=112e8adfc51e';
+         groupLinksPoseNotShown, keepGroupAside } from './outside-frames.js?v=b15ef0a64d86';
+import { videosClaimedBy } from './slp-merge.js?v=b15ef0a64d86';
+import { keepSuggestions } from './kept-suggestions.js?v=b15ef0a64d86';
+import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js?v=b15ef0a64d86';
+import { adoptProvenanceCage } from '../pose/cage-mirrors.js?v=b15ef0a64d86';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through
@@ -135,7 +135,9 @@ export async function reconstructInstanceGroupsFromDicts(session, fgDicts, camKe
                     if (refMeta.trackIdx != null) refInst.trackIdx = refMeta.trackIdx;
                     if (refMeta.type) refInst.type = refMeta.type;
                     if (refMeta.modified) refInst.modified = true;
-                    if (refMeta.nulledNodes) refInst.nulledNodes = new Set(refMeta.nulledNodes);
+                    // The file's visibility wins over the metadata copy (`fileNulledNodes`).
+                    var _refNulled = fileNulledNodes(refInst, refMeta.nulledNodes || refInst.nulledNodes);
+                    if (_refNulled) refInst.nulledNodes = _refNulled; else delete refInst.nulledNodes;
                     // The pass-1 instance IS the group member (already in fg3.instances).
                     group.addInstance(refCamName, refInst);
                 }
@@ -174,12 +176,12 @@ export async function reconstructInstanceGroupsFromDicts(session, fgDicts, camKe
                 var inst = new Instance(points, instTrackIdx, instType, instScore);
                 inst.setOccludedFrom(occluded);
                 inst.modified = instMeta.modified || false;
-                if (instMeta.nulledNodes) {
-                    inst.nulledNodes = new Set(instMeta.nulledNodes);
-                }
                 if (instMeta.occluded) {
                     inst.setOccludedFrom(instMeta.occluded);
                 }
+                // The file's visibility wins over the metadata copy (`fileNulledNodes`).
+                var _dictNulled = fileNulledNodes(inst, instMeta.nulledNodes);
+                if (_dictNulled) inst.nulledNodes = _dictNulled;
 
                 // Pass 1 (above) already added a raw-SLP instance
                 // for this frame/cam to `fg3.instances`. Leaving
@@ -414,9 +416,10 @@ export async function reconstructInstanceGroupsFromSession(session, typedSession
                 inst.setOccludedFrom(occluded);
                 if (instType === 'predicted' && _isPred && typedInst._score) inst.setPointScores(typedInst._score);
                 inst.modified = instMeta.modified || false;
-                if (instMeta.nulledNodes) {
-                    inst.nulledNodes = new Set(instMeta.nulledNodes);
-                }
+                // The file's visibility wins over the metadata copy: a hide or
+                // un-hide made in SLEAP changes `visible` but not LUC3D's metadata.
+                var _typedNulled = fileNulledNodes(inst, instMeta.nulledNodes);
+                if (_typedNulled) inst.nulledNodes = _typedNulled;
                 adoptTypedLabels(inst, typedInst);
 
                 // Remove the matching pass-1 raw-SLP duplicate for this
@@ -650,6 +653,9 @@ export async function reconstructInstanceGroupsFromSessionLazy(session, typedSes
 
                 var inst = new Instance(points, instTrackIdx, instType, instScore);
                 inst.modified = instMeta.modified || false;
+                // Provisional: the metadata copy, until the member's 2D arrives
+                // (`adoptMemberRow`, pose/lazy-residency.js), which lets the
+                // file's visibility decide (`fileNulledNodes`).
                 if (instMeta.nulledNodes) inst.nulledNodes = new Set(instMeta.nulledNodes);
 
                 // _rawInstIndex = the member's instance index within its camera-frame.

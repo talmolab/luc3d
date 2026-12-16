@@ -9,64 +9,63 @@ import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     toBoxedPoints3d, pooledPoints3d,
-} from '../pose/pose-data.js?v=112e8adfc51e';
-import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=112e8adfc51e';
+} from '../pose/pose-data.js?v=b15ef0a64d86';
+import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=b15ef0a64d86';
 import {
     getInstanceGroupsForFrame, storeReprojectedInstances, reprojectPoints,
-} from '../pose/triangulation.js?v=112e8adfc51e';
-import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=112e8adfc51e';
-import { readBlobRange } from '../loading/cold-read-guard.js?v=112e8adfc51e';
-import { createDemoSkeleton } from '../demo-data.js?v=112e8adfc51e';
+} from '../pose/triangulation.js?v=b15ef0a64d86';
+import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=b15ef0a64d86';
+import { readBlobRange } from '../loading/cold-read-guard.js?v=b15ef0a64d86';
+import { createDemoSkeleton } from '../demo-data.js?v=b15ef0a64d86';
 import {
     pickFiles, parseCalibrationJSON,
-} from './file-io.js?v=112e8adfc51e';
-import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=112e8adfc51e';
+} from './file-io.js?v=b15ef0a64d86';
+import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=b15ef0a64d86';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setInteractionManager,
-} from '../ui/app-state.js?v=112e8adfc51e';
+} from '../ui/app-state.js?v=b15ef0a64d86';
 import {
     autoAssignVideosToCameras, forceVideoSelection, showParentDirMatchSummary,
     forceVideoSelectionWithFolder, folderPickerStartFor, createViewForVideoFile, updateTotalFrames,
     adoptLabeledFrameCount, rebuildVideoController, fitCanvasesToCells,
-} from '../loading/session-loader.js?v=112e8adfc51e';
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=112e8adfc51e';
-import { updateInfoPanel } from '../ui/info-panel.js?v=112e8adfc51e';
+} from '../loading/session-loader.js?v=b15ef0a64d86';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=b15ef0a64d86';
+import { updateInfoPanel } from '../ui/info-panel.js?v=b15ef0a64d86';
 // Pass 3i-3: setupInteraction / setup3DViewport / hideWelcomeOverlay moved to pose/initialization.js.
 import {
     setupInteraction, setup3DViewport, hideWelcomeOverlay,
-} from '../pose/initialization.js?v=112e8adfc51e';
+} from '../pose/initialization.js?v=b15ef0a64d86';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=112e8adfc51e';
-import { slpHasEmbeddedImages } from './slp-import.js?v=112e8adfc51e';
-import { fitTimelineToData } from '../ui/timeline-controller.js?v=112e8adfc51e';
-import { handleLoadSlpFile } from './slp-import.js?v=112e8adfc51e';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=b15ef0a64d86';
+import { slpHasEmbeddedImages } from './slp-import.js?v=b15ef0a64d86';
+import { fitTimelineToData } from '../ui/timeline-controller.js?v=b15ef0a64d86';
+import { handleLoadSlpFile } from './slp-import.js?v=b15ef0a64d86';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
     openProjectWriter, streamSessionIntoWriter, finalizeProjectWriter,
-} from './slp-streaming-write.js?v=112e8adfc51e';
-import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=112e8adfc51e';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=112e8adfc51e';
+} from './slp-streaming-write.js?v=b15ef0a64d86';
+import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=b15ef0a64d86';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=b15ef0a64d86';
 import {
     showLoading, hideLoading, showLoadingProgress, createProgressPacer, yieldToPaint,
-} from '../ui/loading-overlay.js?v=112e8adfc51e';
-import { clearReadout } from '../ui/frame-readout.js?v=112e8adfc51e';
-import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=112e8adfc51e';
-import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=112e8adfc51e';
-import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=112e8adfc51e';
-import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=112e8adfc51e';
-import { buildSaveProvenance } from './slp-provenance.js?v=112e8adfc51e';
-import { assignCameraNames } from '../pose/camera-name-match.js?v=112e8adfc51e';
-import { withUnopenedSessions } from './unopened-sessions.js?v=112e8adfc51e';
-import { buildProjectSlpLabels } from './slp-labels-build.js?v=112e8adfc51e';
-import { withCompactSave } from './compact-save.js?v=112e8adfc51e';
-import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=112e8adfc51e';
-import { fileSystemAccessHint } from '../ui/browser-hints.js?v=112e8adfc51e';
-import { readImagesFromSavedFile } from './slp-import.js?v=112e8adfc51e';
-import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js?v=112e8adfc51e';
-import { saveStartFolder } from '../loading/recording-folder.js?v=112e8adfc51e';
-import { setPageDirty, setPageProject } from '../ui/page-title.js?v=112e8adfc51e';
+} from '../ui/loading-overlay.js?v=b15ef0a64d86';
+import { clearReadout } from '../ui/frame-readout.js?v=b15ef0a64d86';
+import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=b15ef0a64d86';
+import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=b15ef0a64d86';
+import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=b15ef0a64d86';
+import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=b15ef0a64d86';
+import { buildSaveProvenance } from './slp-provenance.js?v=b15ef0a64d86';
+import { withUnopenedSessions } from './unopened-sessions.js?v=b15ef0a64d86';
+import { buildProjectSlpLabels } from './slp-labels-build.js?v=b15ef0a64d86';
+import { withCompactSave } from './compact-save.js?v=b15ef0a64d86';
+import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=b15ef0a64d86';
+import { fileSystemAccessHint } from '../ui/browser-hints.js?v=b15ef0a64d86';
+import { readImagesFromSavedFile } from './slp-import.js?v=b15ef0a64d86';
+import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js?v=b15ef0a64d86';
+import { saveStartFolder } from '../loading/recording-folder.js?v=b15ef0a64d86';
+import { setPageDirty, setPageProject } from '../ui/page-title.js?v=b15ef0a64d86';
 
 /**
  * Confirmation modal shown when the user starts loading a real session while
@@ -392,7 +391,7 @@ function serializeSessionFrames(session) {
 async function ensureSleapIO() {
     if (window.SleapIO) return window.SleapIO;
     // Relative to THIS module (import-export/), not the page — hence `../`.
-    var mod = await import('../lib/sleap-io/index.browser.js?v=112e8adfc51e');
+    var mod = await import('../lib/sleap-io/index.browser.js?v=b15ef0a64d86');
     window.SleapIO = mod;
     return mod;
 }
@@ -1781,7 +1780,7 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
             // and only the eager path shows them.
             if (ext === 'slp' && file.size > LARGE_SLP_BYTES && !(await slpHasEmbeddedImages(file))) {
                 // Dynamic import avoids a session-loader ↔ save-load import cycle.
-                var _sl = await import('../loading/session-loader.js?v=112e8adfc51e');
+                var _sl = await import('../loading/session-loader.js?v=b15ef0a64d86');
                 if (_sl && typeof _sl.handleLoadProjectSlpLazy === 'function') {
                     return _sl.handleLoadProjectSlpLazy(file, { fileHandle: fileHandle });
                 }
@@ -2061,25 +2060,26 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
             }
         }
 
-        // Resolve stale manifest camera names (active session only for V3): one
-        // camera per video among those no other video has, best match first
-        // (`pose/camera-name-match.js`), so `backL-1` never takes back.
-        var staleVfs = state.videoFiles.filter(function (rvf) {
-            if (data.version === 3 && rvf.sessionIdx != null && rvf.sessionIdx !== state.activeSessionIdx) return false;
-            return rvf.assignedCamera && cameraNames.indexOf(rvf.assignedCamera) < 0;
-        });
-        var heldManifestCams = cameraNames.filter(function (name) {
-            return state.videoFiles.some(function (other) {
-                return staleVfs.indexOf(other) < 0 && other.assignedCamera === name;
-            });
-        });
-        var staleTo = assignCameraNames(staleVfs.map(function (rvf) { return rvf.assignedCamera; }), cameraNames,
-            { taken: heldManifestCams });
-        staleVfs.forEach(function (rvf, si) {
-            if (!staleTo[si]) return;
-            console.log('[load-project] Resolved manifest camera "' + rvf.assignedCamera + '" -> "' + staleTo[si] + '"');
-            rvf.assignedCamera = staleTo[si];
-        });
+        // Resolve stale manifest camera names (active session only for V3)
+        for (var ri = 0; ri < state.videoFiles.length; ri++) {
+            var rvf = state.videoFiles[ri];
+            if (data.version === 3 && rvf.sessionIdx != null && rvf.sessionIdx !== state.activeSessionIdx) continue;
+            if (rvf.assignedCamera && cameraNames.indexOf(rvf.assignedCamera) < 0) {
+                var rvfLower = rvf.assignedCamera.toLowerCase();
+                for (var rci = 0; rci < cameraNames.length; rci++) {
+                    var rcamLower = cameraNames[rci].toLowerCase();
+                    var rUsed = state.videoFiles.some(function (other) {
+                        return other !== rvf && other.assignedCamera === cameraNames[rci];
+                    });
+                    if (rUsed) continue;
+                    if (rvfLower === rcamLower || rvfLower.indexOf(rcamLower) >= 0 || rcamLower.indexOf(rvfLower) >= 0) {
+                        console.log('[load-project] Resolved manifest camera "' + rvf.assignedCamera + '" -> "' + cameraNames[rci] + '"');
+                        rvf.assignedCamera = cameraNames[rci];
+                        break;
+                    }
+                }
+            }
+        }
 
         autoAssignVideosToCameras();
 
@@ -2466,33 +2466,47 @@ function _resolveInstanceCameraNames(session, cameras, videoManifest) {
 
     console.log('[project] Instance keys', Array.from(usedKeys), 'do not match camera names', cameraNames);
 
-    // Build mapping from old names to new names: one camera per name, best
-    // match first (`pose/camera-name-match.js`), so `backL-1` goes to backL
-    // and not to back, whichever is listed first.
+    // Build mapping from old names to new names
     // Strategy 1: Use videoManifest (filename → assignedCamera → camera name)
     var renameMap = {};
-    var manifestKeys = [];
     for (var mi = 0; mi < videoManifest.length; mi++) {
         var entry = videoManifest[mi];
         var oldKey = entry.assignedCamera || entry.filename;
         if (!oldKey || cameraNames.indexOf(oldKey) >= 0) continue; // Already matches
-        if (manifestKeys.indexOf(oldKey) < 0) manifestKeys.push(oldKey);
+        // Try to match this old key to a camera by substring
+        var oldLower = oldKey.toLowerCase();
+        for (var ci = 0; ci < cameraNames.length; ci++) {
+            var camLower = cameraNames[ci].toLowerCase();
+            var alreadyMapped = false;
+            for (var mk in renameMap) {
+                if (renameMap[mk] === cameraNames[ci]) { alreadyMapped = true; break; }
+            }
+            if (alreadyMapped) continue;
+            if (oldLower === camLower || oldLower.indexOf(camLower) >= 0 || camLower.indexOf(oldLower) >= 0) {
+                renameMap[oldKey] = cameraNames[ci];
+                break;
+            }
+        }
     }
-    assignCameraNames(manifestKeys, cameraNames).forEach(function (camName, ki) {
-        if (camName) renameMap[manifestKeys[ki]] = camName;
-    });
 
-    // Strategy 2: For any used key not in renameMap, a camera not mapped yet
-    var mappedCams = Object.keys(renameMap).map(function (mk) { return renameMap[mk]; });
-    var unmappedKeys = [];
+    // Strategy 2: For any used key not in renameMap, try direct substring match
     for (var usedKey2 of usedKeys) {
         if (cameraNames.indexOf(usedKey2) >= 0) continue; // Already matches
         if (renameMap[usedKey2]) continue; // Already mapped
-        unmappedKeys.push(usedKey2);
+        var usedLower = usedKey2.toLowerCase();
+        for (var ci2 = 0; ci2 < cameraNames.length; ci2++) {
+            var camLower2 = cameraNames[ci2].toLowerCase();
+            var alreadyMapped2 = false;
+            for (var mk2 in renameMap) {
+                if (renameMap[mk2] === cameraNames[ci2]) { alreadyMapped2 = true; break; }
+            }
+            if (alreadyMapped2) continue;
+            if (usedLower === camLower2 || usedLower.indexOf(camLower2) >= 0 || camLower2.indexOf(usedLower) >= 0) {
+                renameMap[usedKey2] = cameraNames[ci2];
+                break;
+            }
+        }
     }
-    assignCameraNames(unmappedKeys, cameraNames, { taken: mappedCams }).forEach(function (camName, ki) {
-        if (camName) renameMap[unmappedKeys[ki]] = camName;
-    });
 
     // Apply renames
     for (var oldName in renameMap) {

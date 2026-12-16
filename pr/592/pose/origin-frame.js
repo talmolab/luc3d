@@ -229,6 +229,24 @@ export function applyOriginFrame(frame, p) {
 }
 
 /**
+ * A campy cage (`session.campyCage`, as `parseCampyCage` reads it) expressed
+ * in the frame: corners are points (`applyOriginFrame`), `up` is a direction
+ * (`mulMat3Vec3`); height and margin are lengths and stay. The cage lives in
+ * its calibration's world, so it moves wherever the calibration does: Set as
+ * New Calibration (`planOriginRebase`) and Export New Calibration both write
+ * this one beside the re-based calibration. A new object; null for no cage.
+ * @param {?Object} cage @param {Object} frame - from `buildOriginFrame`
+ * @returns {?Object}
+ */
+export function cageInOriginFrame(cage, frame) {
+    if (!cage) return null;
+    return Object.assign({}, cage, {
+        corners: cage.corners.map(function (p) { return applyOriginFrame(frame, p); }),
+        up: mulMat3Vec3(frame.R, cage.up),
+    });
+}
+
+/**
  * The inverse: `p_old = Rᵀ · p_new + origin`.
  * @param {Object} frame - from `buildOriginFrame`
  * @param {number[]} q
