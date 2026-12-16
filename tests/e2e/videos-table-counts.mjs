@@ -67,8 +67,7 @@ try {
     // per-camera loops gave for each row's camera.
     const read = () => page.evaluate(() => {
         const { state } = window.__lucid;
-        // Name, Frames, Labeled, Groups, Score. A count cell shows a compact
-        // count (`98.8k`) with the exact one as its title; read the title.
+        // Name, Frames, Labeled, Groups, Score; read a count's exact title.
         const rows = [...document.querySelectorAll('#videosTable tbody tr')].map(tr =>
             [0, 2, 3, 4].map(i => (i === 2 || i === 3) && tr.children[i].title
                 ? tr.children[i].title : tr.children[i].textContent));

@@ -382,12 +382,8 @@ export function populateVideosTable() {
     const countCells = [];
 
     videoList.forEach(function (vf, i) {
-        // One row per video. Seven columns (Name, Path, Frames, Size, ...)
-        // measured ~570px in the 300px panel; path and resolution are in the
-        // selected-video detail (`showVideoFileDetail`), and the counts are
-        // compact (`108k`, exact in each cell's title, `compactCount`) so the
-        // name keeps most of the width. A name still too long ellipsizes; its
-        // title has the full name and the path.
+        // Five columns fit the 300px panel: path and resolution are in the
+        // detail (`showVideoFileDetail`), counts compact with exact titles.
         const tr = document.createElement('tr');
         tr.addEventListener('click', function () {
             tbody.querySelectorAll('tr').forEach(function (r) { r.classList.remove('selected'); });
