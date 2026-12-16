@@ -8,7 +8,7 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnorePlaybackKey } from '../ui/keyboard-target.js';
+import { shouldIgnorePlaybackKey, shouldIgnoreShortcut } from '../ui/keyboard-target.js';
 import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js';
 import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js';
 import { playbackSourceFor } from './hev1-retag.js';

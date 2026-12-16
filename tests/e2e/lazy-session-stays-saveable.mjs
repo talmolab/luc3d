@@ -478,7 +478,7 @@ async function openInNewTab(b64) {
         let opened = false;
         for (let i = 0; i < 3000 && !opened; i++) {
             const st = await page.evaluate(() => {
-                const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now|Continue)$/i.test((x.textContent || '').trim()));
+                const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now|Continue)$/i.test((x.textContent || '').trim()));
                 if (b) { b.click(); return { opened: false }; }
                 return { opened: window.__opened, prompt: !!document.getElementById('videoSelectOverlay') };
             });

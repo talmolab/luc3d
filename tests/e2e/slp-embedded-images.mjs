@@ -267,7 +267,7 @@ try {
         check(eq(shown, want), 'and the second again', shown);
 
         const removed = await page.evaluate(async () => {
-            (await import('/ui/sessions-panes.js')).removeSession(1);
+            await (await import('/ui/sessions-panes.js')).removeSession(1);
             return window.__summary();
         });
         await page.waitForTimeout(100);
@@ -1070,7 +1070,7 @@ try {
             (await import('/import-export/save-load.js')).newProject(true);
         });
         await closesOn('deleting the last session', async () => {
-            (await import('/ui/sessions-panes.js')).removeSession(0);
+            await (await import('/ui/sessions-panes.js')).removeSession(0);
         });
         await closesOn('the lazy route', async () => {
             const bytes = await (await fetch('/tests/fixtures/slp-compound/sleap-compound-small.slp')).arrayBuffer();

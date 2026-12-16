@@ -343,7 +343,7 @@ async function settle(page, what) {
     // By the clock, not a count of tries: at a high machine load each try takes seconds.
     for (const end = Date.now() + 240000; Date.now() < end && !done;) {
         const s = await page.evaluate(() => {
-            const shown = [...document.querySelectorAll('button')].filter(x => x.offsetParent);
+            const shown = [...document.querySelectorAll('button')].filter(x => x.offsetParent && x.id !== 'loadingCancel');
             // These folders hold no videos, so a load waits on the Missing Video Files popup.
             const b = shown.find(x => (x.textContent || '').trim() === 'Continue')
                 || shown.find(x => /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
@@ -773,7 +773,7 @@ try {
             page.on('dialog', d => d.accept());
             await page.evaluate(async () => {
                 const panes = await import('/ui/sessions-panes.js');
-                panes.removeSession(1);
+                await panes.removeSession(1);
             });
             expectSave(await save(page), 'a session deleted', {
                 suggestions: sources.two_sessions.suggestions.filter(r => !/^cam:cam[CD]\|/.test(r)),
