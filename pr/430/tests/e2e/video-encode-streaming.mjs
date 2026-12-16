@@ -25,23 +25,20 @@
  *  - a canvas/encoder size mismatch fails loudly rather than silently rescaling
  *  - encoded dimensions match what was asked for
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8121);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
-
 let browser;
 try {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     const page = await browser.newPage();
     const errs = [];
     page.on('pageerror', e => errs.push(String(e)));
@@ -54,7 +51,7 @@ try {
 
     // Encode a few frames of a moving square, both streamed and buffered.
     const out = await page.evaluate(async () => {
-        const { createMp4Writer, videoEncodingAvailable } = await import('/ui/video-encode.js');
+        const { createMp4Writer, videoEncodingAvailable, resolveH264Config } = await import('/ui/video-encode.js');
 
         const W = 320, H = 240, FPS = 10, N = 24;
 
@@ -206,6 +203,29 @@ try {
             result.mismatchThrew = false;
         } catch (e) { result.mismatchThrew = true; result.mismatchMsg = e.message; }
 
+        // ---- which encoder (ui/encoder-acceleration.js) --------------------
+        // Forced software: the writer asks for it and still makes a real file.
+        window.LUCID_VIDEO_ENCODER = 'software';
+        const swCanvas = makeCanvas();
+        const sww = await createMp4Writer({
+            canvas: swCanvas, width: W, height: H, fps: FPS,
+            bitrate: 800000, frameCount: N, fullCodecString: 'avc1.42001F',
+        });
+        result.swAccel = sww.hardwareAcceleration;
+        for (let i = 0; i < N; i++) { paint(swCanvas, i); await sww.addFrame(i); }
+        const swres = await sww.finish();
+        const swbytes = new Uint8Array(await swres.blob.arrayBuffer());
+        result.swFrames = swres.frames;
+        result.swDims = avc1Dims(swbytes);
+        // 'auto' leaves the choice to the browser, as before this setting existed.
+        window.LUCID_VIDEO_ENCODER = 'auto';
+        const autoCfg = await resolveH264Config(W, H, 800000, 'avc1.42001F');
+        result.autoAccel = autoCfg ? (autoCfg.hardwareAcceleration || null) : 'none';
+        delete window.LUCID_VIDEO_ENCODER;
+        // A preference the browser cannot honour falls back to its own choice instead of failing the export.
+        const fb = await resolveH264Config(W, H, 800000, 'avc1.42001F', 'not-a-mode');
+        result.fallbackCfg = fb;
+
         return result;
     });
 
@@ -249,6 +269,17 @@ try {
     console.log('\n-- guards --');
     check(out.mismatchThrew === true,
         `a canvas that disagrees with width/height is rejected (${out.mismatchMsg || 'no message'})`);
+
+    console.log('\n-- which encoder --');
+    check(out.swAccel === 'prefer-software',
+        `LUCID_VIDEO_ENCODER = 'software' asks for the software encoder (got ${JSON.stringify(out.swAccel)})`);
+    check(out.swFrames === out.N && out.swDims && out.swDims.w === out.W && out.swDims.h === out.H,
+        `the software encoder writes all ${out.N} frames at ${out.W}x${out.H} (got ${out.swFrames}, ${JSON.stringify(out.swDims)})`);
+    check(out.autoAccel === null,
+        `LUCID_VIDEO_ENCODER = 'auto' leaves the choice to the browser (got ${JSON.stringify(out.autoAccel)})`);
+    check(out.fallbackCfg && out.fallbackCfg.codec === 'avc' && out.fallbackCfg.fullCodecString === 'avc1.42001F' &&
+        !('hardwareAcceleration' in out.fallbackCfg),
+        `a preference the browser cannot honour falls back to its own choice (got ${JSON.stringify(out.fallbackCfg)})`);
 
     console.log('');
     check(errs.length === 0, 'no page errors / console errors' + (errs.length ? ': ' + errs.join(' | ') : ''));

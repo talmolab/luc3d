@@ -2,7 +2,8 @@
 // Builds and shows the LUCID "Settings" modal.
 //
 // The modal has four panels (selected via a left nav): the Triangulation Wizard
-// (default method), an editable list of keyboard shortcuts, the Tracking
+// (default method, and the custom parts Triangulate's skeleton check judges, built
+// from node tiles: ui/skeleton-chain-editor.js), an editable list of keyboard shortcuts, the Tracking
 // Wizard, and Temporal Smoothing (the post-triangulation 3D filter's
 // hyperparameters, luc3d #134). All edits are kept in a local working
 // state object and the visual DOM only — nothing is committed to settings.js
@@ -42,19 +43,22 @@ import {
     getCameraWeight,
     setCameraWeights,
     getTrackingThresholdDefs,
+    ID_SWITCH_SETTING_IDS,
     setTrackingThresholds,
     getSmoothingParamDefs,
     setSmoothingParams,
-} from './settings.js?v=82449baaa3c2';
-import { getActiveSession, state, timeline } from './app-state.js?v=82449baaa3c2';
-import { drawAllOverlays } from './rendering.js?v=82449baaa3c2';
-import { buildTriangulationMethodsFigure } from './triangulation-methods-figure.js?v=82449baaa3c2';
-import { buildSmoothingWindowsFigure } from './smoothing-windows-figure.js?v=82449baaa3c2';
-import { buildThresholdExamples } from './threshold-examples-panel.js?v=82449baaa3c2';
-import { installModalGeometry } from './modal-geometry.js?v=82449baaa3c2';
-import { refreshIdSwitchHighlight } from './id-switch-highlight.js?v=82449baaa3c2';
-import { buildDetectionFilterPreview } from './detection-filter-preview.js?v=82449baaa3c2';
-import { NODE_WEIGHT_TIP } from './track-setup-modal.js?v=82449baaa3c2';
+} from './settings.js?v=aab5a984c1d9';
+import { getActiveSession, state, timeline } from './app-state.js?v=aab5a984c1d9';
+import { drawAllOverlays } from './rendering.js?v=aab5a984c1d9';
+import { buildTriangulationMethodsFigure } from './triangulation-methods-figure.js?v=aab5a984c1d9';
+import { buildSmoothingWindowsFigure } from './smoothing-windows-figure.js?v=aab5a984c1d9';
+import { buildThresholdExamples } from './threshold-examples-panel.js?v=aab5a984c1d9';
+import { installModalGeometry } from './modal-geometry.js?v=aab5a984c1d9';
+import { refreshIdSwitchHighlight } from './id-switch-highlight.js?v=aab5a984c1d9';
+import { buildDetectionFilterPreview } from './detection-filter-preview.js?v=aab5a984c1d9';
+import { NODE_WEIGHT_TIP } from './track-setup-modal.js?v=aab5a984c1d9';
+import { getSkeletonCheckSettings, setSkeletonCheckSettings, sessionSkeletonChains } from '../pose/skeleton-check-run.js?v=aab5a984c1d9';
+import { buildSkeletonChainEditor } from './skeleton-chain-editor.js?v=aab5a984c1d9';
 
 // True when the running device is macOS/iOS, so the primary Ctrl-or-Cmd modifier
 // is recorded as the cross-platform `Mod` token (matching the catalog defaults).
@@ -178,6 +182,57 @@ function buildParamRow(def, bag, onEdit) {
 }
 
 /**
+ * A one-of-N toggle for a `kind: 'choice'` setting (Temporal Smoothing's
+ * Method): a row of buttons, the chosen one lit, under the setting's name, with
+ * its description below. A click sets `bag[def.id]` to the option's value and
+ * calls `onEdit`. `sync()` re-lights it from `bag`.
+ *
+ * @returns {{el: HTMLElement, sync: function(): void}}
+ */
+function buildChoiceToggle(def, bag, onEdit) {
+    const wrap = document.createElement('div');
+    wrap.className = 'settings-choice';
+    wrap.dataset.setting = def.id;
+    const title = document.createElement('div');
+    title.className = 'settings-threshold-title';
+    title.textContent = def.label;
+    const opts = document.createElement('div');
+    opts.className = 'settings-choice-opts';
+    opts.setAttribute('role', 'radiogroup');
+    opts.setAttribute('aria-label', def.label);
+    const buttons = (def.options || []).map(function (opt) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'settings-choice-opt';
+        b.setAttribute('role', 'radio');
+        b.dataset.value = String(opt.value);
+        b.textContent = opt.label;
+        b.addEventListener('click', function () {
+            bag[def.id] = opt.value;
+            sync();
+            if (onEdit) onEdit();
+        });
+        opts.appendChild(b);
+        return b;
+    });
+    const desc = document.createElement('div');
+    desc.className = 'settings-threshold-desc';
+    desc.textContent = def.desc;
+    wrap.appendChild(title);
+    wrap.appendChild(opts);
+    wrap.appendChild(desc);
+    function sync() {
+        buttons.forEach(function (b) {
+            const on = Number(b.dataset.value) === Number(bag[def.id]);
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+    }
+    sync();
+    return { el: wrap, sync: sync };
+}
+
+/**
  * A wizard section as a native `<details>`: heading that folds, body inside.
  *
  * `<details>`/`<summary>` rather than a hand-rolled div + click handler so the
@@ -241,9 +296,15 @@ export function showSettingsModal(initialPanel) {
         ? initialPanel
         : (readLastPanel() || SETTINGS_PANELS[0]);
 
-    // Enforce a single instance.
+    // Enforce a single instance. Retire the open one through its own teardown:
+    // removing its overlay alone left its key handler on the document and its
+    // geometry watcher live, which then saved the detached card's zero size as
+    // the size the user had chosen (Settings reopened at its minimum).
     const existing = document.querySelector('.settings-overlay');
-    if (existing) existing.remove();
+    if (existing) {
+        if (typeof existing._lucidTeardown === 'function') existing._lucidTeardown();
+        else existing.remove();
+    }
 
     // Set once the footer exists: every write to `working` repaints its buttons.
     let onWorkingEdit = function () {};
@@ -261,6 +322,7 @@ export function showSettingsModal(initialPanel) {
         cameraWeights: watched({}),
         thresholds: watched({}),
         smoothing: watched({}),
+        skeletonChains: getSkeletonCheckSettings().chains || '',
     });
     const actions = getActions();
     // Only editable actions are user-rebindable; the working map tracks those.
@@ -309,6 +371,7 @@ export function showSettingsModal(initialPanel) {
     // --- Build DOM --------------------------------------------------------
     const overlay = document.createElement('div');
     overlay.className = 'settings-overlay';
+    overlay.setAttribute('data-allow-playback', '');  // tracking/triangulation: playback keys still work (ui/keyboard-target.js playbackBlockedByModal)
 
     const card = document.createElement('div');
     card.className = 'settings-modal';
@@ -411,6 +474,47 @@ export function showSettingsModal(initialPanel) {
     triFigure.update({ threshold: working.thresholds.reprojErrorThreshold, saved: working.thresholds.reprojErrorThreshold });
     pickMethod(working.method);
     triPanel.appendChild(triFigure.el);
+
+    // Triangulate ▸ Skeleton check's custom parts (pose/skeleton-check-run.js), built from node tiles
+    // (ui/skeleton-chain-editor.js): each part a row of nodes in order along the body. Below them, the parts the check
+    // will judge and any it has to leave out. Applied with the rest; the check is turned on in the Triangulate menu.
+    const skSection = buildSection('Skeleton check', null);
+    const skHint = document.createElement('div');
+    skHint.className = 'settings-kbd-hint';
+    skHint.textContent = 'The check judges each body part by its bone lengths. The parts come from the skeleton\'s ' +
+        'links. To judge a part bone by bone along the body instead (a tail whose points all link to one node), drag ' +
+        'its nodes into a part, in order. The check then links each node to the next and ignores the skeleton\'s ' +
+        'links between them. The skeleton itself is not changed. Turn the check on in the Triangulate menu.';
+    skSection.body.appendChild(skHint);
+    const skNodes = (activeSession && activeSession.skeleton && Array.isArray(activeSession.skeleton.nodes))
+        ? activeSession.skeleton.nodes.map(function (n) { return (n && n.name != null) ? n.name : String(n); }) : [];
+    const skEditor = buildSkeletonChainEditor({
+        nodes: skNodes,
+        text: working.skeletonChains,
+        onChange: function (text) { working.skeletonChains = text; paintSkeletonChains(); },
+    });
+    skSection.body.appendChild(skEditor.el);
+    const skPreview = document.createElement('div');
+    skPreview.className = 'settings-kbd-hint settings-chains-preview';
+    skSection.body.appendChild(skPreview);
+    function paintSkeletonChains() {
+        skPreview.textContent = '';
+        if (!activeSession || !activeSession.skeleton) return;
+        const chains = sessionSkeletonChains(activeSession, working.skeletonChains);
+        const parts = document.createElement('div');
+        parts.textContent = chains.length
+            ? 'Parts checked: ' + chains.map(function (c) { return c.name + (c.custom ? ' (custom)' : ''); }).join(', ') + '.'
+            : 'No part to check: the skeleton needs links.';
+        skPreview.appendChild(parts);
+        for (const p of chains.problems) {
+            const bad = document.createElement('div');
+            bad.className = 'settings-chains-problem';
+            bad.textContent = 'Left out: ' + p + '.';
+            skPreview.appendChild(bad);
+        }
+    }
+    paintSkeletonChains();
+    triPanel.appendChild(skSection.root);
 
     // Docs link for additional information on triangulation methods.
     const triDocsNote = document.createElement('div');
@@ -713,7 +817,11 @@ export function showSettingsModal(initialPanel) {
     // or an on/off switch for a `kind: 'toggle'` setting, with an inline
     // description. Edits mutate working.thresholds; numbers are clamped to the
     // catalog range on blur and on Apply.
-    const thSection = buildSection('Tracking Thresholds', thresholdDefs.length || null);
+    // The ID-switch checks' settings get their own section after this one (ID_SWITCH_SETTING_IDS).
+    const idSwitchDefs = ID_SWITCH_SETTING_IDS.map(function (id) { return thresholdDefs.find(function (d) { return d.id === id; }); })
+        .filter(Boolean);
+    const trackerDefs = thresholdDefs.filter(function (d) { return ID_SWITCH_SETTING_IDS.indexOf(d.id) < 0; });
+    const thSection = buildSection('Tracking Thresholds', trackerDefs.length || null);
     wizPanel.appendChild(thSection.root);
 
     const thHint = document.createElement('div');
@@ -724,17 +832,35 @@ export function showSettingsModal(initialPanel) {
         'Defaults are tuned values — change them only if tracking under/over-matches. Changes apply when you click Apply.';
     thSection.body.appendChild(thHint);
 
-    thresholdDefs.forEach(function (def) {
+    // One setting's row (buildParamRow: a labelled number field, or a switch for a `kind: 'toggle'`) into `body`.
+    function renderThresholdRow(def, body) {
         const isFilter = def.id === 'filterMinVisibleNodes' || def.id === 'filterMinInstanceScore' ||
             def.id === 'filterMinMeanNodeScore';
         const onEdit = isFilter ? function () { filterPreview.update(); }
             : def.id === 'reprojErrorThreshold'
                 ? function () { triFigure.update({ threshold: working.thresholds.reprojErrorThreshold }); }
                 : null;
-        thSection.body.appendChild(buildParamRow(def, working.thresholds, onEdit));
+        const row = buildParamRow(def, working.thresholds, onEdit);
+        row.dataset.setting = def.id;
+        body.appendChild(row);
         // The readout goes right under the last of the three filter fields.
-        if (def.id === 'filterMinMeanNodeScore') thSection.body.appendChild(filterPreview.root);
-    });
+        if (def.id === 'filterMinMeanNodeScore') body.appendChild(filterPreview.root);
+    }
+    trackerDefs.forEach(function (def) { renderThresholdRow(def, thSection.body); });
+
+    // ID Switches: the checks that run after Track All / Track Frame Range, and the image check's options.
+    if (idSwitchDefs.length) {
+        const idSection = buildSection('ID Switches', idSwitchDefs.length);
+        idSection.root.classList.add('settings-section-id-switches');
+        wizPanel.appendChild(idSection.root);
+        const idHint = document.createElement('div');
+        idHint.className = 'settings-kbd-hint';
+        idHint.style.marginTop = '0';
+        idHint.style.marginBottom = '8px';
+        idHint.textContent = 'Checks for identity switches after Track All or Track Frame Range. Changes apply when you click Apply.';
+        idSection.body.appendChild(idHint);
+        idSwitchDefs.forEach(function (def) { renderThresholdRow(def, idSection.body); });
+    }
 
     // Docs link at the bottom of the thresholds.
     const docsNote = document.createElement('div');
@@ -769,11 +895,18 @@ export function showSettingsModal(initialPanel) {
     smHint.className = 'settings-kbd-hint';
     smHint.style.marginTop = '0';
     smHint.style.marginBottom = '8px';
-    smHint.textContent = 'Smooths each node\'s 3D over time, after triangulation: a median first, then a Gaussian. ' +
-        '2D labels and predictions never change; the reprojections follow the smoothed 3D. Both stages are off (0) ' +
-        'by default. Run it from the toolbar\'s Smooth ▾ (a click runs all frames; its menu also has This frame and ' +
+    smHint.textContent = 'Smooths each node\'s 3D over time, after triangulation, by one of two methods, never both: ' +
+        'Adaptive (the default) or Median + Gaussian (fixed windows: a median first, then a Gaussian; both off (0) by default). ' +
+        '2D labels and predictions never change; the reprojections follow the smoothed 3D. ' +
+        'Run it from the toolbar\'s Smooth ▾ (a click runs all frames; its menu also has This frame, the method and ' +
         'Remove smoothing). Changes here apply when you click Apply.';
     smPanel.appendChild(smHint);
+
+    // The method, one or the other: a toggle above the figure. The figure and
+    // the parameters below show only the chosen method's.
+    const methodDef = smoothingDefs.find(function (d) { return d.id === 'smoothingMethod'; });
+    const smMethod = buildChoiceToggle(methodDef, working.smoothing, function () { showSmoothingMethod(); });
+    smPanel.appendChild(smMethod.el);
 
     // What the two windows do, redrawn as they are typed
     // (`ui/smoothing-windows-figure.js`). Its sliders only redraw the sketch;
@@ -791,13 +924,27 @@ export function showSettingsModal(initialPanel) {
     smFigure.update(working.smoothing);
     smPanel.appendChild(smFigure.el);
 
-    const smSection = buildSection('Filter Parameters', smoothingDefs.length || null);
+    // One section with only the chosen method's parameters (`def.method`),
+    // shown again as the method changes, as the figure's cards are.
+    const smSection = buildSection('Filter Parameters', null);
     smPanel.appendChild(smSection.root);
+    const smRows = [];
+    function showSmoothingMethod() {
+        const method = working.smoothing.smoothingMethod === 1 ? 'adaptive' : 'windows';
+        smRows.forEach(function (r) { r.row.hidden = !!r.method && r.method !== method; });
+        smMethod.sync();
+        smFigure.update(working.smoothing);
+    }
     smoothingDefs.forEach(function (def) {
-        smSection.body.appendChild(buildParamRow(def, working.smoothing, function () {
+        if (def.id === 'smoothingMethod') return;     // the toggle above the figure
+        const row = buildParamRow(def, working.smoothing, function () {
             smFigure.update(working.smoothing);
-        }));
+        });
+        row.dataset.smoothingMethod = def.method || '';
+        smRows.push({ row: row, method: def.method });
+        smSection.body.appendChild(row);
     });
+    showSmoothingMethod();
 
     // The two dials of luc3d #134 pull against each other and the interaction is
     // the opposite of what tuning two sliders suggests, so say so here.
@@ -955,6 +1102,7 @@ export function showSettingsModal(initialPanel) {
     let disposeGeometry = null;
 
     function teardown() {
+        overlay._lucidTeardown = null;
         document.removeEventListener('keydown', onDocKeyDown, true);
         filterPreview.dispose();
         thrExamples.dispose();
@@ -966,6 +1114,7 @@ export function showSettingsModal(initialPanel) {
         // Discard pending edits — just remove the overlay.
         teardown();
     }
+    overlay._lucidTeardown = teardown;
 
     function commit() {
         setDefaultTriangulationMethod(working.method);
@@ -974,6 +1123,7 @@ export function showSettingsModal(initialPanel) {
         setCameraWeights(working.cameraWeights);
         setTrackingThresholds(working.thresholds);
         setSmoothingParams(working.smoothing);
+        setSkeletonCheckSettings({ chains: working.skeletonChains });
         storedSnapshot = JSON.stringify(working);
         appliedOnce = true;
         paintFooter();

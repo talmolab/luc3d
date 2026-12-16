@@ -6,37 +6,40 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=82449baaa3c2';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=82449baaa3c2';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=82449baaa3c2';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=aab5a984c1d9';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=aab5a984c1d9';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=aab5a984c1d9';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=82449baaa3c2';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=82449baaa3c2';
-import { drawFrameOverlays } from './overlays.js?v=82449baaa3c2';
-import { syncViewLegends } from './view-legend.js?v=82449baaa3c2';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=82449baaa3c2';
+} from '../pose/triangulation.js?v=aab5a984c1d9';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=aab5a984c1d9';
+import { drawFrameOverlays } from './overlays.js?v=aab5a984c1d9';
+import { syncViewLegends } from './view-legend.js?v=aab5a984c1d9';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=aab5a984c1d9';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=82449baaa3c2';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=aab5a984c1d9';
+import { drawAnchorCropPreview } from './anchor-crop-preview.js?v=aab5a984c1d9';
+import { drawAnimalOutlines } from './animal-outlines.js?v=aab5a984c1d9';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=82449baaa3c2';
-import { syncTailMarkField } from './tail-mark-field.js?v=82449baaa3c2';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=82449baaa3c2';
-import { syncSmoothingButton } from './smoothing-button.js?v=82449baaa3c2';
-import { syncRunButtons } from './run-buttons.js?v=82449baaa3c2';
+import { syncAnimalCountField } from './animal-count-field.js?v=aab5a984c1d9';
+import { syncTailMarkField } from './tail-mark-field.js?v=aab5a984c1d9';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=aab5a984c1d9';
+import { syncDragMagnifierFrame } from './drag-magnifier.js?v=aab5a984c1d9';
+import { syncSmoothingButton } from './smoothing-button.js?v=aab5a984c1d9';
+import { syncRunButtons } from './run-buttons.js?v=aab5a984c1d9';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=82449baaa3c2';
-import { updateFrameInfo } from './info-panel.js?v=82449baaa3c2';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=aab5a984c1d9';
+import { updateFrameInfo } from './info-panel.js?v=aab5a984c1d9';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=82449baaa3c2';
+} from './frame-counters.js?v=aab5a984c1d9';
 
 // ============================================
 // Reproj/Error visibility
@@ -72,7 +75,8 @@ export function setReprojErrorVisible(visible, opts) {
  * the reprojections and hide what competes with them — User, Predicted and
  * Errors off, Reprojections on (the toolbar checkboxes). Each change fires the
  * checkbox's own `change` event, exactly as a click would, so the existing
- * handler deselects an instance whose type just got hidden and redraws.
+ * handler deselects an instance whose type just got hidden — but does NOT
+ * redraw: the caller redraws once afterwards (see `setToolbarLayers`).
  *
  * Pair it with `setReprojErrorVisible(true, { checkBoxes: false })` so the
  * boxes are compared with what the USER had, not with Errors just re-ticked.
@@ -91,7 +95,8 @@ export var REPROJ_ONLY_NOTE = ' · showing Reprojections only (toolbar)';
  * After Track Frame / Track Frame Range / Track All: the run's product is the
  * tracked PREDICTIONS (now colored by identity), so show only those — Predictions
  * on; User, Reprojections and Errors off. Same mechanics as `showReprojectionsOnly`
- * (each box fires its own `change` event). Returns whether anything changed.
+ * (each box fires its own `change` event; the caller redraws). Returns whether
+ * anything changed.
  */
 export function showPredictedOnly() {
     return setToolbarLayers([['visUser', false], ['visPredicted', true], ['visReprojections', false], ['visErrors', false]]);
@@ -100,17 +105,48 @@ export function showPredictedOnly() {
 // Suffix for a tracking status line when `showPredictedOnly` changed anything.
 export var PREDICTED_ONLY_NOTE = ' · showing Predictions only (toolbar)';
 
-/** Set toolbar layer checkboxes `[[id, checked], …]` as clicks would; true if any changed. */
-function setToolbarLayers(want) {
-    var changed = false;
-    for (var i = 0; i < want.length; i++) {
-        var el = document.getElementById(want[i][0]);
-        if (!el || el.checked === want[i][1]) continue;
-        el.checked = want[i][1];
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        changed = true;
+/**
+ * While `depth` is above 0, `drawAllOverlays` returns at once and counts the
+ * call in `held` (`holdOverlayDraws`). Exported for tests.
+ */
+export var overlayDrawHold = { depth: 0, held: 0 };
+
+/**
+ * Run `fn` with `drawAllOverlays` held: every redraw asked for meanwhile is
+ * skipped, and the CALLER redraws once afterwards. For a run's end, where
+ * several view switches (layer boxes, Color by ID, trails) each redraw every
+ * view and each redraw forces a layout of the page the previous one changed
+ * (the info panel's tables): at the end of a Triangulate All on an 8-camera
+ * project, four redraws in a row, 23 ms, 14 ms of it layout. Only the overlay
+ * redraw is held; the switches' other work (deselecting, menus, 3D, timeline)
+ * still runs. Returns `fn`'s result.
+ */
+export function holdOverlayDraws(fn) {
+    overlayDrawHold.depth++;
+    try {
+        return fn();
+    } finally {
+        overlayDrawHold.depth--;
     }
-    return changed;
+}
+
+/**
+ * Set toolbar layer checkboxes `[[id, checked], …]` as clicks would; true if
+ * any changed. Their redraws are held (`holdOverlayDraws`): every caller of
+ * `showReprojectionsOnly` / `showPredictedOnly` calls `drawAllOverlays` next.
+ */
+function setToolbarLayers(want) {
+    return holdOverlayDraws(function () {
+        var changed = false;
+        for (var i = 0; i < want.length; i++) {
+            var el = document.getElementById(want[i][0]);
+            if (!el || el.checked === want[i][1]) continue;
+            el.checked = want[i][1];
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            changed = true;
+        }
+        return changed;
+    });
 }
 
 // ============================================
@@ -212,7 +248,8 @@ const MAX_OVERLAY_AREA = 268435456; // 2^28 px
 //    or not, and with or without a method: a re-solve would show LUCID's
 //    answer rather than the 3D the project holds. SMOOTHED 3D
 //    (`isPoints3dSmoothed`) is reprojected the same way, or the display would
-//    re-solve the unsmoothed answer from the 2D. Any other group (Track
+//    re-solve the unsmoothed answer from the 2D; so is 3D the skeleton check
+//    REPAIRED (`group.skeletonRepaired`, pose/skeleton-check-run.js). Any other group (Track
 //    All's provisional 3D, an edited group) is re-solved, as before.
 //  - **It keeps what it made for at most DERIVED_FRAMES_KEEP frames per
 //    session** (`noteDerivedFrame`), dropping the least recently filled
@@ -236,6 +273,7 @@ export function fillLazyReprojections(fi, instanceGroups) {
                 if (_threshold == null) _threshold = getTrackingThreshold('reprojErrorThreshold') || 0;
                 var _triRes;
                 if (!_grp.dirty && (isPoints3dFromFile(_grp.points3d) || isPoints3dSmoothed(_grp.points3d) ||
+                    _grp.skeletonRepaired ||   // a re-solve would undo Triangulate's skeleton check
                     (_grp.triangulationMethod != null && !(_threshold > 0)))) {
                     _triRes = reprojectStoredPoints3d(_grp, state.session.cameras);
                 } else {
@@ -377,8 +415,8 @@ var _coverRedrawPending = false;
  * `callbacks.onViewTransform`): if its overlay is a window that no longer
  * covers what the cell shows — a pan or zoom out past its margin, a resize —
  * redraw on the next frame. A pan inside the margin costs nothing, and a zoom
- * IN keeps the drawn window covering (it is only magnified until the debounced
- * zoom redraw sharpens it, as before).
+ * IN keeps the drawn window covering (the zoom's own redraw, `noteOverlayZoomChange`,
+ * redraws it at the new scale before the same paint).
  */
 export function noteOverlayViewTransform(view) {
     if (!view || !view.overlayCanvas || !videoController) return;
@@ -389,7 +427,7 @@ export function noteOverlayViewTransform(view) {
     var covered = plan && plan.windowed
         ? overlayPlanCovers(plan, visible, box.w, box.h)
         // A full canvas covers whatever is visible; it is only a window that
-        // could now be due, which the next real redraw (zoom debounce) handles.
+        // could now be due, which the zoom's own redraw handles.
         : true;
     // Playback redraws every frame anyway.
     if (covered || _coverRedrawPending || state.isPlaying) return;
@@ -397,6 +435,40 @@ export function noteOverlayViewTransform(view) {
     requestAnimationFrame(function () {
         _coverRedrawPending = false;
         drawAllOverlays(state.currentFrame);
+    });
+}
+
+var _zoomRedrawPending = false;
+
+/**
+ * After a zoom (`VideoController` → `callbacks.onZoomChange`: a wheel step,
+ * the + / − keys, a badge preset, a box zoom, native resolution on or off):
+ * redraw, before the next paint, the overlay of every view whose zoom is not
+ * the one its overlay was drawn at (`view._overlayDrawnZoom`). Names, node
+ * radii and line widths are drawn for one zoom; the CSS transform `applyZoom`
+ * puts on the wrapper magnifies the canvas with the picture, so until this
+ * redraw lands they grow and shrink with the video. It used to wait for a
+ * 200 ms debounce, so every wheel step showed names at the wrong size for
+ * ~215 ms. Coalesced to one redraw per frame however many wheel events arrive,
+ * and only of the views that zoomed: one wheel step over one camera of eight
+ * redraws one overlay, not eight, and no info panel or timeline (the frame and
+ * the selection are unchanged). Test: `tests/e2e/zoom-name-size-immediate.mjs`.
+ */
+export function noteOverlayZoomChange() {
+    if (_zoomRedrawPending) return;
+    _zoomRedrawPending = true;
+    requestAnimationFrame(function () {
+        _zoomRedrawPending = false;
+        // Playback redraws every frame anyway.
+        if (state.isPlaying || !state.session) return;
+        var stale = [];
+        for (var i = 0; i < state.views.length; i++) {
+            var v = state.views[i];
+            if (!v.overlayCanvas) continue;
+            var zs = v.zoom ? v.zoom.scale : 1;
+            if (v._overlayDrawnZoom !== zs) stale.push(v);
+        }
+        if (stale.length) drawAllOverlays(state.currentFrame, undefined, { views: stale });
     });
 }
 
@@ -414,12 +486,19 @@ export function noteOverlayViewTransform(view) {
  *   hydrated (lazy project) falls back to `frameIdx`. Omitted = every view at
  *   `frameIdx` (seek / step / edits).
  */
-export function drawAllOverlays(frameIdx, viewFrames) {
+export function drawAllOverlays(frameIdx, viewFrames, opts) {
+    if (overlayDrawHold.depth > 0) { overlayDrawHold.held++; return; }
+    // `opts.views`: redraw only these views' overlays, and nothing else the
+    // full draw refreshes (toolbar, legends, info panel, timeline) — for a
+    // redraw that changes no frame and no selection (`noteOverlayZoomChange`).
+    var onlyViews = opts && opts.views ? opts.views : null;
     if (!state.session) return;
 
     // A node tooltip names a node on the frame it was hovered on; on any other
     // frame that node has moved out from under the pointer.
     syncNodeTooltipFrame(frameIdx);
+    // A magnifier left up after a drag shows the old frame's video.
+    syncDragMagnifierFrame(frameIdx);
 
     // Lazy H5: fetch frame data on demand if not yet loaded
     if (state.session.lazyLoader && !state.session.frameGroups.has(frameIdx)) {
@@ -459,7 +538,6 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     // Get interaction state — only show selection highlight if the
     // selected group belongs to the current frame
     let selectedInstanceGroup = interactionManager ? interactionManager.selectedInstanceGroup : null;
-    const selectedNodeIdx = interactionManager ? interactionManager.selectedNodeIdx : -1;
     if (selectedInstanceGroup) {
         const currentGroups = getInstanceGroupsForFrame(frameIdx);
         if (currentGroups.indexOf(selectedInstanceGroup) < 0) {
@@ -467,58 +545,66 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         }
     }
     const hoveredNode = interactionManager ? interactionManager.hoveredNode : null;
-    const dragInfo = interactionManager ? interactionManager.dragInfo : null;
+    // Where the dragged node IS: a drag started on a node's name keeps an
+    // offset from the cursor (`InteractionManager._nodeDragTarget`).
+    const dragInfo = !interactionManager ? null
+        : (typeof interactionManager.dragPreviewInfo === 'function'
+            ? interactionManager.dragPreviewInfo() : interactionManager.dragInfo || null);
     const assignmentMode = interactionManager ? interactionManager.assignmentMode : false;
     const assignmentSelectedIds = interactionManager ? interactionManager.getAssignmentSelectedIds() : [];
     const selectedUnlinked = interactionManager ? interactionManager.selectedUnlinked : null;
 
-    // Update toolbar state
-    var tbGroup = document.getElementById('tbGroup');
-    var hasGroupedSelection = interactionManager && interactionManager.selectedInstanceGroup && !interactionManager.selectedReprojected;
-    if (tbGroup) {
-        if (hasGroupedSelection && !assignmentMode) {
-            tbGroup.textContent = 'Ungroup';
-            tbGroup.classList.add('active');
-            tbGroup.disabled = false;
-        } else {
-            tbGroup.textContent = 'Group';
-            // A group needs ≥2 instances. Disable + de-highlight
-            // the button when exactly one is selected so the user
-            // can't form a degenerate single-instance group.
-            var oneAssignmentSelected = assignmentMode && assignmentSelectedIds.length === 1;
-            tbGroup.classList.toggle('active', assignmentMode && !oneAssignmentSelected);
-            tbGroup.disabled = oneAssignmentSelected;
+    // A views-only redraw changes no frame and no selection: the toolbar
+    // state below is what it was.
+    if (!onlyViews) {
+        // Update toolbar state
+        var tbGroup = document.getElementById('tbGroup');
+        var hasGroupedSelection = interactionManager && interactionManager.selectedInstanceGroup && !interactionManager.selectedReprojected;
+        if (tbGroup) {
+            if (hasGroupedSelection && !assignmentMode) {
+                tbGroup.textContent = 'Ungroup';
+                tbGroup.classList.add('active');
+                tbGroup.disabled = false;
+            } else {
+                tbGroup.textContent = 'Group';
+                // A group needs ≥2 instances. Disable + de-highlight
+                // the button when exactly one is selected so the user
+                // can't form a degenerate single-instance group.
+                var oneAssignmentSelected = assignmentMode && assignmentSelectedIds.length === 1;
+                tbGroup.classList.toggle('active', assignmentMode && !oneAssignmentSelected);
+                tbGroup.disabled = oneAssignmentSelected;
+            }
         }
+        var tbEditGroup = document.getElementById('tbEditGroup');
+        if (tbEditGroup) {
+            var editGroupActive = interactionManager ? interactionManager.editGroupMode : false;
+            tbEditGroup.classList.toggle('active', editGroupActive || hasGroupedSelection);
+            // Disable when a reprojected instance is selected
+            var isReprojSelected = interactionManager ? interactionManager.selectedReprojected : false;
+            tbEditGroup.disabled = isReprojSelected;
+        }
+        // Group and Edit Group live in the Group hover menu: its button turns blue
+        // whenever either item is, so the mode shows without opening the menu.
+        var tbGroupMenu = document.getElementById('tbGroupMenu');
+        if (tbGroupMenu) {
+            tbGroupMenu.classList.toggle('active',
+                !!(tbGroup && tbGroup.classList.contains('active')) ||
+                !!(tbEditGroup && tbEditGroup.classList.contains('active')));
+        }
+        syncSmoothingButton();
+        syncRunButtons();
+        // Defining Plane Mode blocks the pose-annotation buttons, and the two
+        // above are recomputed on EVERY overlay draw — so the lock is re-asserted
+        // here rather than only at `enterPlaneMode`, where it would survive until
+        // the first mouse move. A no-op when the mode is off.
+        applyPlaneModeToolbarLock();
+        // Nothing announces a session change (each load path and the session
+        // switch assign `state.session` themselves), and every one of them ends in
+        // a draw — so the per-session Animals field catches up here. O(1) when the
+        // session and its count are the ones already shown.
+        syncAnimalCountField();
+        syncTailMarkField();
     }
-    var tbEditGroup = document.getElementById('tbEditGroup');
-    if (tbEditGroup) {
-        var editGroupActive = interactionManager ? interactionManager.editGroupMode : false;
-        tbEditGroup.classList.toggle('active', editGroupActive || hasGroupedSelection);
-        // Disable when a reprojected instance is selected
-        var isReprojSelected = interactionManager ? interactionManager.selectedReprojected : false;
-        tbEditGroup.disabled = isReprojSelected;
-    }
-    // Group and Edit Group live in the Group hover menu: its button turns blue
-    // whenever either item is, so the mode shows without opening the menu.
-    var tbGroupMenu = document.getElementById('tbGroupMenu');
-    if (tbGroupMenu) {
-        tbGroupMenu.classList.toggle('active',
-            !!(tbGroup && tbGroup.classList.contains('active')) ||
-            !!(tbEditGroup && tbEditGroup.classList.contains('active')));
-    }
-    syncSmoothingButton();
-    syncRunButtons();
-    // Defining Plane Mode blocks the pose-annotation buttons, and the two
-    // above are recomputed on EVERY overlay draw — so the lock is re-asserted
-    // here rather than only at `enterPlaneMode`, where it would survive until
-    // the first mouse move. A no-op when the mode is off.
-    applyPlaneModeToolbarLock();
-    // Nothing announces a session change (each load path and the session
-    // switch assign `state.session` themselves), and every one of them ends in
-    // a draw — so the per-session Animals field catches up here. O(1) when the
-    // session and its count are the ones already shown.
-    syncAnimalCountField();
-    syncTailMarkField();
 
     var editGroupTarget = interactionManager ? interactionManager.editGroupTarget : null;
 
@@ -536,14 +622,17 @@ export function drawAllOverlays(frameIdx, viewFrames) {
     for (const view of state.views) {
         if (!view.overlayCtx || !view.overlayCanvas) continue;
         if (anyDocked && !isViewDocked(view)) continue;
+        if (onlyViews && onlyViews.indexOf(view) < 0) continue;
 
         // This view's frame: during playback, the frame ITS canvas shows
         // (`viewFrames`); otherwise — or if that frame isn't hydrated in a lazy
         // project — the shared `frameIdx`.
         var vFrameGroup = frameGroup, vGroups = instanceGroups, vSelected = selectedInstanceGroup;
         var vFrame = viewFrames ? viewFrames[view.name] : undefined;
+        var vIdx = frameIdx;
         if (vFrame != null && vFrame !== frameIdx &&
             !(state.session.lazyLoader && !state.session.frameGroups.has(vFrame))) {
+            vIdx = vFrame;
             vFrameGroup = state.session.getFrameGroup(vFrame);
             vGroups = getInstanceGroupsForFrame(vFrame);
             if (!filledFrames) filledFrames = new Set();
@@ -583,6 +672,8 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         // you zoomed. 2x holds normal anti-aliasing on every display.
         var OVERLAY_QUALITY = Math.max(2, window.devicePixelRatio || 1);
         var zs = view.zoom ? view.zoom.scale : 1;
+        // The zoom this overlay is drawn for (`noteOverlayZoomChange`).
+        view._overlayDrawnZoom = zs;
         var ss = zs;
         if (cssW > 0) {
             // QUANTIZED to 1/4 steps, and that is not a detail. `ss` depends on
@@ -677,7 +768,12 @@ export function drawAllOverlays(frameIdx, viewFrames) {
         var octx = view.overlayCtx;
         octx.save();
         if (plan.windowed) octx.setTransform(plan.ax, 0, 0, plan.ay, plan.ex, plan.ey);
+        // Where each node name was painted on this view's frame, so the hit
+        // tests can grab a node by its name (`ui/node-label-hits.js`).
+        var labelHits = [];
+        view.nodeLabelHits = { frameIdx: vIdx, entries: labelHits };
         drawFrameOverlays(octx, view.name, overlayFrameGroup, vGroups, state.session, {
+            labelHits: labelHits,
             colorByIdentity: state.colorByIdentity,
             trailLength: state.trailLength,
             trailShade: state.trailShade,
@@ -708,7 +804,6 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             overlaySizeScale: overlaySizeScale,
             selectedInstanceGroup: vSelected,
             selectedReprojected: interactionManager ? interactionManager.selectedReprojected : false,
-            selectedNodeIdx: selectedNodeIdx,
             hoveredNode: hoveredNode,
             dragInfo: dragInfo,
             unlinkedInstances: viewUnlinked,
@@ -720,11 +815,19 @@ export function drawAllOverlays(frameIdx, viewFrames) {
             trackingExcluded: !isCameraTracked(view.name),
         });
 
+        // Visibility ▸ Animal Outlines: drawn BEHIND the skeletons just drawn
+        // (`destination-over`), at the frame this view shows. A no-op when off.
+        drawAnimalOutlines(view, vIdx, vFrameGroup, vGroups, { overlaySizeScale: overlaySizeScale });
+
         // Annotated planes (View ▸ Define Planes). Frame-independent, so they
         // are drawn on every frame regardless of the current FrameGroup.
         drawPlaneOverlays(view);
+        // The Training panel's crop preview (Anchor Part ▸ eye); nothing unless it is on.
+        drawAnchorCropPreview(view, vFrameGroup, state.session, vis);
         octx.restore();
     }
+
+    if (onlyViews) return;
 
     // The legend lives in the pane, outside the rotating `.canvas-wrapper`, so
     // it stays upright and anchored to the VIEW rather than to the video box.

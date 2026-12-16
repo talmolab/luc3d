@@ -30,28 +30,32 @@
  *       restores the same open / folded sections.
  *   §7  Open and folded sections are remembered across a reload
  *       (localStorage); the info panel still starts shown.
+ *   §8  The widened rail sits cleanly over the panel: the info panel is one
+ *       stacking context and the rail its own compositing layer (WKWebView
+ *       drew sticky headers over the rail's labels without them); headers and
+ *       the Cameras table stay inside the panel, and the rail is on top of
+ *       every one it covers.
  *
- * Run: node panel-rail.mjs   (spawns its own http.server)
+ * Run: node panel-rail.mjs   (serves the app itself)
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8241);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
-
 const EXPECTED = [
     ['tabInstances', 'Instances'], ['tabVisibility', 'Visibility'], ['tabIdSwitches', 'ID Switches'],
-    ['tabVideos', 'Videos'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
+    ['tabOutlines', 'Outlines'], ['tabVideos', 'Videos'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
+    ['tabMemory', 'Memory'],
     ['tabInference', 'Inference'],   // added after init by ui/inference-panel.js, web (remote only) and desktop
+    ['tabTraining', 'Training'],   // added after init by ui/training-panel.js (sleap-app's order: after Inference)
     ['tabConnect', 'Connect'],   // added after init by ui/connect/index.js, web and desktop
 ];
 // First path of the Lucide glyph each panel must show. Instances/Visibility/
@@ -61,15 +65,17 @@ const FIRST_PATH = {
     tabInstances: 'M16 21v-2a4 4 0 0 0-4-4H6',
     tabVisibility: 'M2.062 12.348',
     tabIdSwitches: 'M8 3 4 7l4 4',
+    tabOutlines: 'M3.704 14.467', // lasso
     tabVideos: null, // rect first
     tabCameras: 'M13.997 4a2 2 0 0 1',
     tabSkeleton: 'M17 10c.7-.7 1.69 0 2.5 0',
     tabSession: 'M20 10a1 1 0 0 0 1-1V6',
+    tabMemory: 'M12 12v-2', // memory-stick
 };
 
 let browser;
 try {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
 
@@ -77,6 +83,14 @@ try {
     await page.waitForFunction(() => window.__lucid && window.__lucid.state, null, { timeout: 30000 });
     await page.waitForSelector('#panelRail .panel-rail-btn[data-tab="tabConnect"]', { timeout: 30000 });
     await page.waitForTimeout(300);
+
+    // The rail widens / narrows (`--transition-fast`, 150 ms) and the info panel
+    // opens / closes (250 ms) through CSS transitions; sizes and opacities are
+    // read once none runs anywhere in the page, never after a fixed wait, which
+    // under load (e2e files in parallel) read them part-way.
+    const settled = () => page.waitForFunction(
+        () => !document.getAnimations().some(a => a instanceof CSSTransition), null, { timeout: 10000 });
+    await settled();
 
     const railState = () => page.evaluate(() => {
         const wrap = document.getElementById('infoPanelWrapper');
@@ -150,7 +164,7 @@ try {
         'every pane sits in its own section, in rail order, under a header with a fold chevron, its name and a ✕');
 
     await page.hover('#panelRail .panel-rail-btn[data-tab="tabVideos"] .panel-rail-icon');
-    await page.waitForTimeout(300);
+    await settled();
     const hover = await page.evaluate(() => ({
         w: Math.round(document.querySelector('#panelRail .panel-rail-inner').getBoundingClientRect().width),
         op: getComputedStyle(document.querySelector('#panelRail .panel-rail-btn[data-tab="tabVideos"] .panel-rail-label')).opacity,
@@ -170,7 +184,7 @@ try {
     const nameBox = await page.locator('#panelRail .panel-rail-btn[data-tab="tabVideos"] .panel-rail-label').boundingBox();
     const stripX = Math.round(nameBox.x + 10), stripY = Math.round(nameBox.y + nameBox.height / 2);
     await page.mouse.move(stripX, stripY);
-    await page.waitForTimeout(300);
+    await settled();
     const strip = await page.evaluate(([x, y]) => ({
         btn: (document.elementFromPoint(x, y).closest('.panel-rail-btn') || {}).dataset?.tab,
         w: Math.round(document.querySelector('#panelRail .panel-rail-inner').getBoundingClientRect().width),
@@ -178,7 +192,7 @@ try {
     check(strip.btn === 'tabVideos' && strip.w === 132,
         `over a name the rail stays wide and the pointer is on that panel's button (${strip.btn}, ${strip.w})`);
     await moveAway();
-    await page.waitForTimeout(300);
+    await settled();
     const unhover = await page.evaluate(() =>
         Math.round(document.querySelector('#panelRail .panel-rail-inner').getBoundingClientRect().width));
     check(unhover === 44, `leaving the rail narrows it again (${unhover})`);
@@ -190,14 +204,14 @@ try {
     const railW = () => page.evaluate(() =>
         Math.round(document.querySelector('#panelRail .panel-rail-inner').getBoundingClientRect().width));
     await page.hover(vidBtn);
-    await page.waitForTimeout(300);
+    await settled();
     await page.click(vidBtn);
-    await page.waitForTimeout(300);
+    await settled();
     const afterClick = await railW();
     const focusIn = await page.evaluate(() => !!document.activeElement.closest('#panelRail'));
     check(afterClick === 132, `a click keeps the rail wide while the pointer is on it (${afterClick})`);
     await moveAway();
-    await page.waitForTimeout(300);
+    await settled();
     const leftW = await railW();
     check(leftW === 44, `leaving with the mouse narrows it${focusIn ? ' though the clicked button keeps focus' : ''} (${leftW})`);
     await close('tabVideos');                       // undo: back to Instances alone, expanded
@@ -217,9 +231,10 @@ try {
             J(s.active) === J(opened) && J(s.pressed) === J(opened),
             `clicking ${tab} opens + expands it and folds the others; every open icon is active`);
     }
-    check(J(s.ariaExpanded) === J(opened.map(t => t === 'tabConnect' ? 'true' : 'false')),
+    const lastTab = EXPECTED[EXPECTED.length - 1][0];
+    check(J(s.ariaExpanded) === J(opened.map(t => t === lastTab ? 'true' : 'false')),
         'the header chevrons say which section is expanded (aria-expanded)');
-    await click('tabConnect');
+    await click(lastTab);
     s = await railState();
     check(!s.collapsed && s.content.length === 0 && J(s.open) === J(opened) && J(s.active) === J(opened),
         'clicking the expanded panel folds it to its header; the panel stays shown and every section stays open');
@@ -249,7 +264,7 @@ try {
     check(J(s.open) === J(opened.filter(t => t !== 'tabVideos')) && !s.active.includes('tabVideos') && s.content.length === 0,
         '✕ closes a panel: its section leaves the stack and its icon goes inactive');
     for (const t of opened.filter(t => t !== 'tabVideos')) await close(t);
-    await page.waitForTimeout(400);            // the panel's 250ms width transition
+    await settled();
     s = await railState();
     check(s.collapsed && s.open.length === 0 && s.active.length === 0 && s.wrapWidth === 0 && s.panelBtn === 'false' && s.topName === 'Show panel',
         `closing the last panel hides the info panel; the Panel button and the rail top button follow (wrapper ${s.wrapWidth}px)`);
@@ -307,7 +322,7 @@ try {
         await page.click(sel);
         await page.keyboard.press('i');
         await moveAway();
-        await page.waitForTimeout(250);              // past the width transition
+        await settled();
         check(await innerW() === 44, `click the rail's ${what}, press I, move away: the rail narrows (${await innerW()})`);
         if ((await railState()).collapsed) await page.keyboard.press('i');
     }
@@ -318,7 +333,7 @@ try {
     await moveAway();
     await page.evaluate(() => document.querySelector('#panelRail .panel-rail-btn[data-tab="tabSession"]').focus());
     await page.keyboard.press('Shift+Tab');      // a real keyboard move, so :focus-visible applies
-    await page.waitForTimeout(250);              // past the width transition
+    await settled();
     const kb = await page.evaluate(() => ({
         focused: document.activeElement && document.activeElement.dataset.tab,
         w: Math.round(document.querySelector('#panelRail .panel-rail-inner').getBoundingClientRect().width),
@@ -375,9 +390,64 @@ try {
     await page.reload();
     await page.waitForFunction(() => window.__lucid && window.__lucid.state, null, { timeout: 30000 });
     await page.waitForTimeout(300);
+    await settled();
     s = await railState();
     check(!s.collapsed && J(s.open) === J(saved.open) && J(s.content) === J(saved.content),
         `the open and folded sections are restored after a reload, with the info panel shown (${J(s.open)})`);
+
+    // ---- §8 the widened rail sits cleanly over the panel ----
+    // The desktop app (WKWebView) drew the info panel's sticky section
+    // headers and table headers OVER the widened rail's labels, and the rail
+    // over the rest of the panel. Chromium and Playwright's WebKit composite
+    // differently and never showed it, so this pins the two rules that keep
+    // the order right everywhere, then checks what is actually on top.
+    // Sizes are read once no CSS transition runs (the rail widens over
+    // `--transition-fast`), never after a fixed wait.
+    const railSettled = () => page.waitForFunction(
+        () => !document.getAnimations().some(a => a instanceof CSSTransition), null, { timeout: 10000 });
+    await page.evaluate(async () => {
+        await (await import(new URL('pose/initialization.js', document.baseURI).href)).loadDemoSession();
+    });
+    await page.waitForFunction(() => document.querySelectorAll('#camerasTable tbody tr').length > 0, null, { timeout: 15000 });
+    for (const tab of ['tabInstances', 'tabVisibility', 'tabIdSwitches', 'tabVideos', 'tabSession', 'tabCameras']) {
+        const open = await page.evaluate(t => getComputedStyle(document.querySelector(`.panel-section[data-tab="${t}"]`)).display !== 'none', tab);
+        if (!open) await click(tab);
+    }
+    await click('tabCameras');
+    s = await railState();
+    if (!s.content.includes('tabCameras')) await click('tabCameras');
+    await railSettled();
+    const stacking = await page.evaluate(() => ({
+        isolation: getComputedStyle(document.getElementById('infoPanelWrapper')).isolation,
+        willChange: getComputedStyle(document.querySelector('.panel-rail-inner')).willChange,
+    }));
+    check(stacking.isolation === 'isolate' && /transform/.test(stacking.willChange),
+        `the info panel is one stacking context and the rail its own layer (isolation ${stacking.isolation}, will-change ${stacking.willChange})`);
+    await page.hover('#panelRail .panel-rail-btn[data-tab="tabSkeleton"] .panel-rail-icon');
+    await railSettled();
+    const cover = await page.evaluate(() => {
+        const panel = document.getElementById('infoPanel').getBoundingClientRect();
+        const rail = document.querySelector('.panel-rail-inner').getBoundingClientRect();
+        const out = { inside: true, outside: [], probed: 0, notRail: [] };
+        // Section headers and the Cameras table's headers (the screenshot's
+        // FOCAL). The Videos table is wider than the panel today (clipped by
+        // it, never under the rail): a known limit, left out here.
+        const els = Array.from(document.querySelectorAll('.panel-section-header, #camerasTable th, #camerasTable td'))
+            .filter(e => e.getBoundingClientRect().width > 0);
+        for (const e of els) {
+            const b = e.getBoundingClientRect();
+            if (b.left < panel.left - 0.5 || b.right > panel.right + 0.5) { out.inside = false; out.outside.push(e.textContent.trim().slice(0, 16)); }
+            if (b.right <= rail.left + 2 || b.bottom <= rail.top || b.top >= rail.bottom) continue;
+            out.probed++;
+            const hit = document.elementFromPoint(Math.min(b.right, rail.right) - 2, b.top + b.height / 2);
+            if (!hit || !hit.closest('.panel-rail')) out.notRail.push(e.textContent.trim().slice(0, 16));
+        }
+        return { ...out, n: els.length, railLeft: Math.round(rail.left), panelRight: Math.round(panel.right) };
+    });
+    check(cover.inside && cover.n >= 8, `section headers and the Cameras table stay inside the panel (${cover.n} checked; outside: ${J(cover.outside)})`);
+    check(cover.probed >= 8 && cover.notRail.length === 0,
+        `the widened rail (left ${cover.railLeft}, panel right ${cover.panelRight}) is on top of every header and table cell it covers (${cover.probed} probed; under: ${J(cover.notRail)})`);
+    await moveAway();
 } catch (e) {
     console.log('  ✗ threw:', e && e.stack || e);
     fails++;

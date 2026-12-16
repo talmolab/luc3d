@@ -8,8 +8,10 @@
  * sections in the same order (Track only, Pipeline, Models, Data, Inference,
  * Tracking, Post-processing, Remote), the same defaults, labels, hints and
  * progress / log / Copy Log / Dismiss block. What LUCID changes:
- *   - one run = one sleap-nn job PER VIEW (`ui/inference-jobs.js`), all views
- *     with the SAME models for now (a per-view model slot exists in the config);
+ *   - one run = one sleap-nn job PER VIEW (`ui/inference-jobs.js`), each view
+ *     with ITS model: Models ▸ Assign models… opens `ui/inference-models-modal.js`
+ *     (one model per view, one model for several views; a view with no model is
+ *     skipped); the run hands it over as `config.perViewModels`;
  *   - the Data section adds "Views": which views run, and each one's video
  *     on disk, found from the files the user OPENED (the desktop app records
  *     what was picked in the file dialogs, `lucidDesktop.fs.pathOfFile`), or
@@ -30,27 +32,36 @@
  *     remote-only, as sleap-app's browser build is. With a worker selected, the
  *     settings its track job cannot carry (Max instances, Bottom-Up grouping,
  *     Post-processing, advanced tracking, Optical Flow / Kalman) are hidden;
- *   - the Views list skips calibration cameras that have no video.
+ *   - the Views list skips calibration cameras that have no video;
+ *   - a running local run lists its view jobs; a pending one can be removed (✕, asked first; it then
+ *     leaves the list, the log says so) or
+ *     dragged to run earlier or later (`ui/pending-queue.js`, rules `pose/pending-queue.js`); a
+ *     worker run's queued job can be removed, not moved (`ui/connect/remote-inference.js`).
  *
  * Loaded on every build: `pose/initialization.js` imports it dynamically after
  * the rail exists. The local paths talk to native code only through
  * `window.lucidDesktop` (src-tauri/js/lucid-desktop.js), looked up inside
  * `setupInferencePanel` and never on the web; it imports no desktop code.
  */
-import { state } from './app-state.js?v=82449baaa3c2';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=82449baaa3c2';
-import { railIconSvg } from './panel-rail-icons.js?v=82449baaa3c2';
-import { setInfoTip } from './info-tip.js?v=82449baaa3c2';
-import { noteProgress, resetProgress } from './progress-delta.js?v=82449baaa3c2';
+import { state } from './app-state.js?v=aab5a984c1d9';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=aab5a984c1d9';
+import { railIconSvg } from './panel-rail-icons.js?v=aab5a984c1d9';
+import { setInfoTip } from './info-tip.js?v=aab5a984c1d9';
+import { noteProgress, resetProgress } from './progress-delta.js?v=aab5a984c1d9';
 import {
     defaultInferenceConfig, INFERENCE_DEFAULTS, targetFrames, sampleFrames, pickInferenceSubcommand,
     parseProgressLine, formatDuration, formatEta, framesToSpec,
-} from './inference-args.js?v=82449baaa3c2';
-import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=82449baaa3c2';
-import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=82449baaa3c2';
-import { mergeViewPredictions } from './inference-merge.js?v=82449baaa3c2';
-import { createRemoteInference } from './connect/remote-inference.js?v=82449baaa3c2';
-import { createBackendPicker } from './connect/backend-picker.js?v=82449baaa3c2';
+} from './inference-args.js?v=aab5a984c1d9';
+import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=aab5a984c1d9';
+import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=aab5a984c1d9';
+import { mergeViewPredictions } from './inference-merge.js?v=aab5a984c1d9';
+import { createRemoteInference } from './connect/remote-inference.js?v=aab5a984c1d9';
+import { createBackendPicker } from './connect/backend-picker.js?v=aab5a984c1d9';
+import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=aab5a984c1d9';
+import { openModelsModal } from './inference-models-modal.js?v=aab5a984c1d9';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=aab5a984c1d9';
+import { isPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove } from '../pose/pending-queue.js?v=aab5a984c1d9';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js?v=aab5a984c1d9';
 
 export const INFERENCE_TAB_ID = 'tabInference';
 
@@ -100,6 +111,7 @@ const videos = {
 const run = {
     status: 'idle', error: null, progress: null, log: [], stderrTail: [], startedAt: null, endedAt: null,
     jobIndex: 0, jobCount: 0, view: null, pendingMerges: [], cancelled: false, merging: false,
+    jobs: [],   // the run's view jobs in run order (`status` pending | running | completed | failed | cancelled; `removed`)
 };
 const refreshers = [];
 let elapsedTimer = null;
@@ -108,6 +120,8 @@ let elapsedTimer = null;
 const backend = { remote: null };
 const TRACKERS = [['simple', 'Simple'], ['flow', 'Optical Flow'], ['kalman', 'Kalman Filter']];
 let remote = null;      // ui/connect/remote-inference.js controller
+// Which model each view runs with (ui/inference-model-assignment.js); every view starts with none.
+let assignment = createAssignment();
 
 // ---------------------------------------------------------------------------
 // DOM helpers
@@ -468,6 +482,49 @@ function runnableViews() {
 
 function mappedViewCount() { return runnableViews().length; }
 
+/** Runnable views that have a model. */
+function viewsWithModel() {
+    return runnableViews().filter(function (v) { return !!assignment.byView[v]; });
+}
+
+/** The modal's rows: every session view, its video and why it cannot run (if so). */
+function modalViews() {
+    return sessionViews().map(function (v) {
+        const r = videos.byView[v];
+        return {
+            view: v,
+            video: r && r.path ? (relLabel(r.path, videos.root) || r.path) : null,
+            blocked: viewInferenceBlocker(state.session, v),
+        };
+    });
+}
+
+/** The assignment the current backend runs with: local model folders, or worker paths for a remote run. */
+function currentAssignment() { return isRemote() && remote ? remote.getAssignment() : assignment; }
+
+/** Whether Assign models… can pick a folder: a local sleap-nn, or a connected worker. */
+function canPickModels() { return isRemote() ? !!remote && remote.connected() : !!sn; }
+
+function openAssignModels() {
+    const rem = isRemote() && !!remote;
+    let rows;
+    if (rem) {
+        rows = sessionViews().map(function (v) {
+            return { view: v, video: remote.workerVideo(v), blocked: viewInferenceBlocker(state.session, v) };
+        });
+    } else {
+        syncVideosToSession();
+        rows = modalViews();
+    }
+    openModelsModal({
+        assignment: currentAssignment(),
+        views: rows,
+        pipeline: cfg.pipeline,
+        pickModel: rem ? remote.pickModel : function () { return sn.pickModelDirectory('Select Model Directory'); },
+        onApply: function (a) { if (rem) remote.setAssignment(a); else assignment = a; refresh(); },
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Environment
 // ---------------------------------------------------------------------------
@@ -553,7 +610,7 @@ async function startInference() {
     syncVideosToSession();
     run.status = 'running'; run.error = null; run.progress = null; run.log = []; run.stderrTail = [];
     run.startedAt = Date.now(); run.endedAt = null; run.cancelled = false; run.pendingMerges = [];
-    run.jobIndex = 0; run.jobCount = 0; run.view = null;
+    run.jobIndex = 0; run.jobCount = 0; run.view = null; run.jobs = [];
     startElapsed();
     refresh();
     try {
@@ -564,6 +621,9 @@ async function startInference() {
                 : (videos.byView[v] && videos.byView[v].error) || 'no video file on disk');
             appendLog('\u2014 ' + v + ' skipped: ' + why);
         });
+        // Each view runs with its own model; no shared fallback (a view without one is skipped).
+        cfg.modelPaths = [];
+        cfg.perViewModels = perViewModelPaths(assignment, runnableViews());
         const plan = planInferenceJobs(cfg, perViewFrames(runnableViews()), {
             outputDir: outputDir,
             subcommand: pickInferenceSubcommand(env.sleapNn && env.sleapNn.version),
@@ -577,16 +637,22 @@ async function startInference() {
             }
         }
         run.jobCount = plan.jobs.length;
-        const res = await runJobQueue(plan.jobs, runOneJob, {
+        // The queue reads `run.jobs` at each pick: pending jobs may be removed or reordered while it runs.
+        plan.jobs.forEach(function (j) { j.block = j.id; j.status = 'pending'; });
+        run.jobs = plan.jobs;
+        refresh();
+        const res = await runJobQueue(run.jobs, runOneJob, {
             concurrency: 1,
             isCancelled: function () { return run.cancelled; },
             onStart: function (job) {
+                job.status = 'running';
                 run.jobIndex++; run.view = job.view; run.progress = null; run.stderrTail = [];
                 appendLog('── View ' + run.jobIndex + ' of ' + run.jobCount + ': ' + job.view + ' ──');
                 appendLog('$ sleap-nn ' + job.args.join(' '));
                 refresh();
             },
             onDone: async function (job, ok, err) {
+                job.status = ok ? 'completed' : run.cancelled ? 'cancelled' : 'failed';
                 if (!ok) {
                     if (run.cancelled) return;
                     run.error = err ? 'Failed to start inference: ' + err.message : failureMessage(job.view, job.exitCode);
@@ -656,7 +722,30 @@ async function retryMerges() {
 
 function dismiss() {
     Object.assign(run, { status: 'idle', error: null, progress: null, log: [], stderrTail: [], startedAt: null,
-        endedAt: null, jobIndex: 0, jobCount: 0, view: null, pendingMerges: [] });
+        endedAt: null, jobIndex: 0, jobCount: 0, view: null, pendingMerges: [], jobs: [] });
+    refresh();
+}
+
+/** The ✕ of a pending view job: ask, then take it out of the run (unless it started meanwhile). */
+async function askRemoveJob(id) {
+    const job = run.jobs.find(function (j) { return j.id === id; });
+    if (!job || run.status !== 'running' || !canRemove(run.jobs, id)) return;
+    if (!(await confirmQueueRemoval(job.view))) return;
+    if (run.status !== 'running' || !canRemove(run.jobs, id)) return;
+    job.removed = true;
+    job.status = 'cancelled';
+    run.jobCount--;
+    appendLog('\u2014 ' + job.view + ' removed from the run');
+    refresh();
+}
+
+/** Move pending view job `id` before job `before` (null: last); the queue then runs it in that place. */
+function moveJob(id, before) {
+    if (run.status !== 'running') return;
+    const next = moveBlock(run.jobs, id, before);
+    if (!next) return;
+    run.jobs.splice.apply(run.jobs, [0, run.jobs.length].concat(next));   // in place: the queue holds this array
+    appendLog('\u2014 Views still to run, in their new order: ' + run.jobs.filter(isPending).map(function (j) { return j.view; }).join(', '));
     refresh();
 }
 
@@ -675,41 +764,34 @@ function runEnabled() {
     return canRun();
 }
 
+/** Why a local Run cannot start (the Run button's note), or '' (also '' without sleap-nn: the panel says so). */
+function localWhyNot() {
+    return !state.session ? 'Open a session first.'
+        : !sleapNnAvailable() ? ''
+            : mappedViewCount() > 0 && viewsWithModel().length === 0 ? 'Assign a model to a view (Models \u25b8 Assign models\u2026).'
+            : mappedViewCount() === 0 ? (sessionViews().some(function (v) { return viewInferenceBlocker(state.session, v); })
+                && sessionViews().every(function (v) { return viewInferenceBlocker(state.session, v); })
+                ? 'Inference on lazy-loaded views is not supported yet.'
+                : 'No checked view has its video on disk: Choose folder\u2026 (Data).') : '';
+}
+
 function canRun() {
     syncVideosToSession();
     return !!state.session && sleapNnAvailable() && !isRunning() && !isDone() &&
-        cfg.modelPaths.length > 0 && mappedViewCount() > 0 && !customRangeError();
+        viewsWithModel().length > 0 && !customRangeError();
 }
 
 // ---------------------------------------------------------------------------
 // Log window (sleap-app LogTerminalDialog)
 // ---------------------------------------------------------------------------
 
+/**
+ * The full log; it follows the run while open. `lines`: the remote run's log (a function that
+ * rebuilds it, or a fixed array); none = the local run's (`run.log` is replaced at each Run).
+ */
 function openLogDialog(lines) {
-    if (document.getElementById('infLogDialog')) return;
-    const text = Array.isArray(lines) ? lines : run.log;
-    const scrim = el('div', 'inf-log-scrim');
-    scrim.id = 'infLogDialog';
-    scrim.setAttribute('data-shortcut-modal', '1');
-    const box = el('div', 'inf-log-dialog');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Inference log');
-    const head = el('div', 'inf-log-head');
-    head.appendChild(el('span', null, 'Inference log'));
-    const close = el('button', 'btn btn-sm', 'Close');
-    close.type = 'button';
-    head.appendChild(close);
-    const pre = el('pre', 'inf-log-full', text.join('\n'));
-    box.appendChild(head);
-    box.appendChild(pre);
-    scrim.appendChild(box);
-    document.body.appendChild(scrim);
-    pre.scrollTop = pre.scrollHeight;
-    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(); } }
-    function done() { document.removeEventListener('keydown', onKey, true); scrim.remove(); }
-    close.addEventListener('click', done);
-    scrim.addEventListener('click', function (e) { if (e.target === scrim) done(); });
-    document.addEventListener('keydown', onKey, true);
+    openLiveLogDialog({ id: 'infLogDialog', title: 'Inference log',
+        lines: lines != null ? lines : function () { return run.log; } });
 }
 
 // ---------------------------------------------------------------------------
@@ -755,53 +837,46 @@ function buildPanel(root) {
     // Models
     const models = section(top, 'Models', true);
     const lm = el('div', 'inf-sub0');
-    models.appendChild(shownIf(lm, function () { return !isRemote(); }));
-    const rmBox = el('div', 'inf-sub0');
-    models.appendChild(shownIf(rmBox, isRemote));
-    remote.buildModels(rmBox);
+    models.appendChild(lm);
     const addRow = el('div', 'inf-right');
     const add = el('button', 'btn btn-sm inf-btn-outline');
     add.type = 'button';
-    add.id = 'infAddModel';
+    add.id = 'infAssignModels';
     add.appendChild(icon('folder-open'));
-    add.appendChild(document.createTextNode(' Add'));
-    add.addEventListener('click', async function () {
-        try {
-            const p = await sn.pickModelDirectory('Select Model Directory');
-            if (p && cfg.modelPaths.indexOf(p) === -1) cfg.modelPaths.push(p);
-        } catch (e) { appendLog('Add model failed: ' + e.message); }
-        refresh();
-    });
+    add.appendChild(document.createTextNode(' Assign models\u2026'));
+    add.addEventListener('click', openAssignModels);
     addRow.appendChild(add);
     lm.appendChild(addRow);
     const modelsEmpty = el('p', 'inf-muted');
     lm.appendChild(modelsEmpty);
-    const modelList = el('div', 'inf-model-list');
+    const modelList = el('div', 'inf-model-assign');
+    modelList.id = 'infModelSummary';
     lm.appendChild(modelList);
-    const sameNote = el('p', 'inf-muted', 'Every view runs with these models.');
-    lm.appendChild(sameNote);
+    const unassigned = el('p', 'inf-muted');
+    lm.appendChild(unassigned);
     onRefresh(function () {
-        add.disabled = isRunning();
-        const topDown = cfg.pipeline === 'top-down' || cfg.pipeline === 'top-down-id';
-        modelsEmpty.hidden = cfg.modelPaths.length > 0;
-        modelsEmpty.textContent = topDown ? 'Add two directories (centroid + centered-instance).' : 'Add a model directory.';
-        sameNote.hidden = cfg.modelPaths.length === 0;
+        add.disabled = isRunning() || !canPickModels();
+        add.title = isRemote() && !canPickModels() ? 'Connect to a worker first' : '';
+        const views = sessionViews();
+        const assignment = currentAssignment();
+        pruneViews(assignment, views);
         modelList.textContent = '';
-        cfg.modelPaths.forEach(function (p, i) {
-            const item = el('div', 'inf-model');
-            item.appendChild(icon('folder', 'inf-ok'));
-            const name = el('span', 'inf-model-name', basename(p));
-            name.title = p;
-            item.appendChild(name);
-            const rm = el('button', 'inf-x');
-            rm.type = 'button';
-            rm.innerHTML = railIconSvg('x');
-            rm.setAttribute('aria-label', 'Remove');
-            rm.disabled = isRunning();
-            rm.addEventListener('click', function () { cfg.modelPaths.splice(i, 1); refresh(); });
-            item.appendChild(rm);
-            modelList.appendChild(item);
+        assignment.models.forEach(function (m) {
+            const vs = viewsOfModel(assignment, m.id, views);
+            const row = el('div', 'inf-model-row');
+            row.style.setProperty('--inf-mc', m.color);
+            const name = el('span', 'inf-model-name', modelLabel(m));
+            name.title = m.paths.join('\n');
+            row.appendChild(name);
+            row.appendChild(el('span', 'inf-model-views', vs.length ? (vs.length === views.length ? 'all views' : vs.join(' \u00b7 ')) : 'no views'));
+            modelList.appendChild(row);
         });
+        const without = views.filter(function (v) { return !assignment.byView[v] && !viewInferenceBlocker(state.session, v); });
+        modelsEmpty.hidden = assignment.models.length > 0;
+        modelsEmpty.textContent = !state.session ? 'Import a session or project first.'
+            : 'No models yet. Assign models\u2026 picks a model for each view.';
+        unassigned.hidden = !assignment.models.length || !without.length;
+        unassigned.textContent = 'No model (skipped): ' + without.join(', ');
     });
     sep(top);
 
@@ -1132,12 +1207,7 @@ function buildPanel(root) {
         runBtn.disabled = !runEnabled();
         runLabel.textContent = isRemote() ? ' Run Remote Inference' : ' Run Inference';
         const rwhy = isRemote() ? (customRangeError() || remote.whyNot()) : '';
-        const why = isRemote() ? (isRunning() ? '' : rwhy) : isRunning() || isDone() ? '' : !state.session ? 'Open a session first.'
-            : !sleapNnAvailable() ? '' : cfg.modelPaths.length === 0 ? 'Add a model.'
-                : mappedViewCount() === 0 ? (sessionViews().some(function (v) { return viewInferenceBlocker(state.session, v); })
-                    && sessionViews().every(function (v) { return viewInferenceBlocker(state.session, v); })
-                    ? 'Inference on lazy-loaded views is not supported yet.'
-                    : 'No checked view has its video on disk: Choose folder\u2026 (Data).') : '';
+        const why = isRemote() ? (isRunning() ? '' : rwhy) : isRunning() || isDone() ? '' : localWhyNot();
         runWhy.textContent = why;
         runWhy.hidden = !why;
     });
@@ -1155,6 +1225,16 @@ function buildPanel(root) {
     prog.appendChild(head);
     const jobLine = el('div', 'inf-muted');
     prog.appendChild(jobLine);
+    // The run's view jobs: a pending one has a handle (drag, or ↑ / ↓ on it) and a ✕ while the run goes.
+    const jobList = el('div', 'inf-view-list inf-jobs');
+    jobList.id = 'infJobs';
+    prog.appendChild(jobList);
+    enableQueueDrag(jobList, {
+        targets: function (id) { return run.status === 'running' ? dropTargets(run.jobs, id) : []; },
+        step: function (id, dir) { return run.status === 'running' ? stepTarget(run.jobs, id, dir) : undefined; },
+        onDrop: moveJob,
+    });
+    let jobsSig = null;
     const bar = el('div', 'inf-bar');
     const fill = el('div', 'inf-bar-fill');
     bar.appendChild(fill);
@@ -1226,6 +1306,29 @@ function buildPanel(root) {
         }
         elapsed.textContent = run.startedAt ? formatDuration((run.endedAt || Date.now()) - run.startedAt) : '';
         jobLine.textContent = run.jobCount ? 'View ' + run.jobIndex + ' of ' + run.jobCount + (run.view ? ': ' + run.view : '') : '';
+        const live = run.status === 'running';
+        const sig = JSON.stringify([live, run.jobs.map(function (j) { return [j.id, j.status, !!j.removed]; })]);
+        if (sig !== jobsSig && !isQueueDragging()) {
+            jobsSig = sig;
+            jobList.textContent = '';
+            run.jobs.forEach(function (j) {
+                // A job removed from the run is no longer listed (the log says so).
+                if (j.removed) return;
+                const r = el('div', 'inf-view inf-job');
+                r.dataset.view = j.view;
+                r.dataset.state = j.status;
+                r.setAttribute('data-pq-block', j.id);
+                const pend = live && isPending(j);
+                if (pend && canMoveBlock(run.jobs, j.id)) r.appendChild(queueGrip({ name: j.view }));
+                r.appendChild(el('span', 'inf-view-name', j.view));
+                r.appendChild(el('span', 'inf-view-file inf-view-why', j.status === 'running' ? 'Running\u2026'
+                    : j.status === 'completed' ? 'Done' : j.status === 'failed' ? 'Failed' : j.status === 'cancelled' ? 'Cancelled'
+                        : live ? 'Pending' : 'Not run'));
+                if (pend) r.appendChild(queueRemoveButton({ name: j.view, onRemove: function () { askRemoveJob(j.id); } }));
+                jobList.appendChild(r);
+            });
+        }
+        jobList.hidden = !run.jobs.some(function (j) { return !j.removed; });
         const p = run.progress;
         const pct = p && p.nTotal > 0 ? (p.nProcessed / p.nTotal) * 100 : 0;
         const frac = Math.max(0, Math.min(1, pct / 100));
@@ -1311,7 +1414,7 @@ export async function setupInferencePanel() {
 
 /**
  * The Connect window's New job wizard ("This project" data source) hands its model folders here: they
- * replace the remote model list and the panel's own remote Run starts (one job per view, the panel's
+ * become the remote model of every view and the panel's own remote Run starts (one job per view, the panel's
  * views / frames / options / output folder), exactly as pressing Run Remote Inference would. Waits for the
  * worker checks, and says why not when Run is not possible. P4 behaviour is unchanged.
  *
@@ -1320,21 +1423,86 @@ export async function setupInferencePanel() {
  */
 export async function runRemoteInferenceWithModels(models) {
     if (!remote) return { ok: false, error: 'The Inference panel is not available.' };
+    if (!models || !models.length) return { ok: false, error: 'Add a model on the worker.' };
+    const a = createAssignment();
+    assignViews(a, sessionViews(), addModel(a, models).id);
+    return startRemoteWith(a);
+}
+
+/** Make `a` the remote assignment and start the panel's remote Run once the worker checks are done. */
+async function startRemoteWith(a) {
     if (sn) backend.remote = true;
-    remote.models.splice(0, remote.models.length, ...models);
+    remote.setAssignment(a);
     refresh();
     const t0 = Date.now();
     while (Date.now() - t0 < 20000 && /^Checking/.test(remote.whyNot())) await new Promise(function (r) { setTimeout(r, 150); });
     const why = customRangeError() || remote.whyNot();
-    if (why) return { ok: false, error: why };
+    if (why) return { ok: false, error: why, skipped: true };
     await remote.start();
     const s = remote._state();
     if (s.run.error) return { ok: false, error: s.run.error };
     return { ok: true, jobs: s.runIds.size };
 }
 
+/**
+ * The Training panel's post-training inference (sleap-app trainingStore's post-training step): the models
+ * it just trained become this panel's models for the current session's views each was trained for, the
+ * panel's pipeline / target / sample count / Skip user labeled / Existing predictions are set from the
+ * Training panel, and the panel's own Run starts, so its progress, log, Cancel and (remote) Fetch & Load
+ * are the usual ones. Local: runs and merges, resolving when the run ends. Remote: resolves once the jobs
+ * are submitted (Fetch & Load merges, as for any remote run). Views without a trained model are skipped.
+ *
+ * @param {{remote?: boolean, pipeline: string, models: {views: string[], paths: string[]}[], frameRange: string,
+ *   sampleCount?: number, excludeUserLabeled?: boolean, existingPredictions?: string}} o
+ * @returns {Promise<{ok: boolean, error?: string, skipped?: boolean, status?: string, jobs?: number, views?: string[]}>}
+ *   `skipped`: nothing started (`error` says why: e.g. lazy-loaded views, no video on disk, a worker check).
+ */
+export async function runTrainedModels(o) {
+    if (!pane) return { ok: false, error: 'The Inference panel is not available.' };
+    const rem = !!o.remote;
+    if (rem ? !remote : !sn) return { ok: false, error: rem ? 'The Inference panel is not available.' : 'sleap-nn is not available on this machine.' };
+    if (isRunning()) return { ok: false, skipped: true, error: 'Inference is already running.' };
+    if (!state.session) return { ok: false, skipped: true, error: 'Open a session first.' };
+    const views = sessionViews();
+    const a = createAssignment();
+    const assigned = [];
+    (o.models || []).forEach(function (m) {
+        const vs = views.filter(function (v) { return m.views.indexOf(v) !== -1 && assigned.indexOf(v) === -1; });
+        if (!vs.length || !m.paths || !m.paths.length) return;
+        assignViews(a, vs, addModel(a, m.paths).id);
+        vs.forEach(function (v) { assigned.push(v); });
+    });
+    if (!assigned.length) return { ok: false, skipped: true, error: 'No view of the current session has a trained model.' };
+    if (o.pipeline) cfg.pipeline = o.pipeline;
+    cfg.frameRange = o.frameRange;
+    if (Number.isInteger(o.sampleCount) && o.sampleCount > 0) cfg.sampleCount = o.sampleCount;
+    cfg.excludeUserLabeled = !!o.excludeUserLabeled;
+    if (o.existingPredictions) cfg.existingPredictions = o.existingPredictions;
+    // The trained views run even if they were unchecked here; the others keep their checkbox.
+    assigned.forEach(function (v) { videos.unselected.delete(v); });
+    if (rem) {
+        // Results not loaded yet would be loaded together with the new ones (Fetch & Load takes every
+        // pending job), so they come first; then a finished run is dismissed, as the local branch below does.
+        if (remote.hasUnloaded()) return { ok: false, skipped: true, error: 'The last inference run has results that are not loaded yet: Fetch & Load Results in the Inference panel first.' };
+        if (remote.isDone()) remote.dismiss();
+        const r = await startRemoteWith(a);
+        return Object.assign({ views: assigned }, r);
+    }
+    if (sn) backend.remote = false;
+    if (isDone()) dismiss();
+    assignment = a;
+    syncVideosToSession();
+    await autoResolveVideos();
+    const t0 = Date.now();
+    while (videos.autoBusy && Date.now() - t0 < 20000) await new Promise(function (r) { setTimeout(r, 100); });
+    refresh();
+    if (!canRun()) return { ok: false, skipped: true, error: localWhyNot() || customRangeError() || 'Inference cannot run now.' };
+    await startInference();
+    return { ok: run.status === 'completed', status: run.status, error: run.error || undefined, views: assigned };
+}
+
 /** Test/automation hook: show the panel. */
 export function showInferencePanel() { return showPanelTab(INFERENCE_TAB_ID); }
 
 /** For tests: the live config and run state (read-only use). */
-export function _inferenceState() { return { cfg: cfg, run: run, videos: videos, env: env, defaults: INFERENCE_DEFAULTS }; }
+export function _inferenceState() { return { cfg: cfg, run: run, videos: videos, env: env, defaults: INFERENCE_DEFAULTS, assignment: assignment }; }
