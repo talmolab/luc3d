@@ -17,7 +17,7 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=fba44619ce38';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=dd06df21151f';
 
 const STORAGE_KEY = 'lucid.settings.v1';
 
@@ -57,6 +57,9 @@ const ACTION_CATALOG = [
     // Shift+Space, which is Play / Pause here.
     { id: 'nextSuggestion', label: 'Next suggestion', category: 'Navigation', binding: '.', editable: true, dispatched: true },
     { id: 'prevSuggestion', label: 'Previous suggestion', category: 'Navigation', binding: ',', editable: true, dispatched: true },
+    // Suggested FRAMES, every view at once, in the list's order (ui/suggested-frame-nav.js).
+    { id: 'prevSuggestedFrame', label: 'Previous suggested frame (all views)', category: 'Navigation', binding: 'Alt+Shift+ArrowLeft', editable: true, dispatched: true },
+    { id: 'nextSuggestedFrame', label: 'Next suggested frame (all views)', category: 'Navigation', binding: 'Alt+Shift+ArrowRight', editable: true, dispatched: true },
 
     // --- Editing ---
     { id: 'addInstanceSmart', label: 'Add instance (smart init)', category: 'Editing', binding: 'Mod+I', editable: true, dispatched: true },

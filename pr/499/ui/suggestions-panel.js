@@ -37,18 +37,19 @@
  * Seeking and focusing a view are handed in by `setupSuggestionsPanel`
  * (`pose/initialization.js`), like `setupPanelRail`'s `toggleInfoPanel`.
  */
-import { state, interactionManager } from './app-state.js?v=fba44619ce38';
-import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=fba44619ce38';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=fba44619ce38';
-import { formatFrameNumber } from './frame-readout.js?v=fba44619ce38';
-import { frameUserCountInView } from './frame-counters.js?v=fba44619ce38';
-import { showPlaneDialog } from './plane-dialog.js?v=fba44619ce38';
-import { isPlaneModeActive } from './plane-definition.js?v=fba44619ce38';
+import { state, interactionManager } from './app-state.js?v=dd06df21151f';
+import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=dd06df21151f';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=dd06df21151f';
+import { formatFrameNumber } from './frame-readout.js?v=dd06df21151f';
+import { frameUserCountInView } from './frame-counters.js?v=dd06df21151f';
+import { showPlaneDialog } from './plane-dialog.js?v=dd06df21151f';
+import { isPlaneModeActive } from './plane-definition.js?v=dd06df21151f';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=dd06df21151f';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
     suggestionExists, labeledSummary, groupSuggestionsByView, stepSuggestion,
-} from '../pose/suggestions.js?v=fba44619ce38';
+} from '../pose/suggestions.js?v=dd06df21151f';
 
 const TAB = 'tabSuggestions';
 
@@ -95,6 +96,8 @@ function setSuggestions(list) {
     if (!s) return;
     s.suggestions = list;
     markDirty();
+    // The suggested frames' ticks on the seekbar (ui/suggested-frame-nav.js).
+    refreshSuggestedFrameMarks();
 }
 
 /** The session's view names, in the view strip's order. */
@@ -210,6 +213,18 @@ function displayedRows() {
     const out = [];
     groups.forEach(function (g) { g.rows.forEach(function (r) { out.push(r); }); });
     return out;
+}
+
+/**
+ * Previous / Next suggested frame (Opt+Shift+← / →, ui/suggested-frame-nav.js) has put
+ * `frameIdx` on screen: select the focused view's row there, if it has one, so Prev /
+ * Next go on from it; else none is selected and they go on from the row on screen.
+ */
+export function selectSuggestionOnScreen(frameIdx) {
+    const cur = currentViewName();
+    _selected = suggestionExists(suggestions(), cur, frameIdx) ? { camera: cur, frameIdx: frameIdx } : null;
+    if (_selected) _open.add(cur);
+    refreshSuggestionsPanel({ force: true });
 }
 
 /** Prev (-1) / Next (+1) suggestion (also the `,` / `.` shortcuts). */
