@@ -48,7 +48,7 @@ const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fa
 const EXPECTED = [
     ['tabInstances', 'Instances'], ['tabVisibility', 'Visibility'], ['tabIdSwitches', 'ID Switches'],
     ['tabOutlines', 'Outlines'], ['tabVideos', 'Videos'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
-    ['tabMemory', 'Memory'],
+    ['tabMemory', 'Memory'], ['tabQC', 'QC'],
 ];
 // First path of the Lucide glyph each panel must show. Instances/Visibility/
 // Videos/Skeleton are sleap-app's Users/Eye/Film/Bone; ID Switches is the
@@ -62,6 +62,7 @@ const FIRST_PATH = {
     tabCameras: 'M13.997 4a2 2 0 0 1',
     tabSkeleton: 'M17 10c.7-.7 1.69 0 2.5 0',
     tabSession: 'M20 10a1 1 0 0 0 1-1V6',
+    tabQC: 'M20 13c0 5-3.5 7.5', // shield-check
     tabMemory: 'M12 12v-2', // memory-stick
 };
 

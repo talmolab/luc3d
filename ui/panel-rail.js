@@ -56,6 +56,7 @@ export const PANEL_RAIL_PANELS = [
     { tab: 'tabSkeleton', label: 'Skeleton', icon: 'bone' },
     { tab: 'tabSession', label: 'Session', icon: 'folder-tree' },
     { tab: 'tabMemory', label: 'Memory', icon: 'memory-stick' },
+    { tab: 'tabQC', label: 'QC', icon: 'shield-check' },
 ];
 
 /** localStorage key of `{ open: [tabId…], folded: [tabId…] }`. */

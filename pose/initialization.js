@@ -36,6 +36,7 @@ import { setupRecordingInfo } from '../ui/recording-info.js';
 import {
     setupPlaneDefinition, planeInteractionCallbacks, syncPlanes3D, refreshPlanePanel,
 } from '../ui/plane-definition.js';
+import { setupQCPanel } from '../ui/qc-panel.js';
 import { setupSplitHandles } from '../ui/layout-controls.js';
 import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform, noteOverlayZoomChange } from '../ui/rendering.js';
 import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js';
@@ -77,6 +78,7 @@ async function init() {
         setupUI();
         setupPanelRail({ toggleInfoPanel });
         setupMemoryPanel();
+        setupQCPanel();
         setupSkeletonEditing();
         setupVideosTab();
         setupRecordingInfo();

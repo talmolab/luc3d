@@ -41,6 +41,7 @@ import { originState } from './plane-state.js';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
 import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js';
+import { runQCCurrentFrame, qcNext, qcPrev } from './qc-panel.js';
 // View ▸ Define Planes — "Defining Plane Mode".
 import { togglePlaneMode, syncPlanes3D } from './plane-definition.js';
 // The Visibility panel's `Planes` section — the four ids, named from the one
@@ -2453,6 +2454,11 @@ export function setupUI() {
     });
     setHandler('toggleInfoPanel', function () { toggleInfoPanel(); });
     setHandler('toggle3D', function () { toggle3DViewport(); });
+    // Quality Control: q = run QC on current frame (opens QC tab); Shift+q / Opt+q
+    // step through flagged frames (after a project QC run).
+    setHandler('qcRun', function () { runQCCurrentFrame(); });
+    setHandler('qcNextIssue', function () { qcNext(); });
+    setHandler('qcPrevIssue', function () { qcPrev(); });
     // Same call the View ▸ Define Planes menu item makes, so entering and
     // leaving the mode is one code path however it is triggered — `exitPlaneMode`
     // has unwinding to do (Set Origin Mode, the angle dialog, the toolbar lock)
