@@ -160,7 +160,7 @@ try {
         'top-level order File, Edit, Calibrate, Tracks, View, Hot Keys, Help (Docs/Settings buttons left out)',
         spec.menus.map(m => m.label));
     const expect = {
-        File: ['New Project', 'Save', 'Save As…', 'Save Compact Copy…', 'Load Project…', '---',
+        File: ['New Project', 'Save', 'Save As…', 'Save Compact Copy…', 'Load Project…', 'Open Demo', '---',
             'Session Folder Wizard…', 'Load Single Session Folder', 'Load Multi-Session Folder', 'Load Videos…',
             'Load Calibration…', 'Load SLP…', 'Load 3D Points (H5)…', 'Load Skeleton…', '---',
             'Save Skeleton (JSON)', 'Export Labels (JSON)', 'Export SLEAP File Per Session', 'Export SLEAP File By Cam',
@@ -171,7 +171,7 @@ try {
             'Group by Track & Triangulate All', 'Group by Identity & Triangulate All'],
         Calibrate: ['Calibrate in New Tab'],
         View: ['Toggle 3D Viewport', 'Toggle Timeline', 'Toggle Info Panel', '---', 'Native Resolution (1:1) [ ]', '---',
-            'Reset 3D View', 'Fit 3D to Scene', '---', 'Define Planes', 'Align Views to References…', '---', 'Connect Window…'],
+            'Align 3D View to Cage [x]', 'Reset 3D View', 'Fit 3D to Scene', '---', 'Define Planes', 'Align Views to References…', '---', 'Connect Window…'],
         'Hot Keys': ['Show Hot Keys'],
         Help: ['Docs', 'Settings'],
     };

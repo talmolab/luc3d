@@ -11,26 +11,33 @@
  *
  * LUCID changes:
  *  - one job per view; another session's result is refused until that session is current;
- *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch.
+ *  - the output folder must already exist (no mkdir in the protocol); a progress card shows the fetch;
+ *  - Expand hands the host `fullLog` itself, so the log window follows the run while open;
+ *  - a job still queued on the worker can be removed from the run (✕, asked first: `jobs.cancel
+ *    {mode:"cancel"}` on THAT job only, `ui/pending-queue.js`); it cannot be moved (the worker owns its
+ *    queue's order), so its handle is shown disabled. A removed view leaves the job list (the log says so)
+ *    and is never fetched (it never completes).
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=21fa34ae2212';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=21fa34ae2212';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=21fa34ae2212';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=21fa34ae2212';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=21fa34ae2212';
-import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=21fa34ae2212';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=34a9191559ab';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=34a9191559ab';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=34a9191559ab';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=34a9191559ab';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=34a9191559ab';
+import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=34a9191559ab';
 import {
     VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, planRemoteRun, pendingFetches,
     lastProgress, lastErrorLine, sessionRootOf, unresolvedViews, progressFromLine,
-} from '../../pose/connect/remote-inference-plan.js?v=21fa34ae2212';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=21fa34ae2212';
-import { state } from '../app-state.js?v=21fa34ae2212';
-import { mergeViewPredictions } from '../inference-merge.js?v=21fa34ae2212';
-import { railIconSvg } from '../panel-rail-icons.js?v=21fa34ae2212';
-import { noteProgress, resetProgress } from '../progress-delta.js?v=21fa34ae2212';
-import { formatEta } from '../inference-args.js?v=21fa34ae2212';
-import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=21fa34ae2212';
-import { el, button, icon as baseIcon } from './dom.js?v=21fa34ae2212';
+} from '../../pose/connect/remote-inference-plan.js?v=34a9191559ab';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=34a9191559ab';
+import { state } from '../app-state.js?v=34a9191559ab';
+import { mergeViewPredictions } from '../inference-merge.js?v=34a9191559ab';
+import { railIconSvg } from '../panel-rail-icons.js?v=34a9191559ab';
+import { noteProgress, resetProgress } from '../progress-delta.js?v=34a9191559ab';
+import { formatEta } from '../inference-args.js?v=34a9191559ab';
+import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=34a9191559ab';
+import { el, button, icon as baseIcon } from './dom.js?v=34a9191559ab';
+import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=34a9191559ab';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag } from '../pending-queue.js?v=34a9191559ab';
 
 function icon(name, cls) { return baseIcon(name, cls, 'inf-icon'); }
 function basename(p) { return String(p).split(/[\\/]/).pop(); }
@@ -130,12 +137,15 @@ export async function fetchAndLoadJobs(jobs, o) {
  *   getProjectInfo: () => {fileName: string | null, sessionFolders: string[]},
  *   mergeFile: (file: File, view: string, mode: string) => Promise<{instances: number, frames: number, deleted: number}>,
  *   getMode: () => string,
- *   openLogDialog?: (lines: string[]) => void,
+ *   openLogDialog?: (lines: () => string[]) => void,   // the full log, re-read while the dialog is open
  *   onChange: () => void,
  * }} host
  */
+const ASSIGN_HINT = 'Assign a model to a view (Models ▸ Assign models…).';
+
 export function createRemoteInference(host) {
-    const models = [];
+    // Which worker model folders each view runs with (the Inference panel's Assign models… modal edits it).
+    let assignment = createAssignment();
     const views = { key: '', byView: {}, busy: false, error: null, token: 0 };
     const out = { key: '', dir: null, source: null, checking: false, note: null, token: 0 };
     const runIds = new Set();
@@ -145,6 +155,7 @@ export function createRemoteInference(host) {
     const jobLogs = new Map(); // jobId -> the worker's log lines, kept after its stream stops
     let preCount = 0; // log entries made while submitting (spec echo, submit lines): they come before the worker's lines
     const failHints = new Map(); // jobId -> the exception line of a failed job's log (the worker's detail is often just "exit code 1")
+    const removedIds = new Set(); // jobs the user removed from the run while they were still queued (cancelled on the worker)
     const refreshers = [];
     let lastFrac = 0;
 
@@ -277,13 +288,17 @@ export function createRemoteInference(host) {
 
     // ----------------------------------------------------------------- models
 
-    async function addModel() {
-        if (!connected()) return;
-        const p = await openRemoteFileBrowser({
+    /** A model folder on the worker (the Assign models… modal's Add model / + folder), or null. */
+    async function pickModel() {
+        if (!connected()) return null;
+        return (await openRemoteFileBrowser({
             workerId: workerId(), mounts: mountPaths(), mountLabels: mountLabels(), mode: 'directory', title: 'Select Model Directory on the worker',
-        });
-        if (p && models.indexOf(p) === -1) { models.push(p); changed(); }
+        })) || null;
     }
+    function getAssignment() { return assignment; }
+    function setAssignment(a) { assignment = a; changed(); }
+    /** The worker path of a view's video, once found on the worker. */
+    function workerVideo(view) { const r = views.byView[view]; return r && r.visible ? r.worker : null; }
 
     // ----------------------------------------------------------------- jobs
 
@@ -295,6 +310,11 @@ export function createRemoteInference(host) {
         }).sort(function (a, b) { return a.submittedAt - b.submittedAt; });
     }
     function pending() { return pendingFetches(S().trackedJobs, { projectTagId: tag().id }); }
+    /** Whether the current session has finished results on a worker that Fetch & Load has not loaded yet. */
+    function hasUnloaded() {
+        const session = host.getSession();
+        return !!session && pending().some(function (j) { return j.sessionId === session.name; });
+    }
 
     function ensureStreams(jobs) {
         jobs.forEach(function (j) {
@@ -317,12 +337,56 @@ export function createRemoteInference(host) {
         });
     }
 
+    /**
+     * A job of this run that looks queued on the worker: active, and its stream has seen no `running` (nor any
+     * progress) yet. Such a job offers ✕; before cancelling, `removeQueued` asks the worker itself (`jobs.status`),
+     * because a job that has just started can look the same here until its first event arrives.
+     */
+    function isQueued(j) {
+        if (!j || j.state !== 'active' || !runIds.has(j.jobId) || removedIds.has(j.jobId)) return false;
+        const st = streams.get(j.jobId);
+        const ss = st ? st.getState() : null;
+        if (!ss || lastProgress(ss.log)) return false;
+        return ss.status === 'queued' || (ss.status === 'unknown' && !ss.detail);
+    }
+
+    /** The ✕ of a queued job: ask, then cancel THAT job on the worker (never the run). */
+    async function removeQueued(jobId) {
+        const j0 = S().trackedJobs.find(function (x) { return x.jobId === jobId; });
+        if (!isQueued(j0)) return;
+        if (!(await confirmQueueRemoval(j0.camera, 'It is queued on the worker and has not started.'))) return;
+        const j = S().trackedJobs.find(function (x) { return x.jobId === jobId; });
+        // The worker's own word: cancel only a job it still has queued (never one that started meanwhile).
+        let workerState = null;
+        if (isQueued(j)) {
+            try { workerState = (await S().jobDetail(j.workerId, jobId)).state; } catch (e) { workerState = null; }
+        }
+        if (!isQueued(j) || workerState !== 'queued') {
+            appendLog('\u2014 ' + j0.camera + (workerState == null && isQueued(j)
+                ? ' was not removed: the worker did not answer.' : ' has started: Cancel stops the run.'));
+            changed();
+            return;
+        }
+        removedIds.add(jobId);
+        appendLog('\u2014 ' + j.camera + ' removed from the run');
+        changed();
+        try { await S().cancelJobOn(j.workerId, jobId, 'cancel'); } catch (e) {
+            removedIds.delete(jobId);
+            appendLog('Removing ' + j.camera + ' failed: ' + ((e && e.message) || e));
+        }
+        changed();
+    }
+
+    /** Removed from the run while it was queued (cancelled on the worker) and never ran: no longer listed. */
+    function wasRemoved(j) { return removedIds.has(j.jobId) && j.state !== 'completed' && j.state !== 'failed'; }
+
     function jobInfo(j) {
         const st = streams.get(j.jobId);
         const ss = st ? st.getState() : null;
         const p = ss ? lastProgress(ss.log) : null;
         let text;
-        if (j.state === 'completed') text = (j.fetchedAt != null) ? 'Loaded' : 'Done';
+        if (wasRemoved(j)) text = 'Removed';
+        else if (j.state === 'completed') text = (j.fetchedAt != null) ? 'Loaded' : 'Done';
         else if (j.state === 'failed') text = 'Failed' + (j.error ? ': ' + j.error : '') + (failHints.get(j.jobId) ? ' \u2014 ' + failHints.get(j.jobId) : '');
         else if (j.state === 'canceled') text = 'Cancelled';
         else if (ss && ss.status === 'queued') text = 'Queued';
@@ -384,13 +448,14 @@ export function createRemoteInference(host) {
         if (!host.getSession()) return 'Open a session first.';
         if (!workerId()) return 'Connect to a worker in the Connect tab to start remote inference.';
         if (!connected()) return 'Connect to a worker in the Connect tab to start remote inference.';
-        if (models.length === 0) return 'Add a model (Browse Worker).';
+        if (Object.keys(assignment.byView).length === 0) return ASSIGN_HINT;
         if (views.busy) return 'Checking the worker…';
         const descs = host.viewDescriptors();
         if (descs.length && descs.every(function (x) { return x.blocker; })) return 'Inference on lazy-loaded views is not supported yet.';
         const un = unresolvedViews(descs, views.byView);
         if (un.length) return 'Not on the worker: ' + un.join(', ') + '. Locate on worker… or uncheck ' + (un.length > 1 ? 'them' : 'it') + ' (Data).';
         if (runnable().length === 0) return 'Check at least one view (Data).';
+        if (!runnable().some(function (d) { return modelOfView(assignment, d.view); })) return ASSIGN_HINT;
         if (!out.dir) return out.checking ? 'Checking the output folder…' : 'Choose an output folder on the worker (Data).';
         if (isDone()) return 'Dismiss the finished run to start another.';
         return '';
@@ -404,7 +469,7 @@ export function createRemoteInference(host) {
         const id = workerId();
         const session = host.getSession();
         run.error = null; run.cancelled = false; run.submitting = true; run.startedAt = Date.now(); run.endedAt = null;
-        runIds.clear(); jobLogs.clear(); log.length = 0; preCount = 0; lastFrac = 0;
+        runIds.clear(); jobLogs.clear(); removedIds.clear(); log.length = 0; preCount = 0; lastFrac = 0;
         changed();
         const jobsSubmitted = [];
         try {
@@ -420,7 +485,8 @@ export function createRemoteInference(host) {
             const t = tag();
             const plan = planRemoteRun({
                 config: host.getConfig(), session: session.name, outputDir: dir,
-                hasPredictionsDir: !!(pstat.exists && pstat.type === 'directory'), stamp: formatRunTimestamp(), project: t, models: models.slice(),
+                hasPredictionsDir: !!(pstat.exists && pstat.type === 'directory'), stamp: formatRunTimestamp(), project: t,
+                perViewModels: perViewModelPaths(assignment, descs.map(function (d) { return d.view; })),
                 views: descs.map(function (d) {
                     const r = views.byView[d.view];
                     return {
@@ -471,7 +537,7 @@ export function createRemoteInference(host) {
     }
 
     function dismiss() {
-        runIds.clear(); jobLogs.clear(); log.length = 0; preCount = 0; run.error = null; run.startedAt = null; run.endedAt = null; run.cancelled = false;
+        runIds.clear(); jobLogs.clear(); removedIds.clear(); log.length = 0; preCount = 0; run.error = null; run.startedAt = null; run.endedAt = null; run.cancelled = false;
         changed();
     }
 
@@ -525,46 +591,6 @@ export function createRemoteInference(host) {
     }, function () { sync(); changed(); }, shallowEqual);
 
     // ----------------------------------------------------------------- UI
-
-    function buildModels(parent) {
-        const row = el('div', 'inf-right');
-        const add = button('btn btn-sm inf-btn-outline');
-        add.id = 'infAddRemoteModel';
-        add.append(icon('folder-open'), ' Browse Worker');
-        add.addEventListener('click', addModel);
-        row.appendChild(add);
-        const empty = el('p', 'inf-muted');
-        const list = el('div', 'inf-model-list');
-        list.id = 'infRemoteModels';
-        parent.append(row, empty, list);
-        let lastSig = null;
-        onChange(function () {
-            const topDown = host.getConfig().pipeline === 'top-down' || host.getConfig().pipeline === 'top-down-id';
-            // The panel re-evaluates every 2 s: repaint only when something shown changed, so a focused
-            // button or a click in progress is not replaced under the user.
-            const sig = JSON.stringify([connected(), isRunning(), topDown, models]);
-            if (sig === lastSig) return;
-            lastSig = sig;
-            add.disabled = !connected() || isRunning();
-            add.title = connected() ? '' : 'Connect to a worker first';
-            empty.hidden = models.length > 0;
-            empty.textContent = topDown ? 'Add two directories (centroid + centered-instance).' : 'Add a model directory.';
-            list.textContent = '';
-            models.forEach(function (p, i) {
-                const item = el('div', 'inf-model');
-                item.appendChild(icon('folder', 'inf-ok'));
-                const name = el('span', 'inf-model-name', p);
-                name.title = p;
-                item.appendChild(name);
-                const rm = button('inf-x');
-                rm.innerHTML = railIconSvg('x'); rm.setAttribute('aria-label', 'Remove');
-                rm.disabled = isRunning();
-                rm.addEventListener('click', function () { models.splice(i, 1); changed(); });
-                item.appendChild(rm);
-                list.appendChild(item);
-            });
-        });
-    }
 
     function buildViews(parent) {
         const note = el('p', 'inf-muted inf-path');
@@ -640,6 +666,8 @@ export function createRemoteInference(host) {
         const sIcon = el('span', 'inf-icon'); const sText = el('span', 'inf-status-text'); const elapsed = el('span', 'inf-elapsed');
         head.append(sIcon, sText, elapsed);
         const rows = el('div', 'inf-view-list'); rows.id = 'infRemoteJobs';
+        // A queued job's handle is shown disabled (the worker owns its queue's order); this keeps ↑ / ↓ on it inert.
+        enableQueueDrag(rows, { targets: function () { return []; }, step: function () { return undefined; }, onDrop: function () {} });
         const bar = el('div', 'inf-bar'); const fill = el('div', 'inf-bar-fill'); bar.appendChild(fill);
         const counts = el('div', 'inf-counts'); counts.id = 'infRemoteCounts';
         const countL = el('span'); const countR = el('span'); counts.append(countL, countR);
@@ -658,11 +686,12 @@ export function createRemoteInference(host) {
         logHead.appendChild(el('span', 'inf-label', 'Log'));
         const expand = button('btn btn-sm inf-btn-ghost'); expand.id = 'infRemoteLogExpand';
         expand.append(icon('maximize-2'), ' Expand');
-        expand.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog()); });
+        // fullLog itself, not a copy: the dialog re-reads it, so it follows the run while open.
+        expand.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog); });
         logHead.appendChild(expand);
         const logPre = el('pre', 'inf-log'); logPre.id = 'infRemoteLog';
         logPre.title = 'Click to open the full log';
-        logPre.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog()); });
+        logPre.addEventListener('click', function () { if (host.openLogDialog) host.openLogDialog(fullLog); });
         logWrap.append(logHead, logPre);
         const copyBtn = button('btn btn-sm inf-btn-outline'); copyBtn.id = 'infRemoteLogCopy';
         copyBtn.append(icon('copy'), ' Copy Log');
@@ -698,8 +727,9 @@ export function createRemoteInference(host) {
             const pctText = pct > 0 ? pct.toFixed(1) + '%' : '';
             const statsText = tot.any ? [tot.rate > 0 ? tot.rate.toFixed(1) + ' fps' : '', tot.eta > 0 ? 'ETA ' + formatEta(tot.eta) : ''].filter(Boolean).join('   ') : '';
             const tail = logTail();
+            const queued = jobs.map(function (j) { return status === 'running' && isQueued(j); });
             const sig = JSON.stringify([status, run.fetching, run.submitting, run.error, !!run.startedAt, run.endedAt != null, pend.length,
-                countText, pctText, statsText, tail, jobs.map(function (j, i) { return [j.camera, j.state, infos[i].text]; })]);
+                countText, pctText, statsText, tail, jobs.map(function (j, i) { return [j.camera, j.state, infos[i].text, queued[i]]; })]);
             if (sig === lastSig) return;
             lastSig = sig;
             box.hidden = status === 'idle' && !log.length && !run.error;
@@ -708,8 +738,15 @@ export function createRemoteInference(host) {
             sText.textContent = run.fetching ? 'Fetching…' : stt[1];
             rows.textContent = '';
             jobs.forEach(function (j, i) {
-                const r = el('div', 'inf-view'); r.dataset.view = j.camera; r.dataset.state = j.state;
+                if (wasRemoved(j)) return;   // removed from the run: the log says so
+                const r = el('div', 'inf-view inf-job');
+                r.dataset.view = j.camera; r.dataset.state = j.state;
+                if (queued[i]) r.appendChild(queueGrip({ name: j.camera, disabled: true, tip: 'Queued on the worker: it can be removed, not moved.' }));
                 r.append(el('span', 'inf-view-name', j.camera), el('span', 'inf-view-file inf-view-why', infos[i].text));
+                if (queued[i]) {
+                    r.appendChild(queueRemoveButton({ name: j.camera, tip: 'Remove from this run (cancels it on the worker before it starts)',
+                        onRemove: function () { removeQueued(j.jobId); } }));
+                }
                 rows.appendChild(r);
             });
             bar.hidden = !jobs.length;
@@ -730,7 +767,7 @@ export function createRemoteInference(host) {
     }
 
     return {
-        models, buildModels, buildViews, buildRun, sync, start, cancel, fetchAndLoad, canRun, whyNot, isRunning, onChange, refreshUi,
-        _state: function () { return { views: views, out: out, run: run, log: log, runIds: runIds, models: models }; },
+        pickModel, getAssignment, setAssignment, connected, workerVideo, buildViews, buildRun, sync, start, cancel, fetchAndLoad, canRun, whyNot, isRunning, isDone, dismiss, hasUnloaded, onChange, refreshUi,
+        _state: function () { return { views: views, out: out, run: run, log: log, runIds: runIds, assignment: assignment }; },
     };
 }

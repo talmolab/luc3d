@@ -3,7 +3,7 @@
  *
  * LUCID addition (no sleap-app counterpart: React builds its elements itself).
  */
-import { railIconSvg } from '../panel-rail-icons.js?v=21fa34ae2212';
+import { railIconSvg } from '../panel-rail-icons.js?v=34a9191559ab';
 
 /** `<tag class="cls">text</tag>`: no class when `cls` is falsy, no text when `text` is undefined. */
 export function el(tag, cls, text) {

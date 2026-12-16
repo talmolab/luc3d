@@ -23,7 +23,8 @@
  *     frames 0-9, also written at output_path): Fetch & Load Results is
  *     offered; clicking it downloads through fs.read, merges with Replace:
  *     20 predicted instances per view, the user label untouched, the old
- *     prediction on a re-inferred frame replaced; the jobs are marked fetched.
+ *     prediction on a re-inferred frame replaced; the timeline marks frames
+ *     0-9 as predicted; the jobs are marked fetched.
  *  5. Reload: completed-but-unfetched jobs come back as "Predictions ready"
  *     and Fetch & Load works after a reload; results of another session are
  *     refused with a message.
@@ -41,6 +42,11 @@
  *     behind it and traps Tab; long names keep their last 12 characters; its notice can be dismissed.
  *  8. The panel's 2 s refresh does not replace what the user is using: a focused view checkbox / model
  *     button keeps focus and stays the same element, and a click held across a refresh still lands.
+ * 12. A job still queued on the worker can be removed from the run, not moved: queued rows have a DISABLED handle
+ *     (a mouse drag on it does nothing) and a ✕, the running one neither; the ✕ asks (Esc and Keep keep it), Remove
+ *     sends `jobs.cancel {mode:"cancel"}` for THAT job only (the running one is untouched), the row leaves the
+ *     list (the log says so); the run completes with the other view and Fetch & Load merges only it. A job that started on the
+ *     worker while the dialog was open (its stream not told yet): Remove asks the worker and cancels nothing.
  *
  * Usage: node tests/e2e/connect-inference-merge.mjs   (PORT= to move its server)
  */
@@ -126,6 +132,20 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     })));
     const dbl = (name) => page.dblclick(`#remoteFileBrowser .rfb-entry[data-name="${name}"]`);
     const browserOpen = () => page.waitForSelector('#remoteFileBrowser .rfb-entry');
+    // In the Assign models… modal: Add model → the worker browser → /data/models/td.
+    const pickRemoteModel = async (checkMode) => {
+        await page.click('#infMmAddModel');
+        await browserOpen();
+        await page.evaluate(() => { document.querySelector('#remoteFileBrowser .rfb-side-item[title="/data"]').click(); });
+        await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="models"]');
+        await dbl('models'); await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="td"]');
+        await dbl('td');
+        await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="training_config.yaml"]');
+        if (checkMode) check(await page.evaluate(() => /Folders? |Choose Folder/.test(document.querySelector('#remoteFileBrowser .rfb-btn-primary').textContent)), 'directory mode: Choose Folder');
+        await page.click('#remoteFileBrowser .rfb-btn-primary');
+        await page.waitForFunction(() => !document.getElementById('remoteFileBrowser'));
+        await page.waitForSelector('#infMmModels tbody tr');
+    };
 
     console.log('\n1. Web build');
     await boot();
@@ -140,7 +160,7 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
         trackers: Array.from(document.querySelectorAll('#tabInference select')).map((s) => Array.from(s.options).map((o) => o.value))
             .find((v) => v.includes('simple')),
         why: Array.from(document.querySelectorAll('#tabInference .inf-run ~ .inf-muted')).map((e) => e.textContent).join('|'),
-        order: Array.from(document.querySelectorAll('#panelRail .panel-rail-btn')).map((b) => b.dataset.tab).slice(-2),
+        order: Array.from(document.querySelectorAll('#panelRail .panel-rail-btn')).map((b) => b.dataset.tab).slice(-3),
     }));
     check(w1.backend.length === 0 && w1.empty.hidden === false && /Connect to a worker in the Connect tab to start remote inference\./.test(w1.empty.text) && w1.selectHidden,
         'web with no worker paired: no blank select, sleap-app\'s empty-state text instead', w1);
@@ -148,7 +168,7 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     check(w1.localOnly.length >= 4 && w1.localOnly.every(Boolean),
         'settings a worker\'s track job cannot carry (Max instances, advanced tracking, Post-processing) are hidden for a remote run', w1.localOnly);
     check(w1.trackers && w1.trackers.join() === 'simple,flow', 'no Kalman tracker for a worker', w1.trackers);
-    check(w1.order.join() === 'tabInference,tabConnect', 'rail order: Inference before Connect', w1.order);
+    check(w1.order.join() === 'tabInference,tabTraining,tabConnect', 'rail order: Inference, Training, Connect', w1.order);
     await openPanel();
     check(await page.evaluate(() => document.getElementById('infRun').disabled), 'Run disabled with nothing set up');
 
@@ -180,18 +200,19 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     const rules = await store((s) => s.pairedWorkers[0].pathRules);
     check(rules.length === 1 && rules[0].local === 'rec' && rules[0].worker === '/data/sess', 'the rule is rec → /data/sess', rules);
 
-    await page.click('#infAddRemoteModel');
-    await browserOpen();
-    await page.evaluate(() => { document.querySelector('#remoteFileBrowser .rfb-side-item[title="/data"]').click(); });
-    await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="models"]');
-    await dbl('models'); await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="td"]');
-    await dbl('td');
-    await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="training_config.yaml"]');
-    check(await page.evaluate(() => /Folders? |Choose Folder/.test(document.querySelector('#remoteFileBrowser .rfb-btn-primary').textContent)), 'directory mode: Choose Folder');
-    await page.click('#remoteFileBrowser .rfb-btn-primary');
-    await page.waitForFunction(() => !document.getElementById('remoteFileBrowser'));
-    const models = await page.evaluate(() => Array.from(document.querySelectorAll('#infRemoteModels .inf-model-name')).map((e) => e.textContent));
-    check(models.join() === '/data/models/td', 'the model is a worker path', models);
+    check(await page.evaluate(() => !document.getElementById('infAssignModels').disabled), 'Assign models… is enabled once a worker is connected');
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    const mmRows = await page.evaluate(() => Array.from(document.querySelectorAll('#infMmViews tbody tr')).map((r) => r.dataset.view + '=' + r.querySelector('select').value + '@' + r.textContent));
+    check(mmRows.length === 2 && mmRows.every((r) => /=@/.test(r)) && /\/data\/sess\/cam1\/cam1\.mp4/.test(mmRows[0]),
+        'the modal lists each view with its WORKER video and no model', mmRows);
+    await pickRemoteModel(true);
+    await page.click('#infMmSelectAll');
+    await page.click('#infMmBulkAssign');
+    await page.click('#infMmApply');
+    await page.waitForFunction(() => !document.getElementById('infModelsModal'));
+    const models = await page.evaluate(() => Array.from(document.querySelectorAll('#infModelSummary .inf-model-name')).map((e) => e.textContent + '|' + e.title));
+    check(models.join() === 'td|/data/models/td', 'the model is a worker path, shown by its folder name', models);
     await page.waitForFunction(() => /^\/data\/sess/.test(document.getElementById('infOutputDir').textContent));
     check(await page.evaluate(() => document.getElementById('infOutputDir').textContent) === '/data/sess', 'output folder: the session\'s own folder on the worker');
     await page.waitForFunction(() => !document.getElementById('infRun').disabled);
@@ -249,6 +270,10 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     await page.click('#infRemoteLogExpand');
     const dlg = await page.evaluate(() => document.querySelector('#infLogDialog .inf-log-full').textContent);
     check(/\$ Remote \(2 videos\): \[/.test(dlg) && /"data_path": "\/data\/sess\/cam1\/cam1\.mp4"/.test(dlg) && /-> |→ cam1 submitted/.test(dlg), 'Expand shows the whole log: the echoed spec and the submit lines', dlg.slice(0, 200));
+    worker.log(j2.job_id, 'A line logged while the full log is open', {});
+    await page.waitForFunction(() => /\[cam2\] A line logged while the full log is open/.test(document.querySelector('#infLogDialog .inf-log-full').textContent), null, { timeout: 10000 })
+        .then(() => check(true, 'the open full log follows the run: a line logged after it opened shows up'),
+            () => check(false, 'the open full log follows the run: a line logged after it opened shows up'));
     await page.keyboard.press('Escape');
     check(await page.evaluate(() => !document.getElementById('infLogDialog') && document.getElementById('infRemoteLogCopy').hidden), 'Esc closes it; Copy Log waits for the run to end');
     check(await page.evaluate(() => document.getElementById('infFetchLoad').hidden), 'no Fetch while running');
@@ -278,12 +303,14 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
             oldPred: all(1, 'cam1').filter((i) => i.type === 'predicted' && i.getPoint(0) && i.getPoint(0)[0] === 1).length,
             fetched: m.useConnectStore.getState().trackedJobs.map((j) => j.fetchedAt != null),
             fetchBtnHidden: document.getElementById('infFetchLoad').hidden,
+            marks: Array.from({ length: 10 }, (_, f) => window.__lucid.timeline._frameMarkers.get(f) || null),
         };
     });
     check(p4.per['cam1:predicted'] === 20 && p4.per['cam2:predicted'] === 20, '20 predicted instances per view', p4.per);
     check(p4.userAt0.length === 1 && JSON.stringify(p4.userAt0[0]) === '[[11,22],[33,44]]', 'the user label is untouched (Replace)', p4.userAt0);
     check(p4.oldPred === 0, 'the old prediction on a re-inferred frame was replaced');
     check(/✓ cam1: 20 predicted instances on 10 frames/.test(p4.log), 'the log reports the merge', p4.log);
+    check(p4.marks.every((m) => m && m.hasPredicted), 'the timeline marks every frame with new predictions (0-9) right after Fetch & Load', p4.marks);
     check(p4.dirty === true, 'the project is dirty');
     check(p4.fetched.length === 2 && p4.fetched.every(Boolean), 'both jobs are marked fetched', p4.fetched);
     check(p4.fetchBtnHidden, 'Fetch & Load is gone once everything is loaded');
@@ -351,15 +378,13 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     });
     await page.waitForFunction(() => /\/data\/sess\/cam1\/cam1\.mp4/.test(document.querySelector('#infRemoteViews .inf-view[data-view="cam2"]').textContent));
     // (models are not remembered across a reload)
-    await page.click('#infAddRemoteModel');
-    await browserOpen();
-    await page.evaluate(() => { document.querySelector('#remoteFileBrowser .rfb-side-item[title="/data"]').click(); });
-    await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="models"]');
-    await dbl('models'); await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="td"]');
-    await dbl('td');
-    await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="training_config.yaml"]');
-    await page.click('#remoteFileBrowser .rfb-btn-primary');
-    await page.waitForFunction(() => !document.getElementById('remoteFileBrowser'));
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    await pickRemoteModel(false);
+    await page.click('#infMmSelectAll');
+    await page.click('#infMmBulkAssign');
+    await page.click('#infMmApply');
+    await page.waitForFunction(() => !document.getElementById('infModelsModal'));
     await page.click('#infRemoteDismiss').catch(() => {});
     await page.waitForFunction(() => !document.getElementById('infRun').disabled);
     const before = worker.jobs.size;
@@ -369,16 +394,22 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     check(await page.evaluate(() => /cam1 and cam2 point at the same file on the worker \(\/data\/sess\/cam1\/cam1\.mp4\)/.test(document.getElementById('infRemoteError').textContent)), 'the refusal names both views and the file');
 
     console.log('\n7. Esc closes the file browser');
-    await page.click('#infAddRemoteModel');
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    await page.click('#infMmAddModel');
     await browserOpen();
     await page.keyboard.press('Escape');
-    check(await page.evaluate(() => !document.getElementById('remoteFileBrowser')), 'Esc closes it');
+    check(await page.evaluate(() => !document.getElementById('remoteFileBrowser') && !!document.getElementById('infModelsModal')), 'Esc closes it (the models modal under it stays)');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('infModelsModal'));
 
     console.log('\n11. The file browser: big folders, keys, Tab, long names, notice');
     for (let i = 0; i < 250; i++) worker.addFile('/data/zbig/f' + String(i).padStart(4, '0') + '.png', i === 249 ? 'x'.repeat(5000) : 'x');
     const LONG = '2026-10-20_courtship_assay_arena_B_session_0042_proofread.v003.slp';
     worker.addFile('/data/zbig/' + LONG, 'x');
-    await page.click('#infAddRemoteModel');
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    await page.click('#infMmAddModel');
     await browserOpen();
     await page.evaluate(() => { document.querySelector('#remoteFileBrowser .rfb-side-item[title="/data"]').click(); });
     await page.waitForSelector('#remoteFileBrowser .rfb-entry[data-name="zbig"]');
@@ -421,17 +452,19 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
     } else check(false, 'a missing folder falls back with a notice (could not provoke it)');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('remoteFileBrowser'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('infModelsModal'));
 
     console.log('\n8. The 2 s refresh leaves the panel\'s controls alone');
-    await page.waitForSelector('#infRemoteModels .inf-x');
+    await page.waitForSelector('#infAssignModels');
     const keep = await page.evaluate(() => new Promise((res) => {
         const cb = document.querySelector('#infRemoteViews .inf-view[data-view="cam2"] input[type=checkbox]');
-        const rm = document.querySelector('#infRemoteModels .inf-x');
+        const rm = document.querySelector('#infAssignModels');
         cb.__mark = rm.__mark = 1;
         cb.focus();
         setTimeout(() => {
             const cb2 = document.querySelector('#infRemoteViews .inf-view[data-view="cam2"] input[type=checkbox]');
-            const rm2 = document.querySelector('#infRemoteModels .inf-x');
+            const rm2 = document.querySelector('#infAssignModels');
             res({ focus: document.activeElement === cb, sameCb: cb2 === cb, sameRm: rm2 === rm });
         }, 4600);
     }));
@@ -464,6 +497,80 @@ await runConnectE2E(9393, async ({ browser, BASE }) => {
         'a click inside the clamped card does not store its size');
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1500, height: 950 });
+
+    console.log('\n12. A queued job can be removed from the run, not moved');
+    await page.evaluate(async () => {
+        const m = await import('./pose/connect/store.js');
+        const st = m.useConnectStore.getState();
+        st.clearPathRule(st.selectedWorkerId, 'rec/cam2/cam2.mp4');
+        m.useConnectStore.setState((x) => ({ trackedJobs: x.trackedJobs.filter((j) => j.jobId !== 'other-1') }));
+    });
+    await page.click('#infRemoteDismiss').catch(() => {});
+    await page.waitForFunction(() => !document.getElementById('infRun').disabled, null, { timeout: 15000 });
+    const n12 = worker.jobs.size;
+    await page.click('#infRun');
+    await page.waitForFunction(() => document.querySelectorAll('#infRemoteJobs .inf-view .pq-remove').length === 2, null, { timeout: 15000 });
+    const [q1, q2] = [...worker.jobs.values()].slice(n12);
+    const r12 = await page.evaluate(() => Array.from(document.querySelectorAll('#infRemoteJobs .inf-view')).map((r) => {
+        const g = r.querySelector('.pq-grip');
+        return r.dataset.view + ':' + (g ? g.getAttribute('aria-disabled') + ':' + g.title : '-') + ':' + (r.querySelector('.pq-remove') ? 'x' : '-');
+    }));
+    check(r12.join() === 'cam1:true:Queued on the worker: it can be removed, not moved.:x,cam2:true:Queued on the worker: it can be removed, not moved.:x',
+        'both jobs are queued: a disabled handle ("Queued on the worker: it can be removed, not moved.") and a ✕', r12);
+    await page.locator('#infRemoteJobs').scrollIntoViewIfNeeded();
+    const gq = await page.locator('#infRemoteJobs .inf-view[data-view="cam2"] .pq-grip').boundingBox();
+    await page.mouse.move(gq.x + gq.width / 2, gq.y + gq.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(gq.x + gq.width / 2, gq.y - 40, { steps: 6 });
+    const noLine = await page.evaluate(() => !document.querySelector('#infRemoteJobs .pq-drop-line:not([hidden])') && !document.querySelector('.pq-dragging'));
+    await page.mouse.up();
+    check(noLine && (await page.evaluate(() => Array.from(document.querySelectorAll('#infRemoteJobs .inf-view')).map((r) => r.dataset.view).join())) === 'cam1,cam2',
+        'a drag on the disabled handle does nothing');
+    worker.setJobState(q1.job_id, 'running');
+    await page.waitForFunction(() => !document.querySelector('#infRemoteJobs .inf-view[data-view="cam1"] .pq-remove') && !!document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"] .pq-remove'), null, { timeout: 10000 });
+    check(true, 'the running job has no controls; the queued one keeps them');
+    const ask12 = async () => { await page.click('#infRemoteJobs .inf-view[data-view="cam2"] .pq-remove'); await page.waitForSelector('.ask-modal'); };
+    await ask12();
+    const q12 = await page.evaluate(() => document.querySelector('.ask-modal-message').textContent);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    await ask12();
+    await page.click('.ask-modal-cancel');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    await new Promise((r) => setTimeout(r, 200));
+    check(q12 === 'Remove cam2 from this run? It is queued on the worker and has not started.' && worker.jobs.get(q2.job_id).state === 'queued',
+        'the ✕ asks; Esc and Keep keep the job queued', { q12, state: worker.jobs.get(q2.job_id).state });
+    // The job starts on the worker while the dialog is open, before its stream says so: Remove asks the worker
+    // (jobs.status) and cancels nothing.
+    await ask12();
+    worker.jobs.get(q2.job_id).state = 'running';
+    const cancels0 = worker.calls.filter((c) => c.method === 'jobs.cancel').length;
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction(() => /cam2 has started/.test((document.getElementById('infRemoteLog') || {}).textContent || ''), null, { timeout: 10000 });
+    const why12 = await page.evaluate(() => document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"] .inf-view-why').textContent);
+    check(worker.calls.filter((c) => c.method === 'jobs.cancel').length === cancels0 && why12 !== 'Removed',
+        'a job that started meanwhile (the worker says running): Remove cancels nothing, the log says it has started', { why12 });
+    worker.jobs.get(q2.job_id).state = 'queued';
+    await ask12();
+    await page.click('.ask-modal-ok');
+    const t12 = Date.now();
+    while (worker.jobs.get(q2.job_id).state !== 'canceled' && Date.now() - t12 < 10000) await new Promise((r) => setTimeout(r, 100));
+    check(worker.jobs.get(q2.job_id).state === 'canceled' && worker.jobs.get(q1.job_id).state === 'running' && !worker.jobs.get(q1.job_id).cancelRequested &&
+        worker.calls.filter((c) => c.method === 'jobs.cancel').slice(-1)[0].params.job_id === q2.job_id,
+        'Remove: jobs.cancel for that job only; the running one is untouched', { q2: worker.jobs.get(q2.job_id).state, q1: worker.jobs.get(q1.job_id).state });
+    await page.waitForFunction(() => !document.querySelector('#infRemoteJobs .inf-view[data-view="cam2"]'), null, { timeout: 10000 });
+    const l12 = await page.evaluate(() => ({ listed: Array.from(document.querySelectorAll('#infRemoteJobs .inf-view')).map((r) => r.dataset.view),
+        log: document.getElementById('infRemoteLog').textContent }));
+    check(l12.listed.join() === 'cam1' && /cam2 removed from the run/.test(l12.log), 'the row leaves the list; the log says cam2 was removed', l12);
+    worker.addFile(q1.spec.output_path, PRED);
+    await worker.completeJob(q1.job_id, { predictions: PRED });
+    await page.waitForFunction(() => !document.getElementById('infFetchLoad').hidden, null, { timeout: 15000 });
+    check(await page.evaluate(() => /Complete/.test(document.querySelector('#infRemoteRun .inf-status-text').textContent)), 'the run completes with the other view');
+    await page.click('#infFetchLoad');
+    await page.waitForFunction(() => /✓ cam1/.test(document.getElementById('infRemoteLog').textContent), null, { timeout: 60000 });
+    const f12 = await page.evaluate(() => ({ log: document.getElementById('infRemoteLog').textContent, fetchHidden: document.getElementById('infFetchLoad').hidden }));
+    check(!/✓ cam2/.test(f12.log) && f12.fetchHidden, 'Fetch & Load merges only cam1 (the removed view is never fetched)', f12);
+    await page.click('#infRemoteDismiss');
 
     console.log('\n9. A failed job says why; Forget leaves no stale "ready"');
     await page.evaluate(async () => {

@@ -24,23 +24,24 @@
 
 // Pinned to 6.6.1 — keep in sync with the dockview.css pin in index.html and the
 // import in ui/sessions-panes.js (see CLAUDE.md › Dependencies).
-import { noteProgress } from './progress-delta.js?v=21fa34ae2212';
+import { noteProgress } from './progress-delta.js?v=34a9191559ab';
 import { DockviewComponent, themeDark } from 'https://cdn.jsdelivr.net/npm/dockview-core@6.6.1/+esm';
 
-import { state, videoController, getActiveSession } from './app-state.js?v=21fa34ae2212';
-import { Viewport3D } from './viewport3d.js?v=21fa34ae2212';
+import { state, videoController, getActiveSession } from './app-state.js?v=34a9191559ab';
+import { Viewport3D } from './viewport3d.js?v=34a9191559ab';
+import { applyShownFrames } from './view-frame-3d.js?v=34a9191559ab';
 import {
     drawFrameOverlays, drawLegend, drawViewNameLabel, getTrackColor, getGroupColor,
     TRAIL_SHADES, DEFAULT_TRAIL_SHADE, trailShadeFor,
-} from './overlays.js?v=21fa34ae2212';
-import { getVisibilitySettings, fillLazyReprojections } from './rendering.js?v=21fa34ae2212';
+} from './overlays.js?v=34a9191559ab';
+import { getVisibilitySettings, fillLazyReprojections } from './rendering.js?v=34a9191559ab';
 import {
     getInstanceGroupsForFrame,
     ensureLazyFrameData,
     ensureLazyTrailWindow,
     sessionHasCalibration,
-} from '../pose/triangulation.js?v=21fa34ae2212';
-import { setStatus } from '../import-export/save-load.js?v=21fa34ae2212';
+} from '../pose/triangulation.js?v=34a9191559ab';
+import { setStatus } from '../import-export/save-load.js?v=34a9191559ab';
 
 import {
     TILE_3D, RES_PRESETS, RES_CUSTOM, MAX_OUT_DIM,
@@ -50,17 +51,17 @@ import {
     defaultOverlayExportSettings, applyStoredSettings, saveOverlayExportSettings,
     overlayOptionsFrom, seedLayoutPlan,
     distributeAxisSizes, SASH_SHARE_FAR,
-} from './overlay-export-layout.js?v=21fa34ae2212';
-import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=21fa34ae2212';
-import { fileSystemAccessHint } from './browser-hints.js?v=21fa34ae2212';
-import { askConfirm } from './ask.js?v=21fa34ae2212';
+} from './overlay-export-layout.js?v=34a9191559ab';
+import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=34a9191559ab';
+import { fileSystemAccessHint } from './browser-hints.js?v=34a9191559ab';
+import { askConfirm } from './ask.js?v=34a9191559ab';
 // The main window's per-camera display settings. `ui/video-filters.js` imports NO
 // project modules, so this adds no cycle — and going through the SAME
 // `buildVideoFilter` the live canvases use is what stops the export drifting from
 // what the user sees (`applyVideoFilters` in ui/sessions-panes.js).
 import {
     buildVideoFilter, getSessionBrightness, getSessionContrast, getSessionRotation,
-} from './video-filters.js?v=21fa34ae2212';
+} from './video-filters.js?v=34a9191559ab';
 
 // Re-exported so callers/tests have one import site for the feature.
 export { TILE_3D };
@@ -743,6 +744,8 @@ export function showOverlayExportModal() {
                 skeletonNodeShape: attr('vis3dNodeStyle', 'circle'),
                 preserveDrawingBuffer: true,
             });
+            // The frame the main 3D view shows: the user's origin, else the cage floor.
+            applyShownFrames(vp3d, session);
             vp3d.setFrame(getInstanceGroupsForFrame(previewFrame));
             // `fitToScene` needs the real viewport aspect, and dockview sizes the
             // panel after `init`. Fitting too early frames the scene for a
@@ -1044,7 +1047,7 @@ export function showOverlayExportModal() {
      *
      * ZOOM FIDELITY — magnification and pan centre match the main window; the
      * visible CROP cannot. The main window's crop is produced by `.video-cell`'s
-     * `overflow:hidden` at the cell's aspect; an export tile has its own aspect, so a
+     * `overflow:clip` at the cell's aspect; an export tile has its own aspect, so a
      * wider tile simply shows more video. At high zoom near a frame edge that means
      * black past the edge, exactly as the main window would show if its cell were
      * that shape. This is inherent to honouring zoom in a differently-shaped box.

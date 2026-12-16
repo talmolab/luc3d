@@ -33,8 +33,8 @@ import { acquireBrowserLock } from '../../scripts/browser-lock.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const DATASET = process.env.DATASET ||
-    '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/20260713_174659-194366_05mice_flippers';
+const DATASET = process.env.DATASET;
+if (!DATASET) { console.error('Set DATASET=<session folder> (e.g. a 5-mouse, 8-camera recording)'); process.exit(2); }
 const NANIMALS = String(process.env.NANIMALS || 5);
 const SETTING_A = JSON.parse(process.env.SETTING_A || '{"matchGate":1}');
 const SETTING_B = JSON.parse(process.env.SETTING_B || '{"matchGate":0}');
