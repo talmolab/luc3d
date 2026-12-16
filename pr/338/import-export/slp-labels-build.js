@@ -16,18 +16,18 @@
  *   import-export/{slp-provenance, detection-labels, outside-frames, kept-suggestions, unopened-sessions}.js,
  *   pose/pose-data.js
  */
-import { someValidPoint3d } from '../pose/pose-data.js?v=707b559463ee';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=707b559463ee';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=707b559463ee';
-import { writePlaneMetadata } from './plane-metadata.js?v=707b559463ee';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=707b559463ee';
-import { buildSaveProvenance } from './slp-provenance.js?v=707b559463ee';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=707b559463ee';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=707b559463ee';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=707b559463ee';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=707b559463ee';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=707b559463ee';
-import { imageListOf, imageListSioVideo } from './image-list-video.js?v=707b559463ee';
+import { someValidPoint3d } from '../pose/pose-data.js?v=2f75551869e3';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=2f75551869e3';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=2f75551869e3';
+import { writePlaneMetadata } from './plane-metadata.js?v=2f75551869e3';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=2f75551869e3';
+import { buildSaveProvenance } from './slp-provenance.js?v=2f75551869e3';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=2f75551869e3';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=2f75551869e3';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=2f75551869e3';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=2f75551869e3';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=2f75551869e3';
+import { imageListOf, imageListSioVideo } from './image-list-video.js?v=2f75551869e3';
 
 /** Keypoints per pooled column chunk in `makePooledSioInstances`. */
 var SIO_POOL_CHUNK_POINTS = 65536;

@@ -2141,10 +2141,14 @@ export class Session {
      * evicted. The SLP exporters use the same plan, so an export writes the same
      * tracks whether or not the command was run. Changes nothing.
      *
+     * @param {{withTrackless?: boolean}} [opts] `withTrackless`: also count the
+     *   identities only trackless instances carry (on their group, or on an
+     *   ungrouped resident instance), which `frameIdentityMap` cannot name
+     *   (luc3d #111). Only "Propagate IDs → Tracks" asks for it.
      * @returns {{names: string[], idToTrackIdx: Map<number, number>}} `names` is
      *   empty when no identity is assigned.
      */
-    identityTrackPlan() {
+    identityTrackPlan(opts) {
         var usedSet = new Set();
         for (var idVal of this.frameIdentityMap.values()) {
             if (idVal != null && idVal >= 0) usedSet.add(idVal);
@@ -2158,18 +2162,20 @@ export class Session {
         // it, `idToTrackIdx` has no entry, and step 3 has nothing to assign even
         // once it asks: "Propagate IDs → Tracks" reported success and created no
         // track for that ID (luc3d #111).
-        for (var [, groupsUsed] of this.instanceGroups) {
-            for (var guI = 0; guI < groupsUsed.length; guI++) {
-                var gUsed = groupsUsed[guI];
-                if (gUsed.identityId != null && gUsed.identityId >= 0) usedSet.add(gUsed.identityId);
+        if (opts && opts.withTrackless) {
+            for (var [, groupsUsed] of this.instanceGroups) {
+                for (var guI = 0; guI < groupsUsed.length; guI++) {
+                    var gUsed = groupsUsed[guI];
+                    if (gUsed.identityId != null && gUsed.identityId >= 0) usedSet.add(gUsed.identityId);
+                }
             }
-        }
-        for (var [, fgUsed] of this.frameGroups) {
-            for (var [, ulUsed] of fgUsed.unlinkedInstances) {
-                for (var uuI = 0; uuI < ulUsed.length; uuI++) {
-                    var instUsed = ulUsed[uuI].instance;
-                    if (!instUsed || (instUsed.trackIdx != null && instUsed.trackIdx >= 0)) continue;
-                    if (instUsed.identityId != null && instUsed.identityId >= 0) usedSet.add(instUsed.identityId);
+            for (var [, fgUsed] of this.frameGroups) {
+                for (var [, ulUsed] of fgUsed.unlinkedInstances) {
+                    for (var uuI = 0; uuI < ulUsed.length; uuI++) {
+                        var instUsed = ulUsed[uuI].instance;
+                        if (!instUsed || (instUsed.trackIdx != null && instUsed.trackIdx >= 0)) continue;
+                        if (instUsed.identityId != null && instUsed.identityId >= 0) usedSet.add(instUsed.identityId);
+                    }
                 }
             }
         }
@@ -2257,7 +2263,7 @@ export class Session {
         var self = this;
 
         // 1. Which identities are assigned, and the track each one becomes.
-        var plan = this.identityTrackPlan();
+        var plan = this.identityTrackPlan({ withTrackless: true });
         var newTracks = plan.names;
         var idToTrackIdx = plan.idToTrackIdx;   // identityId → new trackIdx
         if (!newTracks.length) return { tracks: 0, instances: 0, lazyErrorRows: 0, ambiguousRawKeys: 0 };

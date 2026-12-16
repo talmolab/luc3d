@@ -14,8 +14,8 @@
  * @module slp-image-save
  */
 
-import { EmbeddedVideoDecoder } from '../loading/video.js?v=707b559463ee';
-import { scratchFileName } from '../loading/slp-scratch-file.js?v=707b559463ee';
+import { EmbeddedVideoDecoder } from '../loading/video.js?v=2f75551869e3';
+import { scratchFileName } from '../loading/slp-scratch-file.js?v=2f75551869e3';
 
 const READ_BYTES = 8 * 1024 * 1024;
 const SLICE_BYTES = 32 * 1024 * 1024;
@@ -121,7 +121,7 @@ export function addImagesToSlp(labelsBytes, plan, opts) {
     });
     const sourceBytes = sources.reduce((total, file) => total + file.size, 0);
     const scratchName = scratchFileName();
-    const worker = new Worker(new URL('../loading/slp-image-save-worker.js?v=707b559463ee', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('../loading/slp-image-save-worker.js?v=2f75551869e3', import.meta.url), { type: 'module' });
 
     return new Promise((resolve, reject) => {
         let answer = null;
