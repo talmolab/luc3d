@@ -25,8 +25,8 @@
  *
  * Run: node tests/e2e/stamped-build.mjs
  */
-import { chromium } from 'playwright';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,7 +34,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8277);
 const TOKEN = 'e2etest0001';
 const RELEASE = 'v9.8.7';
 let fails = 0;
@@ -42,6 +41,8 @@ const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fa
 
 // ---- build the artifact: the tracked files of the working tree, stamped
 const site = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-stamped-'));
+const server = await startServer(site);
+const PORT = server.port;
 const files = execFileSync('git', ['ls-files', '-z'], { cwd: repoRoot }).toString().split('\0').filter(Boolean);
 for (const f of files) {
     const src = path.join(repoRoot, f);
@@ -59,9 +60,6 @@ const preloads = graph.local.map(u => new URL(u, `http://localhost:${PORT}/`));
 check(preloads.length > 100 && graph.missing.length === 0 && preloads.every(u => u.searchParams.get('v') === TOKEN),
     `modulepreload: ${preloads.length} same-site + ${graph.remote.length} CDN links, all stamped${graph.missing.length ? ' — missing: ' + graph.missing.join(', ') : ''}`);
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: site, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
-
 /**
  * Same-site code LOADS (script / stylesheet / worker requests — not `fetch()`es of
  * source text, which some browser tests do to read a module's code) — and the
@@ -78,14 +76,14 @@ function audit(reqs) {
 
 let browser;
 try {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     // ---- 2 + 3: the app
     const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
     const errs = [], urls = [];
     page.on('pageerror', e => errs.push(String(e).slice(0, 300)));
     page.on('request', r => urls.push({ url: r.url(), type: r.resourceType() }));
     await page.goto(`http://localhost:${PORT}/index.html`);
-    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, { timeout: 30000 });
+    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 30000 });
     // ---- 5: at ready, every same-site module requested is a preload or one of index.html's own tags
     const atReady = urls.map(r => new URL(r.url)).filter(u => u.host === `localhost:${PORT}` && /\.m?js$/.test(u.pathname));
     const tags = new Set(['/app.js', '/lib/h5wasm/h5wasm.iife.js']);
@@ -122,7 +120,7 @@ try {
     tp.on('request', r => turls.push({ url: r.url(), type: r.resourceType() }));
     tp.on('console', m => { if (m.text().startsWith('  FAIL:')) tfails.push(m.text()); });
     await tp.goto(`http://localhost:${PORT}/tests/test-runner.html`);
-    await tp.waitForFunction(() => { const el = document.querySelector('.test-summary'); return el && /\d+\s*\/\s*\d+/.test(el.textContent); }, { timeout: 120000 });
+    await tp.waitForFunction(() => { const el = document.querySelector('.test-summary'); return el && /\d+\s*\/\s*\d+/.test(el.textContent); }, null, { timeout: 120000 });
     const summary = (await tp.textContent('.test-summary')).replace(/\s+/g, ' ').trim();
     const m = summary.match(/(\d+)\s*\/\s*(\d+)/);
     check(m && m[1] === m[2] && +m[2] > 1000 && tfails.length === 0, `browser suite on the stamped copy: ${summary}${tfails.length ? ' — ' + tfails.slice(0, 3).join(' | ') : ''}`);

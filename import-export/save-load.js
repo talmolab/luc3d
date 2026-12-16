@@ -8,16 +8,19 @@
 import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
-    toBoxedPoints3d, someValidPoint3d, pooledPoints3d,
+    toBoxedPoints3d, pooledPoints3d,
 } from '../pose/pose-data.js';
+import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js';
 import {
     getInstanceGroupsForFrame, storeReprojectedInstances, reprojectPoints,
 } from '../pose/triangulation.js';
-import { OnDemandVideoDecoder } from '../loading/video.js';
+import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js';
+import { readBlobRange } from '../loading/cold-read-guard.js';
 import { createDemoSkeleton } from '../demo-data.js';
 import {
-    pickFiles, parseCalibrationJSON, buildSlpLabelsAllViews,
+    pickFiles, parseCalibrationJSON,
 } from './file-io.js';
+import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
@@ -25,8 +28,8 @@ import {
 } from '../ui/app-state.js';
 import {
     autoAssignVideosToCameras, forceVideoSelection, showParentDirMatchSummary,
-    forceVideoSelectionWithFolder, createViewForVideoFile, updateTotalFrames,
-    rebuildVideoController, fitCanvasesToCells,
+    forceVideoSelectionWithFolder, folderPickerStartFor, createViewForVideoFile, updateTotalFrames,
+    adoptLabeledFrameCount, rebuildVideoController, fitCanvasesToCells,
 } from '../loading/session-loader.js';
 import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js';
 import { updateInfoPanel } from '../ui/info-panel.js';
@@ -36,6 +39,8 @@ import {
 } from '../pose/initialization.js';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js';
+import { slpHasEmbeddedImages } from './slp-import.js';
+import { fitTimelineToData } from '../ui/timeline-controller.js';
 import { handleLoadSlpFile } from './slp-import.js';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
@@ -43,11 +48,24 @@ import {
 } from './slp-streaming-write.js';
 import { SioLazyLoader } from '../loading/sio-lazy-loader.js';
 import { getLoadingProgressModal } from '../ui/loading-progress-modal.js';
-import { showLoading, hideLoading } from '../ui/loading-overlay.js';
+import {
+    showLoading, hideLoading, showLoadingProgress, createProgressPacer, yieldToPaint,
+} from '../ui/loading-overlay.js';
 import { clearReadout } from '../ui/frame-readout.js';
 import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js';
+import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js';
+import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js';
 import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js';
+import { buildSaveProvenance } from './slp-provenance.js';
+import { withUnopenedSessions } from './unopened-sessions.js';
+import { buildProjectSlpLabels } from './slp-labels-build.js';
+import { withCompactSave } from './compact-save.js';
+import { showCompactSaveModal } from '../ui/compact-save-modal.js';
 import { fileSystemAccessHint } from '../ui/browser-hints.js';
+import { readImagesFromSavedFile } from './slp-import.js';
+import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js';
+import { saveStartFolder } from '../loading/recording-folder.js';
+import { setPageDirty, setPageProject } from '../ui/page-title.js';
 
 /**
  * Confirmation modal shown when the user starts loading a real session while
@@ -123,6 +141,7 @@ export function newProject(force) {
     // Drop the "imported 3D points without a session" marker — a full reset
     // erases any such overlay (including the skeleton) by design.
     state.has3dImportWithoutSession = false;
+    setPageProject(null);
 
     // Detach interaction handlers from old canvases
     if (interactionManager) {
@@ -137,13 +156,20 @@ export function newProject(force) {
     state.isPlaying = false;
     setVideoController(null);
 
-    // Close lazy loader if active
-    if (state.session && state.session.lazyLoader) {
-        state.session.lazyLoader.close();
-    }
+    // Close every session's lazy loader (the active one, and any other session
+    // of a multi-session project).
+    var closing = state.sessions.slice();
+    if (state.session && closing.indexOf(state.session) < 0) closing.push(state.session);
+    closing.forEach(function (s) { if (s && s.lazyLoader) s.lazyLoader.close(); });
 
-    // Clear session and annotation data
+    // Clear session and annotation data. The session LIST too: a session left
+    // in it stayed on the session strip, and the next folder loaded was added
+    // to it as a second session of the old project.
     state.session = null;
+    state.sessions = [];
+    state.activeSessionIdx = 0;
+    // File ▸ Save must not write the new project over the old one's file.
+    state.slpFileHandle = null;
     state.currentFrame = 0;
     state.totalFrames = 0;
     state.fps = 30;
@@ -155,6 +181,7 @@ export function newProject(force) {
 
     // Clear views and video files
     state.views = [];
+    closeEmbeddedFrames(state);
     state.videoFiles = [];
 
     // Define Planes state is project-scoped and lives on a module singleton,
@@ -174,11 +201,14 @@ export function newProject(force) {
     paneManager.clearAll();
     var stripList = document.getElementById('viewStripList');
     if (stripList) stripList.innerHTML = '';
+    if (document.getElementById('sessionStripList')) populateSessionStrip();
+    // Nothing is open, so nothing is unsaved.
+    clearDirty();
 
     // Reset frame counter display
     clearReadout();
     var fpsEl = document.getElementById('fpsDisplay');
-    if (fpsEl) fpsEl.textContent = '30.0 fps';
+    if (fpsEl) { fpsEl.textContent = '30.0 fps'; fpsEl.title = ''; }
 
     // Reset seekbar
     var seekbar = document.getElementById('seekbar');
@@ -275,6 +305,12 @@ export function newProject(force) {
  * @returns {boolean} true when serialization is safe to proceed
  */
 function assertJsonSaveCoversProject(session) {
+    var evictedMsg = evictedSessionsRefusal(session ? [session] : []);
+    if (evictedMsg) {
+        console.error('[save-load] ' + evictedMsg);
+        setStatus(evictedMsg, 'error');
+        return false;
+    }
     var loader = session && session.lazyLoader;
     if (!loader) return true;                       // fully-resident project: fine
     var total = loader.nFrames || 0;
@@ -308,6 +344,9 @@ function serializeSessionFrames(session) {
             if (group.usedCameras) {
                 groupData.usedCameras = Array.from(group.usedCameras);
             }
+            // Temporal Smoothing's source (smoothing-metadata.js), only when smoothed.
+            var _unsmoothed = smoothingSourceFor(group);
+            if (_unsmoothed) groupData.unsmoothedPoints3d = toBoxedPoints3d(_unsmoothed);
             for (var [camName, inst] of group.instances) {
                 var instData = {
                     points: inst.toPointsArray(),
@@ -351,19 +390,19 @@ function serializeSessionFrames(session) {
 
 async function ensureSleapIO() {
     if (window.SleapIO) return window.SleapIO;
-    var mod = await import('./lib/sleap-io/index.browser.js');
+    // Relative to THIS module (import-export/), not the page — hence `../`.
+    var mod = await import('../lib/sleap-io/index.browser.js');
     window.SleapIO = mod;
     return mod;
 }
 
 export function markDirty() {
-    // Per-session dirty (active-session memory model): the switch-away save
-    // prompt and safe lazy-eviction key off THIS flag, so it must be set even
-    // when the global flag is already true from another session.
+    // Which sessions have unsaved changes, as well as whether any does: set it
+    // even when the global flag is already true from another session.
     if (state.session) state.session.isDirty = true;
     if (state.isDirty) return;
     state.isDirty = true;
-    document.title = '\u2022 Lucid';
+    setPageDirty(true);
     var saveDot = document.getElementById('saveDirtyDot');
     if (saveDot) saveDot.style.display = 'inline-block';
 }
@@ -377,7 +416,7 @@ export function clearDirty() {
     } else if (state.session) {
         state.session.isDirty = false;
     }
-    document.title = 'Lucid';
+    setPageDirty(false);
     var saveDot = document.getElementById('saveDirtyDot');
     if (saveDot) saveDot.style.display = 'none';
 }
@@ -548,34 +587,289 @@ export function getCageLimitBytes() {
 // known to work is what the old heuristic did wrong.
 var CAGE_WARN_FRACTION = 0.85;
 
+/**
+ * Whether `buildSlpBytes` will take the memory-bounded streaming path: every
+ * session lazily loaded, and the vendored streaming writer present. Shared with
+ * the Save progress card, which needs to know the steps before they start.
+ */
+function isStreamingSave(sessionsToExport, SIO) {
+    return sessionsToExport.length > 0 && !!SIO && typeof SIO.openSlpWriter === 'function' &&
+        sessionsToExport.every(function (s) { return !!s.lazyLoader; });
+}
+
+function sessionsToSave() {
+    return state.sessions.length > 0 ? state.sessions : [state.session];
+}
+
+/**
+ * The words refusing to save `sessions` when one was evicted on purpose
+ * (`commitSessionForMultiSessionSave` without `keepLoaded`), or null. Nothing is
+ * left of its poses or groups but what the file it came from holds, so no writer
+ * can include it. Nothing in the app evicts a session any more; this is what keeps
+ * a caller that does from then saving it empty.
+ */
+function evictedSessionsRefusal(sessions) {
+    var evicted = sessions.filter(function (s) { return s && s.lazyEvicted; });
+    if (evicted.length === 0) return null;
+    return 'Cannot save: ' + evicted.map(function (s) { return '"' + (s.name || 'unnamed session') + '"'; }).join(', ') +
+        (evicted.length > 1 ? ' are' : ' is') + ' no longer loaded, so saving would write ' +
+        (evicted.length > 1 ? 'them' : 'it') + ' with no poses. Open the project again, then save.';
+}
+
+/**
+ * Why `sessions` must not be saved at all, in words for the status bar, or null.
+ * `streaming` says the save would take the streaming path, which writes every
+ * frame of every session.
+ *
+ * MIXED PROJECT. The eager builder iterates only the RESIDENT `frameGroups`,
+ * which is correct for a fully-resident project and silently catastrophic for a
+ * lazy one. The streaming path requires EVERY session to be lazy, so a project
+ * with one lazy session and one hand-labeled session goes eager — and would write
+ * a structurally valid .slp containing the resident handful of the lazy session's
+ * frames (31 of 180,210 in the measured case) with no error. Same precedent as
+ * `assertJsonSaveCoversProject` above. Sessions that are merely SMALL are
+ * unaffected: a non-lazy session has every frame resident by definition.
+ */
+function saveRefusal(sessions, streaming) {
+    var evictedMsg = evictedSessionsRefusal(sessions);
+    if (evictedMsg) return evictedMsg;
+    if (streaming) return null;
+    var truncated = [];
+    for (var i = 0; i < sessions.length; i++) {
+        var s = sessions[i];
+        var loader = s && s.lazyLoader;
+        if (!loader) continue;
+        var total = loader.nFrames || 0;
+        var resident = s.frameGroups ? s.frameGroups.size : 0;
+        if (total > 0 && resident < total) {
+            truncated.push('"' + (s.name || 'session ' + i) + '" (' +
+                resident.toLocaleString('en-US') + ' of ' + total.toLocaleString('en-US') + ' frames in memory)');
+        }
+    }
+    if (truncated.length === 0) return null;
+    return 'Cannot save: this project mixes lazily-loaded and fully-loaded sessions, and the combined ' +
+        'save can only write frames that are in memory: ' + truncated.join('; ') + '. Saving would drop ' +
+        'the rest. File ▸ Export SLEAP File Per Session writes the 2D poses of the session on screen.';
+}
+
+/**
+ * The check `quickSave` and `saveProjectSlp` run before anything else, the save
+ * picker above all (picking an existing file can already empty it). Says why in
+ * the status bar and returns true when the save must not start.
+ */
+function refuseSave() {
+    var sessions = sessionsToSave();
+    var refusal = saveRefusal(sessions, sessions.every(function (s) { return !!(s && s.lazyLoader); }));
+    if (!refusal) return false;
+    console.error('[save-slp] ' + refusal);
+    setStatus(refusal, 'error');
+    return true;
+}
+
+/** The views of `session`: on screen for the active one, its stash otherwise. */
+function sessionViewsForSave(session) {
+    if (session === state.session) return state.views || [];
+    return session._views || [];
+}
+
+/**
+ * The video files of `session`: by its `videoFileIndices`, or — for a session
+ * whose videos were loaded with File ▸ Load Videos, which tags `vf.sessionIdx`
+ * but does not index them — by that tag.
+ */
+function sessionVideoFilesForSave(session) {
+    var vfs = state.videoFiles || [];
+    var idxs = session.videoFileIndices || [];
+    if (idxs.length > 0) {
+        return idxs.map(function (i) { return vfs[i]; }).filter(Boolean);
+    }
+    var si = state.sessions.indexOf(session);
+    return vfs.filter(function (vf) { return vf && vf.sessionIdx === si; });
+}
+
+// ---- The Save progress card ----
+// Save used to say only "Saving..." / "Building SLP..." in the status bar while
+// it held the main thread for up to minutes on a large project — and in Brave,
+// whose save dialog cannot open until the whole file is built, the app simply
+// looked idle after File > Save. It now shows the shared progress card
+// (ui/loading-overlay.js, the one Track All and Triangulate All use), titled
+// "Save", one step per stage of the write. The card's layer also blocks clicks,
+// so nothing can edit the project while it is being written.
+var SAVE_STEP_LABELS = {
+    refs: 'Collecting 3D groups',          // counted, over grouped frames
+    header: 'Writing 3D groups and points',
+    frames: 'Writing 2D poses',
+    images: 'Copying images',              // counted, over images
+    finish: 'Finishing the file',
+    eager: 'Writing the file',
+    download: 'Opening the save dialog',
+};
+
+/**
+ * The step list a save will report, in order: the streaming path's four stages
+ * or the eager path's one, then copying a project's embedded images into the file,
+ * plus Brave's download hand-off.
+ */
+function saveSteps(streaming, download, images) {
+    var steps = streaming ? ['refs', 'header', 'frames'] : ['eager'];
+    if (images) steps.push('images');
+    if (streaming || images) steps.push('finish');
+    if (download) steps.push('download');
+    return steps;
+}
+
+/** Whether the project being saved holds embedded images, which a save copies into the file. */
+function projectHasImages() {
+    return sessionsToSave().some(function (s) { return s && anyEmbeddedVideo(sessionVideoFilesForSave(s)); });
+}
+
+/** A file name for a save: SLEAP's name for a file with its images in it, when this one has them. */
+function suggestedSaveName() {
+    var stem = 'project';
+    if (state.sessions.length === 1 && state.session.name) {
+        stem = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+    }
+    return stem + (projectHasImages() ? '.pkg.slp' : '.slp');
+}
+
+/**
+ * The `onProgress(stage, done, total, unit)` hook the save paths call (see
+ * `buildSessionSlpBytesStreaming`). A counted stage moves the bar (repainting
+ * at most every `PROGRESS_INTERVAL_MS`); an uncounted one shows the spinner
+ * with its step — those stages hold the main thread inside the vendored
+ * writer, and the CSS spinner keeps turning there, so the card still says the
+ * app is working. Every call that changes what the card shows returns a
+ * promise for the next paint, so the step is on screen BEFORE the work starts.
+ * `progress.disk(bytes)` reports the write to the picked file: a bar in MB (KB under 1 MB)
+ * once `progress.diskTotal(bytes)` gave the file's size (the streaming path
+ * learns it from the finished in-memory file, `finalizeProjectWriter`; the
+ * eager one from its bytes), else a running MB count. It stays on the last
+ * step (Finishing the file / Writing the file). `progress.closing()` shows
+ * the browser's close() as a spinner: it reports no progress (Chrome moves
+ * its swap file into place, reading it back on a network share), so the bar
+ * does not pretend to.
+ */
+/** The eager save's write size per chunk (the streaming writer's default too). */
+var DISK_CHUNK_BYTES = 8 * 1024 * 1024;
+
+function createSaveProgress(steps) {
+    var pacer = createProgressPacer();
+    var shown = null;
+    function opts(stage, unit) {
+        return { title: 'Save', step: steps.indexOf(stage) + 1, steps: steps.length, unit: unit };
+    }
+    var progress = function (stage, done, total, unit) {
+        if (steps.indexOf(stage) < 0) return null;
+        if (total == null) {
+            shown = stage;
+            showLoading(SAVE_STEP_LABELS[stage] + '…', opts(stage));
+            return yieldToPaint();
+        }
+        var fresh = shown !== stage;
+        if (!fresh && done < total && !pacer.due()) return null;
+        shown = stage;
+        showLoadingProgress(SAVE_STEP_LABELS[stage], done, total, opts(stage, unit || 'frames'));
+        return pacer.yield();
+    };
+    var diskStep = steps[steps.length - 1];
+    var diskTotal = 0;
+    var diskShown = false;
+    // The unit the file's size reads well in: KB under 1 MB, MB to one
+    // decimal under 10 MB, whole MB above (a 25 KB file must not read 0/0 MB).
+    function diskUnit() { return diskTotal > 0 && diskTotal < 1048576 ? 'KB' : 'MB'; }
+    function mb(bytes) {
+        if (diskUnit() === 'KB') return Math.round(bytes / 1024);
+        var v = bytes / 1048576;
+        return diskTotal > 0 && diskTotal < 10 * 1048576 ? Math.round(v * 10) / 10 : Math.round(v);
+    }
+    progress.diskTotal = function (bytes) { diskTotal = bytes > 0 ? bytes : 0; };
+    progress.disk = function (bytes) {
+        var last = diskTotal > 0 && bytes >= diskTotal;
+        if (diskShown && !last && !pacer.due()) return null;
+        diskShown = true;
+        if (diskTotal > 0) {
+            showLoadingProgress('Writing to disk', mb(Math.min(bytes, diskTotal)), mb(diskTotal), opts(diskStep, diskUnit()));
+        } else {
+            showLoading('Writing to disk: ' + mb(bytes).toLocaleString('en-US') + ' MB…', opts(diskStep));
+        }
+        return pacer.yield();
+    };
+    progress.closing = function () {
+        var o = opts(diskStep);
+        o.detail = 'the browser shows no progress while it puts the file in place (slow on a network share)';
+        showLoading('Closing the file…', o);
+        return yieldToPaint();
+    };
+    return progress;
+}
+
 async function buildSlpBytes(opts) {
     opts = opts || {};
     await ensureSleapIO();
     var SIO = window.SleapIO;
+    var onProgress = opts.onProgress || null;
 
-    var allLabeledFrames = [];
-    var allVideos = [];
-    var allSessions = [];
-    var allSkeletons = [];
-    var allTracks = [];
-    var allIdentities = [];
-    var seenSkeletonNames = new Set();
-    var seenTrackNames = new Set();
+    var sessionsToExport = sessionsToSave();
 
-    var sessionsToExport = state.sessions.length > 0 ? state.sessions : [state.session];
+    // Before anything changes. `quickSave` and `saveProjectSlp` have asked already;
+    // this one knows the streaming writer is really there.
+    var refusal = saveRefusal(sessionsToExport, isStreamingSave(sessionsToExport, SIO));
+    if (refusal) {
+        console.error('[save-slp] ' + refusal);
+        setStatus(refusal, 'error');
+        throw new Error(refusal);
+    }
+
+    // Every path below writes one video per `session.cameras` entry and picks
+    // the views, videos and poses to write by that list — a view or pose whose
+    // camera is missing is dropped without a word. An uncalibrated session
+    // could have none at all (a folder loaded without calibration.toml), and
+    // saved as an EMPTY .slp ("Saved (0.0 MB)"). Give it its placeholder
+    // cameras first. Sessions with a real calibration are left untouched, so
+    // their bytes do not change.
+    for (var _pci = 0; _pci < sessionsToExport.length; _pci++) {
+        var _pcs = sessionsToExport[_pci];
+        if (!_pcs) continue;
+        var _pcAdded = ensurePlaceholderCameras(_pcs, sessionViewsForSave(_pcs), sessionVideoFilesForSave(_pcs));
+        if (_pcAdded.length > 0) {
+            console.log('[save-slp] Session "' + (_pcs.name || _pci) + '" has no calibration: placeholder camera(s) for',
+                _pcAdded.join(', '));
+        }
+    }
+
+    // A project with embedded images: each path below writes the labels as usual, to
+    // bytes rather than the sink, then the images go in (`slp-image-save.js`). The plan
+    // is left in `opts.images`: the caller has the project read them from the saved file.
+    var hasImages = projectHasImages();
+    var imagePlan = opts.images || [];
+    var withImages = function (labelsBytes) {
+        return addImagesToSlp(labelsBytes, imagePlan, {
+            sink: opts.sink, onProgress: onProgress, scratch: globalThis.__lucidSaveScratch || null,
+        });
+    };
+    // The labels' own last step: finishing comes after the images.
+    var labelsProgress = hasImages && onProgress
+        ? function (stage, done, total, unit) { return stage === 'finish' ? null : onProgress(stage, done, total, unit); }
+        : onProgress;
+    var noteStreamedImages = function (ctx, written) {
+        written.forEach(function (w) {
+            noteEmbeddedVideos(w.refGraph.sioSession, sessionVideoFilesForSave(w.session), imagePlan);
+        });
+        adoptEmbeddedVideos(SIO, imagePlan, ctx.allVideos);
+    };
 
     // Large lazy prediction sessions: build the file INCREMENTALLY via sleap-io.js's
     // streaming writer so the whole ~108k×N-frame graph is never resident and no
     // unvisited frame is dropped (the eager path below iterates only the resident
     // `frameGroups`). Requires EVERY session to be lazy-loaded — a mixed project
-    // (some hand-labeled, some lazy) falls through to the eager path below.
+    // (some hand-labeled, some lazy) is refused above, unless its lazy sessions
+    // happen to have every frame in memory.
     // When `opts.sink` is given, the finished bytes stream straight to it (e.g. a
     // `FileSystemWritableFileStream`) instead of being materialized as one big
     // `Uint8Array` — for a multi-GB multi-session project that in-memory copy is
     // itself a meaningful chunk of peak memory on top of whatever the sessions
     // themselves haven't been reclaimed yet. Returns `null` when streamed to a sink.
-    if (sessionsToExport.length > 0 && SIO && typeof SIO.openSlpWriter === 'function' &&
-        sessionsToExport.every(function (s) { return !!s.lazyLoader; })) {
+    if (isStreamingSave(sessionsToExport, SIO)) {
 
         if (!opts.skipSizeWarning) {
             var estBytes = estimateSaveCagePressureBytes(sessionsToExport);
@@ -606,124 +900,47 @@ async function buildSlpBytes(opts) {
             });
             console.log('[save-slp] lazy session → streaming writer (', lazySess.lazyLoader.nFrames, 'frames ×',
                 lazySess.cameras.length, 'cameras )');
-            return await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles, opts.sink ? { sink: opts.sink } : undefined);
+            var streamedOne = await buildSessionSlpBytesStreaming(lazySess, lazyViews, lazyVideoFiles, {
+                sink: hasImages ? undefined : (opts.sink || undefined),
+                chunkBytes: opts.chunkBytes,
+                provenance: buildSaveProvenance(withUnopenedSessions([lazySess])),
+                onProgress: labelsProgress,
+                beforeWriting: hasImages ? noteStreamedImages : undefined,
+            });
+            return imagePlan.length > 0 ? await withImages(streamedOne) : streamedOne;
         }
-        return await saveAllSessionsStreaming(sessionsToExport, opts.sink ? { sink: opts.sink } : undefined);
+        var streamed = await saveAllSessionsStreaming(sessionsToExport, {
+            sink: hasImages ? undefined : opts.sink,
+            chunkBytes: opts.chunkBytes,
+            onProgress: labelsProgress,
+            beforeWriting: hasImages ? noteStreamedImages : undefined,
+            // The project goes on being worked on after a save: keep every session loaded.
+            keepLoaded: true,
+        });
+        return imagePlan.length > 0 ? await withImages(streamed) : streamed;
     }
 
-    // MIXED PROJECT GUARD. The eager builder below iterates only the RESIDENT
-    // `frameGroups`, which is correct for a fully-resident project and silently
-    // catastrophic for a lazy one. The streaming path above requires EVERY
-    // session to be lazy, so a project with one lazy session and one
-    // hand-labeled session falls through to here — and writes a structurally
-    // valid .slp containing the resident handful of the lazy session's frames
-    // (31 of 180,210 in the measured case) with no error. That is silent data
-    // loss on the primary save path, so refuse instead: same precedent as
-    // `assertJsonSaveCoversProject` above. Sessions that are merely SMALL are
-    // unaffected — a non-lazy session has every frame resident by definition,
-    // and an all-lazy project never reaches this line.
-    var _truncated = [];
-    for (var _gi = 0; _gi < sessionsToExport.length; _gi++) {
-        var _gs = sessionsToExport[_gi];
-        var _gl = _gs && _gs.lazyLoader;
-        if (!_gl) continue;
-        var _gTotal = _gl.nFrames || 0;
-        var _gResident = _gs.frameGroups ? _gs.frameGroups.size : 0;
-        if (_gTotal > 0 && _gResident < _gTotal) {
-            _truncated.push('"' + (_gs.name || 'session ' + _gi) + '" (' +
-                _gResident.toLocaleString() + ' of ' + _gTotal.toLocaleString() + ' frames resident)');
-        }
-    }
-    if (_truncated.length > 0) {
-        var _msg = 'Cannot save: this project mixes lazily-loaded and fully-loaded ' +
-            'sessions, and the combined save path can only write frames that are ' +
-            'currently in memory — ' + _truncated.join('; ') + '. Saving would ' +
-            'silently drop the rest. Export the lazy session(s) on their own ' +
-            '(File → Save As with only those sessions), or use "Export SLEAP File ' +
-            'Per Session".';
-        console.error('[save-slp] ' + _msg);
-        setStatus(_msg, 'error');
-        throw new Error(_msg);
-    }
+    // The eager writer below runs without a break: show its one step first.
+    if (onProgress) await onProgress('eager');
 
-    for (var si = 0; si < sessionsToExport.length; si++) {
-        var sess = sessionsToExport[si];
-
-        // Debug: count 3D data in this session
-        var dbgGroupCount = 0, dbgWith3d = 0;
-        for (var [_dbgFi, _dbgGroups] of sess.instanceGroups) {
-            for (var _dbgG of _dbgGroups) {
-                dbgGroupCount++;
-                if (someValidPoint3d(_dbgG.points3d)) dbgWith3d++;
-            }
-        }
-        console.log('[save-slp] Session', si, '(' + sess.name + '):', sess.frameGroups.size, 'frames,',
-            dbgGroupCount, 'instance groups,', dbgWith3d, 'with 3D points,',
-            sess.cameras.length, 'cameras:', sess.cameras.map(function(c){return c.name;}).join(', '));
-
-        // Find views and videoFiles for this session
-        var sessViews = state.views.filter(function (v) {
+    // Every session's Labels, merged (import-export/slp-labels-build.js,
+    // shared with the command-line LUCID): the views and video files of each
+    // session's cameras.
+    var labels = buildProjectSlpLabels(sessionsToExport, function (sess) {
+        return state.views.filter(function (v) {
             return sess.cameras.some(function (c) { return c.name === v.name; });
         });
-        var sessVideoFiles = state.videoFiles.filter(function (vf) {
+    }, function (sess) {
+        return state.videoFiles.filter(function (vf) {
             return sess.cameras.some(function (c) { return c.name === vf.assignedCamera; });
         });
-
-        var sessLabels = buildSlpLabelsAllViews(sess, sessViews, sessVideoFiles);
-
-        // Merge into combined Labels
-        allLabeledFrames = allLabeledFrames.concat(sessLabels.labeledFrames || []);
-        allVideos = allVideos.concat(sessLabels.videos || []);
-        for (var sk = 0; sk < (sessLabels.skeletons || []).length; sk++) {
-            var skel = sessLabels.skeletons[sk];
-            if (!seenSkeletonNames.has(skel.name)) {
-                allSkeletons.push(skel);
-                seenSkeletonNames.add(skel.name);
-            }
-        }
-        for (var ti = 0; ti < (sessLabels.tracks || []).length; ti++) {
-            var trk = sessLabels.tracks[ti];
-            if (!seenTrackNames.has(trk.name)) {
-                allTracks.push(trk);
-                seenTrackNames.add(trk.name);
-            }
-        }
-        allIdentities = allIdentities.concat(sessLabels.identities || []);
-        allSessions = allSessions.concat(sessLabels.sessions || []);
-    }
-
-    // Re-point every instance's track to the canonical (deduped) Track object
-    // for its NAME. buildSlpLabelsAllViews creates a fresh SIO.Track array per
-    // session, but the allTracks dedup above keeps only the FIRST session's
-    // object per shared name. sleap-io serializes each instance's track via
-    // labels.tracks.indexOf(instance.track) using OBJECT IDENTITY, so a later
-    // session's instance still pointing at its own (discarded) Track object
-    // would serialize as -1 (trackless) — dropping the track on any shared-name
-    // track. Mapping every instance.track to the canonical object makes indexOf
-    // resolve it to the correct global slot. (Tracks are then re-localized to
-    // each session's own list by NAME on load — see slp-import.js.)
-    var canonicalTrackByName = {};
-    for (var ctI = 0; ctI < allTracks.length; ctI++) {
-        canonicalTrackByName[allTracks[ctI].name] = allTracks[ctI];
-    }
-    for (var lfI = 0; lfI < allLabeledFrames.length; lfI++) {
-        var lfInsts = allLabeledFrames[lfI].instances || [];
-        for (var inI = 0; inI < lfInsts.length; inI++) {
-            var sioInst = lfInsts[inI];
-            if (sioInst && sioInst.track && canonicalTrackByName[sioInst.track.name]) {
-                sioInst.track = canonicalTrackByName[sioInst.track.name];
-            }
-        }
-    }
-
-    var labels = new SIO.Labels({
-        labeledFrames: allLabeledFrames,
-        videos: allVideos,
-        skeletons: allSkeletons,
-        tracks: allTracks,
-        identities: allIdentities,
-        sessions: allSessions,
-        provenance: { source: 'lucid', exported_at: new Date().toISOString() },
+    }, {
+        // A project with embedded images: each session's embedded videos are noted,
+        // then the header's videos take them (slp-image-save.js).
+        onSessionLabels: hasImages ? function (sess, sessLabels) {
+            noteEmbeddedVideos(sessLabels.sessions[0], sessionVideoFilesForSave(sess), imagePlan);
+        } : null,
+        beforeLabels: function (allVideos) { adoptEmbeddedVideos(SIO, imagePlan, allVideos); },
     });
 
     // PR 5.2: export sleap-io.js's canonical bytes directly. The typed graph
@@ -733,7 +950,8 @@ async function buildSlpBytes(opts) {
     // typed importer round-trips. The old v0.6-compat post-pass (hand-rolled
     // sessions_json + flat→compound rewrite + format_id 1.4) is gone; SLEAP >=
     // 1.6 (sleap-io >= 0.7) reads the raw flat-matrix output natively.
-    return await SIO.saveSlpToBytes(labels);
+    var labelsBytes = await SIO.saveSlpToBytes(labels);
+    return imagePlan.length > 0 ? await withImages(labelsBytes) : labelsBytes;
 }
 
 /**
@@ -758,14 +976,22 @@ async function buildSlpBytes(opts) {
  * the largest part of a store — are still evicted with the loader. A shared
  * project store (`openProjectSlp`) maps every camera to the same two objects.
  *
- * @returns {Map<string, {framesData: Object, instancesData: Object}>|null}
+ * What else a store keys by instance row (`STORE_ROW_KEYED_FIELDS`) goes along, as it was
+ * compacted with them.
+ *
+ * @returns {Map<string, {framesData: Object, instancesData: Object, rowKeyed: Object}>|null}
  */
 function keepEditedStoreColumns(loader) {
     if (!loader || !loader._storeEditedInMemory) return null;
     var kept = new Map();
     for (var camName of loader.labelsByCam.keys()) {
         var store = loader.labelsByCam.get(camName)._lazyDataStore;
-        if (store) kept.set(camName, { framesData: store.framesData, instancesData: store.instancesData });
+        if (!store) continue;
+        var rowKeyed = {};
+        for (var f = 0; f < STORE_ROW_KEYED_FIELDS.length; f++) {
+            rowKeyed[STORE_ROW_KEYED_FIELDS[f]] = store[STORE_ROW_KEYED_FIELDS[f]];
+        }
+        kept.set(camName, { framesData: store.framesData, instancesData: store.instancesData, rowKeyed: rowKeyed });
     }
     return kept;
 }
@@ -803,6 +1029,7 @@ function restoreEditedStoreColumns(loader, kept) {
         }
         store.framesData = cols.framesData;
         store.instancesData = cols.instancesData;
+        Object.assign(store, cols.rowKeyed);
     }
 }
 
@@ -813,7 +1040,7 @@ function restoreEditedStoreColumns(loader, kept) {
  * bytes, so this is cheap relative to the FIRST open — no Track All/
  * Triangulate All is redone, only the columnar store is reconstructed.
  */
-async function reopenSessionLazyLoader(session, sourceFileEntries, wasSharedStore) {
+async function reopenSessionLazyLoader(session, sourceFileEntries, wasSharedStore, cameraRenames, declaredSkeleton) {
     var loader = new SioLazyLoader();
     if (wasSharedStore) {
         // Lazily-reopened single-file project: every camera's sourceFiles entry
@@ -821,8 +1048,9 @@ async function reopenSessionLazyLoader(session, sourceFileEntries, wasSharedStor
         // interleaved store is read once and `_sharedStore`/`videoIdByCam` are
         // restored — per-camera open() would re-read the whole project N times
         // and pass 2 would then append the shared store once per camera
-        // (duplicating every frame/track).
+        // (duplicating every frame/track). The file has the cameras' first names.
         await loader.openProjectSlp(sourceFileEntries[0][1]);
+        (cameraRenames || []).forEach(function (r) { loader.renameCamera(r[0], r[1]); });
         session.lazyLoader = loader;
         return loader;
     }
@@ -832,6 +1060,9 @@ async function reopenSessionLazyLoader(session, sourceFileEntries, wasSharedStor
     // so this re-derives the track columns the original load had. A store
     // edited in memory since is not in the files; `finalizeMultiSessionSave`
     // puts pass 1's columns back over these (`restoreEditedStoreColumns`).
+    // A folder's declared skeleton must decide here as it did then, or a camera hidden
+    // in pass 1's header would come back shown.
+    loader.declareSkeleton(declaredSkeleton);
     var opens = [];
     for (var i = 0; i < sourceFileEntries.length; i++) {
         var entry = sourceFileEntries[i];
@@ -848,19 +1079,26 @@ async function reopenSessionLazyLoader(session, sourceFileEntries, wasSharedStor
  * as a plain object, not module state, so it can be parked on `state` across
  * interactive steps (e.g. a future "commit this session, then load the next"
  * UI flow) without this module needing to know about that UI.
+ *
+ * `opts.keepLoaded` (File ▸ Save) leaves every session exactly as it is and
+ * streams from the loaders already open, which reads nothing back from the source
+ * files. Without it the save EVICTS every session and leaves it evicted.
  */
-export function beginMultiSessionSave() {
-    return { ctx: createProjectWriterContext(), pending: [] };
+export function beginMultiSessionSave(opts) {
+    return { ctx: createProjectWriterContext(), pending: [], keepLoaded: !!(opts && opts.keepLoaded) };
 }
 
 /**
  * PASS 1, per session: `session` must currently have compute results
  * (Track All/Triangulate All already run — this function does not run them)
  * and an open `lazyLoader`. Builds its ref graph against `handle.ctx`'s
- * running counter, then EVICTS the session's heavy state (lazy loader,
- * `frameGroups`, `instanceGroups`) — safe because the small ref graph +
- * cheap `sourceFiles` handles are kept in `handle.pending`, plus, for a store
- * edited in memory, its frame + instance columns (`keepEditedStoreColumns`).
+ * running counter. Unless the handle says `keepLoaded`, it then EVICTS the
+ * session's heavy state (lazy loader, `frameGroups`, `instanceGroups`), which
+ * the save itself can do without because the small ref graph + cheap
+ * `sourceFiles` handles are kept in `handle.pending`, plus, for a store edited
+ * in memory, its frame + instance columns (`keepEditedStoreColumns`). The session
+ * itself cannot: its groups, 3D and edits now exist only in the file being
+ * written, so it is marked `lazyEvicted` and no later save will touch it.
  *
  * This is the piece that must be interleaved with each session's OWN
  * compute step for truly memory-bounded end-to-end processing of sessions
@@ -873,7 +1111,7 @@ export function beginMultiSessionSave() {
  * that follow-up; `saveAllSessionsStreaming` below covers the simpler case
  * where every session's compute already fits resident simultaneously.
  */
-export async function commitSessionForMultiSessionSave(handle, session) {
+export async function commitSessionForMultiSessionSave(handle, session, onProgress) {
     if (!session.lazyLoader) {
         throw new Error('commitSessionForMultiSessionSave: session "' + (session.name || '') +
             '" has no open lazyLoader');
@@ -884,24 +1122,39 @@ export async function commitSessionForMultiSessionSave(handle, session) {
     var sessVideoFiles = state.videoFiles.filter(function (vf) {
         return session.cameras.some(function (c) { return c.name === vf.assignedCamera; });
     });
+    var refGraph = await buildSessionRefGraph(session, sessViews, sessVideoFiles, handle.ctx, onProgress);
+    if (handle.keepLoaded) {
+        handle.pending.push({ session: session, refGraph: refGraph });
+        return;
+    }
     var sourceFiles = Array.from(session.lazyLoader.sourceFiles.entries());
+    var cameraRenames = session.lazyLoader.cameraRenames;
     var wasSharedStore = !!session.lazyLoader._sharedStore;
-    var refGraph = await buildSessionRefGraph(session, sessViews, sessVideoFiles, handle.ctx);
+    // A project file with no frame on any of this session's cameras has no
+    // per-camera entry, and pass 2 still has to read its frames back.
+    if (wasSharedStore && sourceFiles.length === 0 && session.lazyLoader._projectFile) {
+        sourceFiles = [['', session.lazyLoader._projectFile]];
+    }
     // A store edited in memory is not what pass 2 will read back from the
     // files: keep its frame + instance columns (`keepEditedStoreColumns`).
     var editedColumns = keepEditedStoreColumns(session.lazyLoader);
+    // Rows File ▸ Add SLP put in a store are in no file, so pass 2 cannot read them
+    // back: it gets this loader as it is, at the cost of keeping it till then.
+    var keptLoader = session.lazyLoader.rowsAddedInMemory ? session.lazyLoader : null;
     handle.pending.push({
         session: session, sourceFiles: sourceFiles, refGraph: refGraph, sharedStore: wasSharedStore,
-        editedColumns: editedColumns,
+        editedColumns: keptLoader ? null : editedColumns, cameraRenames: cameraRenames, keptLoader: keptLoader,
+        declaredSkeleton: session.lazyLoader.declaredSkeleton,
     });
 
     // Evict: this session's contribution now lives in `refGraph` (small — a
     // ref-only RecordingSession + the materialized user-edit overlay
     // instances) — the lazy loader and per-frame LUCID state can go.
-    session.lazyLoader.close();
+    if (!keptLoader) session.lazyLoader.close();
     session.lazyLoader = null;
     session.frameGroups = new Map();
     session.instanceGroups = new Map();
+    session.lazyEvicted = true;   // see `evictedSessionsRefusal`
     console.log('[save-slp] pass 1/2: committed ref graph for session', session.name || '(unnamed)', '- evicted its lazy loader');
     // See `encourageGC` — dereferencing doesn't force reclamation; nudge the
     // engine toward a real (mark-compact) collection before the next
@@ -913,8 +1166,9 @@ export async function commitSessionForMultiSessionSave(handle, session) {
  * PASS 2: open the writer (every session's ref graph is now final) then
  * re-stream each session's 2D data from a freshly (cheaply) reopened lazy
  * loader — no recompute needed, `appendStore` reads straight from the
- * columnar store — evicting again after each. Returns the finished bytes
- * (or null if `opts.sink` was given).
+ * columnar store — evicting again after each. With `keepLoaded`, from the loader
+ * that is already open instead. Returns the finished bytes (or null if
+ * `opts.sink` was given).
  */
 export async function finalizeMultiSessionSave(handle, opts) {
     // Per-phase timing — a merged save of a tracked+triangulated project takes
@@ -929,20 +1183,37 @@ export async function finalizeMultiSessionSave(handle, opts) {
             ' ms (total ' + Math.round(n - _t0) + ' ms)');
         _tp = n;
     };
-    var writer = await openProjectWriter(handle.ctx, handle.pending.map(function (p) { return p.refGraph.sioSession; }));
+    // The Save progress card's hook (see `buildSessionSlpBytesStreaming`): the
+    // same stages, with the 2D step counted over sessions.
+    var onProgress = (opts && opts.onProgress) || null;
+    if (opts && opts.beforeWriting) {
+        opts.beforeWriting(handle.ctx, handle.pending.map(function (p) { return { session: p.session, refGraph: p.refGraph }; }));
+    }
+    if (onProgress) await onProgress('header');
+    var writerSessions = [];
+    handle.pending.forEach(function (p) { writerSessions.push.apply(writerSessions, [p.refGraph.sioSession].concat(p.refGraph.unopened)); });
+    var writer = await openProjectWriter(handle.ctx, writerSessions,
+        buildSaveProvenance(withUnopenedSessions(handle.pending.map(function (p) { return p.session; }))));
     _lap('openProjectWriter (writes /session_data + sessions_json)');
     try {
         for (var j = 0; j < handle.pending.length; j++) {
             var p = handle.pending[j];
-            await reopenSessionLazyLoader(p.session, p.sourceFiles, p.sharedStore);
-            if (p.editedColumns) restoreEditedStoreColumns(p.session.lazyLoader, p.editedColumns);
-            streamSessionIntoWriter(writer, p.session, p.refGraph);
-            p.session.lazyLoader.close();
-            p.session.lazyLoader = null;
+            if (onProgress) await onProgress('frames', j, handle.pending.length, 'sessions');
+            if (!handle.keepLoaded) {
+                if (p.keptLoader) p.session.lazyLoader = p.keptLoader;
+                else await reopenSessionLazyLoader(p.session, p.sourceFiles, p.sharedStore, p.cameraRenames, p.declaredSkeleton);
+                if (p.editedColumns) restoreEditedStoreColumns(p.session.lazyLoader, p.editedColumns);
+            }
+            await streamSessionIntoWriter(writer, p.session, p.refGraph);
             console.log('[save-slp] pass 2/2: streamed session', p.session.name || j, 'into the project writer');
             _lap('stream session ' + (p.session.name || j));
-            await encourageGC(1000);
+            if (!handle.keepLoaded) {
+                p.session.lazyLoader.close();
+                p.session.lazyLoader = null;
+                await encourageGC(1000);
+            }
         }
+        if (onProgress) await onProgress('finish');
         var _out = await finalizeProjectWriter(writer, opts);
         _lap('finalizeProjectWriter (flush to disk)');
         return _out;
@@ -967,14 +1238,55 @@ export async function finalizeMultiSessionSave(handle, opts) {
  * each session's OWN compute step (see `commitSessionForMultiSessionSave`
  * for that), so it does not, on its own, bound peak memory for sessions
  * whose compute alone approaches the ceiling.
+ *
+ * `opts.keepLoaded`: see `beginMultiSessionSave`. File ▸ Save always passes it.
  */
 export async function saveAllSessionsStreaming(sessions, opts) {
-    var handle = beginMultiSessionSave();
-    for (var i = 0; i < sessions.length; i++) await commitSessionForMultiSessionSave(handle, sessions[i]);
+    var keepLoaded = !!(opts && opts.keepLoaded);
+    // Pass 1 releases each session's data and pass 2 reads it back from these files,
+    // so one that has gone away must stop the save before anything is released: then
+    // nothing is lost, and the save works once the file is back. `keepLoaded` reads
+    // none of them and must not start to: a save in place leaves one unreadable.
+    if (!keepLoaded) {
+        for (var si = 0; si < sessions.length; si++) {
+            if (!sessions[si].lazyLoader) continue;   // the commit below says what is wrong
+            for (var source of sessions[si].lazyLoader.sourceFiles.values()) await readBlobRange(source, 0, 1);
+        }
+    }
+    var handle = beginMultiSessionSave({ keepLoaded: keepLoaded });
+    var onProgress = (opts && opts.onProgress) || undefined;
+    for (var i = 0; i < sessions.length; i++) await commitSessionForMultiSessionSave(handle, sessions[i], onProgress);
     return await finalizeMultiSessionSave(handle, opts);
 }
 
-export async function quickSave() {
+/**
+ * What a save leaves out: images in the opened `.slp` that no session holds. The menus
+ * do not make that file the save target (`ui/ui-wiring.js`), so they are still in it.
+ */
+function imagesLeftOutNote() {
+    var n = state.embeddedImagesLeftOut;
+    return n > 0
+        ? '. Not in this file: ' + n.toLocaleString('en-US') + ' video(s) in the file you opened that are in no session'
+        : '';
+}
+
+/**
+ * Have the project read its images from the file just saved, which may have replaced the
+ * one they were read from. The save itself is done either way: returns what to tell the user.
+ */
+async function readImagesFromSaved(fileHandle, plan) {
+    try {
+        await readImagesFromSavedFile(await fileHandle.getFile(), plan);
+        // A frame on its way when the workers changed came back empty.
+        if (videoController && !state.isPlaying) await videoController.seekToFrame(state.currentFrame);
+        return '';
+    } catch (err) {
+        console.error('Could not read the images back from the saved file:', err);
+        return '. Its images could not be read back from it: ' + err.message;
+    }
+}
+
+export async function quickSave(previousFile) {
     if (!state.session) {
         setStatus('No session to save', 'error');
         return;
@@ -983,27 +1295,30 @@ export async function quickSave() {
         setStatus('Save already in progress...', 'warning');
         return;
     }
+    if (refuseSave()) return;
 
     try {
         // If no file handle yet, prompt for one
         if (!state.slpFileHandle) {
             if (!window.showSaveFilePicker) {
                 // Fallback: use old download-based save
-                saveProjectSlp();
+                await saveProjectSlp();
                 return;
             }
-            var filename = 'project.slp';
-            if (state.sessions.length === 1 && state.session.name) {
-                filename = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.slp';
-            }
+            var pickOpts = {
+                suggestedName: suggestedSaveName(),
+                types: [{
+                    description: 'SLEAP Labels',
+                    accept: { 'application/x-hdf5': ['.slp'] }
+                }]
+            };
+            // Open in the open recording's folder (else beside the file Save As
+            // replaces). Without `startIn` Chromium opens wherever the last
+            // save went: another recording's folder.
+            var start = saveStartFolder(state, previousFile);
+            if (start) pickOpts.startIn = start;
             try {
-                state.slpFileHandle = await window.showSaveFilePicker({
-                    suggestedName: filename,
-                    types: [{
-                        description: 'SLEAP Labels',
-                        accept: { 'application/x-hdf5': ['.slp'] }
-                    }]
-                });
+                state.slpFileHandle = await window.showSaveFilePicker(pickOpts);
             } catch (pickErr) {
                 if (pickErr.name === 'AbortError') {
                     setStatus('Save cancelled', 'warning');
@@ -1015,43 +1330,22 @@ export async function quickSave() {
 
         state.isSaving = true;
         setStatus('Saving...', 'warning');
-
-        // Stream straight to the file handle when the streaming path is used
-        // (single or multi-session lazy save) — for a multi-GB project,
-        // materializing the whole finished file as one extra in-memory
-        // Uint8Array on top of whatever session state hasn't been reclaimed
-        // yet is itself a meaningful chunk of peak memory. `bytesWritten`
-        // tracks the total since a streamed save resolves `bytes` to `null`
-        // (see `buildSlpBytes`/`finalizeProjectWriter`).
-        var writable = await state.slpFileHandle.createWritable();
-        var bytesWritten = 0;
-        var sink = {
-            write: function (chunk) { bytesWritten += chunk.byteLength; return writable.write(chunk); },
-            close: function () { return writable.close(); },
-        };
-        var bytes = await buildSlpBytes({ sink: sink });
-        if (bytes) {
-            // Eager (non-streaming) path returned bytes directly instead of
-            // using the sink — write them out now.
-            await writable.write(bytes);
-            await writable.close();
-            bytesWritten = bytes.byteLength;
-        }
-
+        var written = await writeProjectToHandle(state.slpFileHandle, 'Save', { readImagesBack: true });
+        var bytesWritten = written.bytesWritten;
+        var imagesNote = written.imagesNote + imagesLeftOutNote();
         state.isSaving = false;
+        hideLoading();
         clearDirty();
+        // The project is now the file it was saved to (Save As retitles the tab).
+        if (state.slpFileHandle && state.slpFileHandle.name) setPageProject(state.slpFileHandle.name);
         var sizeMB = (bytesWritten / 1024 / 1024).toFixed(1);
-        setStatus('Saved (' + sizeMB + ' MB)', 'success');
+        setStatus('Saved (' + sizeMB + ' MB)' + imagesNote, imagesNote ? 'warning' : 'success');
     } catch (err) {
         state.isSaving = false;
+        hideLoading();
+        // The write (if it got that far) was aborted in `writeProjectToHandle`,
+        // which leaves the file at `state.slpFileHandle` as it was.
         if (err && err.name === 'SaveCancelledError') {
-            // `writable` (if it got that far) already has an open swap file —
-            // abort() discards it WITHOUT touching the original file at
-            // `state.slpFileHandle`, unlike close(), which would overwrite it
-            // with zero bytes.
-            if (typeof writable !== 'undefined' && writable && typeof writable.abort === 'function') {
-                try { await writable.abort(); } catch (e) { /* best effort */ }
-            }
             setStatus('Save cancelled', 'warning');
             return;
         }
@@ -1060,10 +1354,125 @@ export async function quickSave() {
     }
 }
 
+/**
+ * Build the project file and write it to `handle`. Shared by Save and Save Compact
+ * Copy. A project's embedded images go into the file too (`slp-image-save.js`). On a
+ * failed or cancelled save the swap file is discarded (abort), never closed: close()
+ * would overwrite the file at `handle` with a partial or empty one, and that file may
+ * be the one the project's images are read from. Rethrows, for the caller's status.
+ *
+ * @param {FileSystemFileHandle} handle
+ * @param {string} title - the progress card's
+ * @param {{readImagesBack?: boolean}} [opts] - Save: afterwards the project reads its
+ *   images from the file just written, which may have replaced the one they came from.
+ *   A copy leaves the project reading its own file.
+ * @returns {Promise<{bytesWritten: number, imagesNote: string}>} `imagesNote` is for
+ *   the status: empty unless the images could not be read back
+ */
+async function writeProjectToHandle(handle, title, opts) {
+    // The progress card goes up only AFTER the picker: it needs the click's
+    // user activation, which an awaited paint first could lose.
+    await ensureSleapIO();
+    var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), false, projectHasImages()));
+    showLoading('Preparing to save…', { title: title });
+
+    // Stream straight to the file handle when the streaming path is used
+    // (single or multi-session lazy save) — for a multi-GB project,
+    // materializing the whole finished file as one extra in-memory
+    // Uint8Array on top of whatever session state hasn't been reclaimed
+    // yet is itself a meaningful chunk of peak memory. `bytesWritten`
+    // tracks the total since a streamed save resolves `bytes` to `null`
+    // (see `buildSlpBytes`/`finalizeProjectWriter`).
+    var writable = await handle.createWritable();
+    var bytesWritten = 0;
+    var sink = {
+        setTotalBytes: function (n) { progress.diskTotal(n); },
+        // A chunk is bytes, or a Blob when a project's images come from a file on disk.
+        write: async function (chunk) {
+            await writable.write(chunk);
+            bytesWritten += chunk.byteLength !== undefined ? chunk.byteLength : chunk.size;
+            await progress.disk(bytesWritten);
+        },
+        close: async function () {
+            await progress.closing();
+            return writable.close();
+        },
+    };
+    try {
+        // `__lucidSaveChunkBytes` (tests only) shrinks the write chunks so a
+        // small file still reaches the disk in several writes.
+        var chunkBytes = globalThis.__lucidSaveChunkBytes || DISK_CHUNK_BYTES;
+        var images = [];
+        var bytes = await buildSlpBytes({ sink: sink, onProgress: progress, chunkBytes: chunkBytes, images: images });
+        if (bytes) {
+            // Eager (non-streaming) path returned bytes directly instead of
+            // using the sink — write them out now, in chunks, so the disk
+            // bar moves.
+            sink.setTotalBytes(bytes.byteLength);
+            for (var pos = 0; pos < bytes.byteLength; pos += chunkBytes) {
+                await sink.write(bytes.subarray(pos, Math.min(pos + chunkBytes, bytes.byteLength)));
+            }
+            await sink.close();
+            bytesWritten = bytes.byteLength;
+        }
+    } catch (err) {
+        // Any failure, not only a cancel: abort() discards the swap file and leaves the
+        // file at `handle` as it was. Left open, the swap file stays behind.
+        if (typeof writable.abort === 'function') {
+            try { await writable.abort(); } catch (e) { /* best effort */ }
+        }
+        throw err;
+    }
+    var imagesNote = images.length > 0 && opts && opts.readImagesBack ? await readImagesFromSaved(handle, images) : '';
+    return { bytesWritten: bytesWritten, imagesNote: imagesNote };
+}
+
+/**
+ * File ▸ Save Compact Copy: after a warning that says what is rounded and lost
+ * (`ui/compact-save-modal.js`), write a copy with predicted 2D, scores and 3D
+ * rounded (import-export/compact-save.js). A COPY: the open project keeps its
+ * file handle and its unsaved state, since nothing in memory is rounded.
+ * @param {{pickFile?: Function}} [opts]  `pickFile` replaces the save picker (tests)
+ */
+export async function saveCompactCopy(opts) {
+    opts = opts || {};
+    if (!state.session) { setStatus('No session to save', 'error'); return; }
+    if (state.isSaving) { setStatus('Save already in progress...', 'warning'); return; }
+    if (!opts.pickFile && !window.showSaveFilePicker) {
+        setStatus('A compact copy needs a browser that can save to a chosen file (Chrome or Edge; in Brave, ' +
+            'turn on brave://flags/#file-system-access-api)', 'warning');
+        return;
+    }
+    var base = (state.sessions.length === 1 && state.session.name)
+        ? state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') : 'project';
+    // Opens beside the project: its recording folder, else its file.
+    var handle = await showCompactSaveModal({ suggestedName: base + '_compact.slp', pickFile: opts.pickFile,
+        startIn: saveStartFolder(state, state.slpFileHandle) || undefined });
+    if (!handle) { setStatus('Compact copy cancelled', 'warning'); return; }
+    state.isSaving = true;
+    setStatus('Saving a compact copy...', 'warning');
+    try {
+        var bytesWritten = (await withCompactSave(function () { return writeProjectToHandle(handle, 'Save compact copy'); })).bytesWritten;
+        state.isSaving = false;
+        hideLoading();
+        setStatus('Saved a compact copy, ' + (bytesWritten / 1024 / 1024).toFixed(1) + ' MB, as ' + (handle.name || 'the chosen file') +
+            ' — rounded; the open project is still linked to its own file' + (state.isDirty ? ' and not saved' : ''), 'success');
+    } catch (err) {
+        state.isSaving = false;
+        hideLoading();
+        if (err && err.name === 'SaveCancelledError') { setStatus('Compact copy cancelled', 'warning'); return; }
+        console.error('Compact copy failed:', err);
+        setStatus('Compact copy failed: ' + err.message, 'error');
+    }
+}
+
 export async function saveAs() {
-    // Force a new file picker regardless of existing handle
+    if (state.session && refuseSave()) return;
+    // Force a new file picker regardless of existing handle; it opens beside
+    // the current file when the session has no recording folder.
+    var previous = state.slpFileHandle;
     state.slpFileHandle = null;
-    await quickSave();
+    await quickSave(previous);
 }
 
 export async function saveProjectSlp() {
@@ -1071,33 +1480,44 @@ export async function saveProjectSlp() {
         setStatus('No session to save', 'error');
         return;
     }
+    // Two builds at once would hold two copies of the project's file in memory.
+    if (state.isSaving) {
+        setStatus('Save already in progress...', 'warning');
+        return;
+    }
+    if (refuseSave()) return;
     // In Brave the save-file picker is OFF by default, so Save lands here: the
     // whole file is built in memory and downloaded (risky for a large
     // project, and never updates the file in place). Say why, and how to fix.
+    // The browser's save dialog opens only once the file is built, so the
+    // progress card says what is happening until then.
     var fsaHint = fileSystemAccessHint();
+    state.isSaving = true;
     try {
         setStatus(fsaHint ? 'Building SLP in memory to download it (Brave cannot save straight to a file)...'
             : 'Building SLP...', 'warning');
+        showLoading('Preparing to save…', { title: 'Save' });
+        await ensureSleapIO();
+        var progress = createSaveProgress(saveSteps(isStreamingSave(sessionsToSave(), window.SleapIO), true, projectHasImages()));
 
-        var bytes = await buildSlpBytes();
+        var bytes = await buildSlpBytes({ onProgress: progress });
+        await progress('download');
         var blob = new Blob([bytes], { type: 'application/x-hdf5' });
-
-        var filename = 'project.slp';
-        if (state.sessions.length === 1 && state.session.name) {
-            filename = state.session.name.replace(/[^a-zA-Z0-9_-]/g, '_') + '.slp';
-        }
+        bytes = null;   // the Blob holds its own copy: let this one go before the download
 
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = filename;
+        a.download = suggestedSaveName();
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
 
+        var leftOut = imagesLeftOutNote();
         setStatus('Project saved as SLP (' + (blob.size / 1024 / 1024).toFixed(1) + ' MB)' +
-            (fsaHint ? ' — downloaded, not saved in place. ' + fsaHint : ''), 'success');
+            (fsaHint ? ' — downloaded, not saved in place. ' + fsaHint : '') + leftOut,
+            leftOut ? 'warning' : 'success');
     } catch (err) {
         if (err && err.name === 'SaveCancelledError') {
             setStatus('Save cancelled', 'warning');
@@ -1105,6 +1525,9 @@ export async function saveProjectSlp() {
         }
         console.error('Save project SLP failed:', err);
         setStatus('Save failed: ' + err.message + (fsaHint ? ' ' + fsaHint : ''), 'error');
+    } finally {
+        state.isSaving = false;
+        hideLoading();
     }
 }
 
@@ -1163,6 +1586,8 @@ export function saveProject() {
                 // JSON puts them at the session-dict level rather than under a
                 // `metadata.lucid`.
                 writeVisibilityMetadata(sessData, sess);
+                writeOutlineFlagsMetadata(sessData, sess);
+                writeSmoothingMetadata(sessData, sess);
                 // Define Planes state, at the same session-dict level and under
                 // the same keys the `.slp` writers use.
                 return writePlaneMetadata(sessData, sess);
@@ -1210,6 +1635,8 @@ export function saveProject() {
     // Session-scoped Visibility-panel state (see the v3 branch above). `_restoreProjectV2`
     // reads these at this same level for both the v2 and v3 shapes.
     writeVisibilityMetadata(projectData, state.session);
+    writeOutlineFlagsMetadata(projectData, state.session);
+    writeSmoothingMetadata(projectData, state.session);
     writePlaneMetadata(projectData, state.session);
 
     // Serialize each frame
@@ -1234,6 +1661,9 @@ export function saveProject() {
             if (group.usedCameras) {
                 groupData.usedCameras = Array.from(group.usedCameras);
             }
+            // Temporal Smoothing's source (smoothing-metadata.js), only when smoothed.
+            var _unsmoothed = smoothingSourceFor(group);
+            if (_unsmoothed) groupData.unsmoothedPoints3d = toBoxedPoints3d(_unsmoothed);
             for (const [camName, inst] of group.instances) {
                 const instData = {
                     points: inst.toPointsArray(),
@@ -1307,12 +1737,19 @@ export function saveProject() {
     }
 }
 
-export async function handleLoadProject(prePickedFile) {
+/**
+ * Open a project file (`.slp`, `.h5` or project `.json`); without one, pick it.
+ * @param {File} [prePickedFile]
+ * @param {?FileSystemFileHandle} [fileHandle]  the `.slp`'s own handle: File ▸ Save
+ *   writes back to it. Adopted only once the load replaces the open project; any
+ *   other load leaves no handle, so Save asks where to write.
+ */
+export async function handleLoadProject(prePickedFile, fileHandle) {
     try {
         // Warn + reset if 3D points were imported into a skeleton-only project.
         if (!(await ensureNo3dImportBlockingLoad())) {
             setStatus('Load cancelled', 'warning');
-            return;
+            return false;
         }
         var file;
         if (prePickedFile) {
@@ -1335,16 +1772,20 @@ export async function handleLoadProject(prePickedFile) {
             // reconstruct duplicate and OOMs the tab on real multi-camera
             // prediction sessions (e.g. a 108k-frame × 3-cam cage5 project). The
             // lazy path keeps 2D on-demand and rebuilds grouping with lightweight
-            // members; videos are attached afterward via File → Load Videos.
+            // members; videos are attached afterward via File → Load Videos. A
+            // plain SLEAP file with no session goes the same way, a camera per
+            // video; what the lazy store cannot hold comes back to the eager path.
             var LARGE_SLP_BYTES = 200 * 1024 * 1024;
-            if (ext === 'slp' && file.size > LARGE_SLP_BYTES) {
+            // Not for a file with embedded images: those are what makes it large,
+            // and only the eager path shows them.
+            if (ext === 'slp' && file.size > LARGE_SLP_BYTES && !(await slpHasEmbeddedImages(file))) {
                 // Dynamic import avoids a session-loader ↔ save-load import cycle.
                 var _sl = await import('../loading/session-loader.js');
                 if (_sl && typeof _sl.handleLoadProjectSlpLazy === 'function') {
-                    return _sl.handleLoadProjectSlpLazy(file);
+                    return _sl.handleLoadProjectSlpLazy(file, { fileHandle: fileHandle });
                 }
             }
-            return handleLoadSlpFile(file);
+            return handleLoadSlpFile(file, fileHandle);
         }
 
         var fileSize = file.size;
@@ -1366,6 +1807,7 @@ export async function handleLoadProject(prePickedFile) {
         // `readPlaneMetadata` only restores into an EMPTY model, so without
         // this the previous project's planes survive and this file's are lost.
         resetPlaneState();
+        setPageProject(file.name);
         var cameras;
         if (data.version === 3) {
             cameras = _restoreProjectV3(data);
@@ -1374,6 +1816,8 @@ export async function handleLoadProject(prePickedFile) {
         } else {
             cameras = _restoreLegacySession(data);
         }
+        // A .json project has no .slp to save back to: Save asks where.
+        state.slpFileHandle = null;
 
 
         // 2. Load videos — check if already loaded, only prompt for missing ones
@@ -1472,7 +1916,8 @@ export async function handleLoadProject(prePickedFile) {
                     // Parent dir was picked but this session wasn't matched — prompt individually
                     folderFiles = await forceVideoSelectionWithFolder(
                         'Cameras: ' + sessCameras.join(', '),
-                        sessName
+                        sessName,
+                        { startIn: folderPickerStartFor(file) }
                     );
                     if (folderFiles && folderFiles.parentResult) folderFiles = []; // shouldn't happen here
                 } else {
@@ -1480,7 +1925,7 @@ export async function handleLoadProject(prePickedFile) {
                     var promptResult = await forceVideoSelectionWithFolder(
                         'Cameras: ' + sessCameras.join(', '),
                         sessName,
-                        { allSessionNames: v3AllSessionNames }
+                        { allSessionNames: v3AllSessionNames, startIn: folderPickerStartFor(file) }
                     );
 
                     if (promptResult && promptResult.parentResult) {
@@ -1566,10 +2011,13 @@ export async function handleLoadProject(prePickedFile) {
 
         } else if (needsVideoPrompt) {
             // V2 / legacy: single prompt for video files
+            // No manifest (e.g. an Export Labels JSON) → nothing to show, so no
+            // "Expected:" line.
             var manifestInfo = missingFilenames.length > 0
                 ? 'Need: ' + missingFilenames.join(', ')
-                : (manifestFilenames.join(', ') || '(unknown)');
-            var videoFiles = await forceVideoSelection(manifestInfo);
+                : manifestFilenames.join(', ');
+            var videoFiles = await forceVideoSelection(manifestInfo,
+                { title: 'Project loaded — now select the video file(s)' });
 
             if (videoFiles.length > 0) {
                 for (var i = 0; i < videoFiles.length; i++) {
@@ -1661,6 +2109,11 @@ export async function handleLoadProject(prePickedFile) {
         }
 
         updateTotalFrames();
+        // Loaded without video (the user continued past the video prompt):
+        // size the project from its labels, and open on the first labeled
+        // frame as the video path's seek does.
+        var firstLabeled = adoptLabeledFrameCount();
+        if (firstLabeled >= 0) state.currentFrame = firstLabeled;
         if (state.views.length > 0) {
             hideWelcomeOverlay();
             populateViewStrip();
@@ -1698,15 +2151,21 @@ export async function handleLoadProject(prePickedFile) {
         }
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
-        if (timeline) timeline.setData(state.session);
+        if (timeline) {
+            timeline.setData(state.session);
+            fitTimelineToData();
+        }
 
         hideLoading();
 
         var statusParts = [cameras.length + ' cameras', state.session.numFrames.toLocaleString('en-US') + ' labeled frames'];
         if (state.views.length > 0) {
             statusParts.push(state.views.length + ' views');
+            setStatus('Project loaded (' + statusParts.join(', ') + ')', 'success');
+        } else {
+            setStatus('Project loaded without video (' + statusParts.join(', ') +
+                ') — attach videos via File ▸ Load Videos…', 'success');
         }
-        setStatus('Project loaded (' + statusParts.join(', ') + ')', 'success');
     } catch (err) {
         console.error('Failed to load project:', err);
         hideLoading();
@@ -1776,6 +2235,8 @@ function _restoreProjectV2(data) {
     // Session-scoped Visibility-panel state. Shared by the v2 (whole document)
     // and v3 (per-session dict) shapes — both put these keys at this level.
     readVisibilityMetadata(session, data);
+    readOutlineFlagsMetadata(session, data);
+    readSmoothingMetadata(session, data);
     // Define Planes state. Project-scoped keys are ingested by whichever
     // session is read first; placements land on this one.
     readPlaneMetadata(session, data);
@@ -1805,6 +2266,10 @@ function _restoreProjectV2(data) {
                     var group = new InstanceGroup(groupData.id || Date.now(), loadedIdentityId);
                     if (groupData.points3d) {
                         group.points3d = pooledPoints3d(groupData.points3d);
+                        if (groupData.unsmoothedPoints3d) {
+                            adoptSmoothingSource(session, frameIdx, group,
+                                { lucidUnsmoothed: pooledPoints3d(groupData.unsmoothedPoints3d) });
+                        }
                     }
                     if (groupData.reprojections) {
                         group.reprojections = groupData.reprojections;

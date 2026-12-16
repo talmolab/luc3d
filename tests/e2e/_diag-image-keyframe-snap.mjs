@@ -36,8 +36,8 @@ import { acquireBrowserLock } from '../../scripts/browser-lock.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const DATASET = process.env.DATASET ||
-    '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/20260713_174659-194366_05mice_flippers';
+const DATASET = process.env.DATASET;
+if (!DATASET) { console.error('Set DATASET=<session folder> (e.g. a 5-mouse, 8-camera recording)'); process.exit(2); }
 const NANIMALS = String(process.env.NANIMALS || 5);
 const GATE = Number(process.env.GATE ?? 1);
 const TRI = process.env.TRI || 'dlt';
@@ -151,7 +151,7 @@ try {
             let last = 0;
             const res = await SC.checkImageSwitches(session, {
                 fps: AS.state.fps, imageHz: ST.getTrackingThreshold('imageCheckHz') || 2, threshold: ST.getTrackingThreshold('imageChangeThreshold'),
-                getEmbeddings: emb.getEmbeddings, prepareFrames: emb.prepareFrames, inFlight: emb.inFlight, releaseFrames: emb.releaseFrames,
+                getEmbeddings: emb.getEmbeddings, prepareFrames: emb.prepareFrames, croppable: emb.croppable, keyframes: emb.keyframes, inFlight: emb.inFlight, releaseFrames: emb.releaseFrames,
                 onProgress: async (stage, d, t) => { if (performance.now() - last > 60000) { last = performance.now(); console.log(`[diag] ${stage} ${d}/${t} after ${Math.round((performance.now() - t0) / 1000)} s`); } },
             });
             const timing = emb.stats();

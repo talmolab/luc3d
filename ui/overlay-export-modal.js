@@ -24,10 +24,12 @@
 
 // Pinned to 6.6.1 — keep in sync with the dockview.css pin in index.html and the
 // import in ui/sessions-panes.js (see CLAUDE.md › Dependencies).
+import { noteProgress } from './progress-delta.js';
 import { DockviewComponent, themeDark } from 'https://cdn.jsdelivr.net/npm/dockview-core@6.6.1/+esm';
 
 import { state, videoController, getActiveSession } from './app-state.js';
 import { Viewport3D } from './viewport3d.js';
+import { applyShownFrames } from './view-frame-3d.js';
 import {
     drawFrameOverlays, drawLegend, drawViewNameLabel, getTrackColor, getGroupColor,
     TRAIL_SHADES, DEFAULT_TRAIL_SHADE, trailShadeFor,
@@ -117,6 +119,8 @@ export function settingsFromVisibilityPanel() {
     s.layers.reproj = !!vis.showReprojected;
     s.layers.errors = !!vis.showErrors;
     s.layers.legend = !!vis.showLegend;
+    s.layers.symmetryEdges = !!vis.showSymmetryEdges;
+    s.symmetryEdgeWeight = vis.symmetryEdgeWeight;
     s.trailLength = state.trailLength || 0;
     s.trailShade = state.trailShade || DEFAULT_TRAIL_SHADE;
     s.colorBy = state.colorByIdentity ? 'identity' : 'track';
@@ -739,6 +743,8 @@ export function showOverlayExportModal() {
                 skeletonNodeShape: attr('vis3dNodeStyle', 'circle'),
                 preserveDrawingBuffer: true,
             });
+            // The frame the main 3D view shows: the user's origin, else the cage floor.
+            applyShownFrames(vp3d, session);
             vp3d.setFrame(getInstanceGroupsForFrame(previewFrame));
             // `fitToScene` needs the real viewport aspect, and dockview sizes the
             // panel after `init`. Fitting too early frames the scene for a
@@ -1040,7 +1046,7 @@ export function showOverlayExportModal() {
      *
      * ZOOM FIDELITY — magnification and pan centre match the main window; the
      * visible CROP cannot. The main window's crop is produced by `.video-cell`'s
-     * `overflow:hidden` at the cell's aspect; an export tile has its own aspect, so a
+     * `overflow:clip` at the cell's aspect; an export tile has its own aspect, so a
      * wider tile simply shows more video. At high zoom near a frame edge that means
      * black past the edge, exactly as the main window would show if its cell were
      * that shape. This is inherent to honouring zoom in a differently-shaped box.
@@ -1328,7 +1334,7 @@ export function showOverlayExportModal() {
 
     var MARKERS = [['circle', 'circle'], ['square', 'square'], ['diamond', 'diamond'],
         ['triangle', 'triangle'], ['cross', 'cross'], ['x', 'x']];
-    var LINES = [['solid', 'solid'], ['dashed', 'dashed'], ['dotted', 'dotted']];
+    var LINES = [['solid', 'solid'], ['dashed', 'dashed'], ['dotted', 'dotted'], ['wedge', 'wedge']];
 
     function buildSettings() {
         settingsEl.textContent = '';
@@ -1361,6 +1367,8 @@ export function showOverlayExportModal() {
         addCheck(gLayers.body, 'Reprojections', settings.layers, 'reproj');
         addCheck(gLayers.body, 'Reprojection errors', settings.layers, 'errors');
         addCheck(gLayers.body, 'Legend', settings.layers, 'legend');
+        addCheck(gLayers.body, 'Symmetry edges', settings.layers, 'symmetryEdges');
+        addNumber(gLayers.body, 'Symmetry edge width', settings, 'symmetryEdgeWeight', 0.5, 15, 0.5);
         addSelect(gLayers.body, 'Color by', settings, 'colorBy',
             [['track', 'Track'], ['identity', 'Identity']], 'ovColorBy');
         addNumber(gLayers.body, 'Node trails (frames)', settings, 'trailLength', 0, 500, 10);
@@ -1402,7 +1410,7 @@ export function showOverlayExportModal() {
         addNumber(gRep.body, 'Opacity', settings.reproj, 'alpha', 0.1, 1, 0.05);
         addSelect(gRep.body, 'Line style', settings.reproj, 'lineStyle', LINES);
         addSelect(gRep.body, 'Marker color', settings.reproj, 'nodeColor',
-            [['white', 'white'], ['black', 'black'], ['track', 'track']]);
+            [['white', 'white'], ['black', 'black'], ['track', 'track'], ['dark', 'dark']]);
         addNumber(gRep.body, 'Brightness', settings.reproj, 'brightness', 0.1, 1, 0.05);
         addCheck(gRep.body, 'Show nodes', settings.reproj, 'showNodes');
         addCheck(gRep.body, 'Show edges', settings.reproj, 'showEdges');
@@ -2012,6 +2020,7 @@ export function showOverlayExportModal() {
                 if (out % 5 === 0 || f === expEnd) {
                     var pct = Math.round(((out + 1) / nFrames) * 100);
                     progressFill.style.width = pct + '%';
+                    noteProgress(progressFill, pct / 100);
                     progressLabel.textContent = 'Encoding ' + (out + 1).toLocaleString('en-US') + ' / ' + nFrames.toLocaleString('en-US');
                     await new Promise(function (r) { setTimeout(r, 0); });
                 }

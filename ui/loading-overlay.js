@@ -18,10 +18,12 @@
 //     same tens of nanoseconds per iteration whatever the work is.
 //
 // Why the bar moves smoothly between infrequent updates: the fill is scaled
-// with `transform` under a CSS transition about as long as the pacer interval.
-// Transform transitions run on the compositor thread, so the bar keeps gliding
-// while the main thread is busy computing the next chunk — the same reason the
-// spinner keeps spinning.
+// with `transform`, glided to each new fraction for up to about the pacer
+// interval (ui/progress-delta.js, which moves the fill, its playhead and the
+// lit stretch together; the `.loading-progress-fill` transition in styles.css
+// sets that longest glide). Transform animations run on the compositor thread,
+// so the bar keeps gliding while the main thread is busy computing the next
+// chunk — the same reason the spinner keeps spinning.
 //
 // An operation that can clock its CPU time (Triangulate All's worker pool) — or
 // that runs on the main thread alone (Track All) — also gets a CPU line and a
@@ -30,12 +32,13 @@
 // fingerprinting protection on, a note under it explains that the core count is
 // a random one and how to stop that (ui/browser-hints.js).
 
+import { noteProgress } from './progress-delta.js';
 import { createLoadMeter, createBusyClock, createLoadGraph, formatCpuLoad, setLoadLine, cpuCores } from './load-graph.js';
 import { renderBraveFingerprintingHint } from './browser-hints.js';
 
 /** Default pacer interval. Each yield waits for one paint (~one display frame),
  *  so this bounds the overhead at roughly frame-time / interval (a few %). The
- *  `.loading-progress-fill` transition in styles.css is matched to it. */
+ *  `.loading-progress-fill` transition in styles.css (the longest glide) is matched to it. */
 export var PROGRESS_INTERVAL_MS = 250;
 
 /** Time-remaining estimate (the second text line, #loadingEta).
@@ -157,6 +160,9 @@ function _setTitle(opts) {
 /**
  * The card with a message and a spinner, no progress bar (an operation that
  * cannot say how far along it is). `opts.title`: see `_setTitle`.
+ * `opts.step` / `opts.steps` / `opts.detail` fill the detail line exactly as
+ * `showLoadingProgress` does, for a stage of a multi-step run that cannot
+ * count its own work (Save's file-writing steps).
  */
 export function showLoading(msg, opts) {
     var overlay = _el('loadingOverlay');
@@ -165,6 +171,18 @@ export function showLoading(msg, opts) {
     var status = _el('loadingStatus');
     if (status) status.textContent = msg || 'Loading...';
     _setBarVisible(false);
+    _setSubstatus(opts || {});
+}
+
+/** The detail line under the bar: "Step k of n" (only when n > 1) · detail. */
+function _setSubstatus(opts) {
+    var sub = _el('loadingSubstatus');
+    if (!sub) return;
+    var parts = [];
+    if (opts.steps > 1 && opts.step) parts.push('Step ' + opts.step + ' of ' + opts.steps);
+    if (opts.detail) parts.push(opts.detail);
+    sub.textContent = parts.join(' · ');
+    sub.classList.toggle('hidden', parts.length === 0);
 }
 
 export function hideLoading() {
@@ -174,6 +192,21 @@ export function hideLoading() {
     _setBarVisible(false);
     _setFill(0, false);
     setLoadingCpu(null);
+}
+
+/**
+ * What the card shows, for a caller that only watches (the Memory panel marks
+ * runs on its plot with it, `runName` in ui/memory-plot.js): `{ title,
+ * message }` while the card is up, null while it is hidden. Two text reads.
+ */
+export function loadingCardText() {
+    var overlay = _el('loadingOverlay');
+    if (!overlay || overlay.classList.contains('hidden')) return null;
+    var title = _el('loadingTitle'), status = _el('loadingStatus');
+    return {
+        title: title && !title.classList.contains('hidden') ? title.textContent : '',
+        message: status ? status.textContent : '',
+    };
 }
 
 /** How often the overlay's CPU line and graph refresh (ms). */
@@ -245,6 +278,8 @@ function _setFill(frac, animate) {
         head.classList.toggle('no-anim', !animate);
         head.style.transform = 'translateX(' + (100 * frac) + '%)';
     }
+    // One glide for the fill, the playhead and the lit stretch just gained, so they stay together
+    noteProgress(fill, frac, { animate: animate, head: head });
     var wrap = _el('loadingProgress');
     if (wrap) wrap.setAttribute('aria-valuenow', String(Math.round(frac * 100)));
 }
@@ -290,14 +325,7 @@ export function showLoadingProgress(label, done, total, opts) {
     _setBarVisible(true);
     _setFill(frac, animate);
     _updateEta(label, done, total, opts);
-    var sub = _el('loadingSubstatus');
-    if (sub) {
-        var parts = [];
-        if (opts.steps > 1 && opts.step) parts.push('Step ' + opts.step + ' of ' + opts.steps);
-        if (opts.detail) parts.push(opts.detail);
-        sub.textContent = parts.join(' · ');
-        sub.classList.toggle('hidden', parts.length === 0);
-    }
+    _setSubstatus(opts);
 }
 
 function _updateEta(label, done, total, opts) {

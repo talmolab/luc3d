@@ -8,8 +8,10 @@
 //
 // Extracted from app.js per the consolidated Pass 3 plan, Module 13.
 
+import { noteProgress } from './progress-delta.js';
 import { state, viewport3d, timeline, getActiveSession } from './app-state.js';
-import { InstanceGroup, UnlinkedInstance, pooledPoints3d } from '../pose/pose-data.js';
+import { applyShownFrames } from './view-frame-3d.js';
+import { InstanceGroup, pooledPoints3d } from '../pose/pose-data.js';
 import {
     triangulateAndReproject,
     frameHasGroupedUserInstances,
@@ -22,6 +24,7 @@ import {
     resolveTriangulationMethod,
     findEquivalentPriorGroup,
     adoptPrior3d,
+    triangulationSettingsKey,
     triangulationMethodLabel,
     dropAllDerivedTriangulationState,
 } from '../pose/triangulation.js';
@@ -30,11 +33,17 @@ import { getTrackColor, getGroupColor } from './overlays.js';
 import { drawAllOverlays, setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE } from './rendering.js';
 import { updateInfoPanel } from './info-panel.js';
 import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js';
-import { showLoadingProgress, yieldToPaint } from './loading-overlay.js';
+import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js';
 import { createGroupSolver } from '../pose/triangulation-pool.js';
+import { createIdentityGroupingRun, groupFrameByIdentity } from '../pose/triangulate-all-core.js';
 import {
     exportSlpClientSide,
     exportSlpMultiSession,
+    exportCamerasSlpStreaming,
+    exportCamerasInWorkers,
+    cameraExportUsesEagerBuild,
+    cameraExportUsesSweep,
+    cameraExportUsesLazyRewrite,
     findSkeletonMismatch,
     buildPoints3dH5,
     buildReprojH5,
@@ -44,6 +53,9 @@ import {
 import { update3DViewport } from '../pose/initialization.js';
 import { createMp4Writer, videoEncodingAvailable } from './video-encode.js';
 import { fileSystemAccessHint } from './browser-hints.js';
+import { pickExportFolder } from '../loading/folder-picker-start.js';
+import { chooseProofreadSource, proofreadSlpName } from '../loading/percam-slp-choice.js';
+import { noteTriangulateRunMarked, markTriangulatedGroups } from '../pose/run-state.js';
 // The two video-export modals share ONE set of quality tiers, one bitrate
 // formula, one H.264 level table and one streaming threshold. They used to keep
 // private copies of all four and had silently drifted apart (a 2x bitrate floor
@@ -280,12 +292,27 @@ async function sweepTriangulationFrames(session, onFrame, opts) {
 }
 
 /**
+ * `onFrame`, then `afterFrame(frameIdx)` on every path out of it (each early
+ * return included), for per-frame bookkeeping that must see every visited
+ * frame: here, marking the frame's 3D for the Triangulate button as the run
+ * goes (`markTriangulatedGroups`, pose/run-state.js) instead of in one walk
+ * over every group at the end.
+ */
+function withAfterFrame(onFrame, afterFrame) {
+    return function (frameIdx, fg) {
+        var r = onFrame(frameIdx, fg);
+        afterFrame(frameIdx);
+        return r;
+    };
+}
+
+/**
  * Bulk-group by identity, then triangulate every group.
  *
  * @param {'ba'|'dlt'} [explicitMethod] - the method the user explicitly asked
  *   for, when they did. "Triangulate All ▸ DLT" routes here and passes `'dlt'`,
  *   so an explicit pick stays honest. Omitted (Tracks ▸ Group by Identity) means
- *   "use my configured default" — Settings ▸ Default Triangulation. Either way the
+ *   "use my configured default" — Settings ▸ Triangulation Wizard. Either way the
  *   resulting method GOVERNS the whole sweep: with Bundle Adjustment selected,
  *   every group ends up with BA 3D, including groups that already held valid DLT
  *   3D with unchanged membership (see `adoptPrior3d`).
@@ -317,7 +344,7 @@ export async function groupByIdentityAndTriangulateAll(explicitMethod) {
     }
 
     // THE governing method for this whole sweep: an explicit user pick if there
-    // was one, else Settings ▸ Default Triangulation. Named in the progress text
+    // was one, else Settings ▸ Triangulation Wizard. Named in the progress text
     // and the final status line so the method (and therefore its cost — BA runs
     // ~3x-6x DLT per group) is visible rather than a surprise.
     var prefMethod = explicitMethod
@@ -337,204 +364,38 @@ export async function groupByIdentityAndTriangulateAll(explicitMethod) {
     }
     await yieldToPaint();
 
-    var totalGrouped = 0;
-    var totalTriangulated = 0;
-    // 3D provenance, reported at the end: groups whose existing 3D was reused
-    // as-is vs. groups that genuinely had to be solved, and with what.
-    var reused3d = 0, solvedBa = 0, solvedDlt = 0;
     // Solves run on the worker pool (pose/triangulation-pool.js); the regrouping
-    // itself stays on the main thread. Results land in submission order.
+    // itself stays on the main thread. Results land in submission order. The
+    // per-frame grouping and the counts (groups built, 3D kept vs solved and
+    // with what) are pose/triangulate-all-core.js's, shared with the
+    // command-line LUCID.
     var gSolver = createGroupSolver(cameras,
         { method: prefMethod, triangulateOnly: true, expectedGroups: totalFrames });
-    function applyIdentitySolve(group, triResult) {
-        group.points3d = pooledPoints3d(triResult.points3d);   // slab-pooled (pose-data.js)
-        group.triangulationMethod = triResult.method;
-        if (triResult.method === 'ba') solvedBa++; else solvedDlt++;
-    }
+    var gRun = createIdentityGroupingRun(session, cameras, prefMethod, gSolver);
 
     // Memory-bounded sweep over every frame (windows + release on lazy sessions),
     // replacing the old loadAllLazyFrames-then-iterate path that re-OOMed.
     var processedFrames;
     try {
-    processedFrames = await sweepTriangulationFrames(session, function (frameIdx, fg) {
-        // `fg` is undefined for a frame that has 3D grouping but no resident 2D
-        // (the sweep's contract — see `sweepLazyFrameWindows`). Without this guard
-        // the very next line throws a TypeError, which aborts the whole operation
-        // PART-WAY THROUGH — after step 2 below has already deleted the
-        // instanceGroups of every frame processed so far. Losing 3D on an
-        // arbitrary prefix of the project is the worst possible failure here.
-        if (!fg) return;
-
-        // 1. Collect all instances, bucket by identityId
-        //    identityId -> { camName -> Instance }
-        var idBuckets = {};
-
-        // Collect ALL instances (with or without identity)
-        var allInstancesByCam = {};  // camName -> Instance[]
-
-        // From grouped instances
-        for (var [camName, instances] of fg.instances) {
-            for (var ii = 0; ii < instances.length; ii++) {
-                var inst = instances[ii];
-                if (!allInstancesByCam[camName]) allInstancesByCam[camName] = [];
-                allInstancesByCam[camName].push(inst);
-
-                var identityId = session.getIdentityIdForTrack(camName, inst.trackIdx, frameIdx);
-                if (identityId == null) continue;
-                if (!idBuckets[identityId]) idBuckets[identityId] = {};
-                if (!idBuckets[identityId][camName]) idBuckets[identityId][camName] = inst;
-            }
-        }
-
-        // From unlinked instances
-        for (var [camName2, ulList] of fg.unlinkedInstances) {
-            for (var ui = 0; ui < ulList.length; ui++) {
-                var ulInst = ulList[ui].instance;
-                if (!allInstancesByCam[camName2]) allInstancesByCam[camName2] = [];
-                allInstancesByCam[camName2].push(ulInst);
-
-                // Unlinked rows take the UNLINKED resolver — a trackless one
-                // keeps its identity on the instance, not in the trackIdx-keyed
-                // map (luc3d #201) — so grouping by identity can re-form
-                // exactly what an ungroup took apart.
-                var identityId2 = session.getIdentityIdForUnlinkedInstance
-                    ? session.getIdentityIdForUnlinkedInstance(camName2, ulInst, frameIdx)
-                    : session.getIdentityIdForTrack(camName2, ulInst.trackIdx, frameIdx);
-                if (identityId2 == null) continue;
-                if (!idBuckets[identityId2]) idBuckets[identityId2] = {};
-                if (!idBuckets[identityId2][camName2]) idBuckets[identityId2][camName2] = ulInst;
-            }
-        }
-
-        // 1b. IDENTITY FALLBACK + DESTRUCTION GUARD (the "Triangulate All deleted
-        //     my 3D" bug). Step 2 below deletes this frame's instanceGroups —
-        //     and with them their `points3d` — BEFORE knowing whether step 3 can
-        //     rebuild anything. Step 3 only builds a group when
-        //     `getIdentityIdForTrack(cam, inst.trackIdx, frameIdx)` resolves on
-        //     >= 2 cameras. On a reopened project that lookup can come back null
-        //     for every instance (identity is carried on `group.identityId`, and
-        //     the per-frame track->identity entries do not necessarily key by the
-        //     trackIdx the rehydrated instances carry), so the frame lost all of
-        //     its 3D, IDs and reprojections and got nothing back. Measured on the
-        //     real 180,210-frame project: groups 3 -> 0 on every probe frame.
-        //
-        //     So: (a) fall back to the identity already recorded on the existing
-        //     group for that instance, which is the same identity this operation
-        //     is trying to group by; and (b) if after that NOTHING would be
-        //     rebuilt, leave the frame completely alone rather than emptying it.
-        //     Grouping that cannot improve a frame must not destroy it.
-        var _existing = session.instanceGroups.get(frameIdx);
-        if (_existing && _existing.length) {
-            for (var _eg = 0; _eg < _existing.length; _eg++) {
-                var _grp = _existing[_eg];
-                if (_grp.identityId == null || _grp.identityId < 0) continue;
-                for (var [_ecam, _einst] of _grp.instances) {
-                    if (!_einst) continue;
-                    // Only fills gaps — a resolvable per-frame identity still wins.
-                    if (!idBuckets[_grp.identityId]) idBuckets[_grp.identityId] = {};
-                    if (!idBuckets[_grp.identityId][_ecam]) idBuckets[_grp.identityId][_ecam] = _einst;
-                }
-            }
-        }
-        var _wouldBuild = 0;
-        for (var _bk in idBuckets) {
-            if (Object.keys(idBuckets[_bk]).length >= 2) _wouldBuild++;
-        }
-        if (_wouldBuild === 0) {
-            if (_existing && _existing.length) {
-                console.warn('[groupByIdentity] frame ' + frameIdx + ': no identity resolved on >=2 ' +
-                    'cameras; keeping the ' + _existing.length + ' existing group(s) rather than deleting them.');
-            }
-            return;
-        }
-
-        // 2. Clear existing groups and instances for this frame
-        session.instanceGroups.delete(frameIdx);
-        for (var [cn] of fg.instances) fg.instances.set(cn, []);
-        for (var [cn2] of fg.unlinkedInstances) fg.unlinkedInstances.set(cn2, []);
-
-        // Re-add instances. Grouping is by identity, so instances the tracker
-        // explicitly marked "no identity" (-1) cannot join a group — they stay
-        // in the unlinked/ungrouped pool (visible under "Ungrouped Instances")
-        // rather than being silently re-linked. Everything else is re-added as
-        // linked so the identity buckets below can form their groups.
-        for (var cn3 in allInstancesByCam) {
-            for (var ai = 0; ai < allInstancesByCam[cn3].length; ai++) {
-                var reInst = allInstancesByCam[cn3][ai];
-                if (session.isExplicitNoIdentity &&
-                    session.isExplicitNoIdentity(cn3, reInst.trackIdx, frameIdx)) {
-                    fg.addUnlinkedInstance(cn3, new UnlinkedInstance(reInst, cn3));
-                } else {
-                    fg.addInstance(cn3, reInst);
-                }
-            }
-        }
-
-        // 3. Create InstanceGroups from identity buckets
-        for (var idStr in idBuckets) {
-            var identityId3 = parseInt(idStr);
-            var bucket = idBuckets[idStr];
-            var camNames = Object.keys(bucket);
-
-            if (camNames.length < 2) continue;
-
-            // Create InstanceGroup
-            var groupId = session.instanceGroups.size + totalGrouped;
-            var trackIdx = bucket[camNames[0]].trackIdx;
-            var group = new InstanceGroup(groupId, identityId3);
-
-            for (var ci2 = 0; ci2 < camNames.length; ci2++) {
-                group.addInstance(camNames[ci2], bucket[camNames[ci2]]);
-            }
-
-            // Add to session
-            if (!session.instanceGroups.has(frameIdx)) {
-                session.instanceGroups.set(frameIdx, []);
-            }
-            session.instanceGroups.get(frameIdx).push(group);
-
-            // 3D: ADOPT rather than re-solve when this rebuild reproduced a group
-            // that already existed with identical membership AND whose 3D was
-            // already produced by `prefMethod` — i.e. when re-solving would be a
-            // provable no-op. Everything else is solved with `prefMethod`.
-            //
-            // This used to unconditionally re-solve with the DEFAULT option, i.e.
-            // DLT, and stamp `triangulationMethod = 'dlt'`, regardless of the
-            // user's setting. Running "Group by Identity" (or Triangulate All ▸
-            // DLT, which routes here) after a BA Triangulate All therefore
-            // silently downgraded the whole project's 3D to DLT — and save/export
-            // read `group.points3d`, so the exported file stopped matching what
-            // the user had computed and was looking at.
-            var prior = findEquivalentPriorGroup(_existing, group);
-            if (adoptPrior3d(group, prior, prefMethod)) {
-                reused3d++;
-            } else {
-                // Still `triangulateOnly` (reprojections are recomputed on demand
-                // when drawing); that skips the reprojection/error passes, not the
-                // solve, so BA still runs when BA is what was asked for. Solved on
-                // the worker pool (bit-identical; applied in submission order).
-                gSolver.submit(group, cameras, applyIdentitySolve.bind(null, group));
-            }
-            group.markClean();
-
-            totalGrouped++;
-            totalTriangulated++;
-        }
-        return gSolver.throttle();
-
-    }, {
+    processedFrames = await sweepTriangulationFrames(session, withAfterFrame(function (frameIdx, fg) {
+        return groupFrameByIdentity(session, frameIdx, fg, gRun);
+    }, function (frameIdx) {
+        // After the frame's solves land (results apply in submission order).
+        gSolver.mark(function () { markTriangulatedGroups(session.instanceGroups.get(frameIdx)); });
+    }), {
         onLoadProgress: function (done, total) {
             showLoadingProgress('Loading frames', done, total, { step: 1, steps: gSteps });
         },
         onProgress: function (done, total) {
             showLoadingProgress('Grouping & triangulating', done, total, {
                 step: gSteps, steps: gSteps,
-                detail: gMethodLabel + ' · ' + reused3d.toLocaleString() + ' existing solutions kept' +
+                detail: gMethodLabel + ' · ' + gRun.reused3d.toLocaleString() + ' existing solutions kept' +
                     (gSolver.parallel ? ' · ' + gSolver.workers + ' workers' : ''),
             });
         },
     });
     await gSolver.finish();
+    noteTriangulateRunMarked(session);   // Triangulate turns blue (ui/run-buttons.js); frames marked as they landed
     } catch (e) {
         gSolver.cancel();
         throw e;
@@ -550,6 +411,8 @@ export async function groupByIdentityAndTriangulateAll(explicitMethod) {
     // "Triangulate", which calls update3DViewport(frameIdx) at its tail.
     update3DViewport(state.currentFrame);
     updateInfoPanel();
+    var totalGrouped = gRun.totalGrouped, totalTriangulated = gRun.totalTriangulated;
+    var reused3d = gRun.reused3d, solvedBa = gRun.solvedBa, solvedDlt = gRun.solvedDlt;
     // Name the 3D's provenance so a run that kept BA solutions can't be mistaken
     // for one that silently re-solved them with DLT.
     setStatus('Grouped ' + totalGrouped + ' identity groups, triangulated ' +
@@ -598,6 +461,7 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
     // therefore its cost, BA running ~3x-6x DLT per group — is visible rather
     // than a surprise.
     var prefMethodT = resolveTriangulationMethod(null);
+    var tSettingsKey = triangulationSettingsKey(allCameras);
 
     showLoadingProgress('Grouping & triangulating', 0, totalFrames,
         { detail: triangulationMethodLabel(prefMethodT) });
@@ -624,7 +488,7 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
 
     // Memory-bounded sweep over every frame (windows + release on lazy sessions);
     // also fixes the prior silent-drop (only resident frames were grouped before).
-    await sweepTriangulationFrames(session, function (frameIdx, fg) {
+    await sweepTriangulationFrames(session, withAfterFrame(function (frameIdx, fg) {
         // `fg` is undefined for a frame that has 3D grouping but no 2D (the
         // sweep's contract — see `sweepLazyFrameWindows`). Without this guard the
         // first `fg.instances` below throws, which aborts the whole operation
@@ -748,7 +612,7 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
             // read `group.points3d`, so the exported file no longer matched what
             // the user had computed and was looking at.
             var priorT = findEquivalentPriorGroup(priorGroups, group);
-            if (adoptPrior3d(group, priorT, prefMethodT)) {
+            if (adoptPrior3d(group, priorT, prefMethodT, tSettingsKey)) {
                 reused3dT++;
                 group.markClean();
                 // No error stats: the errors belong to the adopted solve, which
@@ -761,6 +625,7 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
             var result = triangulateAndReproject(group, groupCameras,
                 { method: prefMethodT });
             group.triangulationMethod = result.method;
+            group.solveSettings = tSettingsKey;
             if (result.method === 'ba') solvedBaT++; else solvedDltT++;
 
             // Only the 3D is stored (see `dropAllDerivedTriangulationState`
@@ -789,7 +654,10 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
         if (solvedHere) solvedFrames++;
         if (priorGroups.length > 0 || session.instanceGroups.has(frameIdx)) regroupedFrames.push(frameIdx);
 
-    }, {
+    }, function (frameIdx) {
+        // Solved inline above: the frame's 3D is final.
+        markTriangulatedGroups(session.instanceGroups.get(frameIdx));
+    }), {
         onProgress: function (done, total) {
             showLoadingProgress('Grouping & triangulating', done, total, {
                 detail: triangulationMethodLabel(prefMethodT) + ' · ' +
@@ -799,6 +667,7 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
     });
 
     // Post-triangulation updates — hide loading first so user sees results
+    noteTriangulateRunMarked(session);   // Triangulate turns blue (ui/run-buttons.js); frames marked as they went
     hideLoading();
     setReprojErrorVisible(true, { checkBoxes: false });
     var reprojOnly = showReprojectionsOnly();   // #243: proofreading comes next
@@ -1391,6 +1260,11 @@ function _buildByCamMatrix() {
     return { camNames: camNames, info: info, cellLookup: cellLookup };
 }
 
+/** Thrown from the by-camera export's progress callback when Esc cancels mid-camera. */
+class ExportCancelled extends Error {
+    constructor() { super('Export cancelled'); this.name = 'ExportCancelled'; }
+}
+
 export function showSlpExportByCamModal() {
     if (!state.sessions || state.sessions.length === 0) {
         setStatus('No sessions to export', 'warning');
@@ -1504,7 +1378,11 @@ export function showSlpExportByCamModal() {
         + 'A green ✓ marks a session that has that view (toggle on/off); a red ✗ marks a session '
         + 'where the view does not exist. The footer toggle decides whether a camera is included '
         + 'in <b>Download All</b>, which exports each included camera (across its selected sessions) '
-        + 'as one SLEAP file into a folder you choose.</div>' +
+        + 'as one SLEAP file into a folder you choose (it opens in the project\'s folder). A camera with '
+        + 'its own folder there gets its file in that folder, named after the camera\'s source '
+        + '<code>.slp</code> plus <code>_proofread</code> (an earlier one is replaced); any other camera is '
+        + 'written as <code>&lt;camera&gt;.slp</code> in the folder itself. Tracks are written as the '
+        + 'identities, if any are assigned, so a track is the same animal in every camera.</div>' +
         emptyNote +
         '<div class="slp-bycam-body">' +
         '<div class="slp-bycam-scroll slp-bycam-sess-scroll">' + sessHtml + '</div>' +
@@ -1740,6 +1618,54 @@ export function showSlpExportByCamModal() {
         return (base || 'view') + '.slp';
     }
 
+    /** The last folder of a path ("sess/21241563/21241563-….mp4" → "21241563"), any separator. */
+    function parentDirName(p) {
+        var parts = String(p || '').split(/[\\\/]/).filter(Boolean);
+        return parts.length >= 2 ? parts[parts.length - 2] : null;
+    }
+    function baseName(p) {
+        var parts = String(p || '').split(/[\\\/]/).filter(Boolean);
+        return parts.length ? parts[parts.length - 1] : null;
+    }
+
+    /**
+     * Where Download All writes a camera's file, in the picked folder `root`.
+     * A camera exported from ONE session whose folder is in `root` (the folder
+     * load's `state.cameraDirMap`, else the folder its video sits in, else the
+     * camera's name) gets `<source stem>_proofread.slp` in that folder, the
+     * source being the `.slp` its 2D came from (`chooseProofreadSource`; the
+     * video's name when the folder has no `.slp`). Otherwise — several sessions
+     * in one file, or no such folder — `<camera>.slp` in `root`, as before.
+     * @returns {Promise<{dir, name: string, path: string, inCameraFolder: boolean}>}
+     */
+    async function cameraTarget(root, camName) {
+        var flat = sanitizeFilename(camName);
+        var fallback = { dir: root, name: flat, path: flat, inCameraFolder: false };
+        var sels = buildColumnSelections(camName);
+        if (sels.length !== 1) return fallback;
+        var vf = sels[0].videoFileInfo || {};
+        var videoPath = vf.videoPath || (vf.file && (vf.file.webkitRelativePath || vf.file.name)) || '';
+        var tried = {};
+        var dirNames = [state.cameraDirMap && state.cameraDirMap[camName], parentDirName(videoPath), camName];
+        for (var d = 0; d < dirNames.length; d++) {
+            var dn = dirNames[d];
+            if (!dn || tried[dn]) continue;
+            tried[dn] = true;
+            var sub;
+            try { sub = await root.getDirectoryHandle(dn); } catch (e) { continue; }
+            var slps = [];
+            for await (var h of sub.values()) {
+                if (h.kind !== 'file' || !/\.slp$/i.test(h.name)) continue;
+                var meta = await h.getFile();
+                slps.push({ name: h.name, lastModified: meta.lastModified });
+            }
+            var src = chooseProofreadSource(slps, vf.slpFilename);
+            var name = proofreadSlpName(src ? src.name : (baseName(videoPath) || flat));
+            return { dir: sub, name: name, path: dn + '/' + name, inCameraFolder: true };
+        }
+        return fallback;
+    }
+
     // ---- Download All (folder export) ----
     // `cancelled` lets Esc abort an in-progress export between files.
     var exporting = false;
@@ -1764,13 +1690,14 @@ export function showSlpExportByCamModal() {
 
         // Always prompt for a destination folder so the user picks where this
         // download lands (don't silently reuse a handle cached by an earlier
-        // export). Fall back to per-file browser downloads when the File System
-        // Access API is unavailable.
+        // export). It opens in the project's folder (`pickExportFolder`). Fall
+        // back to per-file browser downloads when the File System Access API is
+        // unavailable.
         var dirHandle = null;
         var useDirectory = !!window.showDirectoryPicker;
         if (useDirectory) {
             try {
-                dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+                dirHandle = await pickExportFolder();
                 state.exportDirHandle = dirHandle;
             } catch (pickErr) {
                 if (pickErr && pickErr.name === 'AbortError') return; // user cancelled
@@ -1780,45 +1707,184 @@ export function showSlpExportByCamModal() {
             }
         }
 
+        // Cameras the streaming writer would sweep one by one (a lazy project
+        // that would truncate) are built in ONE sweep per session: hydrating the
+        // frames is nearly all of a sweep's cost, so 8 cameras cost about one.
+        var sweepGroups = [];   // [{ session, cams: [camName], sels: [selection] }]
+        var prebuilt = {};      // camName -> bytes from the shared sweep
+        cols.forEach(function (cn) {
+            var sels = buildColumnSelections(cn);
+            if (sels.length !== 1 || !cameraExportUsesSweep(sels[0], reprojAsUser, instanceFilter)) return;
+            var g = sweepGroups.find(function (x) { return x.session === sels[0].session; });
+            if (!g) sweepGroups.push(g = { session: sels[0].session, cams: [], sels: [] });
+            g.cams.push(cn);
+            g.sels.push(sels[0]);
+        });
+        // Cameras of a folder-loaded project (each rewritten from its own store)
+        // and fully loaded cameras (each built from memory): built one after
+        // another here while workers compress them side by side
+        // (`exportCamerasInWorkers`), as one step before the per-camera steps.
+        // A single such camera stays in the per-camera loop.
+        var rewrite = { cams: [], sels: [] };
+        cols.forEach(function (cn) {
+            var sels = buildColumnSelections(cn);
+            if (sels.length !== 1 || cameraExportUsesSweep(sels[0], reprojAsUser, instanceFilter) ||
+                !(cameraExportUsesLazyRewrite(sels[0], reprojAsUser, instanceFilter) ||
+                  cameraExportUsesEagerBuild(sels[0], reprojAsUser, instanceFilter))) return;
+            rewrite.cams.push(cn);
+            rewrite.sels.push(sels[0]);
+        });
+        if (rewrite.cams.length < 2) rewrite = { cams: [], sels: [] };
+
+        // Progress: the app's card (ui/loading-overlay.js). The shared sweep is
+        // a step of its own, its frames on the bar; then one step per camera: a
+        // camera built here in one go (the store re-emitted, or a fully loaded
+        // project) shows the spinner while it builds. Files save in the
+        // background, up to SAVES_IN_FLIGHT at once: over an SMB share Chrome's
+        // close() reads each file back slowly, so one file's wait need not hold
+        // up the next. The modal sits above the card's layer, so it steps aside
+        // for the run and comes back on cancel or failure.
+        var SAVES_IN_FLIGHT = 4;
+        var title = 'Export SLEAP by Camera';
+        var sweepSteps = sweepGroups.length + (rewrite.cams.length ? 1 : 0);
+        var steps = sweepSteps + cols.length;
+        function cardOpts(step, extra) {
+            return Object.assign({ title: title, step: step, steps: steps, detail: 'Esc cancels' }, extra || {});
+        }
+        function onSweepProgress(step, label) {
+            return function (done, total) {
+                if (cancelled) throw new ExportCancelled();
+                showLoadingProgress(label, done, total, cardOpts(step));
+            };
+        }
         exporting = true;
         cancelled = false;
         dlAllBtn.disabled = true;
-        var exported = 0;
+        overlay.style.display = 'none';
+        var exported = 0, inCameraFolders = 0;
+        var saving = [];   // saves in flight, oldest first
         var succeeded = false;
         var failure = null;
+        // While files save, the card's bar counts the files saved (written AND
+        // closed) out of all the export's files, and moves as each one lands.
+        // Files, not bytes: over a share Chrome's close() reads the whole file
+        // back (most of a save's time) and reports nothing, so a byte count
+        // would race to the end of write() and then stall.
+        var savingStep = 0;   // the step the saving bar shows (0 = something else is on the card)
+        function showSaving(step) {
+            savingStep = step;
+            showLoadingProgress('Saving files in ' + dirHandle.name, exported, cols.length,
+                cardOpts(step, { unit: cols.length === 1 ? 'file' : 'files' }));
+        }
+        async function saveFile(target, blob) {
+            var fh = await target.dir.getFileHandle(target.name, { create: true });
+            var writable = await fh.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            exported++;
+            if (target.inCameraFolder) inCameraFolders++;
+            if (savingStep && !cancelled) showSaving(savingStep);
+        }
         try {
+            for (var g = 0; g < sweepGroups.length && !cancelled; g++) {
+                var grp = sweepGroups[g];
+                var label = 'Reading ' + grp.cams.length + ' camera' + (grp.cams.length === 1 ? '' : 's');
+                showLoading(label + '…', cardOpts(g + 1));
+                await yieldToPaint();
+                var sweptBytes = await exportCamerasSlpStreaming(grp.session,
+                    grp.sels.map(function (sel) { return { cameraName: sel.cameraName, videoFileInfo: sel.videoFileInfo }; }),
+                    reprojAsUser, instanceFilter, { onProgress: onSweepProgress(g + 1, label) });
+                grp.cams.forEach(function (cn, k) { prebuilt[cn] = sweptBytes[k]; });
+            }
+            if (rewrite.cams.length && !cancelled) {
+                var rwStep = sweepGroups.length + 1;
+                var rwLabel = 'Writing ' + rewrite.cams.length + ' cameras';
+                showLoading(rwLabel + '…', cardOpts(rwStep));
+                await yieldToPaint();
+                var rewritten = await exportCamerasInWorkers(rewrite.sels, reprojAsUser, instanceFilter, {
+                    onProgress: function (done, total) {
+                        if (cancelled) throw new ExportCancelled();
+                        showLoadingProgress(rwLabel, done, total, cardOpts(rwStep, { unit: 'cameras' }));
+                    },
+                });
+                rewrite.cams.forEach(function (cn, k) { if (rewritten[k]) prebuilt[cn] = rewritten[k]; });
+            }
             for (var i = 0; i < cols.length; i++) {
                 if (cancelled) break;
                 var camName = cols[i];
-                dlAllBtn.textContent = 'Downloading... (' + (i + 1) + '/' + cols.length + ')';
-                var selections = buildColumnSelections(camName);
-                var outName = sanitizeFilename(camName);
-                var blob = await exportSlpMultiSession(selections, reprojAsUser, instanceFilter);
-                if (cancelled) break;
+                var step = sweepSteps + i + 1;
+                var target;
                 if (useDirectory) {
-                    var fh = await dirHandle.getFileHandle(outName, { create: true });
-                    var writable = await fh.createWritable();
-                    await writable.write(blob);
-                    await writable.close();
+                    // Saves in flight keep their bar; a quick lookup needs no card of its own.
+                    if (!savingStep) showLoading('Finding ' + camName + '\'s folder…', cardOpts(step));
+                    target = await cameraTarget(dirHandle, camName);
                 } else {
-                    downloadBlob(blob, outName);
+                    // Downloads land flat; still named after the source when the load recorded it.
+                    var dlSels = buildColumnSelections(camName);
+                    var dlSrc = dlSels.length === 1 && dlSels[0].videoFileInfo && dlSels[0].videoFileInfo.slpFilename;
+                    var dlName = dlSrc ? proofreadSlpName(dlSrc) : sanitizeFilename(camName);
+                    target = { dir: null, name: dlName, path: dlName, inCameraFolder: false };
                 }
-                exported++;
+                var blob;
+                if (prebuilt[camName]) {
+                    blob = new Blob([prebuilt[camName]], { type: 'application/x-hdf5' });
+                    prebuilt[camName] = null;
+                } else {
+                    savingStep = 0;
+                    showLoading('Writing ' + target.path + '…', cardOpts(step));
+                    await yieldToPaint();   // paint before a one-step camera holds the thread
+                    if (cancelled) break;
+                    blob = await exportSlpMultiSession(buildColumnSelections(camName), reprojAsUser, instanceFilter,
+                        { onProgress: onSweepProgress(step, camName) });
+                }
+                if (cancelled) break;
+                if (!useDirectory) {
+                    downloadBlob(blob, target.name);
+                    exported++;
+                    continue;
+                }
+                showSaving(step);
+                if (saving.length >= SAVES_IN_FLIGHT) await saving.shift();
+                var pending = saveFile(target, blob);
+                pending.catch(function () { /* awaited below; this only keeps it from being "unhandled" */ });
+                saving.push(pending);
             }
+            if (saving.length) {
+                showSaving(steps);
+                while (saving.length) await saving.shift();
+            }
+            savingStep = 0;
             if (cancelled) {
                 setStatus('Download All cancelled (' + exported + ' of ' + cols.length + ' written)', 'warning');
             } else {
+                var where = '';
+                if (dirHandle) {
+                    var flatCount = exported - inCameraFolders;
+                    var parts = [];
+                    if (inCameraFolders) parts.push(inCameraFolders + ' in camera folders as <source>_proofread.slp');
+                    if (flatCount) parts.push(flatCount + ' as <camera>.slp' + (inCameraFolders ? ' (no camera folder found)' : ''));
+                    where = ' to ' + dirHandle.name + ': ' + parts.join('; ');
+                }
                 setStatus('Exported ' + exported + ' SLP file'
-                    + (exported === 1 ? '' : 's'), 'success');
+                    + (exported === 1 ? '' : 's') + where, 'success');
                 succeeded = true;
             }
         } catch (err) {
-            console.error('[slp-export-bycam]', err);
-            showError(err.message || String(err));
-            failure = err;
+            savingStep = 0;   // the files still landing must not repaint the bar over the outcome
+            // Let the files already handed over finish (or fail) before reporting.
+            await Promise.allSettled(saving);
+            saving = [];
+            if (err instanceof ExportCancelled) {
+                setStatus('Download All cancelled (' + exported + ' of ' + cols.length + ' written)', 'warning');
+            } else {
+                console.error('[slp-export-bycam]', err);
+                showError(err.message || String(err));
+                failure = err;
+            }
         } finally {
             exporting = false;
-            dlAllBtn.textContent = 'Download All';
+            hideLoading();
+            overlay.style.display = '';
             updateDownloadStates();
         }
         // On full success, close the modal and show a quick confirmation; on
@@ -1945,7 +2011,8 @@ export function showSlpExportPerSessionModal() {
     modal.innerHTML =
         '<h3>Export SLEAP File Per Session</h3>' +
         '<div class="slp-export-note">Writes one 2D SLEAP file per camera in <b>' + sessName + '</b> '
-        + 'into each camera\'s associated directory inside a folder you choose.</div>' +
+        + 'into each camera\'s associated directory inside a folder you choose. Tracks are written '
+        + 'as the identities, if any are assigned, so a track is the same animal in every camera.</div>' +
         '<div class="slp-export-table-container">' +
         '<table class="data-table slp-export-table">' +
         '<thead><tr><th class="slp-ps-dl-cell">Download</th><th>Camera</th><th>Directory</th><th>Output Filename</th></tr></thead>' +
@@ -2578,7 +2645,7 @@ async function runMultiFrameTriangulation(startFrame, endFrame, overlayEl) {
     var progressLabel = document.getElementById('tfProgressLabel');
     var progressFill = document.getElementById('tfProgressFill');
 
-    // THE method for the whole range: Settings ▸ Default Triangulation, as for
+    // THE method for the whole range: Settings ▸ Triangulation Wizard, as for
     // Group by Track. This modal has no method picker, so the configured default
     // is the user's instruction; it used to pass none, which solved with DLT
     // whatever the setting said. Named in the progress, summary and status text
@@ -2589,7 +2656,7 @@ async function runMultiFrameTriangulation(startFrame, endFrame, overlayEl) {
     var result = await triangulateMultiFrameInstances(startFrame, endFrame, function (completed, total) {
         var pct = Math.round((completed / total) * 100);
         if (progressLabel) progressLabel.textContent = completed.toLocaleString('en-US') + ' / ' + total.toLocaleString('en-US') + ' frames via ' + methodLabel;
-        if (progressFill) progressFill.style.width = pct + '%';
+        if (progressFill) { progressFill.style.width = pct + '%'; noteProgress(progressFill, pct / 100); }
     }, method);
 
     // Update display for current frame
@@ -2748,13 +2815,17 @@ export async function exportLabels() {
             nFrames++;
         }, {
             onProgress: function (done, tot) {
-                showLoading('Exporting labels... ' + done.toLocaleString('en-US') + '/' + tot.toLocaleString('en-US') + ' frames');
+                showLoadingProgress('Exporting labels', done, tot, { unit: 'frames' });
             },
         });
 
         await emit('\n  }\n}\n');
 
         if (writer) {
+            // close() gives no progress (Chrome moves its swap file into place,
+            // reading it back on a network share): a spinner, painted first.
+            showLoading('Closing the file…');
+            await yieldToPaint();
             await writer.close();
         } else {
             var blob = new Blob(parts, { type: 'application/json' });
@@ -2784,26 +2855,50 @@ export async function exportLabels() {
 // ============================================
 
 export async function exportPoints3dH5() {
+    var title = 'Export 3D Points';
+    var pacer = createProgressPacer();
     try {
-        setStatus('Building points3d H5...', 'warning');
-        const blob = await buildPoints3dH5(state.session);
+        showLoading('Preparing 3D points…', { title: title });
+        await yieldToPaint();
+        const blob = await buildPoints3dH5(state.session, {
+            onProgress: function (done, total) {
+                if (done < total && !pacer.due()) return null;
+                showLoadingProgress('Writing 3D points', done, total, { title: title });
+                return pacer.yield();
+            },
+        });
+        hideLoading();
         downloadBlob(blob, 'points3d.h5');
-        setStatus('Points3d H5 exported', 'success');
+        setStatus('Points3d H5 exported (' + (blob.size / 1048576).toFixed(1) + ' MB)', 'success');
     } catch (err) {
+        hideLoading();
         console.error('Points3d H5 export failed:', err);
-        setStatus('Points3d H5 error: ' + err.message, 'error');
+        setStatus('Export 3D Points (H5) failed, nothing was saved: ' +
+            (err && err.message ? err.message : String(err)), 'error');
     }
 }
 
 export async function exportReprojH5() {
+    var title = 'Export Reprojections';
+    var pacer = createProgressPacer();
     try {
-        setStatus('Building reprojections H5...', 'warning');
-        const blob = await buildReprojH5(state.session);
+        showLoading('Preparing reprojections…', { title: title });
+        await yieldToPaint();
+        const blob = await buildReprojH5(state.session, {
+            onProgress: function (done, total) {
+                if (done < total && !pacer.due()) return null;
+                showLoadingProgress('Writing reprojections', done, total, { title: title });
+                return pacer.yield();
+            },
+        });
+        hideLoading();
         downloadBlob(blob, 'reprojections.h5');
-        setStatus('Reprojections H5 exported', 'success');
+        setStatus('Reprojections H5 exported (' + (blob.size / 1048576).toFixed(1) + ' MB)', 'success');
     } catch (err) {
+        hideLoading();
         console.error('Reprojections H5 export failed:', err);
-        setStatus('Reprojections H5 error: ' + err.message, 'error');
+        setStatus('Export Reprojections (H5) failed, nothing was saved: ' +
+            (err && err.message ? err.message : String(err)), 'error');
     }
 }
 
@@ -3010,6 +3105,8 @@ export function showExport3DVideoModal() {
         setStatus('3D viewport unavailable (WebGL required) — cannot export 3D video', 'error');
         return;
     }
+    // The frame the main 3D view shows: the user's origin, else the cage floor.
+    applyShownFrames(vp, session);
     var startFrame = Math.min(state.currentFrame || 0, frameCount - 1);
     vp.setFrame(getInstanceGroupsForFrame(startFrame));
     setTimeout(function () { try { vp.fitToScene(); } catch (e) {} }, 150);
@@ -3348,6 +3445,7 @@ export function showExport3DVideoModal() {
                 if (out % 5 === 0 || i === expEnd) {
                     var pct = Math.round(((out + 1) / nFrames) * 100);
                     progressFill.style.width = pct + '%';
+                    noteProgress(progressFill, pct / 100);
                     progressLabel.textContent = 'Encoding ' + (out + 1).toLocaleString('en-US') + ' / ' + nFrames.toLocaleString('en-US');
                     await new Promise(function (r) { setTimeout(r, 0); });
                 }

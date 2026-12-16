@@ -332,6 +332,33 @@ export class FrameIdentityMap extends Map {
     forEach(cb, thisArg) {
         for (var e of this._iter(0)) cb.call(thisArg, e[1], e[0], this);
     }
+
+    /**
+     * `cb(key, value)` for every live entry, in insertion order, with no
+     * allocation per entry (the iterators build a `[k, v]` array each, ~4M of
+     * them on a large project). `cb` must not modify the map.
+     * `from` / `to` (entry positions, default 0 / `entrySpan()`) visit a stretch,
+     * so a long scan can be done in pieces: consecutive stretches visit what one
+     * call visits, in the same order, while `layoutStamp()` is unchanged.
+     * @returns {number} where the next stretch starts (`to`)
+     */
+    forEachKeyValue(cb, from, to) {
+        var end = to == null ? this._n : Math.min(to, this._n);
+        for (var i = from > 0 ? from : 0; i < end; i++) {
+            if (!(this._state[i] & FIM_LIVE)) continue;
+            cb(this._keyAt(i), this._valAt(i));
+        }
+        return end;
+    }
+
+    /** Entry positions in use (live + deleted): `forEachKeyValue`'s whole range. */
+    entrySpan() { return this._n; }
+
+    /**
+     * Changes when entries move to other positions (a clear or a compaction), so a
+     * scan done in stretches knows its positions no longer mean the same entries.
+     */
+    layoutStamp() { return this._clears + ':' + this._compactions; }
 }
 
 export class Skeleton {
@@ -970,6 +997,13 @@ export class Instance {
         this._ps = other ? other._ps : -1;
     }
 
+    /** Take over what the file said about this detection (import-export/detection-labels.js). */
+    adoptFileLabelsFrom(other) {
+        if (!other) return;
+        if (other.trackingScore) this.trackingScore = other.trackingScore;
+        if (other.fileLabels) this.fileLabels = other.fileLabels;
+    }
+
     /** Does this instance carry the model's per-node scores? @returns {boolean} */
     hasPointScores() { return this._ps >= 0; }
 
@@ -984,6 +1018,34 @@ export class Instance {
         // Integer only: `null >= 0` is true, and would read node 0.
         if (!Number.isInteger(k) || k < 0 || k >= this.numNodes) return NaN;
         return readPointScore(this._ps, k);
+    }
+
+    /**
+     * Toggle node `k` in `nulledNodes` (the right-click hide/unhide). Returns
+     * whether it is now nulled.
+     *
+     * Un-hiding also clears the node's occlusion bit on a non-predicted
+     * instance. A node loaded hidden carries BOTH flags (the file's
+     * `visible=0` sets the bit, `nulledNodes` is derived from it), and every
+     * writer saves `visible = !nulled && !occluded`, so clearing only
+     * `nulledNodes` kept writing it hidden. A prediction's occlusion is the
+     * model's and stays (predictions cannot be nulled anyway). Hiding leaves
+     * the bit alone: a nulled node is written invisible regardless.
+     * @param {number} k @returns {boolean}
+     */
+    toggleNulled(k) {
+        if (this.nulledNodes && this.nulledNodes.has(k)) {
+            this.nulledNodes.delete(k);
+            if (this.type !== 'predicted' && occGet(this._occ, k)) {
+                // A fresh set, never a write through one `adoptPointsFrom` shares.
+                if (typeof this._occ !== 'number') this._occ = new Uint32Array(this._occ);
+                this._occ = occSet(this._occ, k, false);
+            }
+            return false;
+        }
+        if (!this.nulledNodes) this.nulledNodes = new Set();
+        this.nulledNodes.add(k);
+        return true;
     }
 
     /**
@@ -1073,6 +1135,11 @@ export class Instance {
         }
     }
 }
+
+// What the file said about a detection, carried through a save unread and unused
+// (import-export/detection-labels.js). Defaults here, so one with none costs nothing.
+Instance.prototype.trackingScore = 0;
+Instance.prototype.fileLabels = null;
 
 
 // --------------------------------------------------------------------------
@@ -1573,6 +1640,14 @@ export class InstanceGroup {
          */
         this.triangulationMethod = undefined;
         /**
+         * The solve settings `points3d` was produced under
+         * (`triangulationSettingsKey`, pose/triangulation.js): `adoptPrior3d` only
+         * reuses 3D solved under the settings in force now. In memory only, so 3D
+         * read from a file has none and is re-solved rather than trusted.
+         * @type {string|undefined}
+         */
+        this.solveSettings = undefined;
+        /**
          * @type {Map<string, Instance>} camera name -> reprojected instance.
          * Starts as the shared read-only `NO_REPROJECTED_INSTANCES`; write
          * through `addReprojectedInstance`.
@@ -1818,10 +1893,89 @@ export class Session {
          * `setTrackerNumAnimals`), which also marks the project dirty.
          */
         this.numAnimals = null;
+        /**
+         * Which identity has the tail marks ("id_0"), for Track All's tail-mark
+         * pass (pose/tail-mark.js), or null for off. Persisted as
+         * `metadata.lucid.tailMarkedIdentity`.
+         * @type {?string}
+         */
+        this.tailMarkedIdentity = null;
+        /**
+         * What each identity should show, per identity cue (pose/identity-cues.js):
+         * `{tailBands: {id_0: 0, id_1: 1, ...}}` (cue id -> identity name -> class), or
+         * null for none. Track All then relabels so each identity holds the animal that
+         * shows it. Persisted as `metadata.lucid.identityMarks`.
+         * @type {?Object<string, Object<string, *>>}
+         */
+        this.identityMarks = null;
+        /**
+         * The image ID-switch check's model for this session: null = the
+         * built-in one; else a package choice (`modelChoiceOf`,
+         * pose/image-model-manifest.js: key, name, input, threshold, url or
+         * folder). Persisted as `metadata.lucid.imageModel`.
+         * @type {?Object}
+         */
+        this.imageModel = null;
+        /**
+         * @type {Object<string, string|null>|null} For each camera whose data
+         * file the user chose in the per-camera folder loader's chooser (#413):
+         * `"<camera dir>/<file name>"`, or null for "None". Null when the
+         * loader settled every camera on its own. Persisted as
+         * `metadata.lucid.dataFileChoices` (import-export/visibility-metadata.js).
+         */
+        this.dataFileChoices = null;
         /** @type {LazyFrameLoader|null} Set when using lazy H5 loading */
         this.lazyLoader = null;
+        /**
+         * True once `commitSessionForMultiSessionSave` has dropped this session's
+         * loader and groups on purpose. No save will write it from then on
+         * (`saveRefusal`, import-export/save-load.js). File ▸ Save never does this.
+         */
+        this.lazyEvicted = false;
         /** @type {Map<string,{data:Uint8Array,nTracks:number,nFrames:number}>|null} Per-camera track occupancy for timeline */
         this.trackOccupancy = null;
+        /**
+         * The provenance of the .slp this session was loaded from, without
+         * LUC3D's own keys (e.g. campy-live-export's copies of the recording's
+         * session.json). Written back on save — `import-export/slp-provenance.js`.
+         * In memory only, never in `metadata.lucid`; null when there was none.
+         * @type {Object|null}
+         */
+        this.fileProvenance = null;
+        /**
+         * Eager loads only: poses of the loaded .slp this session does not show.
+         * `frames` are on a video no session names, `otherSkeletonFrames` (the
+         * reader's own sleap-io.js instances) on another skeleton, on any video. A
+         * save writes them back on their own video and skeleton
+         * (`import-export/outside-frames.js`). A lazy session keeps these in its
+         * store. Null when there are none.
+         * @type {{videos: Array, tracks: string[], frames: Array<{video: number, frameIdx: number, instances: Instance[]}>, otherSkeletonFrames: Array<{video: number, frameIdx: number, instances: Object[]}>}|null}
+         */
+        this.outsideFrames = null;
+        /**
+         * A loader that opens only a file's first session (lazy, or the single-`.slp`
+         * folder loader): the file's other recording sessions, as typed columns
+         * (`import-export/unopened-sessions.js`). Not shown and not editable; a save
+         * writes them back whole. Null when the file has no other.
+         * @type {{sessions: Array, identities: Array, eager: (Object|undefined)}|null}
+         */
+        this.unopenedSessions = null;
+        /**
+         * Lazy sessions only: frame index -> the file's groups that link a pose this
+         * session does not show (`keepGroupAside`, `import-export/outside-frames.js`).
+         * Not shown, and written back as they were. Null when there are none.
+         * @type {Map<number, Array<{members: Map<string, {row: number, offset: number}>, instance3d: Object, identity: Object, score: number, metadata: Object}>>|null}
+         */
+        this.outsideGroups = null;
+        /**
+         * Eager loads only: suggestions of the loaded .slp (`suggestions_json`, SLEAP's
+         * frames to label next). Not shown; a save writes them back on their own video
+         * (`import-export/kept-suggestions.js`). `camera` is the camera whose video it
+         * is on, null for a video no camera of this session reads. Null when there are
+         * none.
+         * @type {Array<{camera: string|null, video: Object, frameIdx: number, group: *, order: number}>|null}
+         */
+        this.keptSuggestions = null;
     }
 
     addIdentity(name, color) {
@@ -1981,6 +2135,71 @@ export class Session {
     }
 
     /**
+     * The tracks that "Propagate IDs → Tracks" would make: one per identity
+     * assigned anywhere in the project, in identities-array order so the indices
+     * are stable. Reads `frameIdentityMap`, which is whole-project and never
+     * evicted. The SLP exporters use the same plan, so an export writes the same
+     * tracks whether or not the command was run. Changes nothing.
+     *
+     * @returns {{names: string[], idToTrackIdx: Map<number, number>}} `names` is
+     *   empty when no identity is assigned.
+     */
+    identityTrackPlan() {
+        var usedSet = new Set();
+        for (var idVal of this.frameIdentityMap.values()) {
+            if (idVal != null && idVal >= 0) usedSet.add(idVal);
+        }
+        // An identity carried ONLY by trackless instances has no entry of its own
+        // to be found above: `frameIdentityMap` is keyed by raw trackIdx, and a
+        // null track keys one shared per-camera slot that cannot name an
+        // individual (see `getIdentityIdForUnlinkedInstance`). So a hand-annotated
+        // animal's identity lives on its group, or — for an ungrouped row — on the
+        // instance (luc3d #201). Without these two passes no track is minted for
+        // it, `idToTrackIdx` has no entry, and step 3 has nothing to assign even
+        // once it asks: "Propagate IDs → Tracks" reported success and created no
+        // track for that ID (luc3d #111).
+        for (var [, groupsUsed] of this.instanceGroups) {
+            for (var guI = 0; guI < groupsUsed.length; guI++) {
+                var gUsed = groupsUsed[guI];
+                if (gUsed.identityId != null && gUsed.identityId >= 0) usedSet.add(gUsed.identityId);
+            }
+        }
+        for (var [, fgUsed] of this.frameGroups) {
+            for (var [, ulUsed] of fgUsed.unlinkedInstances) {
+                for (var uuI = 0; uuI < ulUsed.length; uuI++) {
+                    var instUsed = ulUsed[uuI].instance;
+                    if (!instUsed || (instUsed.trackIdx != null && instUsed.trackIdx >= 0)) continue;
+                    if (instUsed.identityId != null && instUsed.identityId >= 0) usedSet.add(instUsed.identityId);
+                }
+            }
+        }
+        var names = [];
+        var idToTrackIdx = new Map();
+        var nameSeen = {};
+        // Auto-generated identity names look like "id_<identityId>" (the
+        // placeholder `getOrCreateIdentityForTrack` stamps when "Propagate
+        // Tracks → IDs" ran with no custom naming) — using that literally as
+        // a track name breaks the app's normal "track_N" naming convention
+        // (e.g. a Tracks-→-IDs-→-Tracks round trip would otherwise rename
+        // track_0/track_1 to id_0/id_1 instead of restoring track_0/track_1).
+        // A genuinely user-given name (e.g. "Alice") is still preserved as-is.
+        var AUTO_IDENTITY_NAME_RE = /^id_\d+$/;
+        for (var ix = 0; ix < this.identities.length; ix++) {
+            var ident = this.identities[ix];
+            if (!usedSet.has(ident.id)) continue;
+            var trimmedName = ident.name != null ? String(ident.name).trim() : '';
+            var base = (trimmedName !== '' && !AUTO_IDENTITY_NAME_RE.test(trimmedName))
+                ? trimmedName : ('track_' + names.length);
+            var name = base, dup = 2;
+            while (nameSeen[name]) { name = base + '_' + dup; dup++; }  // de-dup
+            nameSeen[name] = true;
+            idToTrackIdx.set(ident.id, names.length);
+            names.push(name);
+        }
+        return { names: names, idToTrackIdx: idToTrackIdx };
+    }
+
+    /**
      * "Propagate IDs → Tracks": overwrite every instance's track with its
      * identity. Identity/grouping is the source of truth here — each instance
      * that belongs to an identity-bearing InstanceGroup gets a trackIdx whose
@@ -2012,8 +2231,15 @@ export class Session {
      * exported .slp gets exactly one uniquely-named Track per identity and no
      * instance points at the wrong track name.
      *
-     * @returns {{tracks:number, instances:number}} new track count and number
-     *   of instances whose trackIdx changed.
+     * With no identity assigned anywhere (`identityTrackPlan()` names no
+     * track) it changes nothing and returns `tracks: 0`: going on would leave
+     * every pose trackless and the track list empty.
+     *
+     * @returns {{tracks:number, instances:number, lazyErrorRows:number,
+     *   ambiguousRawKeys:number}} new track count; number of instances whose
+     *   trackIdx changed; store rows that failed to remap; and (frame, camera,
+     *   raw trackIdx) keys two identities share that left a lazy store row
+     *   trackless (always 0 on an eager session, which has no store).
      */
     propagateIdentitiesToTracks() {
         // `frameIdentityMap` ("frameIdx:cam:trackIdx" → identityId) is the
@@ -2030,60 +2256,11 @@ export class Session {
         // data for every frame outside the resident window.
         var self = this;
 
-        // 1. Which identities are actually assigned anywhere, project-wide.
-        //    Preserves identities-array order for stable, reproducible track
-        //    indices. Build new tracks = identity names (unique + non-empty).
-        var usedSet = new Set();
-        for (var idVal of this.frameIdentityMap.values()) {
-            if (idVal != null && idVal >= 0) usedSet.add(idVal);
-        }
-        // An identity carried ONLY by trackless instances has no entry of its own
-        // to be found above: `frameIdentityMap` is keyed by raw trackIdx, and a
-        // null track keys one shared per-camera slot that cannot name an
-        // individual (see `getIdentityIdForUnlinkedInstance`). So a hand-annotated
-        // animal's identity lives on its group, or — for an ungrouped row — on the
-        // instance (luc3d #201). Without these two passes no track is minted for
-        // it, `idToTrackIdx` has no entry, and step 3 has nothing to assign even
-        // once it asks: "Propagate IDs → Tracks" reported success and created no
-        // track for that ID (luc3d #111).
-        for (var [, groupsUsed] of this.instanceGroups) {
-            for (var guI = 0; guI < groupsUsed.length; guI++) {
-                var gUsed = groupsUsed[guI];
-                if (gUsed.identityId != null && gUsed.identityId >= 0) usedSet.add(gUsed.identityId);
-            }
-        }
-        for (var [, fgUsed] of this.frameGroups) {
-            for (var [, ulUsed] of fgUsed.unlinkedInstances) {
-                for (var uuI = 0; uuI < ulUsed.length; uuI++) {
-                    var instUsed = ulUsed[uuI].instance;
-                    if (!instUsed || (instUsed.trackIdx != null && instUsed.trackIdx >= 0)) continue;
-                    if (instUsed.identityId != null && instUsed.identityId >= 0) usedSet.add(instUsed.identityId);
-                }
-            }
-        }
-        var newTracks = [];
-        var idToTrackIdx = new Map();   // identityId → new trackIdx
-        var nameSeen = {};
-        // Auto-generated identity names look like "id_<identityId>" (the
-        // placeholder `getOrCreateIdentityForTrack` stamps when "Propagate
-        // Tracks → IDs" ran with no custom naming) — using that literally as
-        // a track name breaks the app's normal "track_N" naming convention
-        // (e.g. a Tracks-→-IDs-→-Tracks round trip would otherwise rename
-        // track_0/track_1 to id_0/id_1 instead of restoring track_0/track_1).
-        // A genuinely user-given name (e.g. "Alice") is still preserved as-is.
-        var AUTO_IDENTITY_NAME_RE = /^id_\d+$/;
-        for (var ix = 0; ix < this.identities.length; ix++) {
-            var ident = this.identities[ix];
-            if (!usedSet.has(ident.id)) continue;
-            var trimmedName = ident.name != null ? String(ident.name).trim() : '';
-            var base = (trimmedName !== '' && !AUTO_IDENTITY_NAME_RE.test(trimmedName))
-                ? trimmedName : ('track_' + newTracks.length);
-            var name = base, dup = 2;
-            while (nameSeen[name]) { name = base + '_' + dup; dup++; }  // de-dup
-            nameSeen[name] = true;
-            idToTrackIdx.set(ident.id, newTracks.length);
-            newTracks.push(name);
-        }
+        // 1. Which identities are assigned, and the track each one becomes.
+        var plan = this.identityTrackPlan();
+        var newTracks = plan.names;
+        var idToTrackIdx = plan.idToTrackIdx;   // identityId → new trackIdx
+        if (!newTracks.length) return { tracks: 0, instances: 0, lazyErrorRows: 0, ambiguousRawKeys: 0 };
 
         // 2. Remap the EXISTING, complete frameIdentityMap onto the new track
         //    indices. No frameGroups walk needed for this — every
@@ -2199,9 +2376,8 @@ export class Session {
                 }
             }
         }
-        var ambiguousRawKeys = 0;
         for (var [rawKeyC, claimedId] of rawClaim) {
-            if (claimedId < 0) { ambiguousRawKeys++; continue; }
+            if (claimedId < 0) continue;   // contested: left to the per-row claim (step 4)
             // Never override what step 2 already derived from frameIdentityMap —
             // only fill the gaps it had to skip.
             if (oldKeyToNewTrackIdx.has(rawKeyC)) continue;
@@ -2334,6 +2510,9 @@ export class Session {
         //    it up too, without materializing a single extra frame.
         var lazyChanged = 0;
         var lazyErrorRows = 0;
+        // Contested raw keys (two identities, one raw trackIdx) whose store row
+        // no per-row claim resolved, so it stays trackless.
+        var contestedLeft = new Set();
         if (this.lazyLoader && typeof this.lazyLoader.remapTracksFromIdentity === 'function') {
             // Diagnostic for the "export only has tracks on the first frame(s)"
             // report: if oldKeyToNewTrackIdx is suspiciously small relative to
@@ -2355,7 +2534,9 @@ export class Session {
                     if (byRow != null) return byRow;
                 }
                 if (oldTrackIdx == null || oldTrackIdx < 0) return -1;
-                var newTrackIdx = oldKeyToNewTrackIdx.get(self._fimKey(frameIdx, camName, oldTrackIdx));
+                var rawKey = self._fimKey(frameIdx, camName, oldTrackIdx);
+                var newTrackIdx = oldKeyToNewTrackIdx.get(rawKey);
+                if (newTrackIdx == null && rawClaim.get(rawKey) === -1) contestedLeft.add(rawKey);
                 return newTrackIdx != null ? newTrackIdx : -1;
             });
             if (typeof lazyResult === 'number') {
@@ -2377,10 +2558,13 @@ export class Session {
         this.tracks = newTracks;
         this.frameIdentityMap = newFrameMap;
         // `ambiguousRawKeys` counts (frame, camera, rawTrackIdx) keys that two
-        // different identities genuinely share, which the track-keyed columnar
-        // remap cannot resolve per row (luc3d #203) — those instances stay
-        // trackless in the store. Reported so the condition is visible instead of
+        // different identities genuinely share AND that left a store row
+        // trackless: no per-row claim resolved it (luc3d #203). Counted only
+        // where it happened, so an eager session, or a lazy one whose rows
+        // all resolved, reports 0 rather than a warning about rows that kept
+        // their track. Reported so the condition is visible instead of
         // presenting as an unexplained gap in the first frames.
+        var ambiguousRawKeys = contestedLeft.size;
         if (ambiguousRawKeys > 0) {
             console.warn('[propagateIdentitiesToTracks] ' + ambiguousRawKeys + ' (frame,camera,trackIdx) key(s) ' +
                 'are claimed by two different identities — the raw per-camera tracker gave two animals the same ' +
@@ -2696,6 +2880,48 @@ export class Session {
     }
 
     /**
+     * The records of `frameIdentityEntries()`, same order and same skips, as
+     * `cb(frameIdx, camName, trackIdx, identityId)`: no record object, no
+     * `[k, v]` pair and no generator step per entry. For whole-map scans that
+     * run in one task (the ID timeline's rebuild). `cb` must not modify the map.
+     * `from` / `to` scan a stretch of positions (see `frameIdentityScan`).
+     * @param {function(number, string, number, number): void} cb
+     * @returns {number} where the next stretch starts
+     */
+    forEachFrameIdentity(cb, from, to) {
+        var self = this, map = this.frameIdentityMap;
+        if (!map) return 0;
+        var visit = function (key, identityId) {
+            if (_fimIsPacked(key)) {
+                // _fimUnpack + _fimDecode, inlined
+                var frameIdx = Math.floor(key / FIM_CAM_STRIDE);
+                var rem = key - frameIdx * FIM_CAM_STRIDE;
+                var camIdx = Math.floor(rem / FIM_TRACK_STRIDE);
+                var cam = self.cameras[camIdx];
+                cb(frameIdx, cam ? cam.name : String(camIdx), (rem - camIdx * FIM_TRACK_STRIDE) - 1, identityId);
+                return;
+            }
+            var parts = self._fimDecode(key);
+            if (parts) cb(parts.frameIdx, parts.camName, parts.trackIdx, identityId);
+        };
+        if (typeof map.forEachKeyValue === 'function') return map.forEachKeyValue(visit, from, to);
+        for (var e of map) visit(e[0], e[1]);
+        return Infinity;
+    }
+
+    /**
+     * `forEachFrameIdentity`'s whole range of positions for a scan in stretches
+     * (`from` / `to`), and a stamp that changes when the positions stop meaning
+     * the same entries; null when the map cannot be scanned in stretches.
+     * @returns {?{span: number, stamp: string}}
+     */
+    frameIdentityScan() {
+        var map = this.frameIdentityMap;
+        if (!map || typeof map.entrySpan !== 'function') return null;
+        return { span: map.entrySpan(), stamp: map.layoutStamp() };
+    }
+
+    /**
      * Raw per-frame identity value (may be the negative "explicit no identity"
      * sentinel), or undefined when there is no entry.
      * @returns {number|undefined}
@@ -2768,6 +2994,115 @@ export class Session {
             out.push([rec.frameIdx + ':' + rec.camName + ':' + rec.trackIdx, rec.identityId]);
         }
         return out;
+    }
+
+    /**
+     * The identity the instance groups imply for (frameIdx, cameraName,
+     * trackIdx): the `identityId` of every group at that frame whose member on
+     * that camera carries that track. This is exactly the entry
+     * `stampFrameIdentitiesFromGroups` (import-export/frame-identity-metadata.js)
+     * writes on load, so the two must keep the same rule: groups with an
+     * identity >= 0, members with a track >= 0.
+     * @returns {number|undefined|null} the identity; undefined when no group
+     *   implies one; null when two groups imply DIFFERENT ones (the loader's
+     *   pick would then depend on iteration order)
+     */
+    _derivedFrameIdentity(frameIdx, cameraName, trackIdx) {
+        if (trackIdx == null || trackIdx < 0) return undefined;
+        var groups = this.instanceGroups.get(frameIdx);
+        if (!groups) return undefined;
+        var found;
+        for (var gi = 0; gi < groups.length; gi++) {
+            var g = groups[gi];
+            if (g.identityId == null || g.identityId < 0) continue;
+            var inst = g.instances.get(cameraName);
+            if (!inst || inst.trackIdx !== trackIdx) continue;
+            if (found === undefined) found = g.identityId;
+            else if (found !== g.identityId) return null;
+        }
+        return found;
+    }
+
+    /**
+     * `frameIdentityMap` minus what the instance groups already say, for the
+     * `.slp` writers (import-export/frame-identity-metadata.js). After Track All
+     * the map holds one entry per grouped 2D detection, each equal to its
+     * group's identity — 3,458,373 entries, 101 MB of JSON, on an 8-camera
+     * project — and the loader can rebuild all of those from the groups.
+     *
+     *   entries — map entries the groups do not reproduce: no group implies the
+     *             key, groups imply a different value, or groups disagree. Same
+     *             `[["frameIdx:camName:trackIdx", identityId], ...]` shape as
+     *             `exportFrameIdentityEntries`.
+     *   dropped — keys the groups imply that the map does NOT hold (an entry
+     *             removed after grouping), so the loader deletes them again.
+     *
+     * Rebuild = derive from the groups, delete `dropped`, set `entries`. That
+     * gives back exactly this map's entries whatever order the loader walks the
+     * groups in, because every key whose derived value is ambiguous is in one
+     * of the two lists.
+     * @returns {{entries: Array<[string, number]>, dropped: string[]}}
+     */
+    frameIdentityExceptions() {
+        var entries = [];
+        for (var rec of this.frameIdentityEntries()) {
+            if (this._derivedFrameIdentity(rec.frameIdx, rec.camName, rec.trackIdx) === rec.identityId) continue;
+            entries.push([rec.frameIdx + ':' + rec.camName + ':' + rec.trackIdx, rec.identityId]);
+        }
+        var dropped = [];
+        var seen = null;
+        for (var [frameIdx, groups] of this.instanceGroups) {
+            for (var gi = 0; gi < groups.length; gi++) {
+                var g = groups[gi];
+                if (g.identityId == null || g.identityId < 0) continue;
+                for (var [camName, inst] of g.instances) {
+                    if (!inst || inst.trackIdx == null || inst.trackIdx < 0) continue;
+                    if (this.hasFrameIdentity(frameIdx, camName, inst.trackIdx)) continue;
+                    var key = frameIdx + ':' + camName + ':' + inst.trackIdx;
+                    if (!seen) seen = new Set();
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    dropped.push(key);
+                }
+            }
+        }
+        return { entries: entries, dropped: dropped };
+    }
+
+    /**
+     * Set serialized `[key, identityId]` pairs into `frameIdentityMap` WITHOUT
+     * clearing it first (`ingestFrameIdentityEntries` replaces the map). Keys in
+     * either form, as `ingestFrameIdentityEntries` accepts them.
+     * @param {Array<[string|number, number]>} entries
+     * @returns {number} entries set
+     */
+    applyFrameIdentityEntries(entries) {
+        if (!entries) return 0;
+        for (var i = 0; i < entries.length; i++) {
+            this.frameIdentityMap.set(this._fimNormalizeKey(entries[i][0]), entries[i][1]);
+        }
+        return entries.length;
+    }
+
+    /**
+     * Delete serialized keys (either form) from `frameIdentityMap`.
+     * @param {Array<string|number>} keys
+     * @returns {number} entries deleted
+     */
+    deleteFrameIdentityKeys(keys) {
+        if (!keys) return 0;
+        var n = 0;
+        for (var i = 0; i < keys.length; i++) {
+            if (this.frameIdentityMap.delete(this._fimNormalizeKey(keys[i]))) n++;
+        }
+        return n;
+    }
+
+    /** A serialized key -> the key `frameIdentityMap` stores (packed when encodable). */
+    _fimNormalizeKey(k) {
+        if (_fimIsPacked(k)) return k;
+        var parts = _parseFrameIdentityKey(String(k));
+        return parts ? this._fimKey(parts.frameIdx, parts.camName, parts.trackIdx) : k;
     }
 
     /**
@@ -3114,6 +3449,39 @@ export class Session {
     }
 
     /**
+     * `predictedNodeScore` for every node of one instance: the function maps a
+     * node index `k` to exactly what `predictedNodeScore(cameraName, frameIdx,
+     * inst, k)` returns, with the instance's store row (lazy) resolved once
+     * instead of per node (By Cam's per-frame pass asks for every node).
+     *
+     * @param {string} cameraName
+     * @param {number} frameIdx
+     * @param {Instance} inst
+     * @returns {(k: number) => number}
+     */
+    predictedNodeScorer(cameraName, frameIdx, inst) {
+        const none = function () { return NaN; };
+        if (!inst || inst.type !== 'predicted') return none;
+        const n = inst.numNodes;
+        const inRange = function (k) { return Number.isInteger(k) && k >= 0 && k < n; };
+        if (inst.hasPointScores()) return function (k) { return inRange(k) ? inst.pointScore(k) : NaN; };
+        const loader = this.lazyLoader;
+        if (!loader || !Number.isInteger(inst._rawInstIndex) || inst._rawInstIndex < 0) return none;
+        if (typeof loader.predictedPointScorer !== 'function') {
+            if (typeof loader.predictedPointScore !== 'function') return none;
+            return (k) => this.predictedNodeScore(cameraName, frameIdx, inst, k);
+        }
+        const scoreOf = loader.predictedPointScorer(cameraName, frameIdx, inst._rawInstIndex);
+        if (!scoreOf) return none;
+        const nodes = this.skeleton && this.skeleton.nodes;
+        return function (k) {
+            if (!inRange(k)) return NaN;
+            const name = nodes ? nodes[k] : undefined;
+            return name == null ? NaN : scoreOf(name);
+        };
+    }
+
+    /**
      * Sorted list of all frame indices.
      * @returns {number[]}
      */
@@ -3334,6 +3702,11 @@ export class Session {
     renameCameraInAllData(oldName, newName) {
         if (oldName === newName) return;
 
+        if (this.fileVideos && this.fileVideos.has(oldName)) {
+            this.fileVideos.set(newName, this.fileVideos.get(oldName));
+            this.fileVideos.delete(oldName);
+        }
+
         // Rename in all FrameGroups
         for (const fg of this.frameGroups.values()) {
             // Rename in fg.instances (Map<string, Instance[]>)
@@ -3368,6 +3741,68 @@ export class Session {
                     const inst = group.instances.get(oldName);
                     group.instances.delete(oldName);
                     group.instances.set(newName, inst);
+                }
+            }
+        }
+
+        // Poses kept aside on this camera's video stay with the camera.
+        if (this.outsideFrames) {
+            for (const video of this.outsideFrames.videos) {
+                if (video.camera === oldName) video.camera = newName;
+            }
+        }
+        if (this.outsideGroups) {
+            for (const groups of this.outsideGroups.values()) {
+                for (const group of groups) {
+                    if (!group.members.has(oldName)) continue;
+                    group.members.set(newName, group.members.get(oldName));
+                    group.members.delete(oldName);
+                }
+            }
+        }
+
+        // A lazy project's other frames are under this name in its loader.
+        if (this.lazyLoader && typeof this.lazyLoader.renameCamera === 'function') {
+            this.lazyLoader.renameCamera(oldName, newName);
+        }
+
+        // Suggestions on this camera's video
+        for (const row of this.keptSuggestions || []) {
+            if (row.camera === oldName) row.camera = newName;
+        }
+    }
+
+    /**
+     * A delete compacts a lazy store, so a pose left in the same camera-frame moves
+     * down in it. `outsideGroups` names its poses by that position, as `_rawInstIndex`
+     * does for a shown one (`ui/custom-delete-ops.js` `deleteTargetsFromStore`).
+     *
+     * @param {Map<string, Map<number, Set<number>>>} killByCam - camera -> frame -> the
+     *   deleted rows' positions before the delete
+     */
+    shiftOutsideGroupMembers(killByCam) {
+        const loader = this.lazyLoader;
+        if (!this.outsideGroups || !loader || !loader.frameRowByCam) return;
+        const killsByRow = new Map();     // camera -> store frame row -> positions
+        for (const [cam, perFrame] of killByCam) {
+            const rowMap = loader.frameRowByCam.get(cam);
+            if (!rowMap) continue;
+            const rows = new Map();
+            for (const [frameIdx, kills] of perFrame) {
+                const row = rowMap.get(frameIdx);
+                if (row !== undefined) rows.set(row, kills);
+            }
+            killsByRow.set(cam, rows);
+        }
+        for (const groups of this.outsideGroups.values()) {
+            for (const group of groups) {
+                for (const [cam, member] of group.members) {
+                    const camRows = killsByRow.get(cam);
+                    const kills = camRows ? camRows.get(member.row) : null;
+                    if (!kills) continue;
+                    let shift = 0;
+                    for (const k of kills) if (k < member.offset) shift++;
+                    member.offset -= shift;
                 }
             }
         }
@@ -3445,6 +3880,11 @@ export class Session {
                 }
             }
         }
+        // Poses on a video no session names get an empty slot: nobody can click
+        // a node on a frame that is not shown, so none is placed there.
+        for (const inst of this._outsideFrameInstances()) inst.insertNodeAt(inst.numNodes);
+        // After an eager read those poses include the closed sessions', so their 3D goes too.
+        if (this.unopenedSessions && this.unopenedSessions.eager) this.unopenedSessions.eager.addNode();
         // Keep the 3D node-aligned with the 2D. `points3d` is a flat
         // Float64Array(3N) on the SAME node index space, so a group left at the
         // old length would report the new node as triangulated-at-garbage the
@@ -3464,6 +3904,12 @@ export class Session {
                 group.markDirty();
             }
         }
+    }
+
+    /** Every pose in `outsideFrames`. */
+    *_outsideFrameInstances() {
+        if (!this.outsideFrames) return;
+        for (const frame of this.outsideFrames.frames) yield* frame.instances;
     }
 
     /**
@@ -3500,6 +3946,8 @@ export class Session {
                 }
             }
         }
+        for (const inst of this._outsideFrameInstances()) inst.removeNodeAt(nodeIdx);
+        if (this.unopenedSessions && this.unopenedSessions.eager) this.unopenedSessions.eager.removeNode(nodeIdx);
         // Mark all instance groups as dirty (triangulation needs recomputing)
         // and splice the removed node out of their 3D, re-pooling it for the
         // same reason as in `propagateNodeAdded`.
@@ -4019,6 +4467,42 @@ export function markPoints3dFromFile(points3d) {
 /** Is `points3d` a group's 3D as read from a file? (`markPoints3dFromFile`) */
 export function isPoints3dFromFile(points3d) {
     return !!points3d && _filePoints3d.has(points3d);
+}
+
+/** Smoothed `points3d` array -> the same group's 3D before any smoothing. */
+var _smoothedPoints3d = new WeakMap();
+
+/**
+ * Record that `points3d` holds SMOOTHED 3D (`pose/temporal-smoothing.js`) and
+ * what it held before the first smoothing (`source`, same layout). Two uses:
+ *  - the reprojection fill reprojects smoothed 3D like 3D read from a file: a
+ *    re-solve from the 2D would draw the unsmoothed answer, and the pass would
+ *    look as if it did nothing;
+ *  - every later pass filters `source`, not the already-smoothed values, so a
+ *    second run replaces the first instead of smoothing on top of it, and
+ *    turning both kernels off restores it.
+ * The pass writes in place, so this keys the group's own array; like
+ * `markPoints3dFromFile` it lapses when a re-solve or edit assigns a new one.
+ * @param {Float64Array|null} points3d
+ * @param {Float64Array} source
+ */
+export function markPoints3dSmoothed(points3d, source) {
+    if (points3d) _smoothedPoints3d.set(points3d, source);
+}
+
+/** Does `points3d` hold smoothed 3D? (`markPoints3dSmoothed`) */
+export function isPoints3dSmoothed(points3d) {
+    return !!points3d && _smoothedPoints3d.has(points3d);
+}
+
+/** The 3D `points3d` held before it was first smoothed, or null. */
+export function unsmoothedPoints3d(points3d) {
+    return (points3d && _smoothedPoints3d.get(points3d)) || null;
+}
+
+/** Forget that `points3d` is smoothed (after its source is copied back). */
+export function clearPoints3dSmoothed(points3d) {
+    if (points3d) _smoothedPoints3d.delete(points3d);
 }
 
 

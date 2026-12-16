@@ -392,6 +392,62 @@
             assertNull(dst.numAnimals, 'absent reads back as null, so the next Track asks');
         });
 
+        // Which identity Track All gives the tail marks (pose/tail-mark.js).
+        it('round-trips the tail-mark choice; off writes nothing and clears a stale value', function () {
+            var m = M();
+            var src = fakeSession('src');
+            src.tailMarkedIdentity = 'id_1';
+            var lucid = m.writeVisibilityMetadata(fakeLucid(), src);
+            assertEqual(lucid.tailMarkedIdentity, 'id_1', 'written');
+            var dst = fakeSession('dst');
+            m.readVisibilityMetadata(dst, lucid);
+            assertEqual(dst.tailMarkedIdentity, 'id_1', 'reads back');
+            src.tailMarkedIdentity = null;
+            var off = m.writeVisibilityMetadata(fakeLucid(), src);
+            assertFalse('tailMarkedIdentity' in off, 'off is the default and is not written');
+            m.readVisibilityMetadata(dst, off);
+            assertNull(dst.tailMarkedIdentity, 'absent reads back as off');
+            m.readVisibilityMetadata(dst, { tailMarkedIdentity: 7 });
+            assertNull(dst.tailMarkedIdentity, 'garbage reads back as off');
+        });
+
+        // What each identity should show, per identity cue (pose/identity-cues.js).
+        it('round-trips per-identity marks; none writes nothing; garbage reads as none', function () {
+            var m = M();
+            var src = fakeSession('src');
+            src.identityMarks = { tailBands: { id_0: 0, id_1: 1, id_2: 4 } };
+            var lucid = m.writeVisibilityMetadata(fakeLucid(), src);
+            assertDeepEqual(lucid.identityMarks, { tailBands: { id_0: 0, id_1: 1, id_2: 4 } }, 'written');
+            var dst = fakeSession('dst');
+            m.readVisibilityMetadata(dst, lucid);
+            assertDeepEqual(dst.identityMarks, { tailBands: { id_0: 0, id_1: 1, id_2: 4 } }, 'reads back');
+            src.identityMarks = null;
+            var none = m.writeVisibilityMetadata(fakeLucid(), src);
+            assertFalse('identityMarks' in none, 'none is the default and is not written');
+            m.readVisibilityMetadata(dst, { identityMarks: 'red' });
+            assertNull(dst.identityMarks, 'a string reads as none');
+            m.readVisibilityMetadata(dst, { identityMarks: { tailBands: { id_0: {}, id_1: NaN } } });
+            assertNull(dst.identityMarks, 'no usable class reads as none');
+        });
+
+        it('the image check\'s model choice round-trips, and the built-in model writes nothing', function () {
+            var m = M();
+            var choice = { key: 'a'.repeat(64), name: 'SLAP fine-tune', input: 168, threshold: -1, url: 'olinesn/slap-model' };
+            var src = fakeSession();
+            src.imageModel = choice;
+            var lucid = m.writeVisibilityMetadata(fakeLucid(), src);
+            assertDeepEqual(lucid.imageModel, choice, 'written');
+            var dst = fakeSession();
+            m.readVisibilityMetadata(dst, lucid);
+            assertDeepEqual(dst.imageModel, choice, 'reads back');
+            src.imageModel = null;
+            assertFalse('imageModel' in m.writeVisibilityMetadata(fakeLucid(), src), 'the built-in model is the default and is not written');
+            m.readVisibilityMetadata(dst, fakeLucid());
+            assertNull(dst.imageModel, 'absent reads back as the built-in model');
+            m.readVisibilityMetadata(dst, { imageModel: { key: 'nothex', input: 168, threshold: -1 } });
+            assertNull(dst.imageModel, 'garbage reads back as the built-in model');
+        });
+
         it('a bad animal count is neither written nor read', function () {
             var m = M();
             [0, -2, 2.5, '3', 'AUTO', true, NaN, {}].forEach(function (v) {
@@ -407,6 +463,43 @@
     });
 
     // ---- Session integration ----
+
+    describe('Visibility metadata - dataFileChoices (#413)', function () {
+        it('writes nothing for a session whose files no one chose', function () {
+            var m = M();
+            var s = fakeSession();
+            var lucid = m.writeVisibilityMetadata(fakeLucid(), s);
+            assertFalse(Object.prototype.hasOwnProperty.call(lucid, 'dataFileChoices'), 'absent when unset');
+            s.dataFileChoices = {};
+            lucid = m.writeVisibilityMetadata(fakeLucid(), s);
+            assertFalse(Object.prototype.hasOwnProperty.call(lucid, 'dataFileChoices'), 'absent when empty');
+        });
+        it('round-trips the chosen files, "None" as null, in a stable key order', function () {
+            var m = M();
+            var src = fakeSession();
+            src.dataFileChoices = { side: null, back: 'back/back.predictions.proofread.slp' };
+            var lucid = m.writeVisibilityMetadata(fakeLucid(), src);
+            assertEqual(JSON.stringify(lucid.dataFileChoices),
+                '{"back":"back/back.predictions.proofread.slp","side":null}', 'sorted by camera');
+            var dst = fakeSession('dst');
+            m.readVisibilityMetadata(dst, lucid);
+            assertDeepEqual(dst.dataFileChoices, { back: 'back/back.predictions.proofread.slp', side: null });
+        });
+        it('a file without the key, or with junk in it, reads as no choices', function () {
+            var m = M();
+            var dst = fakeSession();
+            dst.dataFileChoices = { stale: 'x.slp' };
+            m.readVisibilityMetadata(dst, fakeLucid());
+            assertNull(dst.dataFileChoices, 'a reopened session does not keep the previous one\'s choices');
+            var lucid = fakeLucid();
+            lucid.dataFileChoices = { a: 5, b: 'b/b.slp', c: [1] };
+            m.readVisibilityMetadata(dst, lucid);
+            assertDeepEqual(dst.dataFileChoices, { b: 'b/b.slp' }, 'only names and null survive');
+            lucid.dataFileChoices = ['b/b.slp'];
+            m.readVisibilityMetadata(dst, lucid);
+            assertNull(dst.dataFileChoices, 'an array is not a choice map');
+        });
+    });
 
     describe('Visibility metadata - Session integration', function () {
         it('a fresh Session declares empty brightness and rotation maps', function () {
