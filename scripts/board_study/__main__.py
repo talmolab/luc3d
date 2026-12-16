@@ -14,6 +14,7 @@ Commands:
     boards            print the calib.io catalogue used here
     fit-jitter T PX   corner noise that makes simulated take T match a real reprojection error PX
     selftest          simulate a 3-camera rig, run everything, check the result against the truth
+                      (--calibrat3 CHECKOUT: also HEVC videos through both engines)
 
 See README.md next to this file for the protocol and the study.toml format.
 """
@@ -33,7 +34,7 @@ def main(argv=None):
     r.add_argument("study", type=Path)
     r.add_argument("out", type=Path)
     r.add_argument("--engine", default="anipose", help="comma list: anipose, calibrat3")
-    r.add_argument("--calibrat3", type=Path, help="calibrat3 checkout (with tests/e2e npm-installed)")
+    r.add_argument("--calibrat3", type=Path, help="calibrat3 checkout with its command line (cli/calibrate.mjs); needs Node 20+ and ffmpeg")
     r.add_argument("--splits", type=int, default=3, help="disjoint interleaved parts per take (0 = off)")
     r.add_argument("--block-s", type=float, default=5.0, help="block length for the parts, seconds")
     r.add_argument("--prefixes", default="10,20,30,45,60,90,120", help="first-N-seconds calibrations ('' = off)")
@@ -74,6 +75,7 @@ def main(argv=None):
     fj.add_argument("target_px", type=float, help="median reprojection error of the real recording (results.json, anipose/full)")
     st = sub.add_parser("selftest")
     st.add_argument("--keep", type=Path, help="work here instead of a temporary folder")
+    st.add_argument("--calibrat3", type=Path, help="a calibrat3 checkout: also check HEVC videos through both engines")
     sub.add_parser("boards")
     a = ap.parse_args(argv)
 
@@ -87,7 +89,7 @@ def main(argv=None):
         return
     if a.cmd == "selftest":
         import selftest
-        sys.exit(0 if selftest.main(a.keep) else 1)
+        sys.exit(0 if selftest.main(a.keep, a.calibrat3) else 1)
     if a.cmd == "scan":
         import study
         text = study.scan(a.root)
