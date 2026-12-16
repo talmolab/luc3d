@@ -29,7 +29,8 @@
  *     no --video_index; the predictions come back as ungrouped predicted
  *     instances per view (20 each); the user label is untouched; the old
  *     prediction on a re-inferred frame is replaced; progress "10 / 10
- *     frames"; Complete; the project is dirty.
+ *     frames"; Complete; the project is dirty; the timeline marks frames 0-9
+ *     as predicted right after the merge (ungrouped predictions count).
  *  6. A failing job: Failed, the error names the view and sleap-nn's last
  *     stderr line (not the macOS objc noise), and the next view is NOT run.
  *  7. REAL tracked sleap-nn output merged
@@ -38,7 +39,13 @@
  *  8. A lazy project: its views are listed as blocked (TEMPORARY) and Run is
  *     disabled with the reason; the merge itself (for when that is lifted): the same merge removes the old prediction's STORE row,
  *     keeps the user label, adds 20 predictions, and pins the new frames
- *     (frameEvictionBlocker) so nothing is lost before a save.
+ *     (frameEvictionBlocker) so nothing is lost before a save; the timeline
+ *     marks the new frames.
+ *  9. Pending view jobs (a 3-view session, the first job held): only pending jobs have a handle and a ✕;
+ *     a REAL mouse drag of cam3 above cam2 (drop line), then ↓ / ↑ on the focused handle, reorder them (never
+ *     above the running one) and the queue then runs cam1, cam3, cam2; in a second run the ✕ asks (Esc, Keep and a
+ *     click outside keep it), Remove takes cam2 out: it is never run nor merged, it leaves the list (the log says
+ *     so) and the run counts 2 views.
  *
  * Usage: node tests/e2e/desktop-inference.mjs   (PORT= to move its server)
  */
@@ -81,7 +88,8 @@ function installMock(cfg) {
     const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
     const mock = {
         files, dirs, grants, calls,
-        runPlan: [],                     // per run: 'ok' | {fail: stderrLine}
+        runPlan: [],                     // per run: 'ok' | 'hold' (until `release`) | {fail: stderrLine}
+        release: false,
         picks: [],                       // what input_picks reports (the macOS capture)
         pickSupported: true,
         /** Pretend the user picked `path` in a page file-input dialog (input_paths.rs). */
@@ -126,12 +134,14 @@ function installMock(cfg) {
             return f.slice(offset, offset + length).buffer;
         },
         run_python_command: async ({ program, args, onEvent, jobId }) => {
-            const plan = mock.runPlan.shift() || 'ok';
+            let plan = mock.runPlan.shift() || 'ok';
             const send = (m) => { if (onEvent && onEvent.onmessage) onEvent.onmessage(m); };
             const val = (f) => args[args.indexOf(f) + 1];
             send({ event: 'stderr', data: { line: 'objc[123]: Class AVFFrameReceiver is implemented in both a and b.\n' } });
             send({ event: 'stdout', data: { line: '{"n_processed": 4, "n_total": 10, "rate": 2.5, "eta": 2.4}\n' } });
             await new Promise((r) => setTimeout(r, 30));
+            // 'hold': runs until the test sets `release` (then as 'ok').
+            if (plan === 'hold') { while (!mock.release) await new Promise((r) => setTimeout(r, 20)); mock.release = false; plan = 'ok'; }
             if (plan !== 'ok') {
                 send({ event: 'stderr', data: { line: plan.fail + '\n' } });
                 send({ event: 'stderr', data: { line: 'objc[123]: Class AVFAudioReceiver is implemented in both a and b.\n' } });
@@ -229,6 +239,17 @@ try {
         'sections in sleap-app\'s order', p3.sections);
     check(p3.runDisabled, 'Run disabled with no session/model/folder');
     check(/sleap-nn 0\.3\.5/.test(p3.env) && /MPS/.test(p3.env), 'detected sleap-nn and the GPU shown under Remote', p3.env);
+    // Nothing imported: the Models modal has no views, only the message.
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infModelsModal');
+    const empty = await page.evaluate(() => ({
+        msg: (document.getElementById('infMmNoViews') || {}).textContent,
+        rows: document.querySelectorAll('#infMmViews tbody tr').length,
+        stage: document.querySelector('#infMm3dStage .inf-mm-stagemsg').textContent,
+    }));
+    check(empty.msg === 'Import a session or project first.' && empty.rows === 0, 'no data → "Import a session or project first."', empty);
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => !document.getElementById('infModelsModal')), 'Esc closes the Models modal');
 
     // ---------------------------------------------------------------- 4
     console.log('\n4. A two-view session; model; video folder');
@@ -281,19 +302,62 @@ try {
             mkFile([v1], ROOT + '/cam1/cam1.mp4', 'video/mp4'), mkFile([v2], ROOT + '/cam2/cam2.mp4', 'video/mp4'),
             mkFile([await slp('cam1')], ROOT + '/cam1/cam1.slp'), mkFile([await slp('cam2')], ROOT + '/cam2/cam2.slp')];
         AS.state.sessions = []; AS.state.activeSessionIdx = 0; AS.state.videoFiles = []; AS.state.session = null; AS.state.views = [];
-        window.__mock.inputPick('/rec', true);   // the session folder, picked in the page's own dialog
-        await loader.handleLoadSessionFolderPerCamera(files, false);
-        // The same videos on "disk", plus a decoy of another size with cam1's name.
+        // The same videos on "disk" (there before the load, as on a real disk: the panel may
+        // look them up while the session is still loading), plus a decoy of another size.
         const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
         window.__mock.put('/rec/cam1/cam1.mp4', await bytes(v1));
         window.__mock.put('/rec/cam2/cam2.mp4', await bytes(v2));
         window.__mock.put('/rec/old/cam1.mp4', new Uint8Array(10));
         window.__mock.put('/rec/calibration.toml', new TextEncoder().encode(toml));
+        window.__mock.inputPick('/rec', true);   // the session folder, picked in the page's own dialog
+        await loader.handleLoadSessionFolderPerCamera(files, false);
         return { v1: v1.size, v2: v2.size, views: AS.state.views.map((v) => v.name), skel: AS.state.session.skeleton.nodes };
     });
     check(sizes.views.join() === 'cam1,cam2' && sizes.skel.join() === 'A,B', 'session loaded', sizes);
 
-    await page.click('#infAddModel');
+    // Models ▸ Assign models…: every view starts with no model.
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    const m0 = await page.evaluate(() => ({
+        rows: Array.from(document.querySelectorAll('#infMmViews tbody tr')).map((r) => r.dataset.view + '=' + r.querySelector('select').value),
+        shortcutModal: !!document.querySelector('[data-shortcut-modal]'),
+    }));
+    check(m0.rows.join() === 'cam1=,cam2=', 'first open: every view has no model', m0.rows);
+    // Playback keys do nothing while the modal is up.
+    const f0 = await page.evaluate(async () => (await import('/ui/app-state.js')).state.currentFrame);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('End');
+    const f1 = await page.evaluate(async () => (await import('/ui/app-state.js')).state.currentFrame);
+    check(f0 === f1, 'frame keys are ignored under the modal', { f0, f1 });
+    // Cancel drops edits.
+    await page.click('#infMmAddModel');
+    await page.waitForSelector('#infMmModels');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => document.querySelectorAll('#infModelSummary .inf-model-row').length === 0), 'Esc/Cancel keeps nothing');
+    // Add a model, give it to both views, check hover → 3D, Clear all, assign again, Apply.
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    await page.click('#infMmAddModel');
+    await page.waitForSelector('#infMmModels');
+    await page.hover('#infMmViews tr[data-view="cam1"]');
+    const hv = await page.textContent('#infMm3dFoot');
+    check(hv === 'cam1 \u2192 no model', 'hovering a view names it and its model', hv);
+    await page.click('#infMmSelectAll');
+    await page.click('#infMmBulkAssign');
+    await page.hover('#infMmModels tbody tr');
+    const hm = await page.textContent('#infMm3dFoot');
+    check(hm === 'topdown \u2192 cam1, cam2', 'one model for several views; hovering it names its views', hm);
+    await page.hover('#infMmViews tr[data-view="cam2"]');
+    const lit = await page.evaluate(() => Array.from(document.querySelectorAll('#infModelsModal tr.inf-mm-hl')).map((r) => r.dataset.view || r.dataset.model));
+    check(lit.length === 2 && lit.includes('cam2') && !lit.includes('cam1'), 'hovering a view lights only that view (and its model)', lit);
+    await page.click('#infMmClear');
+    const cleared = await page.evaluate(() => Array.from(document.querySelectorAll('#infMmViews select')).map((x) => x.value).join());
+    check(cleared === ',', 'Clear all → every view back to no model', cleared);
+    await page.selectOption('#infMmViews tr[data-view="cam1"] select', { label: 'topdown' });
+    await page.selectOption('#infMmViews tr[data-view="cam2"] select', { label: 'topdown' });
+    const has3d = await page.evaluate(() => !!document.querySelector('#infMm3dStage canvas'));
+    check(has3d, 'the 3D view is a Viewport3D canvas');
+    await page.click('#infMmApply');
     await page.dispatchEvent('#tabInference', 'pointerenter');
     await page.waitForFunction(() => document.querySelectorAll('#infViewVideos .inf-view .inf-ok').length === 2, null, { timeout: 15000 });
     const auto = await page.evaluate(() => ({
@@ -318,14 +382,14 @@ try {
     await page.waitForFunction(() => window.__mock.calls.some((c) => c.name === 'list_dir'));
     await page.waitForFunction(() => document.querySelectorAll('#infViewVideos .inf-view .inf-ok').length === 2);
     const p4 = await page.evaluate(() => ({
-        models: Array.from(document.querySelectorAll('#tabInference .inf-model-name')).map((e) => e.textContent),
+        models: Array.from(document.querySelectorAll('#infModelSummary .inf-model-name')).map((e) => e.textContent),
         views: Array.from(document.querySelectorAll('#infViewVideos .inf-view')).map((r) => r.textContent),
         runDisabled: document.getElementById('infRun').disabled,
         modelCall: window.__mock.calls.filter((c) => c.name === 'pick_model_directory').length,
         modelGrant: window.__mock.grants.find((g) => g.path === '/models/topdown'),
     }));
-    check(p4.modelCall === 1 && p4.modelGrant && p4.modelGrant.kind === 'model', 'Add opens the READ-ONLY model picker');
-    check(p4.models.join() === 'topdown', 'the model chip shows the folder name', p4.models);
+    check(p4.modelCall === 2 && p4.modelGrant && p4.modelGrant.kind === 'model', 'Add opens the READ-ONLY model picker');
+    check(p4.models.join() === 'topdown', 'the Models summary shows the folder name', p4.models);
     check(p4.views[0] === 'cam1cam1/cam1.mp4' && p4.views[1] === 'cam2cam2/cam2.mp4',
         'Choose folder… matches each view to its own video by path + size (not the decoy)', p4.views);
     check(!p4.runDisabled, 'Run enabled');
@@ -359,6 +423,8 @@ try {
             dirty: window.__lucid.state.isDirty,
             log: Array.from(window.__mock.calls).length,
             logText: document.getElementById('infLog').textContent,
+            // The timeline's frame marks right after the merge (no other redraw in between).
+            marks: Array.from({ length: 10 }, (_, f) => window.__lucid.timeline._frameMarkers.get(f) || null),
         };
     });
     check(p5.status === 'Complete', 'status Complete', p5);
@@ -382,6 +448,8 @@ try {
     check(/View 2 of 2: cam2/.test(p5.jobLine), 'the job line names the view', p5.jobLine);
     check(p5.dirty === true, 'the project is dirty');
     check(/✓ cam2: 20 predicted instances on 10 frames/.test(p5.logText), 'the log reports the merge', p5.logText);
+    check(p5.marks.every((m) => m && m.hasPredicted), 'the timeline marks every frame with new predictions (0-9) right after the merge', p5.marks);
+    check(p5.marks.slice(1).every((m) => !m.hasUser), 'frames 1-9 are predicted-only (drawn as prediction marks)', p5.marks);
 
     // ---------------------------------------------------------------- 6
     console.log('\n6. A failing job stops the queue');
@@ -486,7 +554,8 @@ try {
         }
         const pinned = [];
         for (let f = 0; f < 10; f++) pinned.push(lr.frameEvictionBlocker(L, f, L.frameGroups.get(f), null));
-        return { r, before1, after1, after0, preds, users0, pinned, panel };
+        const marks = Array.from({ length: 10 }, (_, f) => window.__lucid.timeline._frameMarkers.get(f) || null);
+        return { r, before1, after1, after0, preds, users0, pinned, panel, marks };
     }, PRED_B64);
     check(!p7.err, 'lazy project opened', p7.err);
     if (!p7.err) {
@@ -498,7 +567,168 @@ try {
         check(p7.after0 === 1 && p7.users0 === 1, 'the user label (store row + instance) is kept', p7);
         check(p7.r.instances === 20 && p7.preds === 20, '20 predictions added on frames 0-9', p7);
         check(p7.pinned.every((b) => b !== null), 'every frame with new predictions is pinned until saved', p7.pinned);
+        check(p7.marks.every((m) => m && m.hasPredicted), 'lazy: the timeline marks every frame with new predictions right after the merge', p7.marks);
     }
+
+    // ---------------------------------------------------------------- 9
+    console.log('\n9. Pending view jobs: reorder and remove');
+    const v9 = await page.evaluate(async () => {
+        const enc = await import('/ui/video-encode.js');
+        const fio = await import('/import-export/file-io.js');
+        const pd = await import('/pose/pose-data.js');
+        const loader = await import('/loading/session-loader.js');
+        const AS = await import('/ui/app-state.js');
+        const CAMS = ['cam1', 'cam2', 'cam3'], W = 320, H = 240, N = 12, ROOT = 'rec3';
+        async function mp4(shade) {
+            const canvas = document.createElement('canvas');
+            canvas.width = W; canvas.height = H;
+            const c = canvas.getContext('2d');
+            const wr = await enc.createMp4Writer({ canvas, width: W, height: H, fps: 10, bitrate: 300000, frameCount: N, keyFrameEveryFrames: 4 });
+            for (let i = 0; i < N; i++) { c.fillStyle = 'rgb(' + shade + ',' + (10 * i) + ',80)'; c.fillRect(0, 0, W, H); await wr.addFrame(i); }
+            return (await wr.finish()).blob;
+        }
+        let toml = '';
+        CAMS.forEach((cn, i) => {
+            toml += '[cam_' + i + ']\nname = "' + cn + '"\nsize = [' + W + ', ' + H + ']\n'
+                + 'matrix = [[600.0, 0.0, 160.0], [0.0, 600.0, 120.0], [0.0, 0.0, 1.0]]\n'
+                + 'distortions = [0.0, 0.0, 0.0, 0.0, 0.0]\nrotation = [0.0, ' + (0.2 * i) + ', 0.0]\n'
+                + 'translation = [' + (15 * i) + ', 0.0, 0.0]\n\n';
+        });
+        function mkFile(bits, rel, type) {
+            const f = new File(bits, rel.split('/').pop(), { type: type || 'application/octet-stream' });
+            Object.defineProperty(f, 'webkitRelativePath', { value: rel });
+            return f;
+        }
+        async function slp(cam) {
+            const K = [[600, 0, 160], [0, 600, 120], [0, 0, 1]];
+            const cams = CAMS.map((n, i) => new pd.Camera(n, K, [0, 0, 0, 0, 0], [0, 0.2 * i, 0], [15 * i, 0, 0], [W, H]));
+            const s = new pd.Session(cams, new pd.Skeleton('sk', ['A', 'B'], [[0, 1]]), ['t0'], 'gen3');
+            const f0 = new pd.FrameGroup(0); s.addFrameGroup(f0);
+            f0.addInstance(cam, new pd.Instance([[11, 22], [33, 44]], 0, 'user', 1));
+            return fio.exportSlpClientSide(s, cam, false, { videoPath: ROOT + '/' + cam + '/' + cam + '.mp4', file: null,
+                videoWidth: W, videoHeight: H, frameCount: N }, cam + '.slp', null);
+        }
+        const vids = [await mp4(10), await mp4(120), await mp4(220)];
+        const files = [mkFile([toml], ROOT + '/calibration.toml', 'text/plain')];
+        for (let i = 0; i < CAMS.length; i++) {
+            files.push(mkFile([vids[i]], ROOT + '/' + CAMS[i] + '/' + CAMS[i] + '.mp4', 'video/mp4'));
+            files.push(mkFile([await slp(CAMS[i])], ROOT + '/' + CAMS[i] + '/' + CAMS[i] + '.slp'));
+            window.__mock.put('/rec3/' + CAMS[i] + '/' + CAMS[i] + '.mp4', new Uint8Array(await vids[i].arrayBuffer()));
+        }
+        window.__mock.put('/rec3/calibration.toml', new TextEncoder().encode(toml));
+        window.__mock.inputPick('/rec3', true);
+        AS.state.sessions = []; AS.state.activeSessionIdx = 0; AS.state.videoFiles = []; AS.state.session = null; AS.state.views = [];
+        await loader.handleLoadSessionFolderPerCamera(files, false);
+        return AS.state.views.map((v) => v.name);
+    });
+    check(v9.join() === 'cam1,cam2,cam3', 'a 3-view session', v9);
+    await page.click('#infAssignModels');
+    await page.waitForSelector('#infMmViews');
+    await page.click('#infMmAddModel');
+    await page.waitForSelector('#infMmModels');
+    await page.click('#infMmSelectAll');
+    await page.click('#infMmBulkAssign');
+    await page.click('#infMmApply');
+    await page.dispatchEvent('#tabInference', 'pointerenter');
+    await page.waitForFunction(() => document.querySelectorAll('#infViewVideos .inf-view .inf-ok').length === 3 && !document.getElementById('infRun').disabled, null, { timeout: 20000 });
+    const runsSoFar = () => page.evaluate(() => window.__mock.calls.filter((c) => c.name === 'run_python_command').length);
+    const dataPaths = (from) => page.evaluate((n) => window.__mock.calls.filter((c) => c.name === 'run_python_command').slice(n)
+        .map((c) => c.args.args[c.args.args.indexOf('--data_path') + 1]), from);
+    const order9 = () => page.evaluate(() => Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view).join());
+    const n9a = await runsSoFar();
+    await page.evaluate(() => { window.__mock.runPlan = ['hold', 'ok', 'ok']; window.__mock.release = false; });
+    await page.click('#infRun');
+    await page.waitForFunction(() => { const r = document.querySelector('#infJobs .inf-view[data-view="cam1"]'); return r && r.dataset.state === 'running'; }, null, { timeout: 30000 });
+    const c9 = await page.evaluate(() => Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view + ':' + r.dataset.state + ':' +
+        (r.querySelector('.pq-grip') ? 'grip' : '-') + ':' + (r.querySelector('.pq-remove') ? 'x' : '-')));
+    check(c9.join() === 'cam1:running:-:-,cam2:pending:grip:x,cam3:pending:grip:x', 'the run lists its view jobs; only the pending ones have a handle and a ✕', c9);
+    await page.locator('#infJobs').scrollIntoViewIfNeeded();
+    const g9 = await page.locator('#infJobs .inf-view[data-view="cam3"] .pq-grip').boundingBox();
+    const t9 = await page.locator('#infJobs .inf-view[data-view="cam2"]').boundingBox();
+    await page.mouse.move(g9.x + g9.width / 2, g9.y + g9.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g9.x + g9.width / 2, g9.y - 6, { steps: 3 });
+    await page.mouse.move(g9.x + g9.width / 2, t9.y + 1, { steps: 6 });
+    const line9 = await page.evaluate(() => !!document.querySelector('#infJobs .pq-drop-line:not([hidden])') && !!document.querySelector('#infJobs .inf-view[data-view="cam3"].pq-dragging'));
+    await page.mouse.up();
+    await page.waitForFunction(() => Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view).join() === 'cam1,cam3,cam2');
+    check(line9, 'a REAL mouse drag (drop line, the job dimmed) moved cam3 above cam2');
+    // Never above the running job.
+    const g9b = await page.locator('#infJobs .inf-view[data-view="cam2"] .pq-grip').boundingBox();
+    const t9b = await page.locator('#infJobs .inf-view[data-view="cam1"]').boundingBox();
+    await page.mouse.move(g9b.x + g9b.width / 2, g9b.y + g9b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g9b.x + g9b.width / 2, t9b.y - 10, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const o9b = await order9();
+    await page.focus('#infJobs .inf-view[data-view="cam3"] .pq-grip');
+    await page.keyboard.press('ArrowDown');
+    const o9c = await order9();
+    await page.keyboard.press('ArrowUp');
+    const o9d = await order9();
+    check(o9b === 'cam1,cam2,cam3' && o9c === 'cam1,cam2,cam3' && o9d === 'cam1,cam3,cam2',
+        'a drag toward the running job lands just below it; ↓ / ↑ on the focused handle move one place', { o9b, o9c, o9d });
+    await page.evaluate(() => { window.__mock.release = true; });
+    await page.waitForFunction(() => /Complete|Failed/.test(document.querySelector('#infProgress .inf-status-text').textContent), null, { timeout: 60000 });
+    const d9 = await dataPaths(n9a);
+    const l9 = await page.evaluate(async () => ({ status: document.querySelector('#infProgress .inf-status-text').textContent,
+        log: (await import('/ui/inference-panel.js'))._inferenceState().run.log.join('\n'),
+        controls: document.querySelectorAll('#infJobs .pq-grip, #infJobs .pq-remove').length }));
+    check(l9.status === 'Complete' && d9.join() === '/rec3/cam1/cam1.mp4,/rec3/cam3/cam3.mp4,/rec3/cam2/cam2.mp4', 'the queue ran cam1, cam3, cam2 (the new order)', { d9, status: l9.status });
+    check(/Views still to run, in their new order: cam3, cam2/.test(l9.log), 'the log gives the new order', l9.log);
+    check(l9.controls === 0, 'no handle or ✕ once the run ended');
+
+    await page.click('#infDismiss');
+    const n9b = await runsSoFar();
+    await page.evaluate(() => { window.__mock.runPlan = ['hold', 'ok', 'ok']; window.__mock.release = false; });
+    await page.click('#infRun');
+    await page.waitForFunction(() => { const r = document.querySelector('#infJobs .inf-view[data-view="cam1"]'); return r && r.dataset.state === 'running'; }, null, { timeout: 30000 });
+    const ask9 = async () => { await page.click('#infJobs .inf-view[data-view="cam2"] .pq-remove'); await page.waitForSelector('.ask-modal'); };
+    const state2 = () => page.evaluate(() => document.querySelector('#infJobs .inf-view[data-view="cam2"]').dataset.state);
+    await ask9();
+    const q9 = await page.evaluate(() => document.querySelector('.ask-modal-message').textContent);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const s1 = await state2();
+    await ask9();
+    await page.click('.ask-modal-cancel');
+    const s2 = await state2();
+    await ask9();
+    await page.mouse.click(5, 5);
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const s3 = await state2();
+    check(q9 === 'Remove cam2 from this run? It has not started.' && s1 === 'pending' && s2 === 'pending' && s3 === 'pending',
+        'the ✕ asks "Remove cam2 from this run? It has not started."; Esc, Keep and a click outside keep it', { q9, s1, s2, s3 });
+    // Keys stay in the dialog: Tab cycles its two buttons; Enter removes only on Remove, elsewhere keeps; focus
+    // goes back to the ✕ that asked.
+    await ask9();
+    const k9 = await page.evaluate(() => document.activeElement && document.activeElement.className);
+    await page.keyboard.press('Tab');
+    const k9b = await page.evaluate(() => document.activeElement && document.activeElement.className);
+    await page.keyboard.press('Tab');
+    const k9c = await page.evaluate(() => document.activeElement && document.activeElement.className);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const s4 = await state2();
+    const back9 = await page.evaluate(() => !!document.activeElement && document.activeElement.classList.contains('pq-remove'));
+    check(/ask-modal-cancel/.test(k9) && /ask-modal-ok/.test(k9b) && /ask-modal-cancel/.test(k9c) && s4 === 'pending' && back9,
+        'Tab stays on the dialog\'s buttons; Enter on Keep keeps it; focus returns to the ✕', { k9, k9b, k9c, s4, back9 });
+    await ask9();
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction(() => !document.querySelector('#infJobs .inf-view[data-view="cam2"]'));
+    await page.evaluate(() => { window.__mock.release = true; });
+    await page.waitForFunction(() => /Complete|Failed/.test(document.querySelector('#infProgress .inf-status-text').textContent), null, { timeout: 60000 });
+    const e9 = await page.evaluate(async () => ({
+        status: document.querySelector('#infProgress .inf-status-text').textContent,
+        listed: Array.from(document.querySelectorAll('#infJobs .inf-view')).map((r) => r.dataset.view),
+        jobLine: document.querySelector('#infProgress .inf-muted').textContent,
+        log: (await import('/ui/inference-panel.js'))._inferenceState().run.log.join('\n'),
+    }));
+    const d9b = await dataPaths(n9b);
+    check(e9.status === 'Complete' && d9b.join() === '/rec3/cam1/cam1.mp4,/rec3/cam3/cam3.mp4', 'Remove: cam2 never runs; the run completes with the others', { d9b, status: e9.status });
+    check(e9.listed.join() === 'cam1,cam3' && /View 2 of 2: cam3/.test(e9.jobLine) && /cam2 removed from the run/.test(e9.log) && !/✓ cam2/.test(e9.log) && /✓ cam3/.test(e9.log),
+        'cam2 leaves the list (the log says so), the run counts 2 views, nothing is merged for cam2', e9);
 } catch (e) {
     console.error(e);
     fails++;
