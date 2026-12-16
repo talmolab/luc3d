@@ -14,7 +14,7 @@
 // The model operations (`textToParts`, `partsToText`, `dropTile`, `appendTile`, `removeTile`) are pure and DOM-free;
 // tests/test-skeleton-chain-editor.mjs runs them in Node. The DOM half is `buildSkeletonChainEditor`.
 
-import { parseChainText } from '../pose/skeleton-check-run.js?v=5897351fa414';
+import { parseChainText } from '../pose/skeleton-check-run.js?v=94c8cf8ffb74';
 
 /** The setting's text -> parts (arrays of node names). */
 export function textToParts(text) {
