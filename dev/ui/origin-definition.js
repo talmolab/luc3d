@@ -47,27 +47,27 @@
 // dirty. Entering and leaving the mode does not — a wizard the user backed out
 // of changed nothing.
 
-import { state, viewport3d } from './app-state.js?v=c6a733cabc6b';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=c6a733cabc6b';
-import { buildOriginFrame, rebaseExtrinsics, cageInOriginFrame } from '../pose/origin-frame.js?v=c6a733cabc6b';
-import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=c6a733cabc6b';
-import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=c6a733cabc6b';
-import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=c6a733cabc6b';
-import { campyCageText } from '../pose/cage-mirrors.js?v=c6a733cabc6b';
+import { state, viewport3d } from './app-state.js?v=dafc567c698a';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=dafc567c698a';
+import { buildOriginFrame, rebaseExtrinsics, cageInOriginFrame } from '../pose/origin-frame.js?v=dafc567c698a';
+import { getPoint3d, hasPoint3d, Camera } from '../pose/pose-data.js?v=dafc567c698a';
+import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=dafc567c698a';
+import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=dafc567c698a';
+import { campyCageText } from '../pose/cage-mirrors.js?v=dafc567c698a';
 // Circular by design (plane-definition imports this module's `enterOriginMode`
 // for its button). Safe: every use is inside a function body, so the binding
 // resolves at call time.
 import {
     planeState, planeModel, getPlane, planePoints3d, planeNodeNameAt, syncPlanes3D,
     showPlaneDialog,
-} from './plane-definition.js?v=c6a733cabc6b';
+} from './plane-definition.js?v=dafc567c698a';
 // Circular for the same reason and under the same rule: this module owns the
 // button, that one owns what the button does.
-import { showSetCalibrationModal } from './origin-rebase.js?v=c6a733cabc6b';
+import { showSetCalibrationModal } from './origin-rebase.js?v=dafc567c698a';
 
 // The origin state object lives in ./plane-state.js (DOM-free); re-exported here.
-import { originState } from './plane-state.js?v=c6a733cabc6b';
-import { activeViewFrame } from './view-frame-3d.js?v=c6a733cabc6b';
+import { originState } from './plane-state.js?v=dafc567c698a';
+import { activeViewFrame } from './view-frame-3d.js?v=dafc567c698a';
 export { originState };
 
 const STEP_TEXT = {

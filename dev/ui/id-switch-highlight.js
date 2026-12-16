@@ -49,9 +49,9 @@
  * `updateIdSwitchProgress`).
  */
 
-import { state } from './app-state.js?v=c6a733cabc6b';
-import { makeVideoToCanvasTransform } from './overlays.js?v=c6a733cabc6b';
-import { getNodeWeightArray } from './settings.js?v=c6a733cabc6b';
+import { state } from './app-state.js?v=dafc567c698a';
+import { makeVideoToCanvasTransform } from './overlays.js?v=dafc567c698a';
+import { getNodeWeightArray } from './settings.js?v=dafc567c698a';
 
 var _target = null;          // {nameA, nameB, p0, s, e, p1}
 var _frame = -1;             // frame the boxes were computed for
