@@ -60,18 +60,28 @@ where the desktop shim has it; the Training panel likewise trains locally only w
   labeled pose without first nudging a node) → nearest predicted instance →
   default BFS spread layout at the cursor.
 - `setupInteraction()` — instantiates `InteractionManager` with all callback
-  wiring (selection, drag, double-click, edit-group, etc.). Its
-  `onInstanceDeleted` (Delete key, Edit ▸ Delete Instance, "- Instance") calls
-  `markDirty()`, so the delete survives a session switch (which evicts the
-  session's lazy store). Pinned by `tests/e2e/sequence-lazy-workflow.mjs`
-  cycle 5c. Its `onPoseCopied` (Ctrl+click, Cmd+click on a Mac, copied a pose;
-  `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
-  the timeline: the copy is a user pose, which keeps a lazy frame resident and
-  is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
-  `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
-  and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
-  `markDirty()` too: a null toggle is saved. Pinned by
-  `tests/e2e/node-null-marks-dirty.mjs`.
+  wiring (selection, drag, double-click, edit-group, etc.). **Every callback
+  that changes annotations calls `markDirty()` at the change**:
+  `onNodeMoved` / `onUnlinkedNodeMoved` (drag, Alt+drag, Alt+wheel),
+  `onUserInstanceCreated` (Add Instance by `n` / Mod+I / toolbar / Edit menu,
+  Paste, a double-click on an ungrouped prediction), `onPoseCopied`
+  (Ctrl+click, Cmd+click on a Mac, copied a pose; `ui/pose-copy.js`; it also
+  marks the frame modified on the timeline: the copy is a user pose, which keeps
+  a lazy frame resident and is written by the next save,
+  `tests/e2e/copy-pose-click.mjs` §C), `onInstanceConverted` (a click, drag or
+  Alt+wheel that adopts a grouped prediction), `onNodeSetNull` (right-click /
+  Ctrl+click on a grouped or reprojected node) and `onUnlinkedNodeSetNull` (the
+  same on an ungrouped instance; a null toggle is saved,
+  `tests/e2e/node-null-marks-dirty.mjs`), `onAssignmentGroupCreated` (Shift+G,
+  `c`, toolbar Group), `onDoubleClickReprojected` (when it adds an instance),
+  `onClonePredictedGroup`, `onEditGroupRemove` / `onEditGroupAdd` (so an Edit
+  Group cancelled afterwards stays marked), and `onInstanceDeleted` (Delete
+  key, Edit ▸ Delete Instance, "- Instance"). `state.isDirty` is what the
+  `beforeunload` check and the desktop close / update guard read, and the
+  session's own flag is what makes a session switch ask before it evicts the
+  session's lazy store. `addNewInstanceSmart` does NOT mark on entry (a press
+  that adds nothing is not an edit). Pinned by `tests/e2e/edits-mark-unsaved.mjs`
+  and `tests/e2e/sequence-lazy-workflow.mjs` cycle 5c.
 - `setup3DViewport()` — instantiates `Viewport3D` (with `getViewFrame:
   activeViewFrame`, `ui/view-frame-3d.js`, so a session with a campy cage is
   drawn standing on its floor) and wires the
@@ -3816,7 +3826,8 @@ projects in `slp-import.js` and JSON/v2/v3 projects in `save-load.js`
   `InstanceGroup` objects around unchanged `Instance`s.
 - Orchestration: `triangulateMultiFrameInstances(start, end, onProgress, method)`
   -> `{ triangulated, totalGroups, errSum, errN, frames }` (keeps only the 3D;
-  drops the derived state of each frame it re-solves),
+  drops the derived state of each frame it re-solves; marks the project dirty
+  when it re-solved any frame, as Triangulate / Triangulate All do),
   `dropAllDerivedTriangulationState(session)` (every group's reprojections and
   reprojected instances, and `state.triangulationResults`; both Triangulate All
   paths and Group by Track call it before they start),
@@ -6123,6 +6134,11 @@ SLP all-sessions, JSON labels, points3d H5, reproj H5).
   so asking by track would drop exactly the instances an ungroup produced.
   Mirrors the identical rule in `ensureGroupsFromIdentities`
   (`pose/triangulation.js`), whose bucketing this duplicates.
+  Both group-by sweeps call `markDirty()` when they finish (and Group by
+  Identity also when it fails part-way, since the frames it regrouped stay
+  regrouped): toolbar Triangulate ▸ All frames with identities and the DLT
+  default runs here, and used to leave the project "saved"
+  (`tests/e2e/edits-mark-unsaved.mjs`).
 
   **Both grouping sweeps ADOPT existing 3D rather than re-solving it.** Each
   rebuilds a frame's `InstanceGroup`s around the SAME `Instance` objects; the
@@ -6332,7 +6348,7 @@ SLP all-sessions, JSON labels, points3d H5, reproj H5).
   `groupByIdentityAndTriangulateAll` (Triangulate All's DLT path once
   identities exist) and `groupByTrackAndTriangulateAll`.
 - `../import-export/save-load.js` — `showLoading`, `hideLoading`,
-  `setStatus`.
+  `setStatus`, `markDirty`.
 - `./loading-overlay.js` — `showLoadingProgress`, `yieldToPaint` (the
   "Grouping & triangulating" bar in both group-and-triangulate-all paths, and
   the By-Cam Download All card),
@@ -6386,8 +6402,9 @@ assignment, edit-group mode, track/identity helpers.
   detection already on the picked track, then applies the same swap to every
   later frame on that camera only. Test: `tests/e2e/track-reassign-carries-forward.mjs`
   (eager ungrouped and grouped, and lazy, where frames not loaded at edit time
-  must come back from the store changed). The classic runner cannot load this
-  module (it imports `app.js`).
+  must come back from the store changed). Both mark the project unsaved
+  (`swapAssignTrack` on entry, `swapTracks` when anything changed). The
+  classic runner cannot load this module (it imports `app.js`).
 - Manual identity switch: `applyIdentitySwitch`, `describeIdentitySwitch`.
   **The single entry point for "the user picked a different ID for
   this instance"** — the `1`–`9` hotkeys (`assignIdentityToSelected`), the Linked
@@ -6554,7 +6571,8 @@ row has a track `<select>` and an identity `<select>`. Both selects include a
 `__new__`). The track select defaults to `(none)` for a trackless instance/group
 (trackIdx == null) — it does NOT snap to the first track (index 0); selecting
 `(none)` sets the instance(s) trackless (the group path also unassigns its
-identity). Choosing `(+) New …` replaces the select with an inline text box
+identity) and calls `markDirty()` (a track goes through `swapAssignTrack`,
+which marks it). Choosing `(+) New …` replaces the select with an inline text box
 (`startInlineNameEntry`) where the user types a name and presses Enter to create
 + assign it (Esc or blur cancels); tracks are deduped by name, identities reuse
 an existing same-named identity. These assignment/create handlers (and the
@@ -6606,7 +6624,8 @@ Covered by `tests/e2e/videos-panel-buttons.mjs`.
   around `buildSkeletonJSON`). `parseSkeletonJSON` lives in
   `import-export/skeleton-json.js`.
 - Project skeleton: `applyProjectSkeleton(sk, onDone)` (replace every session's
-  skeleton via `setProjectSkeleton`, with the warn-on-overwrite modal) and
+  skeleton via `setProjectSkeleton`, with the warn-on-overwrite modal; the
+  Load Skeleton button's `onDone` calls `markDirty()`) and
   `promptImportSkeletonForAllSessions` (the multi-session load's skeleton
   prompt, whose `onDone` runs the calibration comparison).
 - Per-frame data: `updateInfoPanel`, `updateFrameInfo`,
@@ -6860,6 +6879,10 @@ edit-group mode, keyboard shortcuts.
   Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
   empty spot: the press is then a plain click. The node hide / show branch
   takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
+
+**Every annotation change ends in a callback.** This module mutates the model
+directly and leaves the project's dirty flag to the app's callbacks
+(`pose/initialization.js`), so a change with no callback is never saved-tracked.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -13785,6 +13808,14 @@ environment file is too new, rather than triangulating from the readable cameras
   (`menuPropagateTracksToIds` — an identity per track, assigned to every group;
   sets `session.trustTracks`) and `Propagate IDs → Tracks`
   (`menuPropagateIdsToTracks` → `Session.propagateIdentitiesToTracks`).
+  **Every Tracks-menu edit marks the project unsaved** (`markDirty()`): both
+  Propagates (IDs → Tracks before its "no identities" bail-out, since the
+  call has already replaced the track list), New / Rename / Delete Track and
+  Identity (`showCreateModal` / `showRenameModal` / `showDeleteModal`), and
+  Swap Tracks (inside `swapTracks`, `ui/identity-assignment.js`). So does
+  `unlinkGroup`, the one path every Ungroup takes (Shift+U, Group button /
+  Shift+G on a selected group, Edit ▸ Unlink Group, the row × and context
+  menu). Pinned by `tests/e2e/edits-mark-unsaved.mjs`.
   Tracks ▸ **Check ID Switches (Body Size)…** (`menuCheckSizeSwitches`) calls
   `runIdSwitchChecks({size: true, navigateToFrame})`, and Tracks ▸ **Check ID
   Switches (Images)…** (`menuCheckImageSwitches`) `runIdSwitchChecks({image: true,
