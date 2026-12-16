@@ -83,9 +83,8 @@ export function preferNonCalibrationVideos(files, groupKeyFn) {
 
 /**
  * The camera a video belongs to, by the three signals every load path shares:
- * the parent directory name, the camera name appearing anywhere in the filename
- * stem (the whole stem first, so a `clip10.mp4` goes to camera `clip10`, not
- * `clip1`), and the video filename the project file references for that camera.
+ * the parent directory name, the camera name the filename stem names best
+ * (`bestCameraName`: `backL-1.mp4` goes to camera backL, not back), and the video filename the project file references for that camera.
  * All comparisons are case-insensitive. Returns null when nothing matches.
  *
  * @param {File} file
@@ -107,9 +106,8 @@ export function matchVideoToCamera(file, cameraNames, refBaseByCam) {
     for (ci = 0; ci < cameraNames.length; ci++) {
         if (stem === cameraNames[ci].toLowerCase()) return cameraNames[ci];
     }
-    for (ci = 0; ci < cameraNames.length; ci++) {
-        if (stem.indexOf(cameraNames[ci].toLowerCase()) >= 0) return cameraNames[ci];
-    }
+    var named = bestCameraName(stem, cameraNames);
+    if (named) return named;
     if (refBaseByCam) {
         for (ci = 0; ci < cameraNames.length; ci++) {
             var refBase = refBaseByCam.get(cameraNames[ci]);
@@ -118,6 +116,36 @@ export function matchVideoToCamera(file, cameraNames, refBaseByCam) {
         }
     }
     return null;
+}
+
+/**
+ * How strongly `text` names camera `cam` (0 = not at all): the same name, then
+ * the name as a whole word, then touching a letter or digit, then inside a
+ * word; then the longer name. So `backL-0001` names backL, not back.
+ */
+export function cameraNameScore(text, cam) {
+    var t = String(text || '').toLowerCase();
+    var c = String(cam || '').toLowerCase();
+    if (!t || !c) return 0;
+    if (t === c) return 4000;
+    var best = 0;
+    for (var at = t.indexOf(c); at >= 0; at = t.indexOf(c, at + 1)) {
+        var tier = 3 - (/[\p{L}\p{N}]/u.test(t.charAt(at - 1)) ? 1 : 0)
+            - (/[\p{L}\p{N}]/u.test(t.charAt(at + c.length)) ? 1 : 0);
+        best = Math.max(best, tier * 1000 + Math.min(c.length, 999));
+    }
+    return best;
+}
+
+/** The camera `text` names most strongly (`cameraNameScore`), or null. */
+export function bestCameraName(text, cameraNames) {
+    var best = null;
+    var bestScore = 0;
+    (cameraNames || []).forEach(function (cam) {
+        var s = cameraNameScore(text, cam);
+        if (s > bestScore) { bestScore = s; best = cam; }
+    });
+    return best;
 }
 
 /** The video extensions every folder prompt keeps. */
@@ -210,19 +238,20 @@ export function assignFolderVideos(files, cameraNames, refPathByCam) {
             var cam = cams[ci].toLowerCase();
             var ref = refs[ci];
             var rank = 0;
+            var score = 0;
             if (v.dir && v.dir === cam) rank = 1;
             else if (ref && ref.dir && v.dir && v.base === ref.base && v.dir === ref.dir) rank = 2;
             else if (v.stem === cam) rank = 3;
             else if (ref && v.base === ref.base
                 && countWhere(function (o) { return o.base === ref.base; }) === 1) rank = 4;
-            else if (cam && v.stem.indexOf(cam) >= 0) rank = 5;
+            else if ((score = cameraNameScore(v.stem, cam))) rank = 5;
             else if (ref && ref.stem && v.stem.indexOf(ref.stem) >= 0
                 && countWhere(function (o) { return o.stem.indexOf(ref.stem) >= 0; }) === 1) rank = 6;
-            if (rank) pairs.push({ rank: rank, calib: hasCalibrationStem(list[fi]) ? 1 : 0, fi: fi, ci: ci });
+            if (rank) pairs.push({ rank: rank, score: score, calib: hasCalibrationStem(list[fi]) ? 1 : 0, fi: fi, ci: ci });
         }
     }
     pairs.sort(function (a, b) {
-        return (a.rank - b.rank) || (a.calib - b.calib) || (a.fi - b.fi) || (a.ci - b.ci);
+        return (a.rank - b.rank) || (b.score - a.score) || (a.calib - b.calib) || (a.fi - b.fi) || (a.ci - b.ci);
     });
 
     var fileTaken = new Array(list.length);
