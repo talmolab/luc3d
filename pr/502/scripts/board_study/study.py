@@ -409,15 +409,23 @@ def _calibrate(engine: str, take: Take, dets, frames, out: Path, calibrat3: Path
             raise RuntimeError("--calibrat3 <checkout> is required for the calibrat3 engine")
         work = out / "calibrat3" / take.id
         work.mkdir(parents=True, exist_ok=True)
-        if frames is None:  # always an H.264 copy: Playwright's Chromium has no HEVC decoder
-            session = engines.cut_session(take.videos, np.arange(max(d.n_frames for d in dets)), take.board, work / "full")
-            tag = "full"
+        # The take's own videos, linked (the command line decodes HEVC with ffmpeg). A part of
+        # the take is the same linked videos with its frames listed (--frames), so every
+        # variant detects on the same pixels. Copies are cut only when linking is impossible,
+        # or for a parts run when this calibrat3 has no --frames.
+        linked = engines.link_session(take.videos, take.board, work / "full")
+        tag = "full" if frames is None else f"f{int(frames[0])}-{int(frames[-1])}-{len(frames)}"
+        listed = None
+        if frames is None:
+            session = linked or engines.cut_session(take.videos, np.arange(max(d.n_frames for d in dets)), take.board, work / "full")
+        elif linked and engines.calibrat3_takes_frames(calibrat3):
+            session, listed = linked, frames
         else:
-            tag = f"f{int(frames[0])}-{int(frames[-1])}-{len(frames)}"
             session = engines.cut_session(take.videos, frames, take.board, work / tag)
         target = len(np.unique(np.concatenate([d.frames for d in dets]))) if frames is None else len(frames)
         cal, ex = engines.calibrate_calibrat3(Path(session), work / f"{tag}.toml", calibrat3, min(target, 2000),
-                                              work / f"{tag}.log")
+                                              work / f"{tag}.log", frames=listed)
+        ex["calibrat3_input"] = "linked videos" if session == linked else "cut H.264 copy"
         return cal.subset([d.camera for d in dets]), ex  # calibrat3 orders cameras its own way; match by name
     raise ValueError(engine)
 

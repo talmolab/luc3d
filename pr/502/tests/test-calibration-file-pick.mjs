@@ -18,7 +18,7 @@
  * specifier and cannot be loaded by Node at all. ESM, so
  * `tests/run-mjs-tests.mjs` picks it up.
  */
-import { pickCalibrationFile, REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js';
+import { pickCalibrationFile, REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js';
 
 let passed = 0, failed = 0;
 const check = (cond, msg) => {
@@ -117,6 +117,11 @@ console.log('\n6. A campy cage beside the calibration is never the calibration')
     check(only.file === null && only.cage === null, 'a cage alone is no calibration');
     const other = pickCalibrationFile([f('calib_0713.toml'), f('calibration.cage.json')]);
     check(other.file.name === 'calib_0713.toml' && other.cage === null, 'a cage named for another calibration is not this one\'s');
+    // Set as New Calibration writes the moved cage under REBASED_CAGE_NAME,
+    // which must be the name the re-based calibration pairs with.
+    const both = pickCalibrationFile([f('calibration.toml'), f('calibration.cage.json'), f(REBASED_CALIBRATION_NAME), f(REBASED_CAGE_NAME)]);
+    check(REBASED_CAGE_NAME === 'calibration-rebased.cage.json' && both.file.name === REBASED_CALIBRATION_NAME && both.cage && both.cage.name === REBASED_CAGE_NAME,
+        'the re-based calibration takes the re-based cage (' + REBASED_CAGE_NAME + ')');
 }
 
 console.log('\n7. A macOS AppleDouble sidecar (._calibration.toml) is never the calibration');
