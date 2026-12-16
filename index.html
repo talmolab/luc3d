@@ -941,6 +941,11 @@
                     </div>
                 </div>
 
+                <!-- ==================== Suggestions Tab ====================
+                     Frames suggested for labelling, grouped by camera view. Built
+                     by ui/suggestions-panel.js. -->
+                <div class="panel-tab-content" id="tabSuggestions"></div>
+
                 <!-- ==================== Cameras Tab ==================== -->
                 <div class="panel-tab-content" id="tabCameras">
                     <div class="info-section">
@@ -1551,6 +1556,8 @@
                 </div>
                 <!-- Time ruler under the track (ui/seekbar-ticks.js) -->
                 <div class="seekbar-ruler" id="seekbarRuler" aria-hidden="true"></div>
+                <!-- Suggested frames' faint ticks, under the ID-switch ones (ui/seekbar-markers.js) -->
+                <div class="seekbar-suggestion-marks" id="seekbarSuggestionMarks" aria-hidden="true"></div>
                 <!-- Possible-ID-switch ticks (ui/seekbar-markers.js) -->
                 <div class="seekbar-marks" id="seekbarMarks"></div>
                 <!-- Hover line at the frame a click would land on (ui/seekbar-tooltip.js):
