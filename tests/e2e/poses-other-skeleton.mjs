@@ -459,7 +459,7 @@ async function settle(page, what) {
     // Long enough for a loaded machine: the stall guard is what catches a real hang.
     for (let i = 0; i < 6000 && !done; i++) {
         const s = await page.evaluate(() => {
-            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
+            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
             if (b) { b.click(); return { done: false }; }
             return { done: window.__done, prompt: !!document.getElementById('videoSelectOverlay') };
         });
@@ -1053,7 +1053,7 @@ try {
             }, [id, bytesGlobal, name]);
             for (let i = 0; i < 240; i++) {
                 const s = await page.evaluate(() => {
-                    const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
+                    const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
                     if (b) { b.click(); return { clicked: true }; }
                     return { status: document.getElementById('statusText').textContent, prompt: !!document.getElementById('videoSelectOverlay') };
                 });
