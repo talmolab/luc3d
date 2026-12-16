@@ -15,7 +15,7 @@
  * Not a test (needs the real dataset + a display). Usage:
  *     node tests/e2e/_bench-progress-overlay.mjs
  *   env:
- *     DATASET=<dir>      session folder (default: the HardFight_1kModels set)
+ *     DATASET=<dir>      session folder (required)
  *     LABEL=baseline     output folder label
  *     METHODS=ba,dlt     Triangulate All runs, in order, after Track All
  *                        (ba = "Refined": triangulateAllFrames; dlt with
@@ -57,8 +57,8 @@ const repoRoot = path.resolve(__dirname, '..', '..');
 // so a before/after comparison runs the identical harness.
 const appRoot = process.env.APP_ROOT ? path.resolve(process.env.APP_ROOT) : repoRoot;
 
-const DATASET = process.env.DATASET ||
-    '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/20260605_133431-HardFight_1kModels';
+const DATASET = process.env.DATASET;
+if (!DATASET) { console.error('Set DATASET=<session folder> (e.g. a 3-mouse, 8-camera fight recording)'); process.exit(2); }
 const LABEL = process.env.LABEL || 'baseline';
 const METHODS = (process.env.METHODS || 'ba,dlt').split(',').map(s => s.trim()).filter(Boolean);
 const SHOT_MS = Number(process.env.SHOT_MS || 0);

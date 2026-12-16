@@ -2,7 +2,7 @@
  * connect-open-predictions.mjs — Connect's "Open as new project" (luc3d #450): Jobs tab ▸ Fetch & Load ▸
  * Load predictions opens a remote inference RUN (one `track` job per camera) as a new, unsaved project
  * (`ui/connect/merge-predictions-dialog.js`, naming in `pose/connect/open-predictions-plan.js`, loaded by
- * `handleLoadSlpFile(file, {slpData})`), against the fake sleap-connect worker. The Jobs tab is mounted
+ * `handleLoadSlpFile(file, null, {slpData})`), against the fake sleap-connect worker. The Jobs tab is mounted
  * straight onto a host div, as in `connect-jobs.mjs`; its `onCloseWindow` is a spy.
  *
  *  A. No project open, a run THIS page submitted (cam1, cam2 done; cam3 failed): the dialog says "No project

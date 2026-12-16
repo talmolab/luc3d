@@ -15,7 +15,7 @@
 
 import {
     buildOriginFrame, rotationMatrixToAxisAngle, rotationAboutAxis, mulMat3Vec3,
-    applyOriginFrame, unapplyOriginFrame, rebaseExtrinsics, normalize3, cross3, dot3,
+    applyOriginFrame, unapplyOriginFrame, rebaseExtrinsics, normalize3, cross3, dot3, cageInOriginFrame,
 } from '../pose/origin-frame.js';
 
 let passed = 0, failed = 0;
@@ -324,6 +324,69 @@ console.log('\n10. rebaseExtrinsics — the calibration half of the origin chang
     check(rebaseExtrinsics(camR, [NaN, 0, 0], f) === null, 'a non-finite translation is refused');
     check(rebaseExtrinsics([[1, 0, 0], [0, 1, 0], [0, 0]], camT, f) === null,
         'a malformed rotation row is refused');
+}
+
+console.log('\n11. Edge cases found by mutation testing');
+{
+    // A short but real direction still has one. Calibration units are often
+    // metres, where a difference of two nearby points can be ~1e-6 long.
+    check(vnear(normalize3([1e-6, 0, 0]), [1, 0, 0], 1e-15),
+        'a short direction (1e-6) is normalized, not refused');
+    const fs = buildOriginFrame([0, 0, 0], [0, 0, 2e-6]);
+    check(fs !== null && vnear(fs.zAxis, [0, 0, 1], 1e-15),
+        'a frame is built from a short +Z');
+
+    // Infinity is not NaN: sqrt(len2) is Infinity, which passes the length
+    // test, and Infinity / Infinity would hand back a NaN axis.
+    check(normalize3([Infinity, 0, 0]) === null, 'normalize3 refuses an infinite component');
+    check(buildOriginFrame([0, 0, 0], [0, -Infinity, 1]) === null, 'an infinite +Z is refused');
+
+    // A hint almost along Z (|cos| 0.95, just past the 0.9 limit) is ignored:
+    // its in-plane part is too short to be a stable +X.
+    const nearZ = normalize3([0, 0.3, 0.95]);
+    const g = buildOriginFrame([0, 0, 0], [0, 0, 1], nearZ);
+    check(g !== null && vnear(g.xAxis, [1, 0, 0], 1e-15),
+        'a hint within the near-parallel limit of Z is ignored');
+
+    // Small rotations are reported as they are, not rounded to none: a
+    // calibration that is 1e-4 rad off is still a different calibration.
+    for (const th of [1e-4, 5e-4]) {
+        const aa = rotationMatrixToAxisAngle(rotationAboutAxis([0, 0, 1], th));
+        check(near(aa.angleRad, th, 1e-9) && vnear(aa.axis, [0, 0, 1], 1e-6),
+            `a rotation of ${th} rad about +Z is recovered (got ${aa.angleRad}, axis ${aa.axis.map(v => v.toFixed(6))})`);
+    }
+
+    // 180 degrees about each world axis: the pi branch reads the axis off the
+    // largest diagonal entry of R + I, which is a different one for each.
+    for (const ax of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+        const aa = rotationMatrixToAxisAngle(rotationAboutAxis(ax, Math.PI));
+        check(near(aa.angleRad, Math.PI, 1e-12)
+            && (vnear(aa.axis, ax, 1e-12) || vnear(aa.axis, ax.map(v => -v), 1e-12)),
+            `180 about [${ax}] is recovered (axis ${aa.axis})`);
+    }
+    // The same through buildOriginFrame: a hint of -X spins the frame half a
+    // turn about its own +Z.
+    const h = buildOriginFrame([0, 0, 0], [0, 0, 1], [-1, 0, 0]);
+    check(near(h.angleDeg, 180, 1e-9) && vnear(h.axis.map(Math.abs), [0, 0, 1], 1e-12),
+        `a -X hint is a 180-degree turn about +Z (axis ${h.axis})`);
+    check(vnear(h.rotationVector.map(Math.abs), [0, 0, Math.PI], 1e-12),
+        'and its rotation vector says so');
+}
+
+console.log('\n12. cageInOriginFrame — a campy cage moves with the calibration');
+{
+    const f = buildOriginFrame([30, -20, 480], [0.2, 0.1, -1]);
+    const cage = { corners: [[-100, -80, 500], [100, -80, 500], [100, 80, 500], [-100, 80, 500]], up: [0, 0, -1], height: 150, units: 'mm', margin: 30 };
+    const before = JSON.stringify(cage);
+    const m = cageInOriginFrame(cage, f);
+    check(m.corners.every((p, i) => vnear(p, applyOriginFrame(f, cage.corners[i]), 0)), 'corners move as points');
+    check(vnear(m.up, mulMat3Vec3(f.R, cage.up), 0) && near(Math.hypot(...m.up), 1), 'up turns as a direction and stays a unit vector');
+    check(m.height === 150 && m.margin === 30 && m.units === 'mm', 'height, margin and units stay');
+    check(JSON.stringify(cage) === before && m !== cage, 'a new object; the cage it was given is unchanged');
+    // The floor's middle, moved, is the moved corners' middle: what the view stands on.
+    const mid = (c) => [0, 1, 2].map(k => (c[0][k] + c[1][k] + c[2][k] + c[3][k]) / 4);
+    check(vnear(mid(m.corners), applyOriginFrame(f, mid(cage.corners)), 1e-9), 'the floor\'s middle moves with it');
+    check(cageInOriginFrame(null, f) === null, 'no cage, none back');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

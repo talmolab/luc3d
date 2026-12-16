@@ -26,22 +26,48 @@ export var RECORDING_FOLDER_PICKER_ID = 'lucid-recording-folder';
  * Recursively enumerate all files under a FileSystemDirectoryHandle.
  * Returns File objects with webkitRelativePath set to rootName/relative/path,
  * as `<input webkitdirectory>` gives them.
+ *
+ * `opts.signal` (an AbortSignal) stops the walk before the next entry: it then
+ * rejects with the signal's reason (an `AbortError`). A wrong folder picked by
+ * accident can be a deep tree read over a network share, so the session folder
+ * loaders let the user cancel the scan. `opts.onFile(count)` is called after
+ * each file with the number found so far.
  */
-export async function enumerateDirectoryHandle(dirHandle, rootName, prefix) {
+export async function enumerateDirectoryHandle(dirHandle, rootName, prefix, opts) {
+    var walk = { signal: opts && opts.signal, onFile: opts && opts.onFile, count: 0 };
+    return enumerateInto(dirHandle, rootName, prefix, walk);
+}
+
+function stopIfAborted(signal) {
+    if (!signal || !signal.aborted) return;
+    var reason = signal.reason;
+    if (!reason) {
+        reason = new Error('The folder scan was cancelled');
+        reason.name = 'AbortError';
+    }
+    throw reason;
+}
+
+async function enumerateInto(dirHandle, rootName, prefix, walk) {
     var files = [];
+    stopIfAborted(walk.signal);
     for await (var [name, handle] of dirHandle) {
+        stopIfAborted(walk.signal);
         if (handle.kind === 'file') {
             var file = await handle.getFile();
             var relPath = prefix ? prefix + '/' + name : rootName + '/' + name;
             var wrappedFile = new File([file], file.name, { type: file.type, lastModified: file.lastModified });
             Object.defineProperty(wrappedFile, 'webkitRelativePath', { value: relPath });
             files.push(wrappedFile);
+            walk.count++;
+            if (walk.onFile) walk.onFile(walk.count);
         } else if (handle.kind === 'directory') {
             var subPrefix = prefix ? prefix + '/' + name : rootName + '/' + name;
-            var subFiles = await enumerateDirectoryHandle(handle, rootName, subPrefix);
+            var subFiles = await enumerateInto(handle, rootName, subPrefix, walk);
             files = files.concat(subFiles);
         }
     }
+    stopIfAborted(walk.signal);
     return files;
 }
 
@@ -70,10 +96,17 @@ function useDirectoryPicker() {
  * Pick a recording folder. With `showDirectoryPicker`, returns its files (as
  * `pickFolder` would) and its handle; otherwise `fallbackPick()`'s files and no
  * handle. A cancelled pick returns no files.
+ *
+ * `opts` (optional) is for the walk that follows a `showDirectoryPicker` pick
+ * (the input's files arrive all at once): `onPicked()` is called once the
+ * folder is chosen and before it is read, so the caller can show its card;
+ * `signal` and `onFile(count)` go to `enumerateDirectoryHandle` (a cancelled
+ * scan rejects with an `AbortError`).
  * @param {() => Promise<File[]>} fallbackPick  the `<input webkitdirectory>` picker
+ * @param {{signal?: AbortSignal, onPicked?: function(): void, onFile?: function(number): void}} [opts]
  * @returns {Promise<{files: File[], dirHandle: ?FileSystemDirectoryHandle}>}
  */
-export async function pickRecordingFolder(fallbackPick) {
+export async function pickRecordingFolder(fallbackPick, opts) {
     if (!useDirectoryPicker()) return { files: await fallbackPick(), dirHandle: null };
     var dir;
     try {
@@ -82,7 +115,12 @@ export async function pickRecordingFolder(fallbackPick) {
         if (e && e.name === 'AbortError') return { files: [], dirHandle: null };
         throw e;
     }
-    return { files: await enumerateDirectoryHandle(dir, dir.name, null), dirHandle: dir };
+    if (opts && opts.onPicked) opts.onPicked(dir);
+    return {
+        files: await enumerateDirectoryHandle(dir, dir.name, null,
+            opts ? { signal: opts.signal, onFile: opts.onFile } : null),
+        dirHandle: dir,
+    };
 }
 
 /**

@@ -21,7 +21,7 @@
  *    stem, or the referenced file name, so only names matter (no path translation).
  * The result is the `slpData` shape `parseSlpForImport` returns, with ONE synthetic recording session
  * (calibration keys = camera names, no matrices; `camcorder_to_video_idx_map`; `metadata.lucid.sessionName`;
- * no `frame_group_dicts`), handed to `handleLoadSlpFile(file, {slpData})`.
+ * no `frame_group_dicts`), handed to `handleLoadSlpFile(file, null, {slpData})`.
  */
 
 export const DEFAULT_SESSION_NAME = "Session 1";
@@ -162,7 +162,7 @@ function trackName(t) {
 }
 
 /**
- * Combine the run's parsed predictions into one `slpData` for `handleLoadSlpFile(file, {slpData})`.
+ * Combine the run's parsed predictions into one `slpData` for `handleLoadSlpFile(file, null, {slpData})`.
  * Throws (nothing is opened) when nothing has a result, when the cameras' skeletons have different nodes,
  * or when several results carry embedded frames (the loader reads those from ONE file).
  *

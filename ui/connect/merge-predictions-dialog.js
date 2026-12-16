@@ -17,7 +17,7 @@
  *    session), shows which cameras open and which jobs of the run are left out (still running, failed…),
  *    fetches the other jobs here (closing the dialog cancels, nothing changed), asks before closing an
  *    open project (unsaved changes named), then resets, drops the old project's file handle (so Save
- *    never overwrites it), loads through `handleLoadSlpFile(file, {slpData})` (its video-folder prompt,
+ *    never overwrites it), loads through `handleLoadSlpFile(file, null, {slpData})` (its video-folder prompt,
  *    so the Connect window closes first), leaves the project dirty (new, unsaved) and marks the jobs
  *    fetched. With no project open sleap-app opens straight away; here the dialog stays, since the
  *    open asks for a video folder and the cameras have no calibration;
@@ -345,7 +345,7 @@ function openMergePredictionsDialog(o) {
             state.slpFileHandle = null;
             const loadFile = got.parts.length === 1 ? got.parts[0].file
                 : new File([], combined.sessionName.replace(/[^A-Za-z0-9._-]+/g, '_') + '.predictions.slp');
-            const loaded = await handleLoadSlpFile(loadFile, { slpData: combined.slpData });
+            const loaded = await handleLoadSlpFile(loadFile, null, { slpData: combined.slpData });
             if (loaded !== true || !state.session) {
                 notify.error('Could not open these predictions', { description: (document.getElementById('statusText') || {}).textContent || '' });
                 return;
