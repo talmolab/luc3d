@@ -25,6 +25,10 @@ __pycache__/
 !tests/fixtures/hev1-retag/hvc1.mp4
 !tests/fixtures/hev1-retag/hev1-frag.mp4
 !tests/fixtures/hev1-retag/hvc1-frag.mp4
+# Two 36 KB clips of two bright "mice" for tests/e2e/animal-outlines.mjs
+# (tests/fixtures/outline-mice/make_fixture.sh).
+!tests/fixtures/outline-mice/cam0.mp4
+!tests/fixtures/outline-mice/cam1.mp4
 # The demo session (File > Load Demo Session, 1.2 MB) — also read by four e2e tests.
 !sample_session/*.mp4
 *.avi

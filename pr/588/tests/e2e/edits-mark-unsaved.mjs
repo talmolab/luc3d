@@ -340,9 +340,9 @@ try {
         window.__unlinked(v, 'user').length === 1, C));
 
     // ---- assign identity 1 to the group (marked before: baseline) ----
-    await edit('key 1 assigns an identity', async () => {
+    await edit('Alt+1 assigns an identity', async () => {
         await clickNode(A, 'group');
-        await page.keyboard.press('1');
+        await page.keyboard.press('Alt+Digit1');   // bare 1 picks a pose (#609)
         await page.waitForTimeout(100);
     }, () => page.evaluate(() => {
         const s = window.__lucid.state.session;

@@ -31,10 +31,9 @@
  *     from 1, so the other file's node 1 would land on this project's node 1.
  *     Negative control: `readPlaneMetadata` alone does seat them.
  *
- * Run: node reopen-folder-session-settings.mjs   (spawns its own http.server)
+ * Run: node reopen-folder-session-settings.mjs   (serves the app itself)
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +41,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8218);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 const VIDEO = path.join(repoRoot, 'tests', 'fixtures', 'barcode-60', 'barcode-60.mp4');
 const CAMS = ['camA', 'camB'];
 
@@ -157,13 +157,10 @@ async function settingsOf(sessionIdx) {
     };
 }
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
-
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-folder-settings-'));
 let browser;
 try {
-    browser = await chromium.launch();
+    browser = await launchBrowser();
     const page = await browser.newPage();
     page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
     page.on('console', m => {
@@ -209,6 +206,9 @@ try {
         s.identityMarks = { tailBands: { mouseA: 0, mouseB: 2 } };
         // ...and the image check's model choice (pose/image-model-manifest.js), same module.
         s.imageModel = { key: 'a'.repeat(64), name: 'Rig fine-tune', input: 168, threshold: -1, url: 'olinesn/rig-model' };
+        // The data files the per-camera chooser recorded (#413): a record
+        // that rides the same module.
+        s.dataFileChoices = { camA: 'camA/camA.predictions.proofread.slp', camB: null };
 
         // ---- the ID Switches checklist (shapes as in pose/id-switch-check.js) ----
         const pt = (frame, a, b, score, extra) => Object.assign(

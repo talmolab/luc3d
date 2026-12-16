@@ -331,10 +331,13 @@
                 }
                 return null;
             },
-            /** The whole file as a Uint8Array, read in slices. */
+            /** The whole file as a Uint8Array, read in slices. Rejects when there is no such file (path_stat says
+             *  `exists: false` rather than failing, which used to read as 0 bytes). */
             readFile: async function (path) {
                 var st = await call('path_stat', { path: String(path) });
-                var size = Number(st && st.size) || 0;
+                if (!st || !st.exists) throw new Error('No such file: ' + String(path));
+                if (!st.isFile) throw new Error('Not a file: ' + String(path));
+                var size = Number(st.size) || 0;
                 var out = new Uint8Array(size);
                 for (var off = 0; off < size; off += READ_SLICE) {
                     var len = Math.min(READ_SLICE, size - off);

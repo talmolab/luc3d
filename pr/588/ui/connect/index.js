@@ -9,14 +9,14 @@
  */
 import {
     useConnectStore, configureConnect, installConnectStorageSync,
-} from '../../pose/connect/store.js?v=adf38f620616';
-import { registerPanelRailPanel, showPanelTab } from '../panel-rail.js?v=adf38f620616';
-import { notify } from './notify.js?v=adf38f620616';
-import { createConnectPanel } from './connect-panel.js?v=adf38f620616';
-import { registerIrohSocketFactory, registerIrohBlobFetcher } from '../../pose/connect/transport.js?v=adf38f620616';
-import { createIrohSocketFactory } from '../../pose/connect/iroh-socket.js?v=adf38f620616';
-import { fetchBlobOverIroh } from '../../pose/connect/iroh-blob.js?v=adf38f620616';
-import { releaseVersion } from './dom.js?v=adf38f620616';
+} from '../../pose/connect/store.js?v=69adae15e6fe';
+import { registerPanelRailPanel, showPanelTab } from '../panel-rail.js?v=69adae15e6fe';
+import { notify } from './notify.js?v=69adae15e6fe';
+import { createConnectPanel } from './connect-panel.js?v=69adae15e6fe';
+import { registerIrohSocketFactory, registerIrohBlobFetcher } from '../../pose/connect/transport.js?v=69adae15e6fe';
+import { createIrohSocketFactory } from '../../pose/connect/iroh-socket.js?v=69adae15e6fe';
+import { fetchBlobOverIroh } from '../../pose/connect/iroh-blob.js?v=69adae15e6fe';
+import { releaseVersion } from './dom.js?v=69adae15e6fe';
 
 const CONNECT_TAB_ID = 'tabConnect';
 
@@ -56,7 +56,7 @@ export function setConnectWindowOpener(fn) {
  * @param {{workerId?: string}} [opts]
  */
 function openConnectWindowLazy(opts) {
-    return import('./connect-window.js?v=adf38f620616').then(
+    return import('./connect-window.js?v=69adae15e6fe').then(
         function (m) { m.openConnectWindow(opts); },
         function (err) { console.warn('[connect] could not open the Connect window:', err); focusConnectPanel(); });
 }

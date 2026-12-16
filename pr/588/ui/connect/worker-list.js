@@ -9,13 +9,13 @@
  *  - vanilla DOM from a store selector; Tailwind dot classes become `cw-dot-*`;
  *  - a repaint keeps focus on its card / chip; pairing forms survive repaints and `reset()` when hidden.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=adf38f620616';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=adf38f620616';
-import { classifyWorkerStatus, workerSpecsLine, WORKER_FILTERS } from '../../pose/connect/worker-ui-helpers.js?v=adf38f620616';
-import { transportLabel } from '../../pose/connect/transport.js?v=adf38f620616';
-import { createPairWorkerForm } from './pair-worker-form.js?v=adf38f620616';
-import { forgetWorkerWithConfirm } from './connect-panel.js?v=adf38f620616';
-import { el, button } from './dom.js?v=adf38f620616';
+import { useConnectStore } from '../../pose/connect/store.js?v=69adae15e6fe';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=69adae15e6fe';
+import { classifyWorkerStatus, workerSpecsLine, WORKER_FILTERS } from '../../pose/connect/worker-ui-helpers.js?v=69adae15e6fe';
+import { transportLabel } from '../../pose/connect/transport.js?v=69adae15e6fe';
+import { createPairWorkerForm } from './pair-worker-form.js?v=69adae15e6fe';
+import { forgetWorkerWithConfirm } from './connect-panel.js?v=69adae15e6fe';
+import { el, button } from './dom.js?v=69adae15e6fe';
 
 /** sleap-app's Tailwind dot class (`bg-green-500`, …) as the Connect window's own class. */
 function dotClassFor(tailwindClass) {

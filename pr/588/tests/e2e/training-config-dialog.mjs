@@ -25,7 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels } from './fixtures/training-models.js';
+import { openModels, applyModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -53,6 +53,7 @@ try {
     await page.waitForSelector('.panel-rail-btn[data-tab="tabTraining"]', { state: 'attached' });
     await page.evaluate(async () => { (await import('./ui/training-panel.js')).showTrainingPanel(); });
     await loadTrainingSession(page);
+    await addAllViewsModel(page);
     await openModels(page);
     await page.selectOption('#trnModelType', 'top_down');
     const T = () => page.evaluate(async () => {

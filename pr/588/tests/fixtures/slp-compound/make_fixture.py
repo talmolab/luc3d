@@ -6,8 +6,8 @@ is the layout `loading/slp-import-worker.js`'s `readCompoundColumnsFast` decodes
 `tests/e2e/slp-import-fast-compound.mjs` parses this file through both the fast
 reader and h5wasm's `Dataset.value` and requires identical results.
 
-Source: the first 60 labeled frames of one camera of the HardFight_1kModels
-prediction set, plus user instances copied from predictions on a few frames so
+Source: the first 60 labeled frames of one camera of an 8-camera fight
+recording's predictions, plus user instances copied from predictions on a few frames so
 the `points` table (user instances) is exercised too, with some NaN nodes and
 some occluded nodes (coordinates present, visible=False).
 

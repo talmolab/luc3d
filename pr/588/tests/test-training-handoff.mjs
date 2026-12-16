@@ -2,7 +2,8 @@
  * test-training-handoff.mjs — pose/training-handoff.js (post-training inference, DOM-free):
  *   1. the targets: Nothing first, the Inference panel's targets (no custom range), default Random sample;
  *   2. every trainable model type maps to an Inference panel pipeline (box types do not);
- *   3. `trainedModels`: one entry per fully trained group, folders in model order, incomplete groups named;
+ *   3. `trainedModels`: one entry per fully trained group, folders in model order, incomplete groups named
+ *      (a group with a head removed from the run is named as removed, never handed to inference);
  *   4. `skeletonChangeProblem`: same names in any order pass; added / removed nodes are named.
  */
 import assert from 'node:assert/strict';
@@ -54,6 +55,17 @@ const rows = [
 const tm = trainedModels(rows, groups);
 assert.deepEqual(tm.models, [{ groupId: 'view:cam1', name: 'cam1', views: ['cam1'], paths: ['/runs/c1.centroid', '/runs/c1.centered_instance'] }]);
 assert.deepEqual(tm.incomplete, ['cam2', 'cam3']);
+assert.deepEqual(tm.removed, []);
+// A head removed from the run before it started (pose/pending-queue.js): that model is left out and named as removed.
+const rmRows = rows.slice(0, 2).concat([
+    { groupId: 'view:cam2', status: 'completed', modelDir: '/runs/c2.centroid' },
+    { groupId: 'view:cam2', status: 'cancelled', modelDir: null, removed: true },
+    { groupId: 'view:cam3', status: 'cancelled', modelDir: null, removed: true },
+]);
+const tmr = trainedModels(rmRows, groups);
+assert.deepEqual(tmr.models.map((m) => m.groupId), ['view:cam1']);
+assert.deepEqual(tmr.removed, ['cam2', 'cam3']);
+assert.deepEqual(tmr.incomplete, []);
 const shared = trainedModels([{ groupId: 'all', status: 'completed', modelDir: '/r/a' }], [{ id: 'all', name: 'all views', views: ['a', 'b'] }]);
 assert.deepEqual(shared.models[0].views, ['a', 'b']);
 assert.deepEqual(trainedModels([], groups).models, []);
