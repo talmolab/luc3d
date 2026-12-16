@@ -916,12 +916,10 @@
                             <thead>
                                 <tr>
                                     <th>Name</th>
-                                    <th>Path</th>
-                                    <th>Frames</th>
-                                    <th>Size</th>
-                                    <th>Labeled</th>
-                                    <th>Groups</th>
-                                    <th>Score</th>
+                                    <th class="num">Frames</th>
+                                    <th class="num">Labeled</th>
+                                    <th class="num">Groups</th>
+                                    <th class="num">Score</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -947,6 +945,11 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- ==================== Suggestions Tab ====================
+                     Frames suggested for labelling, grouped by camera view. Built
+                     by ui/suggestions-panel.js. -->
+                <div class="panel-tab-content" id="tabSuggestions"></div>
 
                 <!-- ==================== Cameras Tab ==================== -->
                 <div class="panel-tab-content" id="tabCameras">
@@ -1558,6 +1561,8 @@
                 </div>
                 <!-- Time ruler under the track (ui/seekbar-ticks.js) -->
                 <div class="seekbar-ruler" id="seekbarRuler" aria-hidden="true"></div>
+                <!-- Suggested frames' faint ticks, under the ID-switch ones (ui/seekbar-markers.js) -->
+                <div class="seekbar-suggestion-marks" id="seekbarSuggestionMarks" aria-hidden="true"></div>
                 <!-- Frames the last 2D pose check flagged (ui/seekbar-pose-flags.js): on the
                      track, under the ID-switch ticks -->
                 <canvas class="seekbar-pose-flags" id="seekbarPoseFlags" aria-hidden="true"></canvas>
