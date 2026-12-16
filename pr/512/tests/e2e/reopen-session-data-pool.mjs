@@ -6,7 +6,7 @@
  * patch, column reads: `lucidReadSessionDataPooled`): tables in one-column
  * chunks in column pieces, older whole-row chunks in row blocks, the meta blobs
  * in ranges of entries. Without a pool one worker reads them one after
- * another, as before. On the 8-camera HardFight project these reads went from
+ * another, as before. On an 8-camera fight project these reads went from
  * ~0.88 to ~0.25 s.
  *
  * The fixture (sleap-io.js's typed API) has 3D on every group, a smoothing

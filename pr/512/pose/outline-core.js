@@ -1159,7 +1159,7 @@ export function pointInPolygon(poly, x, y) {
  * nodes named like /tail/i, ordered along the skeleton's edges when the tail
  * nodes form one path from the body (TTI → Tail_0 → … → TailTip), else by
  * name (base / root first, then by their numbers, mid, unnumbered in skeleton
- * order, tip / end last): SLAP's DoublePoke skeleton hangs every tail node
+ * order, tip / end last): a star skeleton hangs every tail node
  * straight off TTI, so its edges say nothing about the order. The body node the
  * tail hangs from comes first when an edge names one. -> { tail: number[] (node
  * indices, the body node first when there is one), isTail: boolean[] }.

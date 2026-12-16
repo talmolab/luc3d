@@ -187,7 +187,7 @@ const J = JSON.stringify;
     const edge = placeRunLabels([span('Loading SLP files', 240, 243), span('Track All', 250, 253)], W, cw);
     check(!edge[1].hidden && edge[1].align === 'right' && edge[1].x === 253 && edge[0].hidden,
         'the run that just ended, at the right edge, keeps its name, ending at its band');
-    // Track All then Triangulate All, back to back at the right edge (05mice): one row holds one name, two rows both.
+    // Track All then Triangulate All, back to back at the right edge (a 5-mouse project): one row holds one name, two rows both.
     const seq = [span('Track All', 200, 222), span('Checking ID switches', 222, 223), span('Triangulate All', 228, 252)];
     const one = placeRunLabels(seq, W, cw, 1), lanes2 = placeRunLabels(seq, W, cw, 2);
     check(one[0].hidden && !one[2].hidden, 'in one row only the newest of three close runs is named');

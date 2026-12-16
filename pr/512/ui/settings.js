@@ -17,7 +17,7 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=2c40dc6b1b11';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=66160d677726';
 
 const STORAGE_KEY = 'lucid.settings.v1';
 
@@ -40,7 +40,7 @@ const DEFAULT_CAMERA_WEIGHT = 1;
 // Catalog of every shortcut. `binding` is a "+"-joined accelerator string for
 // dispatched entries (modifier tokens: Mod = Ctrl-or-Cmd, Ctrl, Cmd/Meta, Shift,
 // Alt/Option/Opt; last token is the key), or a free-form display string for
-// fixed reference entries (e.g. "← / →", "1 – 9").
+// fixed reference entries (e.g. "← / →", "Alt+1 – 9").
 const ACTION_CATALOG = [
     // --- File ---
     { id: 'save', label: 'Save project', category: 'File', binding: 'Mod+S', editable: false, dispatched: false },
@@ -80,11 +80,30 @@ const ACTION_CATALOG = [
     // their handlers live in `ui/interaction.js`.
     { id: 'moveInstance', label: 'Move whole instance (drag a node)', category: 'Editing', binding: 'Alt+Drag', editable: false, dispatched: false },
     { id: 'rotateInstance', label: 'Rotate instance about the node under the cursor', category: 'Editing', binding: 'Alt+Wheel', editable: false, dispatched: false },
+    // As in SLEAP 1.6.5 (ui/pose-copy.js): Ctrl+click, Cmd+click on a Mac,
+    // where Ctrl+click is the right-click that hides / shows a node.
+    { id: 'copyPose', label: 'Copy the pose under the cursor (drag to place it)', category: 'Editing', binding: 'Mod+Click', editable: false, dispatched: false },
+
+    // --- Selection (as in SLEAP 1.6.5; ui/pose-pick.js) ---
+    // In the view under the pointer, else the active one: N picks the Nth pose
+    // drawn there (grouped poses first, then ungrouped), ` the next one,
+    // wrapping from the last to the first.
+    { id: 'selectPose1', label: 'Select pose 1 in the view', category: 'Selection', binding: '1', editable: true, dispatched: true },
+    { id: 'selectPose2', label: 'Select pose 2 in the view', category: 'Selection', binding: '2', editable: true, dispatched: true },
+    { id: 'selectPose3', label: 'Select pose 3 in the view', category: 'Selection', binding: '3', editable: true, dispatched: true },
+    { id: 'selectPose4', label: 'Select pose 4 in the view', category: 'Selection', binding: '4', editable: true, dispatched: true },
+    { id: 'selectPose5', label: 'Select pose 5 in the view', category: 'Selection', binding: '5', editable: true, dispatched: true },
+    { id: 'selectPose6', label: 'Select pose 6 in the view', category: 'Selection', binding: '6', editable: true, dispatched: true },
+    { id: 'selectPose7', label: 'Select pose 7 in the view', category: 'Selection', binding: '7', editable: true, dispatched: true },
+    { id: 'selectPose8', label: 'Select pose 8 in the view', category: 'Selection', binding: '8', editable: true, dispatched: true },
+    { id: 'selectPose9', label: 'Select pose 9 in the view', category: 'Selection', binding: '9', editable: true, dispatched: true },
+    { id: 'selectNextPose', label: 'Select the next pose in the view', category: 'Selection', binding: '`', editable: true, dispatched: true },
 
     // --- Identity & Tracks (select a group first) ---
     // luc3d #172: an identity switch SWAPS the two identities from the current
     // frame to the end of the timeline, in every view — keep this label honest.
-    { id: 'assignIdentity', label: 'Assign identity 1–9 (swaps to end of timeline)', category: 'Identity & Tracks', binding: '1 – 9', editable: false, dispatched: false },
+    // Alt (Option on a Mac), because the bare digits pick poses as in SLEAP.
+    { id: 'assignIdentity', label: 'Assign identity 1–9 (swaps to end of timeline; Alt is Option on a Mac)', category: 'Identity & Tracks', binding: 'Alt+1 – 9', editable: false, dispatched: false },
     { id: 'assignTrack', label: 'Assign track 1–9 (propagates)', category: 'Identity & Tracks', binding: 'Shift+1 – 9', editable: false, dispatched: false },
 
     // --- View ---
@@ -97,6 +116,7 @@ const ACTION_CATALOG = [
     { id: 'zoomIn', label: 'Zoom in videos', category: 'View', binding: '+ / =', editable: false, dispatched: false },
     { id: 'zoomOut', label: 'Zoom out videos', category: 'View', binding: '− / _', editable: false, dispatched: false },
     { id: 'zoomReset', label: 'Reset video zoom', category: 'View', binding: '0', editable: false, dispatched: false },
+    { id: 'zoomResetView', label: 'Reset the zoom of the view clicked (Alt is Option on a Mac)', category: 'View', binding: 'Alt+Double-click', editable: false, dispatched: false },
     { id: 'nativeResolution', label: 'Native video resolution (1:1) on / off', category: 'View', binding: 'Shift+0', editable: false, dispatched: false },
     { id: 'rotateVideo', label: 'Rotate active video (hold)', category: 'View', binding: 'Shift+R + ← / →', editable: false, dispatched: false },
     { id: 'toggleUser', label: 'Toggle User keypoints', category: 'View', binding: 'u', editable: true, dispatched: true },
@@ -120,26 +140,44 @@ const _handlers = new Map();
 
 let _settings = loadSettings();
 
+// The stored settings object (the localStorage JSON's shape), with every part
+// checked: anything missing or malformed falls back to its default.
+function settingsFromParsed(parsed) {
+    return {
+        triangulationMethod: parsed.triangulationMethod === 'ba' ? 'ba' : 'dlt',
+        keybindings: (parsed.keybindings && typeof parsed.keybindings === 'object') ? parsed.keybindings : {},
+        nodeWeights: (parsed.nodeWeights && typeof parsed.nodeWeights === 'object') ? parsed.nodeWeights : {},
+        cameraWeights: (parsed.cameraWeights && typeof parsed.cameraWeights === 'object') ? parsed.cameraWeights : {},
+        trackingThresholds: (parsed.trackingThresholds && typeof parsed.trackingThresholds === 'object') ? parsed.trackingThresholds : {},
+        smoothingParams: (parsed.smoothingParams && typeof parsed.smoothingParams === 'object') ? parsed.smoothingParams : {},
+    };
+}
+
 function loadSettings() {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            return {
-                triangulationMethod: parsed.triangulationMethod === 'ba' ? 'ba' : 'dlt',
-                keybindings: (parsed.keybindings && typeof parsed.keybindings === 'object') ? parsed.keybindings : {},
-                nodeWeights: (parsed.nodeWeights && typeof parsed.nodeWeights === 'object') ? parsed.nodeWeights : {},
-                cameraWeights: (parsed.cameraWeights && typeof parsed.cameraWeights === 'object') ? parsed.cameraWeights : {},
-                trackingThresholds: (parsed.trackingThresholds && typeof parsed.trackingThresholds === 'object') ? parsed.trackingThresholds : {},
-                smoothingParams: (parsed.smoothingParams && typeof parsed.smoothingParams === 'object') ? parsed.smoothingParams : {},
-            };
-        }
+        if (raw) return settingsFromParsed(JSON.parse(raw));
     } catch (e) { /* corrupt/blocked storage — fall back to defaults */ }
     return {
         triangulationMethod: DEFAULTS.triangulationMethod, keybindings: {},
         nodeWeights: {}, cameraWeights: {}, trackingThresholds: {}, smoothingParams: {},
     };
 }
+
+/**
+ * Replace the settings in effect with `obj` — the same JSON the app keeps in
+ * localStorage (`triangulationMethod`, `nodeWeights`, `cameraWeights`,
+ * `trackingThresholds`, ...), read with the same checks — WITHOUT storing it.
+ * For the command-line LUCID (cli/track.mjs `--settings`), which has no
+ * storage; every getter below then answers from it, clamped as usual.
+ * @param {Object|null} obj  null = the defaults
+ */
+export function useSettingsSnapshot(obj) {
+    _settings = settingsFromParsed(obj && typeof obj === 'object' ? obj : {});
+}
+
+/** The key the app stores its settings under (the JSON `useSettingsSnapshot` reads). */
+export const SETTINGS_STORAGE_KEY = STORAGE_KEY;
 
 function persist() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_settings)); } catch (e) { /* ignore */ }
@@ -877,7 +915,7 @@ function isAppleDevice() {
 // Prettify a binding string for display: render the platform-appropriate
 // modifier for the `Mod` token (Cmd on Apple devices, Ctrl elsewhere), uppercase
 // a bare single letter, and join multi-key sequences with a space. Free-form
-// reference strings (e.g. "← / →", "1 – 9") pass through unchanged because the
+// reference strings (e.g. "← / →", "Alt+1 – 9") pass through unchanged because the
 // per-token formatting is idempotent on them.
 export function formatBinding(str) {
     if (!str) return '';

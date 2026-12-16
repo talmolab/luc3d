@@ -2,7 +2,7 @@
  * test-skeleton-check.mjs — Triangulate's skeleton check (pose/skeleton-check.js, through `triangulateAndReproject`'s
  * `options.skeleton`, and pose/skeleton-check-run.js's session side).
  *
- *   - chains from the skeleton: DoublePoke's star skeleton (hubs TTI and Head; every tail node alone, the ear pair,
+ *   - chains from the skeleton: a star skeleton, every tail node linked to TTI (hubs TTI and Head; every tail node alone, the ear pair,
  *     ...), a chain-shaped skeleton (the tail is one chain), a path without a hub (its centre), unlinked nodes;
  *   - custom parts (Settings ▸ Triangulation Wizard, stored as text): parsing, names, what a part it cannot use says,
  *     the links they give (the star's tail linked in order, every other link kept, either direction; a whole spine
@@ -15,7 +15,7 @@
  *   - in the solve, on SLAP's 8 real cameras: a point half the cameras put on a neighbour comes back from the cameras
  *     that agree on the truth; a point every camera agrees on is kept; without a volume a point no camera group fits
  *     is kept, never dropped; nothing plausible is fitted; without `options.skeleton` nothing changes;
- *   - real data (tests/fixtures/skeleton-check-real.json, two DoublePoke clips, production 2D, no volume): every
+ *   - real data (tests/fixtures/skeleton-check-real.json, two 8-camera clips, production 2D, no volume): every
  *     flagged chain is repaired to plausible or left as it was, and no plausible chain is touched; and
  *     (tests/fixtures/skeleton-check-slap-far.json) the 3 SLAP animal-frames where a linked tail held a point
  *     thousands of units off: each comes back within 100 units of the proofread 3D;
@@ -259,7 +259,7 @@ group('in the solve: plausible poses, and no option');
     ok(r.skeleton && r.skeleton.chainsRepaired === 0 && sameArr(r.points3d, plain.points3d), 'a plausible pose is bit-identical with the check');
 }
 
-group('real data: two DoublePoke clips, production 2D, no volume');
+group('real data: two 8-camera clips, production 2D, no volume');
 {
     const FX = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'skeleton-check-real.json'), 'utf8'));
     const N = FX.node_names;
@@ -294,7 +294,7 @@ group('real data: two DoublePoke clips, production 2D, no volume');
         }
         console.log(`    ${clip.name}: ${clip.cases.length} animal-frames, ${flagged} chains flagged: ${repaired} repaired (${resolved} points re-solved, ` +
             `${dropped} dropped), ${left} left as they were`);
-        // without a volume nothing is dropped: a chain no camera group fits stays as it was (July 13 24 of 30
+        // without a volume nothing is dropped: a chain no camera group fits stays as it was (the pile-up 24 of 30
         // repaired, the fight 21 of 29)
         ok(flagged >= 20 && broken === 0 && repaired + left === flagged && repaired >= 0.7 * flagged,
             `${clip.name}: every flagged chain is repaired to plausible or left as it was`);

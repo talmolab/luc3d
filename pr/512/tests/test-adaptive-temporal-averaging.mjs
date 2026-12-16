@@ -2,7 +2,7 @@
  * test-adaptive-temporal-averaging.mjs — pose/adaptive-temporal-averaging.js,
  * the math behind Temporal Smoothing's adaptive method.
  *
- *   - Same answer as the reference implementation, ata3d's `smooth` (olinesn/ata3d):
+ *   - Same answer as the reference implementation, ata3d's `smooth` (the Python reference implementation):
  *     outputs and window lengths on a fixture with still, steady and fast
  *     series, a jump, a gap and single holes, at three gates
  *     (tests/fixtures/ata3d/reference.json, made by make_reference.py beside it).

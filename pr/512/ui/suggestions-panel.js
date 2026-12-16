@@ -37,19 +37,19 @@
  * Seeking and focusing a view are handed in by `setupSuggestionsPanel`
  * (`pose/initialization.js`), like `setupPanelRail`'s `toggleInfoPanel`.
  */
-import { state, interactionManager } from './app-state.js?v=2c40dc6b1b11';
-import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=2c40dc6b1b11';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=2c40dc6b1b11';
-import { formatFrameNumber } from './frame-readout.js?v=2c40dc6b1b11';
-import { frameUserCountInView } from './frame-counters.js?v=2c40dc6b1b11';
-import { showPlaneDialog } from './plane-dialog.js?v=2c40dc6b1b11';
-import { isPlaneModeActive } from './plane-definition.js?v=2c40dc6b1b11';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=2c40dc6b1b11';
+import { state, interactionManager } from './app-state.js?v=66160d677726';
+import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=66160d677726';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=66160d677726';
+import { formatFrameNumber } from './frame-readout.js?v=66160d677726';
+import { frameUserCountInView } from './frame-counters.js?v=66160d677726';
+import { showPlaneDialog } from './plane-dialog.js?v=66160d677726';
+import { isPlaneModeActive } from './plane-definition.js?v=66160d677726';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=66160d677726';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
     suggestionExists, labeledSummary, groupSuggestionsByView, stepSuggestion,
-} from '../pose/suggestions.js?v=2c40dc6b1b11';
+} from '../pose/suggestions.js?v=66160d677726';
 
 const TAB = 'tabSuggestions';
 
@@ -490,14 +490,6 @@ function build(pane) {
 
     // The grouped table.
     const listSec = el('div', { className: 'info-section sugg-list' });
-    els.groupTools = el('div', { className: 'sugg-row sugg-group-tools' }, [
-        el('span', { className: 'sugg-hint', text: 'Current view first' }),
-        el('button', { className: 'sugg-mini', id: 'suggExpandAll', type: 'button', text: 'Expand all',
-            onclick: function () { viewGroupsCameras().forEach(function (c) { _open.add(c); }); refreshSuggestionsPanel({ force: true }); } }),
-        el('button', { className: 'sugg-mini', id: 'suggCollapseAll', type: 'button', text: 'Collapse',
-            onclick: function () { _open = new Set(); refreshSuggestionsPanel({ force: true }); } }),
-    ]);
-    listSec.appendChild(els.groupTools);
     els.table = el('table', { className: 'data-table sugg-table', id: 'suggTable' });
     els.table.appendChild(el('colgroup', null, [
         el('col'), el('col', { style: 'width:52px' }), el('col', { style: 'width:62px' }), el('col', { style: 'width:62px' }),
@@ -534,10 +526,6 @@ function build(pane) {
     foot.appendChild(el('div', { className: 'sugg-nav' }, [els.btnPrev, els.status, els.btnNext]));
     pane.appendChild(foot);
     return els;
-}
-
-function viewGroupsCameras() {
-    return groupSuggestionsByView(suggestions(), viewNames(), currentViewName()).map(function (g) { return g.camera; });
 }
 
 function onTableClick(e) {
@@ -644,7 +632,6 @@ function render() {
     _els.tbody.textContent = '';
     _els.tbody.appendChild(frag);
     _els.table.hidden = total === 0;
-    _els.groupTools.hidden = total === 0;
     _els.empty.hidden = total > 0;
 
     const all = labeledSummary(list, labeled);

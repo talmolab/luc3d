@@ -1,4 +1,4 @@
-"""Reference values for tests/test-adaptive-temporal-averaging.mjs, from ata3d.smooth (olinesn/ata3d @ 9ab769a).
+"""Reference values for tests/test-adaptive-temporal-averaging.mjs, from ata3d.smooth (the Python reference implementation, commit 9ab769a).
 
 Run:  PYTHONPATH=<ata3d>/src uv run --with numpy python tests/fixtures/ata3d/make_reference.py tests/fixtures/ata3d/reference.json
 """
@@ -35,7 +35,7 @@ for k, hmax in [(3.0, 15), (2.0, 5), (4.0, 15)]:
                   'window': [r.window[:, s].astype(int).tolist() for s in range(S)]})
 iu = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)]
 out = {
-    'source': 'ata3d.smooth (olinesn/ata3d 9ab769a), tests/fixtures/ata3d/make_reference.py',
+    'source': 'ata3d.smooth (Python reference, 9ab769a), tests/fixtures/ata3d/make_reference.py',
     'frames': F,
     'series': [{'x': [None if not np.isfinite(v) else float(v) for v in X[:, s].ravel()],
                 'cov': [float(cov[f, s, i, j]) for f in range(F) for (i, j) in iu]} for s in range(S)],
