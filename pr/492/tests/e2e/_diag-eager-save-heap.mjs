@@ -33,8 +33,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = process.env.REPO || path.resolve(__dirname, '..', '..');
 const PORT = Number(process.env.PORT || 8571);
 const PHASE = process.env.PHASE || 'split';
-const DATASET = process.env.DATASET ||
-    '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/MultiCam_18/2024-11-20_20-03-39Mouse_01';
+const DATASET = process.env.DATASET;
+if (!DATASET) { console.error('Set DATASET=<session folder> (e.g. an 18-camera, one-mouse recording)'); process.exit(2); }
 const SLP = process.env.SLP;
 const NANIMALS = process.env.NANIMALS || '1';
 const METHOD = process.env.METHOD || 'ba';

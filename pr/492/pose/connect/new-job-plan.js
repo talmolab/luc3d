@@ -26,10 +26,10 @@
  *
  * Imports only inside `pose/connect/` (Node tests: tests/test-connect-new-job-plan.mjs).
  */
-import { buildRunInferenceSpecs, inferModelType } from "./launcher-spec.js?v=93350296d38e";
-import { buildRemoteTrackSpecs } from "./remote-track-spec.js?v=93350296d38e";
-import { projectTag } from "./project-tag.js?v=93350296d38e";
-import { WORKER_FILE_INFERENCE_TARGETS } from "./worker-ui-helpers.js?v=93350296d38e";
+import { buildRunInferenceSpecs, inferModelType } from "./launcher-spec.js?v=0e5b75badbde";
+import { buildRemoteTrackSpecs } from "./remote-track-spec.js?v=0e5b75badbde";
+import { projectTag } from "./project-tag.js?v=0e5b75badbde";
+import { WORKER_FILE_INFERENCE_TARGETS } from "./worker-ui-helpers.js?v=0e5b75badbde";
 
 export const VIDEO_EXTENSIONS = [".mp4", ".avi", ".mov", ".mkv", ".m4v"];
 

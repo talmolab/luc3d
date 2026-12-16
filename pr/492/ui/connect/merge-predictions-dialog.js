@@ -17,27 +17,27 @@
  *    session), shows which cameras open and which jobs of the run are left out (still running, failed…),
  *    fetches the other jobs here (closing the dialog cancels, nothing changed), asks before closing an
  *    open project (unsaved changes named), then resets, drops the old project's file handle (so Save
- *    never overwrites it), loads through `handleLoadSlpFile(file, {slpData})` (its video-folder prompt,
+ *    never overwrites it), loads through `handleLoadSlpFile(file, null, {slpData})` (its video-folder prompt,
  *    so the Connect window closes first), leaves the project dirty (new, unsaved) and marks the jobs
  *    fetched. With no project open sleap-app opens straight away; here the dialog stays, since the
  *    open asks for a video folder and the cameras have no calibration;
  *  - Download .slp goes through `downloadBytes`; Esc waits while merging (while Open fetches the run it cancels).
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=93350296d38e';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=93350296d38e';
-import { runJobsToOpen, combinePredictions } from '../../pose/connect/open-predictions-plan.js?v=93350296d38e';
-import { state } from '../app-state.js?v=93350296d38e';
-import { parseSlpForImport, handleLoadSlpFile } from '../../import-export/slp-import.js?v=93350296d38e';
-import { validateSkeletonCompatibility } from '../../import-export/slp-merge.js?v=93350296d38e';
-import { downloadBytes } from '../../import-export/file-io.js?v=93350296d38e';
-import { newProject, markDirty } from '../../import-export/save-load.js?v=93350296d38e';
-import { askConfirm } from '../ask.js?v=93350296d38e';
-import { mergeViewPredictions } from '../inference-merge.js?v=93350296d38e';
-import { fetchAndLoadJobs, fetchJobPredictions, openProjectInfo } from './remote-inference.js?v=93350296d38e';
-import { notify } from './notify.js?v=93350296d38e';
-import { railIconSvg } from '../panel-rail-icons.js?v=93350296d38e';
-import { trapModal } from './layers.js?v=93350296d38e';
-import { el, button, errMsg } from './dom.js?v=93350296d38e';
+import { useConnectStore } from '../../pose/connect/store.js?v=0e5b75badbde';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=0e5b75badbde';
+import { runJobsToOpen, combinePredictions } from '../../pose/connect/open-predictions-plan.js?v=0e5b75badbde';
+import { state } from '../app-state.js?v=0e5b75badbde';
+import { parseSlpForImport, handleLoadSlpFile } from '../../import-export/slp-import.js?v=0e5b75badbde';
+import { validateSkeletonCompatibility } from '../../import-export/slp-merge.js?v=0e5b75badbde';
+import { downloadBytes } from '../../import-export/file-io.js?v=0e5b75badbde';
+import { newProject, markDirty } from '../../import-export/save-load.js?v=0e5b75badbde';
+import { askConfirm } from '../ask.js?v=0e5b75badbde';
+import { mergeViewPredictions } from '../inference-merge.js?v=0e5b75badbde';
+import { fetchAndLoadJobs, fetchJobPredictions, openProjectInfo } from './remote-inference.js?v=0e5b75badbde';
+import { notify } from './notify.js?v=0e5b75badbde';
+import { railIconSvg } from '../panel-rail-icons.js?v=0e5b75badbde';
+import { trapModal } from './layers.js?v=0e5b75badbde';
+import { el, button, errMsg } from './dom.js?v=0e5b75badbde';
 
 const DEFAULT_MODE = 'replace';
 const NONE = 'No predictions were found for this job.';
@@ -345,7 +345,7 @@ function openMergePredictionsDialog(o) {
             state.slpFileHandle = null;
             const loadFile = got.parts.length === 1 ? got.parts[0].file
                 : new File([], combined.sessionName.replace(/[^A-Za-z0-9._-]+/g, '_') + '.predictions.slp');
-            const loaded = await handleLoadSlpFile(loadFile, { slpData: combined.slpData });
+            const loaded = await handleLoadSlpFile(loadFile, null, { slpData: combined.slpData });
             if (loaded !== true || !state.session) {
                 notify.error('Could not open these predictions', { description: (document.getElementById('statusText') || {}).textContent || '' });
                 return;

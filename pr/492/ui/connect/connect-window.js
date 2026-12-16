@@ -14,16 +14,16 @@
  *  - z-index under the toasts, the dialogs it opens, a progress card and the ask dialogs (see styles.css);
  *  - confirms go through `ui/ask.js` (outside the desktop shell: `window.confirm`, without sleap-app's titles).
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=93350296d38e';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=93350296d38e';
-import { createWorkerList } from './worker-list.js?v=93350296d38e';
-import { createSidebarQueue } from './sidebar-queue.js?v=93350296d38e';
-import { createWorkerDevicesButton } from './worker-devices.js?v=93350296d38e';
-import { createWorkerJobs } from './worker-jobs.js?v=93350296d38e';
-import { createWorkerDataAccess } from './worker-data-access.js?v=93350296d38e';
-import { forgetWorkerWithConfirm } from './connect-panel.js?v=93350296d38e';
-import { trapModal } from './layers.js?v=93350296d38e';
-import { el, button, icon } from './dom.js?v=93350296d38e';
+import { useConnectStore } from '../../pose/connect/store.js?v=0e5b75badbde';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=0e5b75badbde';
+import { createWorkerList } from './worker-list.js?v=0e5b75badbde';
+import { createSidebarQueue } from './sidebar-queue.js?v=0e5b75badbde';
+import { createWorkerDevicesButton } from './worker-devices.js?v=0e5b75badbde';
+import { createWorkerJobs } from './worker-jobs.js?v=0e5b75badbde';
+import { createWorkerDataAccess } from './worker-data-access.js?v=0e5b75badbde';
+import { forgetWorkerWithConfirm } from './connect-panel.js?v=0e5b75badbde';
+import { trapModal } from './layers.js?v=0e5b75badbde';
+import { el, button, icon } from './dom.js?v=0e5b75badbde';
 
 let current = null;
 

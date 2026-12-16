@@ -133,7 +133,7 @@ group('DLT kernel (inverse iteration) agrees with svd3x4 (Jacobi)');
         const M = flatOf(K.matMul(K.matTranspose(s.A), s.A));
         const ref = K.svd3x4(s.A);
         const got = Array.from(K.dltHomogeneousFlat(s.xs, s.ys, s.Ps, s.nObs, new Float64Array(4)));
-        if (Math.abs(Math.hypot(...got) - 1) > 1e-12) nonUnit++;
+        if (!(Math.abs(Math.hypot(...got) - 1) <= 1e-12)) nonUnit++;   // a NaN result counts
         if (s.kind === 'clean') { nClean++; maxClean = Math.max(maxClean, dist3(toXYZ(ref), toXYZ(got))); }
         const tr = M[0] + M[5] + M[10] + M[15];
         if (rayleigh(M, got) > rayleigh(M, ref) * (1 + 1e-9) + 1e-15 * tr) worse++;
@@ -212,6 +212,29 @@ group('triangulatePointDLT end to end (null views, degenerate inputs)');
     tri.triangulatePointDLT([[1, 2], [3, 4], [5, 6], [7, 8]], Ps);
     const b = tri.triangulatePointDLT([[640, 512], [610, 505], null, [700, 480]], Ps);
     ok(sameArr(a, b), 'repeat calls are independent of what ran in between');
+}
+
+group('triangulatePointDLT with only one recoverable camera centre');
+{
+    // An affine camera (P's last row [0,0,0,1]) has a singular left 3x3, so it
+    // has no finite centre: the normalizing frame is built from the one
+    // perspective camera alone. Its mean distance from the centroid is 0, and
+    // the frame must then keep unit scale — a zero scale would wipe out the
+    // X/Y/Z columns of A and the answer with them.
+    const cam = randCamera(11, false);
+    const Paff = [[1, 0, 0, 5], [0, 1, 0, 7], [0, 0, 0, 1]];
+    const Ps = [cam.projectionMatrix, Paff];
+    let worst = 0;
+    for (let t = 0; t < 20; t++) {
+        const X = [rr(-200, 200), rr(-200, 200), rr(-100, 300)];
+        const p = cam.project(X);
+        const obs = [[p[0] + rr(-0.5, 0.5), p[1] + rr(-0.5, 0.5)],
+                     [X[0] + 5 + rr(-0.5, 0.5), X[1] + 7 + rr(-0.5, 0.5)]];
+        const got = tri.triangulatePointDLT(obs, Ps);
+        const err = got ? Math.hypot(got[0] - X[0], got[1] - X[1], got[2] - X[2]) : NaN;
+        worst = Math.max(worst, err);       // keeps NaN (a null answer)
+    }
+    ok(worst <= 10, `perspective + affine camera, ±0.5 px noise: within 10 mm of the true point (worst ${worst.toFixed(3)} mm)`);
 }
 
 group('refinement projection: scratch version == original, bit for bit');

@@ -75,7 +75,7 @@
  * arena wall) plus one target with nothing real to follow (a spare target
  * left over from an earlier false birth) is enough for the solver to trade a
  * correct match away. Measured on a real 5-mouse, 8-camera recording
- * (194366_05mice_flippers, frame 3,620, Camera4_topR): the spare target's
+ * (frame 3,620, Camera4_topR): the spare target's
  * forced match was cheapest on the real mouse (-26.7) while that mouse's own
  * target scored +55.9 on it, and the reflection scored about -600 for both.
  * Summed, giving the mouse to the spare and its own target the reflection
@@ -143,7 +143,9 @@
  * `_adjacency3d` measures point-to-ray distance in mm. `reprojectPoint`,
  * `backProjectToRays`, `pointsToRayDistances` and `epipolarErrorMatrix` are all
  * invariant to a rigid change of world frame (the fundamental matrix is the
- * relative pose, invariant to 1e-19 under a re-base). So `points3d` is the ONLY
+ * relative pose, invariant to 1e-19 under a re-base; the rays only since they
+ * are cast from M⁻¹ — through the pseudo-inverse they were NaN for a camera at
+ * the world origin, and the 3D term skipped it). So `points3d` is the ONLY
  * frame-dependent input — and `_retriangulate` builds it with plain DLT, which
  * until the fix in `triangulatePointDLT` was NOT invariant: minimizing an
  * algebraic error under `‖x‖ = 1` on a homogeneous 4-vector weights direction
@@ -188,8 +190,8 @@ import {
     hungarianAlgorithm,
     computeFundamentalMatrix,
     epipolarErrorMatrix,
-} from './triangulation-core.js?v=93350296d38e';
-import { points3dNodeCount, readPoint3d } from './pose-data.js?v=93350296d38e';
+} from './triangulation-core.js?v=0e5b75badbde';
+import { points3dNodeCount, readPoint3d } from './pose-data.js?v=0e5b75badbde';
 
 // ---------------------------------------------------------------------------
 // Normalized-coordinate helpers

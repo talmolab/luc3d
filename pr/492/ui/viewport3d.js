@@ -17,7 +17,8 @@
  * requires the shared accessors rather than array indexing.
  */
 
-import { points3dNodeCount, getPoint3d } from '../pose/pose-data.js?v=93350296d38e';
+import { points3dNodeCount, getPoint3d } from '../pose/pose-data.js?v=0e5b75badbde';
+import { sameViewFrame } from '../pose/view-frame.js?v=0e5b75badbde';
 
 // ============================================
 // Deferred work (hidden viewport)
@@ -260,6 +261,16 @@ export class Viewport3D {
          * calibration's own. Also what the camera pivots on and spins about —
          * see `originPivot` / `originUp` / `_rebaseControls`. */
         this._originFrame = null;
+        /** @type {Object|null} The frame the view stands in when the user has
+         * set no origin: the arena's floor, from a campy cage
+         * (`pose/view-frame.js` `cageViewFrame`). Display only, like
+         * `_originFrame`, which wins over it. See `setViewFrame`. */
+        this._viewFrame = null;
+        /** @type {function(): Object|null} Asked for the view frame whenever the
+         * cameras are (re)drawn, so every path that changes the cameras or the
+         * session (load, switch, Load Calibration, Set as New Calibration)
+         * picks the right one up. Null: keep whatever `setViewFrame` set. */
+        this.getViewFrame = options.getViewFrame || null;
         /** @type {function(number, number, number[]): void|null} */
         this.onOriginNodePicked = options.onOriginNodePicked || null;
         /** @type {function(string): void|null} `'positive'` or `'negative'`. */
@@ -304,6 +315,17 @@ export class Viewport3D {
         /** @type {boolean} Keep the WebGL drawing buffer after compositing so
          *  the canvas can be captured frame-by-frame (used by 3D video export). */
         this._preserveDrawingBuffer = !!options.preserveDrawingBuffer;
+
+        /** @type {boolean} A click on a camera selects it (`selectCamera`). Off for a
+         *  viewport that colours cameras itself (`tintCameras`). */
+        this._pickCameras = options.pickCameras !== false;
+
+        /** @type {?function(?string)} Opt-in: called with the camera under the pointer (or null) as it
+         *  moves, for a viewport that lights cameras itself (the Models modals). */
+        this._onCameraHover = typeof options.onCameraHover === 'function' ? options.onCameraHover : null;
+
+        /** @type {?function(string)} Opt-in: a click on a camera when `pickCameras` is off. */
+        this._onCameraClick = typeof options.onCameraClick === 'function' ? options.onCameraClick : null;
 
         /** @type {boolean} Whether to show camera labels */
         this.showCameraLabels = options.showCameraLabels !== undefined ? options.showCameraLabels : true;
@@ -629,6 +651,10 @@ export class Viewport3D {
             return;
         }
 
+        // The cameras (or the session) changed: ask again which frame the view
+        // stands in (a campy cage's floor, or none).
+        if (this.getViewFrame) this.setViewFrame(this.getViewFrame());
+
         // Clear any existing camera visualizations
         this._clearGroup(this._cameraGroup);
 
@@ -845,7 +871,6 @@ export class Viewport3D {
      */
     _setupCameraPicking() {
         this._raycaster = new THREE.Raycaster();
-        const mouse = new THREE.Vector2();
 
         this.renderer.domElement.addEventListener('click', (e) => {
             // A plane-corner drag that happens to end over a camera pyramid
@@ -862,29 +887,65 @@ export class Viewport3D {
                 this._handleOriginPick(e);
                 return;
             }
-            const rect = this.renderer.domElement.getBoundingClientRect();
-            mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-            mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-            this._raycaster.setFromCamera(mouse, this.threeCamera);
-
-            // Collect all meshes in the camera group for intersection
-            const meshes = [];
-            this._cameraGroup.traverse(function (child) {
-                if (child.isMesh) meshes.push(child);
-            });
-
-            const intersects = this._raycaster.intersectObjects(meshes, false);
-            if (intersects.length > 0) {
-                const hitObj = intersects[0].object;
-                const camName = this._getCameraNameFromObject(hitObj);
-                if (camName) {
-                    this.selectCamera(camName);
+            if (!this._pickCameras) {
+                // A click that ends an orbit / pan drag is not a pick: it would toggle a camera by accident.
+                const d = this._clickDown;
+                const dragged = !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4;
+                if (this._onCameraClick && !dragged) {
+                    const hit = this._cameraAt(e);
+                    if (hit) this._onCameraClick(hit);
                 }
+                return;
             }
+            const camName = this._cameraAt(e);
+            if (camName) this.selectCamera(camName);
         });
+        if (this._onCameraClick) {
+            this._onClickDownBound = (e) => { this._clickDown = { x: e.clientX, y: e.clientY }; };
+            this.renderer.domElement.addEventListener('pointerdown', this._onClickDownBound);
+        }
+        if (this._onCameraHover) {
+            const dom = this.renderer.domElement;
+            let last = null, pending = null, raf = 0;
+            const report = (name) => {
+                if (name === last) return;
+                last = name;
+                try { this._onCameraHover(name); } catch (err) { console.warn('[viewport3d] onCameraHover failed:', err); }
+            };
+            this._onHoverMoveBound = (e) => {
+                pending = e;
+                if (raf) return;
+                raf = requestAnimationFrame(() => {
+                    raf = 0;
+                    if (this._disposed || !pending) return;
+                    report(this._cameraAt(pending));
+                });
+            };
+            this._onHoverLeaveBound = () => { pending = null; report(null); };
+            dom.addEventListener('pointermove', this._onHoverMoveBound);
+            dom.addEventListener('pointerleave', this._onHoverLeaveBound);
+        }
         // The controls' own 'change' listener is attached in `_createControls`,
         // so it survives a rebuild.
+    }
+
+    /**
+     * The camera whose pyramid, sphere or label is under a pointer event, or null.
+     * @private
+     */
+    _cameraAt(e) {
+        if (!this._cameraGroup || !this._raycaster || !this.renderer) return null;
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        this._raycaster.setFromCamera(mouse, this.threeCamera);
+        // Collect all meshes in the camera group for intersection
+        const meshes = [];
+        this._cameraGroup.traverse(function (child) {
+            if (child.isMesh && child.visible !== false) meshes.push(child);
+        });
+        const intersects = this._raycaster.intersectObjects(meshes, false);
+        return intersects.length > 0 ? this._getCameraNameFromObject(intersects[0].object) : null;
     }
 
     // ============================================
@@ -2145,14 +2206,44 @@ export class Viewport3D {
      * That moves the camera, never the data.
      *
      * @param {{origin:number[], xAxis:number[], yAxis:number[], zAxis:number[]}|null}
-     *   frame - from `buildOriginFrame`; null restores the calibration frame.
+     *   frame - from `buildOriginFrame`; null drops the user's origin, which
+     *   brings back the view frame (`setViewFrame`) or the calibration's own.
      */
     setOriginFrame(frame) {
         if (!this._framePivot) return;
+        this._originFrame = frame || null;
+        this._applyShownFrame();
+    }
+
+    /**
+     * The frame the view stands in when the user has set no origin: the
+     * arena's floor, from a campy cage (`pose/view-frame.js`). Moves only what
+     * `setOriginFrame` moves (grid, axes, orbit); no data. A user origin wins,
+     * and clearing it brings this one back. Null: the calibration's own frame.
+     * Re-applying the same frame does nothing, so the view does not jump when
+     * the cameras are redrawn.
+     *
+     * @param {Object|null} frame - from `cageViewFrame`
+     */
+    setViewFrame(frame) {
+        frame = frame || null;
+        if (sameViewFrame(frame, this._viewFrame)) return;
+        this._viewFrame = frame;
+        if (!this._framePivot || this._originFrame) return;
+        this._applyShownFrame();
+    }
+
+    /** The frame on screen: the user's origin, else the view frame, else null. */
+    shownFrame() {
+        return this._originFrame || this._viewFrame || null;
+    }
+
+    /** @private Put the grid, the axes and the orbit on `shownFrame()`. */
+    _applyShownFrame() {
+        const frame = this.shownFrame();
         if (!frame) {
             this._framePivot.position.set(0, 0, 0);
             this._framePivot.quaternion.identity();
-            this._originFrame = null;
             // Symmetric with applying one: the orbit goes back to the
             // calibration origin and world +Z, or Reset would leave the user
             // pivoting on an origin the display no longer shows.
@@ -2168,7 +2259,6 @@ export class Viewport3D {
             new THREE.Vector3(z[0], z[1], z[2]));
         this._framePivot.quaternion.setFromRotationMatrix(m);
         this._framePivot.position.set(o[0], o[1], o[2]);
-        this._originFrame = frame;
         this._rebaseControls();
     }
 
@@ -2182,14 +2272,14 @@ export class Viewport3D {
      * is applied, the calibration's until then.
      */
     originPivot() {
-        const f = this._originFrame;
+        const f = this.shownFrame();
         return f ? new THREE.Vector3(f.origin[0], f.origin[1], f.origin[2])
                  : new THREE.Vector3(0, 0, 0);
     }
 
     /** The axis orbiting spins about: the frame's +Z, else the world's. */
     originUp() {
-        const f = this._originFrame;
+        const f = this.shownFrame();
         return f ? new THREE.Vector3(f.zAxis[0], f.zAxis[1], f.zAxis[2]).normalize()
                  : new THREE.Vector3(0, 0, 1);
     }
@@ -2825,6 +2915,49 @@ export class Viewport3D {
     }
 
     /**
+     * Colour every camera by a caller's map and light up a FOCUS set, dimming
+     * the rest — for a second viewport that shows which cameras go together
+     * (the Inference panel's Models modal: a camera wears its model's colour,
+     * hovering a model focuses all its cameras). The app's own viewport never
+     * calls it: its colours stay `highlightCamera`'s.
+     *
+     * @param {{colors?: Object<string,string>, defaultColor?: string, focus?: string[]|null}} spec
+     *   `colors`: camera name -> CSS colour (missing → `defaultColor`, grey);
+     *   `focus`: names to light up; null/empty = none focused, nothing dimmed.
+     */
+    tintCameras(spec) {
+        if (!this._cameraGroup) return;
+        if (!this._visible) {
+            this._deferred.set('highlight', () => this.tintCameras(spec));
+            return;
+        }
+        var s = spec || {};
+        var colors = s.colors || {};
+        var dflt = s.defaultColor || '#777777';
+        var focus = s.focus && s.focus.length ? new Set(s.focus) : null;
+        var prefixes = ['camera_', 'cameraBase_', 'label_', 'camSphere_', 'camUp_'];
+        this._cameraGroup.traverse(function (child) {
+            if (!child.material || child.material.visible === false) return;
+            var name = child.name || '';
+            var cam = null;
+            for (var pi = 0; pi < prefixes.length; pi++) {
+                if (name.startsWith(prefixes[pi])) { cam = name.substring(prefixes[pi].length); break; }
+            }
+            if (cam === null) return;
+            child.material.color.set(colors[cam] || dflt);
+            child.material.transparent = true;
+            var on = focus && focus.has(cam);
+            child.material.opacity = focus ? (on ? 1.0 : 0.15) : 0.85;
+            if (name.startsWith('camSphere_')) child.scale.setScalar(on ? 1.8 : 1);
+        });
+    }
+
+    /** The plane payload last passed to `setPlanes` (read-only; for mirroring the scene). */
+    getPlanes() {
+        return this._planes || [];
+    }
+
+    /**
      * Handle container resize. Updates renderer and camera aspect ratio.
      */
     resize() {
@@ -2958,13 +3091,14 @@ export class Viewport3D {
         cy /= points.length;
         cz /= points.length;
 
-        // With a user origin applied, fit AROUND that origin rather than around
+        // With a frame shown (the user's origin, or a cage's floor from
+        // `setViewFrame`), fit AROUND its origin rather than around
         // the point cloud's centroid. The two are different points, and framing
         // one while orbiting the other is what makes the first drag after a fit
         // swing the scene about something off-centre. The radius below is
         // measured from the same point, so nothing leaves the frame — the view
         // just sits a little further back when the origin is off to one side.
-        if (this._originFrame) {
+        if (this.shownFrame()) {
             cx = pivot.x;
             cy = pivot.y;
             cz = pivot.z;
@@ -3013,7 +3147,7 @@ export class Viewport3D {
         // Only when the fit is already centred on the frame's origin: fitting on
         // a centroid deliberately keeps that centroid as the pivot, and moving
         // the target away from what was just framed would undo the fit.
-        if (this._originFrame) this._rebaseControls();
+        if (this.shownFrame()) this._rebaseControls();
         else this.controls.update();
     }
 
@@ -3058,6 +3192,9 @@ export class Viewport3D {
         if (this.renderer && this.renderer.domElement) {
             const dom = this.renderer.domElement;
             if (this._onPlaneMoveBound) dom.removeEventListener('pointermove', this._onPlaneMoveBound);
+            if (this._onHoverMoveBound) dom.removeEventListener('pointermove', this._onHoverMoveBound);
+            if (this._onHoverLeaveBound) dom.removeEventListener('pointerleave', this._onHoverLeaveBound);
+            if (this._onClickDownBound) dom.removeEventListener('pointerdown', this._onClickDownBound);
             if (this._onPlaneUpBound) {
                 dom.removeEventListener('pointerup', this._onPlaneUpBound);
                 dom.removeEventListener('pointercancel', this._onPlaneUpBound);

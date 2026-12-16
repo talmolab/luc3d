@@ -22,17 +22,17 @@
  * sleap-nn's own tracks (Tracking section) are per video: they are imported
  * named `<view>: <track>` so two views' `track_0` never become one LUCID track.
  */
-import { state, timeline, viewport3d, interactionManager } from './app-state.js?v=93350296d38e';
-import { parseSlpForImport } from '../import-export/slp-import.js?v=93350296d38e';
+import { state, timeline, viewport3d, interactionManager } from './app-state.js?v=0e5b75badbde';
+import { parseSlpForImport } from '../import-export/slp-import.js?v=0e5b75badbde';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession, mergePredictionsIntoCamera,
-} from '../import-export/slp-merge.js?v=93350296d38e';
-import { collectDeletionTargets, executeDeletion } from './custom-delete-ops.js?v=93350296d38e';
-import { batchLoadLazyFrames, updateTimelineForFrame, getInstanceGroupsForFrame } from '../pose/triangulation.js?v=93350296d38e';
-import { purgeTriangulationDataForGroup } from './identity-assignment.js?v=93350296d38e';
-import { markDirty } from '../import-export/save-load.js?v=93350296d38e';
-import { drawAllOverlays } from './rendering.js?v=93350296d38e';
-import { updateInfoPanel } from './info-panel.js?v=93350296d38e';
+} from '../import-export/slp-merge.js?v=0e5b75badbde';
+import { collectDeletionTargets, executeDeletion } from './custom-delete-ops.js?v=0e5b75badbde';
+import { batchLoadLazyFrames, updateTimelineForFrame, getInstanceGroupsForFrame } from '../pose/triangulation.js?v=0e5b75badbde';
+import { purgeTriangulationDataForGroup } from './identity-assignment.js?v=0e5b75badbde';
+import { markDirty } from '../import-export/save-load.js?v=0e5b75badbde';
+import { drawAllOverlays } from './rendering.js?v=0e5b75badbde';
+import { updateInfoPanel } from './info-panel.js?v=0e5b75badbde';
 
 /** Contiguous runs of sorted frame indices: [[start, count], …]. */
 export function frameRuns(frames) {
