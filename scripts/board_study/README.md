@@ -19,7 +19,14 @@ uv run --no-project $UVW python scripts/board_study boards                  # th
 uv run --no-project $UVW python scripts/board_study scan /path/study --out study.toml
 uv run --no-project $UVW python scripts/board_study run study.toml out/     # -> out/results.json
 uv run --no-project $UVW python scripts/board_study report out/             # -> out/report.md, out/figures/
+uv run --no-project $UVW python scripts/board_study selftest --calibrat3 ~/calibrat3   # ~3 minutes
 ```
+
+`selftest` simulates a 3-camera rig and checks the calibration against the truth. With
+`--calibrat3 <checkout>` it also re-encodes calibrat3's `sample_session` as HEVC (x265,
+B-frames, fragmented MP4) in campy's layout and runs both engines on it: every calibration
+must succeed, and calibrat3 must read the HEVC videos themselves, never an H.264 copy.
+Needs ffmpeg with libx265.
 
 `run` options: `--engine anipose,calibrat3` (default `anipose`), `--calibrat3 <checkout>`,
 `--splits 3` (disjoint parts per recording, 0 = off), `--block-s 5`,
@@ -41,7 +48,7 @@ id = "rig8-2026-11-03-calibio-400x300-fine_take1"   # unique
 rig = "rig8"
 session = "2026-11-03"          # one sitting, cameras untouched; held-out scoring stays inside it
 board = "calibio-400x300-fine"  # catalogue id, or a board.toml (next to the study file or in the folder), or omit = <path>/board.toml
-path = "/Volumes/falkner/.../calibio-400x300-fine_take1"   # campy/anipose folder: <Camera>/calibration_images/*.mp4, or <view>.mp4
+path = "/path/to/calibio-400x300-fine_take1"   # campy/anipose folder: <Camera>/calibration_images/*.mp4, or <view>.mp4
 kind = "calibration"            # or "test": the test board held still at ~12 places
 # cameras = ["Camera0", "Camera1"]   # optional subset / order (default: every camera folder with a video)
 # reference = "calibration.toml"     # optional: a calibration made at the time, scored like the others
@@ -93,11 +100,19 @@ calibrat3 or sleap-anipose print):
   settings, which is what sleap-anipose's `slap-calibrate` runs (one focal length and
   k1 per camera, principal point at the image centre, iterative bundle adjustment). Fed
   this study's cached detections, so splits and prefixes need no re-detection.
-- `calibrat3`: the browser app the campy rigs use now
-  (<https://talmolab.github.io/calibrat3/>), run headless through its own
-  `tests/e2e/real-session.mjs` (detection, intrinsics with k1+k2, extrinsics, its bundle
-  adjustment, TOML export). Needs a calibrat3 checkout with `tests/e2e` npm-installed;
-  parts of a take are cut into frame-exact H.264 copies first. Slower (it detects again).
+- `calibrat3`: the app the campy rigs use now (<https://talmolab.github.io/calibrat3/>),
+  run through its command line `cli/calibrate.mjs`: the app's own detection, intrinsics,
+  extrinsics, bundle adjustment and TOML export with the app's defaults, in Node, with
+  ffmpeg decoding the videos (HEVC included), so it also runs on a cluster node. Needs a
+  calibrat3 checkout that has `cli/`, Node 20+ and ffmpeg (`CALIBRAT3_NODE` names another
+  node binary). A take's videos are linked as they are, and a part of a take (a split) is
+  the same linked videos with its frames listed (`--frames`), so every calibrat3 variant
+  detects on the original pixels. With a calibrat3 whose command line has no `--frames`,
+  parts are cut into frame-exact H.264 copies (`libx264 -crf 6`) instead; each record's
+  `calibrat3_input` says which. Slower (it detects again).
+  Each run leaves `<tag>.toml`, `<tag>.report.json` (calibrat3's summary), `<tag>.log`
+  and, for a part, `<tag>.frames.txt` (the frames it was given) under
+  `OUT/calibrat3/<take>/`.
 
 ## Simulations
 
@@ -124,9 +139,10 @@ a small one.
 | `boards.py` | calib.io catalogue (sizes, prices, part numbers), board.toml I/O, OpenCV board objects, ideal corner positions |
 | `camgeom.py` | anipose calibration.toml read/write, projection, DLT triangulation, rigid fits |
 | `detect.py` | corner detection over videos (one decode, a pool of detector processes), cache format |
-| `engines.py` | calibration: aniposelib, calibrat3 (headless) |
+| `engines.py` | calibration: aniposelib, calibrat3 (command line) |
 | `metrics.py` | reprojection, board geometry, repeatability, coverage |
 | `poses.py` | proofread poses and rulers |
 | `study.py` | study.toml, the run, `scan` |
 | `report.py` | results.json → report.md + figures |
 | `simulate.py` | synthetic recordings of catalogue boards in a copy of a real rig |
+| `selftest.py` | the self-test: a simulated rig, and (with `--calibrat3`) HEVC videos through both engines |

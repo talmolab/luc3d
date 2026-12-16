@@ -24,17 +24,107 @@ npx playwright install-deps chromium   # or apt-get install the libnss3/libnspr4
 
 ## Run
 
-From the **repo root**, start the static server, then run a test:
+Each file serves the app itself, so there is nothing to start first:
 
 ```bash
-python3 -m http.server 8080            # terminal 1 (repo root)
-node tests/e2e/session-video-scoping.mjs   # terminal 2
+node tests/run-e2e-tests.mjs                # every file, several at a time
+node tests/run-e2e-tests.mjs plane save-    # files whose name contains a filter
+node tests/run-e2e-tests.mjs --failed       # what failed last time in this checkout
+node tests/e2e/session-video-scoping.mjs    # one file on its own
 ```
 
-Override the base URL with `BASE=http://host:port`. Exit code `0` = pass.
+Exit code `0` = pass. The runner (`tests/run-e2e-tests.mjs`, `--help` for its
+options):
+
+- runs files several at a time (half the cores the current load leaves idle,
+  1 to 8; `-j N` to choose), slowest first, from the last runs' times;
+- stops a file after `--timeout` seconds (default 600) with the browser and any
+  server it started;
+- runs every failure again ALONE: one that then passes is reported as "passed
+  alone" (load or timing) and does not fail the run;
+- reports a file that prints a line starting with `SKIP` as skipped, not passed;
+- runs the files in `known-failures.json` (red on main for a stated reason)
+  without failing the run, and says when one passes again;
+- keeps each file's output in a log folder named at the start and the end.
+
+`HEADED=1` runs one file at a time (a visible window: see `scripts/browser-lock.mjs`).
+
+The browser unit suite (`tests/*.js`) has its own runner,
+`node tests/e2e/run-unit-tests.mjs`: it loads `tests/test-runner.html` (or
+`--page=<path>`) and fails on any failed test, and on any test file that threw
+while loading, which it names (`tests/test-framework.js` counts each as a
+failed test). `unit-runner-load-errors.mjs` checks that on the fixture pages in
+`tests/fixtures/load-errors/`.
+
+Environment switches (any file, through `lib/harness.mjs`):
+
+- `LUC3D_E2E_CHANNEL=chrome` runs Google Chrome instead of Playwright's
+  Chromium (CI does).
+- `LUC3D_E2E_TRACE=1` logs each page's console errors, uncaught errors,
+  crashes, navigations, failed requests and downloads to stderr. The runner
+  sets it when it reruns a failure alone.
+- `LUC3D_E2E_ANIM_RATE=0.25` plays every page's CSS transitions and
+  animations at a quarter speed. A check that reads a size or an opacity a
+  fixed time after starting a transition (passes alone, fails on a loaded
+  machine) then fails every time. Wait for the transition instead: e.g.
+  `page.waitForFunction(() => !document.getAnimations().some(a => a instanceof
+  CSSTransition))`.
+
+## CI
+
+`.github/workflows/tests.yml` runs on every pull request and every push to
+`main`: the Node and browser unit suites in one job, and these files in four
+shards (`node tests/run-e2e-tests.mjs --shard I/4 -j 2`) in Google Chrome, with
+ffmpeg and the offline packages installed. Each shard's summary is on the run's
+page, each failure is an annotation on its file, and a failed shard's logs
+(with the traced rerun) are a run artifact for a week.
+
+The shards are split by `timings.json` (committed), so every machine computes
+the same split. After adding a slow file, refresh it:
+`node tests/run-e2e-tests.mjs --write-timings`. A stale entry only costs
+balance, never coverage.
+
+## Writing a test
+
+Serve the app and open the browser through `lib/harness.mjs`:
+
+```js
+import { startServer, launchBrowser } from './lib/harness.mjs';
+
+const server = await startServer(repoRoot);   // a free port, ready when this resolves
+const PORT = server.port;                      // or server.url
+const browser = await launchBrowser();         // chromium.launch(), plus the CDN cache
+// ... page.goto(`http://localhost:${PORT}/index.html`) ...
+// finally: await browser.close(); server.close();
+```
+
+- **`startServer(root)`** serves `root` from the test's own process and answers
+  like `python3 -m http.server` (same types and headers, no Range support;
+  `tests/test-e2e-harness.mjs` compares the two). Never spawn a Python server
+  or pick a fixed port: a port another session's server already held made a
+  test run against that worktree's code. `PORT=` still picks the port, and
+  fails loudly when it is taken. `{ cors: true }` makes a second, cross-origin
+  server (as `image-model-package.mjs` does for a model package).
+- **`launchBrowser(options)`** keeps jsdelivr and Hugging Face downloads in a
+  disk cache shared by every worktree (`LUC3D_E2E_CACHE`, default
+  `<tmp>/luc3d-e2e-cache`; `LUC3D_E2E_CDN_CACHE=0` turns it off). A versioned
+  URL is reused as is; the model's `resolve/main/…` files are reused only while
+  their ETag is unchanged. A test's own `route()` still runs first, so tests
+  that cut the network (`image-check-offline.mjs`) still do.
+- A test that cannot run here (no Brave, no network) prints a line starting
+  with `SKIP` and exits 0.
+- `offline-server.mjs` is the one file that still starts a Python server:
+  `server.py --offline` is what it tests.
 
 ## Tests
 
+- **`video-file-gone.mjs`** — a video file that goes away while the project is
+  open (real files moved by `rename`, in the real app): the view goes blank and
+  never shows another frame's picture, the status bar says so, stepping costs
+  almost nothing after the first failure, the seekbar preview and playback behave,
+  and everything recovers by itself, frame-accurate, when the file is back. Also
+  without the frame-accurate backend, when the `<video>` has given up, with a read
+  that hangs, and for images embedded in a `.slp`. Needs ffmpeg. A few minutes.
 - **`move-video-lazy-members.mjs`** — moving a view to another session must
   re-solve the origin session's groups from REAL 2D on a lazy project. A
   synthetic 4-camera project is reopened lazily (so non-resident frames' group
@@ -45,6 +135,24 @@ Override the base URL with `BASE=http://host:port`. Exit code `0` = pass.
   frame — no group may keep its stale 3D, and the members must be placeholders
   again afterwards. (Fails against `moveVideosToSession` without the hydration:
   0/10 non-resident groups re-solved, all 10 kept their stale 3D.)
+- **`slp-failed-read.mjs`** — a read of a `.slp` that fails is an error, never a
+  project with data missing. Moves a real picked file away at a chosen request or
+  read (no fake readers; it starts its own server for that): every kind of read on
+  the vendored reader and the raw worker, every read in turn, File ▸ Open, a range
+  source, the h5wasm cold-read patch, a multi-session save. (Fails against the
+  unpatched reader: File ▸ Open said "SLP loaded" with every group and all the 3D
+  gone, and a Save wrote that.)
+- **`slp-damaged-chunk.mjs`** — a damaged part of a compressed table is an error, never a
+  project with what was in memory in its place. Flips the bytes of every gzip chunk of a
+  real saved project on disk (it starts its own server): the reader, File ▸ Open, the raw
+  worker, the analysis `.h5` paths, the frame worker, Load 3D Points. (Fails against the
+  code without `LUCID local patch (failed status)`: "SLP loaded", then Save wrote 3,726,030
+  values in `/instances` where there are 498,000.)
+- **`slp-failed-write.mjs`** — a save whose write fails is an error, never a success with the
+  file wrong. h5wasm's heap really filled, every write of a save failing in turn, every write
+  from the file's close on; File ▸ Save on a real file handle (the file stays as it was), a
+  real storage quota, a multi-session save. (Fails against the code without the same patch:
+  "Saved", over the user's file, with a file that doesn't open.)
 - **`session-video-scoping.mjs`** — regression guard for the multi-session
   "second session shows both videos" bug. Verifies that loading a video into one
   session never leaks its view / camera / `videoFileIndices` into another
@@ -154,3 +262,17 @@ Override the base URL with `BASE=http://host:port`. Exit code `0` = pass.
   its swap), `(none)` on a group and `(+) New Track` still work. Confirmed to
   fail on the eager build (43,387 options, ~228 ms per update, against 421 and
   ~7 ms); the behaviour checks pass on both, so they pin equivalence.
+- **`slp-embedded-images.mjs`** — a `.slp` with images inside it opens and shows
+  them. Every such file used to fail ("SLP load error", a BigInt from h5wasm), and
+  behind that error each image is checked exactly, by pixel value, per camera and
+  frame: images on the right camera with video groups out of list order, every way
+  they can be stored (variable-length and fixed-width rows, the JS writer's one run
+  of bytes, uncompressed pixels), several sessions, frames with no image, playing,
+  colour order. Section 8: Save keeps the images, on real file handles, over the opened
+  file (whose File stops reading), with several sessions, every layout, two files merged,
+  Save As, a save that fails, a download and the streaming writer; Python sleap-io 0.9.5
+  reads the results when `uv` is there (`compare_saved.py`). Fixtures:
+  `tests/fixtures/slp-embedded/`. Confirmed to fail on the code before the fix, and
+  each fix on its own was undone to see this test notice.
+- **`_real-embedded-save.mjs`** (not part of the suite: needs a real package) — saves it over
+  itself twice, in a profile on disk, and reports time and the browser's memory.

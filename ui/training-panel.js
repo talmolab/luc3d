@@ -19,7 +19,8 @@
  *     (`pose/training-models.js`). They are made and edited in the "Models to train" modal
  *     (`ui/training-models-modal.js`, Edit models…), which also holds the run settings; the panel shows
  *     a summary, Start and the progress, grouped by model. Each model trains its own model pair, one
- *     after another; one model on every view (the default) is sleap-app's training;
+ *     after another; a fresh panel has no model until the user adds one ("One model, all views" is
+ *     sleap-app's training);
  *   - the ★ recommendation reads every included view, each against its own video size
  *     (`pose/training-recommend.js`); "+ ID" types check LUCID's identities
  *     (`pose/training-data.js` `idModelProblem`); box-detector types are disabled (no box labels);
@@ -37,6 +38,11 @@
  *     validation split is LUCID's by moment (a separate validation file);
  *   - progress rows stay in the panel while the run goes (no RemoteRunCard / Watch Live); a row
  *     opens the Training Monitor (`ui/training-monitor.js`, with the validation images locally);
+ *   - while a run goes, a pending head can be removed (✕, asked in-app; a model all of whose heads are
+ *     removed leaves the progress list) and a model none of whose
+ *     heads started can be dragged to train earlier or later (`ui/pending-queue.js`, rules
+ *     `pose/pending-queue.js`): both loops take the first pending row when the previous one ends;
+ *     a model is staged locally when its turn comes, and a worker gets one head at a time;
  *   - post-training inference hands the trained models to the Inference panel (`runTrainedModels`),
  *     which runs them on the current session's views each was trained for, with its usual progress,
  *     Cancel and (worker) Fetch & Load; targets and defaults in `pose/training-handoff.js` (Random
@@ -61,7 +67,7 @@ import {
 } from './training-args.js';
 import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js';
 import {
-    ALL_VIEWS_NAME, createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
+    createModel, modelViews, modelProblems, modelRunLabel, trainingRunName, uniqueRunParts,
 } from '../pose/training-models.js';
 import { openTrainingModelsModal, trainingModelsModal } from './training-models-modal.js';
 import { idModelProblem, interpolationProblem, isIdModelType, isBoxModelType } from '../pose/training-data.js';
@@ -84,6 +90,9 @@ import { openTrainingMetricsDialog } from './training-metrics-dialog.js';
 import { effectiveCropSize, cropSizeWarnings, nodeVisibility, sizeMatchTarget, configCentroid } from '../pose/training-crop-size.js';
 import { setAnchorCropPreview } from './anchor-crop-preview.js';
 import { drawAllOverlays } from './rendering.js';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js';
+import { isPending, isRemoved, nextPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove, pendingOfBlock, blockRemoved } from '../pose/pending-queue.js';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js';
 
 export const TRAINING_TAB_ID = 'tabTraining';
 
@@ -114,7 +123,7 @@ const dry = { status: 'idle', rows: [], log: [], key: '', error: null };
  *    slots,                                           slot -> {name, filename, preset: bool, doc, head, mode, checkpoint…}
  *    hp,                                              slot -> hyperparams (training-args `hyperparamsFromConfig`)
  *    activeTab, anchorPart}
- * The Models modal edits a copy (`structuredClone`) and hands it back on Apply.
+ * The Models modal edits a copy (`structuredClone`) and hands it back when it closes (every way out).
  */
 let models = [];
 /** Settings of the whole run (every model). */
@@ -134,10 +143,6 @@ function newTrainingModel(list, o, template) {
     const m = createModel(list, Object.assign({}, o, { extra: settings }));
     ensureSlots(m);
     return m;
-}
-/** sleap-app's training: one model, every view (follows views added later). */
-function defaultModels() {
-    return [newTrainingModel([], { name: ALL_VIEWS_NAME, auto: true })];
 }
 const run = {
     status: 'idle', error: null, rows: [], log: [], errorTail: [], startedAt: null, endedAt: null,
@@ -789,7 +794,7 @@ function isAbsolutePath(p) { return /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(String(p ||
  *  .slp recorded (when the app may read it). Re-run when the views or their files change. */
 async function resolveLocalVideos() {
     if (!fsApi || local.resolving) return;
-    // Every labelled view, checked or not: the Models modal can check a view before Apply.
+    // Every labelled view, checked or not: the Models modal can check a view before it closes.
     const sels = labelledSelections();
     const key = sels.map(function (s) {
         const f = s.videoFileInfo && s.videoFileInfo.file;
@@ -896,7 +901,7 @@ function headRows(x, slots, runNames, multi) {
     return slots.map(function (s, i) {
         const h = m.slots[s].head;
         const pl = plateauSettings(m.slots[s].doc);
-        return { head: h, label: modelRunLabel(headLabel(h), m, multi), maxEpochs: m.hp[s].maxEpochs, runName: runNames[i],
+        return { head: h, headLabel: headLabel(h), label: modelRunLabel(headLabel(h), m, multi), maxEpochs: m.hp[s].maxEpochs, runName: runNames[i],
             plateauPatience: pl.patience, plateauMinDelta: pl.minDelta };
     });
 }
@@ -949,17 +954,18 @@ function plainError(e) {
     return String((e && e.message) || e).replace(/^(TRAINING_NOT_ALLOWED|CONFIG_NOT_ALLOWED|NOT_GRANTED): /, '');
 }
 
-/** One model of a prepared local run; resolves to the `finished` event's data. */
-function runLocalModel(token, index, k, dryRun, onLine) {
+/** One model of a prepared local run (its progress goes to row `rowId`); resolves to the `finished` event's data. */
+function runLocalModel(token, index, rowId, dryRun, onLine) {
     return new Promise(function (resolve) {
         let fin = null;
         sn.training.run(token, index, function (msg) {
             const d = msg && msg.data;
             if (!msg || !d) return;
+            const k = rowId == null ? -1 : rowIndex(rowId);
             if (msg.event === 'stdout' || msg.event === 'stderr') {
                 const line = String(d.line || '');
                 onLine(line.replace(/\r$/, ''), /\r$/.test(line), msg.event === 'stderr');
-            } else if (msg.event === 'progress' && k != null && run.rows[k]) {
+            } else if (msg.event === 'progress' && k !== -1) {
                 run.rows[k] = rowWithLocalProgress(run.rows[k], d);
                 if (run.rows[k].status !== 'running') markRunning(k);
                 scheduleRefresh();
@@ -991,6 +997,7 @@ async function startLocalTraining() {
         return;
     }
     run.rows = initialRows(plans);
+    stampRows(plans);
     let ri = 0;
     plans.forEach(function (p) {
         p.models.forEach(function (m) {
@@ -1003,49 +1010,67 @@ async function startLocalTraining() {
     });
     startElapsed();
     refresh();
-    let base = 0;
-    outer:
-    for (const p of plans) {
+    // The queue: what runs next is the first pending row, read when the previous one ends, so the user can
+    // remove pending heads or move pending models (`pose/pending-queue.js`). Rust stages a model's heads together
+    // (`prepare`) and runs them in that order; a model is staged when its first pending head is next.
+    const planOf = new Map(plans.map(function (p) { return [p.group.id, p]; }));
+    let staged = null;   // {block, token, ids: the staged heads' row ids, next: the index Rust runs next}
+    for (;;) {
         if (run.cancelled) break;
-        let token;
-        try {
-            token = await sn.training.prepare(p.args);
-        } catch (e) {
-            run.error = plainError(e);
+        const r = nextPending(run.rows);
+        if (!r) break;
+        if (staged && !(staged.block === r.block && staged.ids[staged.next] === r.id)) {
+            // The staged model's next head was removed: Rust cannot skip it, so its staging goes.
+            await releaseStaged(staged.token);
+            staged = null;
+        }
+        if (!staged) {
+            const p = planOf.get(r.block);
+            const heads = pendingOfBlock(run.rows, r.block);
+            const args = heads.length === p.models.length ? p.args
+                : Object.assign({}, p.args, { models: heads.map(function (h) { return p.args.models[h.headIndex]; }) });
+            let token;
+            try {
+                token = await sn.training.prepare(args);
+            } catch (e) {
+                run.error = plainError(e);
+                break;
+            }
+            staged = { block: r.block, token: token, ids: heads.map(function (h) { return h.id; }), next: 0 };
+            local.token = token;
+            continue;   // the queue may have changed while Rust staged it
+        }
+        const id = r.id;
+        const i = staged.next++;
+        markRunning(rowIndex(id));
+        refresh();
+        const fin = await runLocalModel(staged.token, i, id, false, function (line, progress, err) {
+            appendLog(line, progress);
+            if (err && !progress && !ERROR_LINE_RE.test(line) && line.trim() && !isNoise(line)) {
+                run.errorTail.push(line);
+                if (run.errorTail.length > 20) run.errorTail.shift();
+            }
+            scheduleRefresh();
+        });
+        const k = rowIndex(id);
+        if (fin.success) {
+            run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: fin.modelDir });
+            if (fin.modelDir) run.modelDirs.push(fin.modelDir);
+        } else {
+            run.rows[k] = endRow(run.rows[k], { status: fin.cancelled || run.cancelled ? 'cancelled' : 'failed' });
+            if (!(fin.cancelled || run.cancelled)) {
+                const last = run.errorTail.length ? run.errorTail[run.errorTail.length - 1] : '';
+                run.error = 'Training ' + run.rows[k].label + ' failed' + (fin.error ? ': ' + fin.error : fin.code != null ? ' (exit code ' + fin.code + ')' : '') +
+                    (last && !fin.error ? ' — ' + last : '');
+            }
+            await releaseStaged(staged.token);
+            staged = null;
             break;
         }
-        local.token = token;
-        for (let i = 0; i < p.models.length; i++) {
-            const k = base + i;
-            if (run.cancelled) break outer;
-            markRunning(k);
-            refresh();
-            const fin = await runLocalModel(token, i, k, false, function (line, progress, err) {
-                appendLog(line, progress);
-                if (err && !progress && !ERROR_LINE_RE.test(line) && line.trim() && !isNoise(line)) {
-                    run.errorTail.push(line);
-                    if (run.errorTail.length > 20) run.errorTail.shift();
-                }
-                scheduleRefresh();
-            });
-            if (fin.success) {
-                run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: fin.modelDir });
-                if (fin.modelDir) run.modelDirs.push(fin.modelDir);
-            } else {
-                run.rows[k] = endRow(run.rows[k], { status: fin.cancelled || run.cancelled ? 'cancelled' : 'failed' });
-                if (!(fin.cancelled || run.cancelled)) {
-                    const last = run.errorTail.length ? run.errorTail[run.errorTail.length - 1] : '';
-                    run.error = 'Training ' + run.rows[k].label + ' failed' + (fin.error ? ': ' + fin.error : fin.code != null ? ' (exit code ' + fin.code + ')' : '') +
-                        (last && !fin.error ? ' — ' + last : '');
-                }
-                try { await sn.training.release(token); } catch (e) { /* already gone */ }
-                local.token = null;
-                break outer;
-            }
-        }
-        local.token = null;
-        base += p.models.length;
+        // Rust releases a staging after its last model.
+        if (staged.next >= staged.ids.length) { staged = null; local.token = null; }
     }
+    if (staged) await releaseStaged(staged.token);
     run.endedAt = Date.now();
     if (run.cancelled) {
         run.status = 'error';
@@ -1060,6 +1085,12 @@ async function startLocalTraining() {
         scanTrainedRuns();   // the new runs become [Trained] entries
         await postTrainingInference(false);
     }
+}
+
+/** Release a staged local model (its heads not run); it may be gone already. */
+async function releaseStaged(token) {
+    try { await sn.training.release(token); } catch (e) { /* already gone */ }
+    if (local.token === token) local.token = null;
 }
 
 function joinRunDir(root, name) {
@@ -1166,6 +1197,7 @@ async function startRemoteTraining() {
         return;
     }
     run.rows = initialRows(plans);
+    stampRows(plans);
     let ri = 0;
     plans.forEach(function (p) { p.models.forEach(function (m) { run.rows[ri].plateauPatience = m.plateauPatience; run.rows[ri].plateauMinDelta = m.plateauMinDelta; ri++; }); });
     plans.forEach(function (p) {
@@ -1176,36 +1208,36 @@ async function startRemoteTraining() {
     remote.beginRun();
     startElapsed();
     refresh();
-    let base = 0;
+    // The queue: each head is one job, sent when the previous one ends (as the store's split of a model's spec
+    // sends them), to the first pending row; a pending head is never on the worker, so removing it sends nothing.
+    const planOf = new Map(plans.map(function (p) { return [p.group.id, p]; }));
+    const runIds = new Map();   // model -> the run id its heads' jobs share
     try {
-        for (const p of plans) {
+        for (;;) {
             if (run.cancelled) break;
-            let inGroup = 0;
-            markRunning(base);
+            const r = nextPending(run.rows);
+            if (!r) break;
+            const p = planOf.get(r.block);
+            if (!runIds.has(r.block)) runIds.set(r.block, remote.newRunId());
+            const id = r.id;
+            markRunning(rowIndex(id));
             refresh();
-            const res = await remote.submitGroup(p.spec, {
+            const res = await remote.submitHead(p.spec, r.headIndex, runIds.get(r.block), {
                 onLog: function (line, progress) { appendLog(line, progress); scheduleRefresh(); },
-                onTelemetry: function (t, i) {
-                    const k = base + i;
-                    if (!run.rows[k]) return;
+                onTelemetry: function (t) {
+                    const k = rowIndex(id);
+                    if (k === -1) return;
                     run.rows[k] = rowWithTelemetry(run.rows[k], t);
                     if (run.rows[k].status !== 'running') markRunning(k);
                     if (t.kind === 'epoch') run.rows[k].epochStartedAt = Date.now();
                     scheduleRefresh();
                 },
-                onModelComplete: function (r) {
-                    const k = base + inGroup;
-                    run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: r.modelDir });
-                    if (r.modelDir) run.modelDirs.push(r.modelDir);
-                    inGroup++;
-                    if (run.rows[base + inGroup]) markRunning(base + inGroup);
-                    refresh();
-                },
             });
-            const k = base + inGroup;
+            const k = rowIndex(id);
             if (res && res.success) {
                 run.rows[k] = endRow(run.rows[k], { status: 'completed', modelDir: res.modelDir });
                 if (res.modelDir) run.modelDirs.push(res.modelDir);
+                refresh();
             } else {
                 run.rows[k] = endRow(run.rows[k], { status: run.cancelled ? 'cancelled' : 'failed' });
                 if (!run.cancelled) {
@@ -1214,7 +1246,6 @@ async function startRemoteTraining() {
                 }
                 break;
             }
-            base += p.models.length;
         }
     } catch (e) {
         if (!run.cancelled) run.error = (e && e.message) || String(e);
@@ -1257,7 +1288,7 @@ async function postTrainingInference(remoteRun) {
         appendLog('\u2014 Post-training inference skipped: ' + msg);
         refresh();
     };
-    if (!tm.models.length) return skip('no trained model reported its folder.');
+    if (!tm.models.length) return skip(tm.removed.length && !tm.incomplete.length ? 'every model was removed from the run.' : 'no trained model reported its folder.');
     const sk = skeletonChangeProblem(run.trainedNodes, currentNodeNames());
     if (sk) return skip(sk);
     postRun.status = 'running'; postRun.message = null;
@@ -1275,6 +1306,7 @@ async function postTrainingInference(remoteRun) {
     }
     if (seq !== postSeq) return;   // a new run started meanwhile; the Inference panel still shows this one
     const left = (tm.incomplete.length ? ' No model folder for: ' + tm.incomplete.join(', ') + '.' : '') +
+        (tm.removed.length ? ' Removed from the run (not run): ' + tm.removed.join(', ') + '.' : '') +
         (plan.skipped.length ? ' Not run (another model type; run it from the Inference panel): ' + plan.skipped.join(', ') + '.' : '');
     if (r.ok) {
         postRun.status = 'completed';
@@ -1312,6 +1344,91 @@ function openMetrics() {
     });
 }
 
+/** The index of row `id` now (rows move when the user reorders pending models). */
+function rowIndex(id) {
+    for (let i = 0; i < run.rows.length; i++) if (run.rows[i].id === id) return i;
+    return -1;
+}
+
+/** Each row's id (kept through reorders), its block (its model: what moves) and its head's place in the model's plan. */
+function stampRows(plans) {
+    let i = 0;
+    plans.forEach(function (p) {
+        p.models.forEach(function (m, h) {
+            const r = run.rows[i++];
+            r.id = p.group.id + '#' + h;
+            r.block = p.group.id;
+            r.headIndex = h;
+        });
+    });
+}
+
+/** The run's model of block `block` (`run.groups` entry). */
+function runGroup(block) { return run.groups.find(function (g) { return g.id === block; }) || null; }
+
+/**
+ * Pending rows leave the run before they start: each stays in `run.rows`, 'cancelled' and `removed`, and never runs.
+ * The progress list shows a removed head struck through; a model all of whose heads are removed leaves the list.
+ */
+function removeRows(ids, what) {
+    let n = 0;
+    ids.forEach(function (id) {
+        const k = rowIndex(id);
+        if (k === -1 || !canRemove(run.rows, id)) return;
+        run.rows[k] = Object.assign({}, run.rows[k], { status: 'cancelled', removed: true, endedAt: Date.now() });
+        n++;
+    });
+    if (n) appendLog('\u2014 Removed from the run: ' + what);
+    refresh();
+}
+
+/** The ✕ of a pending row: ask, then remove it (unless it started meanwhile). */
+async function askRemoveRow(id) {
+    const k = rowIndex(id);
+    if (k === -1 || !isRunning() || !canRemove(run.rows, id)) return;
+    const label = run.rows[k].label;
+    if (!(await confirmQueueRemoval(label))) return;
+    if (!isRunning() || !canRemove(run.rows, id)) return;
+    // Its model's last head left: the model leaves the list, so the log names the model.
+    const block = run.rows[rowIndex(id)].block, g = runGroup(block);
+    const last = g && modelUnstarted(block) && pendingOfBlock(run.rows, block).length === 1;
+    removeRows([id], last ? 'model ' + g.name : label);
+}
+
+/** Whether none of model `block`'s heads has started (removed ones have not). */
+function modelUnstarted(block) {
+    return !run.rows.some(function (x) { return x.block === block && !isPending(x) && !isRemoved(x); });
+}
+
+/** The ✕ of a pending model's header: ask, then remove its heads (unless one started meanwhile). */
+async function askRemoveModel(block) {
+    const g = runGroup(block);
+    const heads = pendingOfBlock(run.rows, block);
+    if (!g || !heads.length || !isRunning() || !modelUnstarted(block)) return;
+    const name = 'model ' + g.name + ' (' + heads.map(function (r) { return r.headLabel || r.label; }).join(', ') + ')';
+    if (!(await confirmQueueRemoval(name))) return;
+    if (!isRunning() || !modelUnstarted(block)) return;
+    removeRows(pendingOfBlock(run.rows, block).map(function (r) { return r.id; }), 'model ' + g.name);
+}
+
+/** Move pending model `block` before model `before` (null: last); it then runs in that place. */
+function moveModel(block, before) {
+    if (!isRunning()) return;
+    const next = moveBlock(run.rows, block, before);
+    if (!next) return;
+    const shown = monitorIndex != null && run.rows[monitorIndex] ? run.rows[monitorIndex].id : null;
+    run.rows = next;
+    if (shown != null) {
+        monitorIndex = rowIndex(shown);
+        const mon = trainingMonitor();
+        if (mon && mon.index() !== monitorIndex) mon.show(monitorIndex);
+    }
+    const order = [];
+    run.rows.forEach(function (r) { if (isPending(r) && order.indexOf(r.block) === -1) order.push(r.block); });
+    appendLog('\u2014 Models still to train, in their new order: ' + order.map(function (b) { const g = runGroup(b); return g ? g.name : b; }).join(', '));
+    refresh();
+}
+
 /** A row starts: its clocks start (the monitor's runtime lines). */
 function markRunning(k) {
     const r = run.rows[k];
@@ -1328,17 +1445,16 @@ function endRow(r, outcome) {
     return out;
 }
 
-/** Open the Training Monitor on row `i` (sleap-app: click a progress row). */
+/** Open the Training Monitor on row `i` (sleap-app: click a progress row); its strip switches to the run's other models. */
 function openMonitor(i) {
     if (!run.rows[i]) return;
     monitorIndex = i;
     openTrainingMonitor({
-        row: function () { return run.rows[monitorIndex]; },
+        rows: function () { return run.rows; },
+        index: i,
+        onShow: function (j) { monitorIndex = j; },
         runStatus: function () { return run.status; },
-        isActive: function () {
-            const r = run.rows[monitorIndex];
-            return isRunning() && !!r && r.status === 'running' && !run.cancelled;
-        },
+        isActive: function (r) { return isRunning() && !!r && r.status === 'running' && !run.cancelled; },
         errorLines: function () { return run.errorTail.slice(); },
         onStopEarly: stopEarly,
         onCancel: cancelTraining,
@@ -1392,7 +1508,7 @@ function resetRun(keepConfig) {
     run.groups = []; run.trainedNodes = null;
     if (postRun.status !== 'running') { postRun.status = null; postRun.message = null; }
     if (!keepConfig) {
-        models = defaultModels();
+        models = [];   // no default model: the user adds one (Edit models…)
         runCfg = { unchecked: new Set(), post: Object.assign({}, POST_TRAINING_DEFAULTS), inferWith: {} };
     }
     refresh();
@@ -1402,28 +1518,9 @@ function resetRun(keepConfig) {
 // Log window (sleap-app LogTerminalDialog)
 // ---------------------------------------------------------------------------
 
+/** The full log; it follows the run while open (`run.log` is replaced at each Start, so read it each time). */
 function openLogDialog() {
-    if (document.getElementById('trnLogDialog')) return;
-    const scrim = el('div', 'inf-log-scrim');
-    scrim.id = 'trnLogDialog';
-    scrim.setAttribute('data-shortcut-modal', '1');
-    const box = el('div', 'inf-log-dialog');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Training log');
-    const head = el('div', 'inf-log-head');
-    head.appendChild(el('span', null, 'Training log'));
-    const close = button('Close', 'btn btn-sm');
-    head.appendChild(close);
-    const pre = el('pre', 'inf-log-full', run.log.join('\n'));
-    box.appendChild(head); box.appendChild(pre);
-    scrim.appendChild(box);
-    document.body.appendChild(scrim);
-    pre.scrollTop = pre.scrollHeight;
-    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); done(); } }
-    function done() { document.removeEventListener('keydown', onKey, true); scrim.remove(); }
-    close.addEventListener('click', done);
-    scrim.addEventListener('click', function (e) { if (e.target === scrim) done(); });
-    document.addEventListener('keydown', onKey, true);
+    openLiveLogDialog({ id: 'trnLogDialog', title: 'Training log', lines: function () { return run.log; } });
 }
 
 function copyText(text) {
@@ -1589,7 +1686,8 @@ function buildModelSettings(box, f, dm, rc) {
     hsec.appendChild(f.shownIf(body, function () { const m = dm(); return !!m && hasAllConfigs(m); }));
 
     // sleap-app AnchorPartField: each node with how often it is visible in this model's labels, and the eye that
-    // previews the crop on this model's views; LUC3D adds the crop's size under it.
+    // previews the crop on this model's views. One per model (Top-Down: both heads take it, `effectiveHp`), so it
+    // stays above the heads' box; the crop's size is in the Centered Instance tab.
     const anchor = f.selectField(body, 'Anchor Part', ANCHOR_HINT, function () {
         const m = dm();
         const names = analysis.nodeNames || [];
@@ -1603,20 +1701,36 @@ function buildModelSettings(box, f, dm, rc) {
     eye.addEventListener('click', function () { crop.preview = !crop.preview; refresh(); });
     anchor.appendChild(eye);
     anchor.classList.add('trn-anchor-row');
+
+    // The heads' box: a tabbed card (Top-Down: Centroid | Centered Instance) holding only the shown head's own
+    // fields (`m.hp[slot]`), so each head's set reads apart. One head: no tabs and no frame.
+    const headBox = el('div', 'trn-headbox');
+    headBox.id = 'trnHeadBox';
+    body.appendChild(headBox);
+    const tabs = el('div', 'trn-headtabs trn-tabs');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Model in the pipeline');
+    headBox.appendChild(tabs);
+    const headBody = el('div', 'trn-headbody');
+    headBody.id = 'trnHeadBody';
+    headBox.appendChild(headBody);
+
+    // Crop Size: the centered-instance head's crop (`cropInfo`), so it is in that head's tab (as in Full Configuration).
     const cropRow = el('div', 'inf-row');
     cropRow.id = 'trnCrop';
     cropRow.appendChild(f.fieldLabel('Crop Size', CROP_HINT));
     const cropVal = el('span', 'trn-crop-size');
     cropRow.appendChild(cropVal);
-    body.appendChild(cropRow);
+    headBody.appendChild(cropRow);
     const cropWarn = el('div', 'trn-crop-warn');
     cropWarn.id = 'trnCropWarnings';
-    body.appendChild(cropWarn);
+    headBody.appendChild(cropWarn);
     let warnKey = '';
     f.onRefresh(function () {
         const m = dm();
         const on = cropsAround(m);
-        cropRow.hidden = !on;
+        const shown = on && m.activeTab === 'centered_instance';
+        cropRow.hidden = !shown;
         if (!on) crop.preview = false;
         const info = on ? cropInfo(m, rc()) : null;
         if (!info) crop.preview = false;
@@ -1627,7 +1741,7 @@ function buildModelSettings(box, f, dm, rc) {
         eye.setAttribute('aria-pressed', crop.preview ? 'true' : 'false');
         eye.disabled = !info || isRunning();
         const warnings = info ? info.warnings : [];
-        cropWarn.hidden = !warnings.length;
+        cropWarn.hidden = !shown || !warnings.length;
         if (warnings.join('\n') !== warnKey) {
             warnKey = warnings.join('\n');
             cropWarn.textContent = '';
@@ -1635,37 +1749,42 @@ function buildModelSettings(box, f, dm, rc) {
         }
     });
 
-    const tabs = el('div', 'trn-seg trn-tabs');
-    body.appendChild(tabs);
     f.onRefresh(function () {
         const m = dm();
         if (!m) return;
         const slots = getConfigSlots(m.modelType);
-        tabs.hidden = slots.length < 2;
+        const one = slots.length < 2;
+        headBox.classList.toggle('trn-headbox-one', one);
+        tabs.hidden = one;
         const key = slots.join(',');
         if (tabs.dataset.key !== key) {
             tabs.dataset.key = key;
             tabs.textContent = '';
             for (const slot of slots) {
-                const b = button(getSlotLabel(slot).replace(' Config', ''), 'trn-seg-btn');
+                const b = button(getSlotLabel(slot).replace(' Config', ''), 'trn-headtab');
+                b.id = 'trnHeadTab-' + slot;
                 b.dataset.slot = slot;
+                b.setAttribute('role', 'tab');
+                b.setAttribute('aria-controls', headBody.id);
                 b.addEventListener('click', function () { const mm = dm(); if (mm) mm.activeTab = slot; refresh(); });
                 tabs.appendChild(b);
             }
         }
-        for (const b of tabs.children) b.setAttribute('aria-pressed', b.dataset.slot === m.activeTab ? 'true' : 'false');
+        for (const b of tabs.children) b.setAttribute('aria-selected', b.dataset.slot === m.activeTab ? 'true' : 'false');
+        if (one) { headBody.removeAttribute('role'); headBody.removeAttribute('aria-labelledby'); }
+        else { headBody.setAttribute('role', 'tabpanel'); headBody.setAttribute('aria-labelledby', 'trnHeadTab-' + m.activeTab); }
     });
     function hp() { const m = dm(); return m ? m.hp[m.activeTab] || m.hp[firstSlot(m)] || null : null; }
-    f.numField(body, 'Max Epochs', MAX_EPOCHS_HINT, function () { const h = hp(); return h ? h.maxEpochs : null; },
+    f.numField(headBody, 'Max Epochs', MAX_EPOCHS_HINT, function () { const h = hp(); return h ? h.maxEpochs : null; },
         function (v) { const h = hp(); if (h) h.maxEpochs = v; }, { min: 1, max: 1000, integer: true, id: 'trnMaxEpochs' });
-    f.numField(body, 'Batch Size', BATCH_SIZE_HINT, function () { const h = hp(); return h ? h.batchSize : null; },
+    f.numField(headBody, 'Batch Size', BATCH_SIZE_HINT, function () { const h = hp(); return h ? h.batchSize : null; },
         function (v) { const h = hp(); if (h) h.batchSize = v; }, { min: 1, max: 512, integer: true, id: 'trnBatchSize' });
-    f.selectField(body, 'Rotation Augmentation', ROTATION_HINT, ROTATION_OPTIONS, function () { const h = hp(); return h ? h.rotationPreset : 'off'; },
+    f.selectField(headBody, 'Rotation Augmentation', ROTATION_HINT, ROTATION_OPTIONS, function () { const h = hp(); return h ? h.rotationPreset : 'off'; },
         function (v) { const h = hp(); if (h) h.rotationPreset = v; }, { id: 'trnRotation' });
-    const custom = f.numField(body, 'Rotation (± degrees)', null, function () { const h = hp(); return h ? h.rotationCustomAngle : null; },
+    const custom = f.numField(headBody, 'Rotation (± degrees)', null, function () { const h = hp(); return h ? h.rotationCustomAngle : null; },
         function (v) { const h = hp(); if (h) h.rotationCustomAngle = v; }, { min: 0, max: 180, integer: true });
     f.shownIf(custom, function () { const h = hp(); return !!h && h.rotationPreset === 'custom'; });
-    f.check(body, 'Scale Augmentation', SCALE_HINT, function () { const h = hp(); return !!h && h.scaleEnabled; },
+    f.check(headBody, 'Scale Augmentation', SCALE_HINT, function () { const h = hp(); return !!h && h.scaleEnabled; },
         function (v) { const h = hp(); if (h) h.scaleEnabled = v; });
 
     // sleap-app: "Full Configuration..." once there are configs; not while a run goes.
@@ -1884,7 +2003,8 @@ let runForm = null;
 let modalWork = null;             // the Models modal's working copy while it is open
 
 /**
- * Open the Models modal on a copy of the models and the run settings; Apply hands the copy back.
+ * Open the Models modal on a copy of the models and the run settings; every close (Continue, Esc, ✕, a click
+ * outside) hands the copy back.
  * @param {{modelId?: string, run?: boolean}} [o] the model to show, or the Run settings fold
  */
 function openModelsEditor(o) {
@@ -1917,6 +2037,9 @@ function openModelsEditor(o) {
         },
         isBusy: busy,
         onApply: function (w) {
+            // Every close hands the copy back (Continue, Esc, ✕, a click outside). One with no edit changes
+            // nothing: the panel keeps its models (and their crop cache), and a dry run's result stays current.
+            if (JSON.stringify([w.models, w.runCfg]) === JSON.stringify([models, runCfg])) return;
             models = w.models;
             runCfg = w.runCfg;
             dry.key = '';
@@ -1988,9 +2111,14 @@ function buildSummarySection(top) {
                 c.appendChild(el('div', 'trn-sum-meta', r.meta));
                 cards.appendChild(c);
             });
-            if (!rows.length) cards.appendChild(el('p', 'inf-muted', 'No models: Edit models… to add one.'));
+            if (!rows.length) {
+                const none = el('p', 'inf-muted', 'No models yet: Edit models… to add one.');
+                none.id = 'trnNoModels';
+                cards.appendChild(none);
+            }
         }
-        // What stands in the way: views in no model (a warning), models that cannot train (Start says why).
+        // What stands in the way: views in no model (a warning), models that cannot train (Start says why). With no
+        // model, nothing: the line above and Start's reason ask for one.
         probs.textContent = '';
         const p = modelProblems(models, avail);
         if (p.unused.length) {
@@ -2248,6 +2376,12 @@ function buildProgress(root) {
     const rowsBox = el('div', 'trn-rows');
     rowsBox.id = 'trnRows';
     prog.appendChild(rowsBox);
+    // A running run's pending models move by drag (their header's handle) or ↑ / ↓ on it (`ui/pending-queue.js`).
+    enableQueueDrag(rowsBox, {
+        targets: function (block) { return isRunning() ? dropTargets(run.rows, block) : []; },
+        step: function (block, dir) { return isRunning() ? stepTarget(run.rows, block, dir) : undefined; },
+        onDrop: moveModel,
+    });
     const logHead = el('div', 'inf-row');
     logHead.appendChild(el('span', 'inf-label', 'Log'));
     const logBtns = el('span', 'trn-logbtns');
@@ -2299,41 +2433,63 @@ function buildProgress(root) {
         banner.hidden = run.status !== 'completed';
         banner.innerHTML = '';
         banner.appendChild(el('b', null, 'Training complete! '));
-        banner.appendChild(document.createTextNode(run.rows.length > 1 ? 'All ' + run.rows.length + ' models trained successfully.' : 'Model trained successfully.'));
+        const nRemoved = run.rows.filter(isRemoved).length;
+        banner.appendChild(document.createTextNode(nRemoved ? (run.rows.length - nRemoved).toLocaleString('en-US') + ' of ' + run.rows.length.toLocaleString('en-US') +
+            ' models trained; ' + nRemoved.toLocaleString('en-US') + ' removed from the run.'
+            : run.rows.length > 1 ? 'All ' + run.rows.length + ' models trained successfully.' : 'Model trained successfully.'));
 
-        // Rows: rebuilt only when their shape changes, the bars updated in place.
-        const shape = run.rows.map(function (r) { return r.label + '|' + r.status; }).join(',') + '|' + grouped;
-        if (rowsBox.dataset.shape !== shape) {
+        // Rows: rebuilt only when their shape changes (never mid-drag), the bars updated in place.
+        const shape = run.rows.map(function (r) { return r.id + '|' + r.label + '|' + r.status + '|' + (r.removed ? 1 : 0); }).join(',') + '|' + grouped + '|' + running;
+        if (rowsBox.dataset.shape !== shape && !isQueueDragging()) {
             rowsBox.dataset.shape = shape;
             rowsBox.textContent = '';
             fills.clear();
             rowEls = [];
             let lastGroup = null;
             run.rows.forEach(function (r, i) {
+                // A model all of whose heads were removed is no longer listed (its rows stay in the run, removed).
+                if (blockRemoved(run.rows, r.block)) return;
                 if (grouped && r.groupId !== lastGroup) {
                     lastGroup = r.groupId;
                     const g = run.groups.find(function (x) { return x.id === r.groupId; });
                     if (g) {
                         const gh = el('div', 'trn-group-head');
                         gh.dataset.model = g.id;
+                        gh.setAttribute('data-pq-block', r.block);
+                        // A model none of whose heads has started: a handle (when it has somewhere to go) and a ✕ for all its heads.
+                        const heads = pendingOfBlock(run.rows, r.block);
+                        const fresh = running && heads.length > 0 && modelUnstarted(r.block);
+                        if (fresh && canMoveBlock(run.rows, r.block)) {
+                            gh.appendChild(queueGrip({ name: 'model ' + g.name, tip: 'Drag to train this model earlier or later (or focus it and press ↑ / ↓).' }));
+                        }
                         const sw = el('span', 'inf-mm-swatch');
                         sw.style.background = g.color;
                         gh.appendChild(sw);
                         gh.appendChild(el('span', 'trn-group-name', g.name));
                         gh.appendChild(el('span', 'trn-group-views', g.views.length + ' view' + (g.views.length === 1 ? '' : 's')));
                         gh.title = g.views.join(', ');
+                        if (fresh && heads.length > 1) {
+                            gh.appendChild(queueRemoveButton({ name: 'model ' + g.name, tip: 'Remove this model from the run (it has not started)',
+                                onRemove: function () { askRemoveModel(r.block); } }));
+                        }
                         rowsBox.appendChild(gh);
                     }
                 }
+                const removed = isRemoved(r);
                 const row = el('div', 'trn-row' + (r.status === 'completed' && running ? ' trn-row-done' : '') + (grouped ? ' trn-row-grouped' : ''));
                 row.dataset.index = String(i);
-                const lab = el('div', 'trn-row-lab trn-' + r.status);
+                row.dataset.row = r.id || '';
+                if (grouped && r.block != null) row.setAttribute('data-pq-block', r.block);
+                const lab = el('div', 'trn-row-lab trn-' + r.status + (removed ? ' trn-removed' : ''));
                 const ic = r.status === 'completed' ? 'circle-check' : r.status === 'failed' ? 'circle-x' : r.status === 'cancelled' ? 'ban'
                     : r.status === 'running' ? 'loader-circle' : null;
                 if (ic) lab.appendChild(icon(ic, r.status === 'running' ? 'inf-spin' : ''));
                 else lab.appendChild(el('span', 'trn-dot'));
                 lab.appendChild(el('span', 'trn-row-text'));
-                if (r.status !== 'pending') {
+                if (running && isPending(r)) {
+                    lab.appendChild(queueRemoveButton({ name: r.label, onRemove: function () { askRemoveRow(r.id); } }));
+                }
+                if (r.status !== 'pending' && !removed) {
                     // sleap-app: a row with a chart opens the Training Monitor.
                     lab.classList.add('trn-row-open');
                     lab.setAttribute('role', 'button');
@@ -2354,10 +2510,13 @@ function buildProgress(root) {
                 fills.set(i, { fill: fill, last: 0 });
             });
         }
+        // "Training: Centroid (2/3)": its place among the rows that run (removed ones do not).
+        const counted = run.rows.filter(function (r) { return !isRemoved(r); });
         run.rows.forEach(function (r, i) {
             const row = rowEls[i];
             if (!row) return;
-            row.querySelector('.trn-row-text').textContent = rowText(grouped ? Object.assign({}, r, { label: headLabel(r.head) }) : r, i, run.rows.length, running);
+            row.querySelector('.trn-row-text').textContent = rowText(grouped ? Object.assign({}, r, { label: headLabel(r.head) }) : r,
+                Math.max(0, counted.indexOf(r)), counted.length, running);
             const frac = r.maxEpochs > 0 ? Math.max(0, Math.min(1, r.epoch / r.maxEpochs)) : 0;
             const f = fills.get(i);
             if (f) {
@@ -2367,7 +2526,7 @@ function buildProgress(root) {
                 f.last = frac;
             }
             const stats = row.querySelector('.trn-stats');
-            const shown = r.status !== 'pending';
+            const shown = r.status !== 'pending' && !isRemoved(r);
             stats.hidden = !shown;
             stats.textContent = '';
             if (shown) {
@@ -2447,7 +2606,6 @@ export async function setupTrainingPanel() {
     setInterval(function () { if (pane && pane.offsetParent !== null && !document.hidden) panelRefresh(); }, 2000);
     try {
         await ensureYaml();
-        models = defaultModels();
     } catch (e) {
         run.note = 'Could not load the training presets: ' + ((e && e.message) || e);
     }
