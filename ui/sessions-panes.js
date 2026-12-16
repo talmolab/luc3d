@@ -73,6 +73,7 @@ import { wireMenuReturn } from './toolbar-menu-keys.js';
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
 import { setup3DViewport } from '../pose/initialization.js';
 import { getLoadingProgressModal } from './loading-progress-modal.js';
+import { askConfirm } from './ask.js';
 
 // ============================================
 // Dockview Pane Manager
@@ -1705,14 +1706,25 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
     setStatus(label + (totalRetriangulated > 0 ? '. Re-triangulated ' + totalRetriangulated + ' group(s).' : '.'), 'success');
 }
 
-export function removeSession(idx) {
+/**
+ * Delete session `idx` after asking (`askConfirm`, ui/ask.js — the desktop app
+ * cannot use `window.confirm`). Async: the session is re-found by identity
+ * once answered, since the list may have changed while the question was open.
+ * Resolves false when cancelled (or the session is already gone).
+ */
+export async function removeSession(idx) {
+    var sess = state.sessions[idx];
+    if (!sess) return false;
     // The other sessions of its file live on this one, and only it writes them back.
-    var nUnopened = state.sessions[idx].unopenedSessions ? state.sessions[idx].unopenedSessions.sessions.length : 0;
-    if (!confirm('Delete session "' + state.sessions[idx].name + '"?' + (nUnopened > 0
-        ? ' The ' + nUnopened + ' other session' + (nUnopened === 1 ? '' : 's') + ' in its file, not open here, will not be saved with this project.' : ''))) return;
+    var nUnopened = sess.unopenedSessions ? sess.unopenedSessions.sessions.length : 0;
+    var ok = await askConfirm('Delete session "' + sess.name + '"?' + (nUnopened > 0
+        ? ' The ' + nUnopened + ' other session' + (nUnopened === 1 ? '' : 's') + ' in its file, not open here, will not be saved with this project.' : ''),
+        { title: 'Delete Session', okLabel: 'Delete' });
+    if (!ok) return false;
+    idx = state.sessions.indexOf(sess);
+    if (idx < 0) return false;
 
     // Clean up lazy loader if present
-    var sess = state.sessions[idx];
     if (sess.lazyLoader) {
         sess.lazyLoader.close();
     }

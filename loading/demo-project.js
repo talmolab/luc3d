@@ -18,6 +18,7 @@ import { handleLoadSessionFolderPerCamera } from './session-loader.js';
 import { newProject, setStatus, showLoading, hideLoading } from '../import-export/save-load.js';
 import { showLoadingProgress } from '../ui/loading-overlay.js';
 import { setPageProject } from '../ui/page-title.js';
+import { askConfirm } from '../ui/ask.js';
 
 /** The Hugging Face commit of talmolab/slap-2m the demo is read from. */
 export const DEMO_REVISION = '683b01330e775cb9a7e4bf5080f2284e9e189509';
@@ -114,8 +115,9 @@ export async function fetchDemoFiles(baseUrl, onBytes, fetchFn) {
 export async function loadDemoProject(opts) {
     opts = opts || {};
     if (state.session || state.views.length > 0) {
-        if (!confirm('Close the open project and open the demo?' +
-            (state.isDirty ? ' Unsaved changes will be lost.' : ''))) return false;
+        if (!(await askConfirm('Close the open project and open the demo?' +
+            (state.isDirty ? ' Unsaved changes will be lost.' : ''),
+            { title: 'Open Demo', okLabel: 'Open Demo' }))) return false;
     }
     newProject(true);
 
