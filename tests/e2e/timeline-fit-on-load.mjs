@@ -277,7 +277,7 @@ try {
         }, kind);
         for (let i = 0; i < 240; i++) {
             const st = await page.evaluate(() => {
-                const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later)\b/i.test((x.textContent || '').trim()));
+                const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later)\b/i.test((x.textContent || '').trim()));
                 if (b) b.click();
                 return { done: window.__loadDone, prompt: !!document.getElementById('videoSelectOverlay') };
             });

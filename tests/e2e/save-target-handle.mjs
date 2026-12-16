@@ -106,7 +106,7 @@ try {
         const r = await page.evaluate(async () => {
             const sp = await import('./ui/sessions-panes.js');
             const s = window.__lucid.state;
-            while (s.sessions.length) sp.removeSession(s.sessions.length - 1);
+            while (s.sessions.length) await sp.removeSession(s.sessions.length - 1);
             return { sessions: s.sessions.length, name: s.slpFileHandle ? s.slpFileHandle.name : null };
         });
         check(r.sessions === 0 && r.name === null, 'no sessions, no handle (' + JSON.stringify(r) + ')');
