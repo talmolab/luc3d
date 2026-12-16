@@ -7,10 +7,10 @@
 //
 // Compute lives in pose/qc.js; this module is pure DOM + wiring.
 
-import { state, videoController, paneManager, interactionManager } from './app-state.js?v=e3e1fb8881b6';
-import { drawAllOverlays } from './rendering.js?v=e3e1fb8881b6';
-import { showPanelTab } from './panel-rail.js?v=e3e1fb8881b6';
-import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=e3e1fb8881b6';
+import { state, videoController, paneManager, interactionManager } from './app-state.js?v=abed2d471158';
+import { drawAllOverlays } from './rendering.js?v=abed2d471158';
+import { showPanelTab } from './panel-rail.js?v=abed2d471158';
+import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=abed2d471158';
 import {
     analyzeFrame,
     runProjectQC,
@@ -20,7 +20,7 @@ import {
     groupConsecutiveIssues,
     nextFlaggedFrame,
     prevFlaggedFrame,
-} from '../pose/qc.js?v=e3e1fb8881b6';
+} from '../pose/qc.js?v=abed2d471158';
 
 // Metric definitions for the draggable histograms (only the ones with data /
 // that the user asked to tune interactively).

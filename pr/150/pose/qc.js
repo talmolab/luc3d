@@ -19,11 +19,11 @@
 // CLASSIFICATION (thresholded → issues). `classify()` re-runs cheaply on threshold
 // drag without recomputing any geometry.
 
-import { state } from '../ui/app-state.js?v=e3e1fb8881b6';
+import { state } from '../ui/app-state.js?v=abed2d471158';
 import {
     computeFundamentalMatrix,
-} from './triangulation.js?v=e3e1fb8881b6';
-import { getNodeWeightArray, isCameraTracked } from '../ui/settings.js?v=e3e1fb8881b6';
+} from './triangulation.js?v=abed2d471158';
+import { getNodeWeightArray, isCameraTracked } from '../ui/settings.js?v=abed2d471158';
 
 // ---------------------------------------------------------------------------
 // Node / view inclusion — excluded nodes (weight 0) and excluded camera views
