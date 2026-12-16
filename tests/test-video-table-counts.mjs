@@ -15,7 +15,7 @@
  *
  * Run: node tests/test-video-table-counts.mjs
  */
-import { videoTableCounts, createVideoTableCounter } from '../ui/video-table-counts.js';
+import { videoTableCounts, createVideoTableCounter, compactCount } from '../ui/video-table-counts.js';
 import { FrameGroup, InstanceGroup, Instance, UnlinkedInstance } from '../pose/pose-data.js';
 
 let passed = 0, failed = 0;
@@ -163,6 +163,13 @@ group('a camera that only has unlinked instances is labeled, with no groups and 
     eq(c.labeled, 1, 'labeled once for the frame');
     eq(c.groups, 0, 'no groups');
     eq(c.scoreCount, 0, 'unlinked scores are not counted');
+}
+
+{
+    group('compactCount: short counts, "-" for a non-count');
+    for (const [n, want] of [[999, '999'], [1050, '1.1k'], [98765, '98.8k'], [99950, '100k'],
+        [108000, '108k'], [999500, '1M'], [57800000, '57.8M'], [2.5e9, '2.5B']]) eq(compactCount(n), want, `compactCount(${n})`);
+    eq(compactCount(NaN) + compactCount(-1), '--', 'NaN and negatives are "-"');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
