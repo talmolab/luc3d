@@ -997,6 +997,13 @@ export class Instance {
         this._ps = other ? other._ps : -1;
     }
 
+    /** Take over what the file said about this detection (import-export/detection-labels.js). */
+    adoptFileLabelsFrom(other) {
+        if (!other) return;
+        if (other.trackingScore) this.trackingScore = other.trackingScore;
+        if (other.fileLabels) this.fileLabels = other.fileLabels;
+    }
+
     /** Does this instance carry the model's per-node scores? @returns {boolean} */
     hasPointScores() { return this._ps >= 0; }
 
@@ -1011,6 +1018,34 @@ export class Instance {
         // Integer only: `null >= 0` is true, and would read node 0.
         if (!Number.isInteger(k) || k < 0 || k >= this.numNodes) return NaN;
         return readPointScore(this._ps, k);
+    }
+
+    /**
+     * Toggle node `k` in `nulledNodes` (the right-click hide/unhide). Returns
+     * whether it is now nulled.
+     *
+     * Un-hiding also clears the node's occlusion bit on a non-predicted
+     * instance. A node loaded hidden carries BOTH flags (the file's
+     * `visible=0` sets the bit, `nulledNodes` is derived from it), and every
+     * writer saves `visible = !nulled && !occluded`, so clearing only
+     * `nulledNodes` kept writing it hidden. A prediction's occlusion is the
+     * model's and stays (predictions cannot be nulled anyway). Hiding leaves
+     * the bit alone: a nulled node is written invisible regardless.
+     * @param {number} k @returns {boolean}
+     */
+    toggleNulled(k) {
+        if (this.nulledNodes && this.nulledNodes.has(k)) {
+            this.nulledNodes.delete(k);
+            if (this.type !== 'predicted' && occGet(this._occ, k)) {
+                // A fresh set, never a write through one `adoptPointsFrom` shares.
+                if (typeof this._occ !== 'number') this._occ = new Uint32Array(this._occ);
+                this._occ = occSet(this._occ, k, false);
+            }
+            return false;
+        }
+        if (!this.nulledNodes) this.nulledNodes = new Set();
+        this.nulledNodes.add(k);
+        return true;
     }
 
     /**
@@ -1100,6 +1135,11 @@ export class Instance {
         }
     }
 }
+
+// What the file said about a detection, carried through a save unread and unused
+// (import-export/detection-labels.js). Defaults here, so one with none costs nothing.
+Instance.prototype.trackingScore = 0;
+Instance.prototype.fileLabels = null;
 
 
 // --------------------------------------------------------------------------
@@ -1876,8 +1916,22 @@ export class Session {
          * @type {?Object}
          */
         this.imageModel = null;
+        /**
+         * @type {Object<string, string|null>|null} For each camera whose data
+         * file the user chose in the per-camera folder loader's chooser (#413):
+         * `"<camera dir>/<file name>"`, or null for "None". Null when the
+         * loader settled every camera on its own. Persisted as
+         * `metadata.lucid.dataFileChoices` (import-export/visibility-metadata.js).
+         */
+        this.dataFileChoices = null;
         /** @type {LazyFrameLoader|null} Set when using lazy H5 loading */
         this.lazyLoader = null;
+        /**
+         * True once `commitSessionForMultiSessionSave` has dropped this session's
+         * loader and groups on purpose. No save will write it from then on
+         * (`saveRefusal`, import-export/save-load.js). File ▸ Save never does this.
+         */
+        this.lazyEvicted = false;
         /** @type {Map<string,{data:Uint8Array,nTracks:number,nFrames:number}>|null} Per-camera track occupancy for timeline */
         this.trackOccupancy = null;
         /**
@@ -1888,6 +1942,40 @@ export class Session {
          * @type {Object|null}
          */
         this.fileProvenance = null;
+        /**
+         * Eager loads only: poses of the loaded .slp this session does not show.
+         * `frames` are on a video no session names, `otherSkeletonFrames` (the
+         * reader's own sleap-io.js instances) on another skeleton, on any video. A
+         * save writes them back on their own video and skeleton
+         * (`import-export/outside-frames.js`). A lazy session keeps these in its
+         * store. Null when there are none.
+         * @type {{videos: Array, tracks: string[], frames: Array<{video: number, frameIdx: number, instances: Instance[]}>, otherSkeletonFrames: Array<{video: number, frameIdx: number, instances: Object[]}>}|null}
+         */
+        this.outsideFrames = null;
+        /**
+         * A loader that opens only a file's first session (lazy, or the single-`.slp`
+         * folder loader): the file's other recording sessions, as typed columns
+         * (`import-export/unopened-sessions.js`). Not shown and not editable; a save
+         * writes them back whole. Null when the file has no other.
+         * @type {{sessions: Array, identities: Array, eager: (Object|undefined)}|null}
+         */
+        this.unopenedSessions = null;
+        /**
+         * Lazy sessions only: frame index -> the file's groups that link a pose this
+         * session does not show (`keepGroupAside`, `import-export/outside-frames.js`).
+         * Not shown, and written back as they were. Null when there are none.
+         * @type {Map<number, Array<{members: Map<string, {row: number, offset: number}>, instance3d: Object, identity: Object, score: number, metadata: Object}>>|null}
+         */
+        this.outsideGroups = null;
+        /**
+         * Eager loads only: suggestions of the loaded .slp (`suggestions_json`, SLEAP's
+         * frames to label next). Not shown; a save writes them back on their own video
+         * (`import-export/kept-suggestions.js`). `camera` is the camera whose video it
+         * is on, null for a video no camera of this session reads. Null when there are
+         * none.
+         * @type {Array<{camera: string|null, video: Object, frameIdx: number, group: *, order: number}>|null}
+         */
+        this.keptSuggestions = null;
     }
 
     addIdentity(name, color) {
@@ -2109,8 +2197,15 @@ export class Session {
      * exported .slp gets exactly one uniquely-named Track per identity and no
      * instance points at the wrong track name.
      *
-     * @returns {{tracks:number, instances:number}} new track count and number
-     *   of instances whose trackIdx changed.
+     * With no identity assigned anywhere (`identityTrackPlan()` names no
+     * track) it changes nothing and returns `tracks: 0`: going on would leave
+     * every pose trackless and the track list empty.
+     *
+     * @returns {{tracks:number, instances:number, lazyErrorRows:number,
+     *   ambiguousRawKeys:number}} new track count; number of instances whose
+     *   trackIdx changed; store rows that failed to remap; and (frame, camera,
+     *   raw trackIdx) keys two identities share that left a lazy store row
+     *   trackless (always 0 on an eager session, which has no store).
      */
     propagateIdentitiesToTracks() {
         // `frameIdentityMap` ("frameIdx:cam:trackIdx" → identityId) is the
@@ -2131,6 +2226,7 @@ export class Session {
         var plan = this.identityTrackPlan();
         var newTracks = plan.names;
         var idToTrackIdx = plan.idToTrackIdx;   // identityId → new trackIdx
+        if (!newTracks.length) return { tracks: 0, instances: 0, lazyErrorRows: 0, ambiguousRawKeys: 0 };
 
         // 2. Remap the EXISTING, complete frameIdentityMap onto the new track
         //    indices. No frameGroups walk needed for this — every
@@ -2246,9 +2342,8 @@ export class Session {
                 }
             }
         }
-        var ambiguousRawKeys = 0;
         for (var [rawKeyC, claimedId] of rawClaim) {
-            if (claimedId < 0) { ambiguousRawKeys++; continue; }
+            if (claimedId < 0) continue;   // contested: left to the per-row claim (step 4)
             // Never override what step 2 already derived from frameIdentityMap —
             // only fill the gaps it had to skip.
             if (oldKeyToNewTrackIdx.has(rawKeyC)) continue;
@@ -2360,6 +2455,9 @@ export class Session {
         //    it up too, without materializing a single extra frame.
         var lazyChanged = 0;
         var lazyErrorRows = 0;
+        // Contested raw keys (two identities, one raw trackIdx) whose store row
+        // no per-row claim resolved, so it stays trackless.
+        var contestedLeft = new Set();
         if (this.lazyLoader && typeof this.lazyLoader.remapTracksFromIdentity === 'function') {
             // Diagnostic for the "export only has tracks on the first frame(s)"
             // report: if oldKeyToNewTrackIdx is suspiciously small relative to
@@ -2381,7 +2479,9 @@ export class Session {
                     if (byRow != null) return byRow;
                 }
                 if (oldTrackIdx == null || oldTrackIdx < 0) return -1;
-                var newTrackIdx = oldKeyToNewTrackIdx.get(self._fimKey(frameIdx, camName, oldTrackIdx));
+                var rawKey = self._fimKey(frameIdx, camName, oldTrackIdx);
+                var newTrackIdx = oldKeyToNewTrackIdx.get(rawKey);
+                if (newTrackIdx == null && rawClaim.get(rawKey) === -1) contestedLeft.add(rawKey);
                 return newTrackIdx != null ? newTrackIdx : -1;
             });
             if (typeof lazyResult === 'number') {
@@ -2403,10 +2503,13 @@ export class Session {
         this.tracks = newTracks;
         this.frameIdentityMap = newFrameMap;
         // `ambiguousRawKeys` counts (frame, camera, rawTrackIdx) keys that two
-        // different identities genuinely share, which the track-keyed columnar
-        // remap cannot resolve per row (luc3d #203) — those instances stay
-        // trackless in the store. Reported so the condition is visible instead of
+        // different identities genuinely share AND that left a store row
+        // trackless: no per-row claim resolved it (luc3d #203). Counted only
+        // where it happened, so an eager session, or a lazy one whose rows
+        // all resolved, reports 0 rather than a warning about rows that kept
+        // their track. Reported so the condition is visible instead of
         // presenting as an unexplained gap in the first frames.
+        var ambiguousRawKeys = contestedLeft.size;
         if (ambiguousRawKeys > 0) {
             console.warn('[propagateIdentitiesToTracks] ' + ambiguousRawKeys + ' (frame,camera,trackIdx) key(s) ' +
                 'are claimed by two different identities — the raw per-camera tracker gave two animals the same ' +
@@ -3544,6 +3647,11 @@ export class Session {
     renameCameraInAllData(oldName, newName) {
         if (oldName === newName) return;
 
+        if (this.fileVideos && this.fileVideos.has(oldName)) {
+            this.fileVideos.set(newName, this.fileVideos.get(oldName));
+            this.fileVideos.delete(oldName);
+        }
+
         // Rename in all FrameGroups
         for (const fg of this.frameGroups.values()) {
             // Rename in fg.instances (Map<string, Instance[]>)
@@ -3578,6 +3686,68 @@ export class Session {
                     const inst = group.instances.get(oldName);
                     group.instances.delete(oldName);
                     group.instances.set(newName, inst);
+                }
+            }
+        }
+
+        // Poses kept aside on this camera's video stay with the camera.
+        if (this.outsideFrames) {
+            for (const video of this.outsideFrames.videos) {
+                if (video.camera === oldName) video.camera = newName;
+            }
+        }
+        if (this.outsideGroups) {
+            for (const groups of this.outsideGroups.values()) {
+                for (const group of groups) {
+                    if (!group.members.has(oldName)) continue;
+                    group.members.set(newName, group.members.get(oldName));
+                    group.members.delete(oldName);
+                }
+            }
+        }
+
+        // A lazy project's other frames are under this name in its loader.
+        if (this.lazyLoader && typeof this.lazyLoader.renameCamera === 'function') {
+            this.lazyLoader.renameCamera(oldName, newName);
+        }
+
+        // Suggestions on this camera's video
+        for (const row of this.keptSuggestions || []) {
+            if (row.camera === oldName) row.camera = newName;
+        }
+    }
+
+    /**
+     * A delete compacts a lazy store, so a pose left in the same camera-frame moves
+     * down in it. `outsideGroups` names its poses by that position, as `_rawInstIndex`
+     * does for a shown one (`ui/custom-delete-ops.js` `deleteTargetsFromStore`).
+     *
+     * @param {Map<string, Map<number, Set<number>>>} killByCam - camera -> frame -> the
+     *   deleted rows' positions before the delete
+     */
+    shiftOutsideGroupMembers(killByCam) {
+        const loader = this.lazyLoader;
+        if (!this.outsideGroups || !loader || !loader.frameRowByCam) return;
+        const killsByRow = new Map();     // camera -> store frame row -> positions
+        for (const [cam, perFrame] of killByCam) {
+            const rowMap = loader.frameRowByCam.get(cam);
+            if (!rowMap) continue;
+            const rows = new Map();
+            for (const [frameIdx, kills] of perFrame) {
+                const row = rowMap.get(frameIdx);
+                if (row !== undefined) rows.set(row, kills);
+            }
+            killsByRow.set(cam, rows);
+        }
+        for (const groups of this.outsideGroups.values()) {
+            for (const group of groups) {
+                for (const [cam, member] of group.members) {
+                    const camRows = killsByRow.get(cam);
+                    const kills = camRows ? camRows.get(member.row) : null;
+                    if (!kills) continue;
+                    let shift = 0;
+                    for (const k of kills) if (k < member.offset) shift++;
+                    member.offset -= shift;
                 }
             }
         }
@@ -3655,6 +3825,11 @@ export class Session {
                 }
             }
         }
+        // Poses on a video no session names get an empty slot: nobody can click
+        // a node on a frame that is not shown, so none is placed there.
+        for (const inst of this._outsideFrameInstances()) inst.insertNodeAt(inst.numNodes);
+        // After an eager read those poses include the closed sessions', so their 3D goes too.
+        if (this.unopenedSessions && this.unopenedSessions.eager) this.unopenedSessions.eager.addNode();
         // Keep the 3D node-aligned with the 2D. `points3d` is a flat
         // Float64Array(3N) on the SAME node index space, so a group left at the
         // old length would report the new node as triangulated-at-garbage the
@@ -3674,6 +3849,12 @@ export class Session {
                 group.markDirty();
             }
         }
+    }
+
+    /** Every pose in `outsideFrames`. */
+    *_outsideFrameInstances() {
+        if (!this.outsideFrames) return;
+        for (const frame of this.outsideFrames.frames) yield* frame.instances;
     }
 
     /**
@@ -3710,6 +3891,8 @@ export class Session {
                 }
             }
         }
+        for (const inst of this._outsideFrameInstances()) inst.removeNodeAt(nodeIdx);
+        if (this.unopenedSessions && this.unopenedSessions.eager) this.unopenedSessions.eager.removeNode(nodeIdx);
         // Mark all instance groups as dirty (triangulation needs recomputing)
         // and splice the removed node out of their 3D, re-pooling it for the
         // same reason as in `propagateNodeAdded`.

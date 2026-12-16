@@ -158,6 +158,52 @@
             inst.restorePoints();
             assertEqual(inst.getX(0), 10, 'backup was an independent copy');
         });
+
+        // toggleNulled: un-hiding a node loaded hidden (nulled AND occluded,
+        // from the file's visible=0) must clear BOTH, or the save keeps
+        // writing it visible=0 (writers use !nulled && !occluded).
+        it('toggleNulled hides, then un-hides clearing the loaded occlusion bit', function () {
+            const inst = new Instance([[10, 20], [30, 40]], 0, 'user', 1);
+            inst.setOccludedFrom([false, true]);
+            inst.nulledNodes = new Set([1]);
+            assertFalse(inst.toggleNulled(1), 'now un-hidden');
+            assertFalse(inst.nulledNodes.has(1));
+            assertFalse(inst.isOccluded(1), 'occlusion cleared with it');
+            assertTrue(inst.toggleNulled(1), 'hidden again');
+            assertTrue(inst.nulledNodes.has(1));
+            assertDeepEqual(inst.getPoint(1), [30, 40], 'position kept throughout');
+        });
+
+        it('toggleNulled creates the set and leaves other nodes alone', function () {
+            const inst = new Instance([[10, 20], [30, 40]], 0, 'user', 1);
+            inst.setOccludedFrom([true, false]);
+            assertTrue(inst.toggleNulled(1));
+            assertTrue(inst.isOccluded(0), 'node 0 untouched by node 1');
+            assertFalse(inst.toggleNulled(1));
+            assertTrue(inst.isOccluded(0), 'node 0 untouched by un-hiding node 1');
+        });
+
+        it('toggleNulled keeps a prediction\'s occlusion (it is the model\'s)', function () {
+            const inst = new Instance([[10, 20], [30, 40]], 0, 'predicted', 0.9);
+            inst.setOccludedFrom([false, true]);
+            inst.nulledNodes = new Set([1]);
+            inst.toggleNulled(1);
+            assertTrue(inst.isOccluded(1));
+        });
+
+        it('toggleNulled on >32 nodes never writes through a shared occlusion set', function () {
+            const pts = [];
+            for (let k = 0; k < 40; k++) pts.push([k, k]);
+            const src = new Instance(pts, 0, 'user', 1);
+            const occ = new Array(40).fill(false); occ[35] = true;
+            src.setOccludedFrom(occ);
+            const member = new Instance(pts, 0, 'user', 1);
+            member.adoptPointsFrom(src);           // shares src's Uint32Array
+            member.nulledNodes = new Set([35]);
+            member.toggleNulled(35);
+            assertFalse(member.isOccluded(35), 'member un-hidden');
+            assertTrue(src.isOccluded(35), 'the instance it shared with is untouched');
+        });
     });
 
     // ---- FrameGroup ----
@@ -673,6 +719,76 @@
             const none = insts.find(function (i) { return i.trackIdx == null; });
             assertTrue(!!none, 'unidentified instance becomes trackless (null)');
             assertEqual(session.tracks.indexOf(NO_ID_TRACK_NAME), -1, 'still no "No ID" track');
+        });
+    });
+
+    describe('Session.propagateIdentitiesToTracks — no identities, and shared raw tracks on an eager session', function () {
+        function buildSession() {
+            const sk = new Skeleton('test', ['a'], []);
+            const cam = new Camera('cam0', [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [10, 10]);
+            return new Session([cam], sk, ['t0', 't1'], 'S');
+        }
+        // console.warn calls tagged [propagateIdentitiesToTracks] during fn().
+        function warningsDuring(fn) {
+            const seen = [], orig = console.warn;
+            console.warn = function () {
+                const text = Array.prototype.join.call(arguments, ' ');
+                if (text.indexOf('[propagateIdentitiesToTracks]') >= 0) seen.push(text);
+                return orig.apply(console, arguments);
+            };
+            try { fn(); } finally { console.warn = orig; }
+            return seen;
+        }
+
+        it('with no identity assigned anywhere, changes nothing', function () {
+            const session = buildSession();
+            const fg = new FrameGroup(5);
+            fg.addInstance('cam0', new Instance([[0, 0]], 0, 'predicted', 0));
+            fg.addInstance('cam0', new Instance([[1, 1]], 1, 'predicted', 0));
+            session.frameGroups.set(5, fg);
+
+            const res = session.propagateIdentitiesToTracks();
+
+            assertEqual(res.tracks, 0, 'no track to make');
+            assertEqual(res.instances, 0, 'no instance changed track');
+            assertDeepEqual(session.tracks, ['t0', 't1'], 'the track list is left as it was');
+            assertDeepEqual(session.frameGroups.get(5).instances.get('cam0').map(function (i) { return i.trackIdx; }), [0, 1],
+                'each instance keeps its track');
+        });
+
+        it('two animals on one raw track: each pose takes its own group\'s identity, and nothing is reported', function () {
+            const session = buildSession();
+            const idA = session.addIdentity('Alice');
+            const idB = session.addIdentity('Bob');
+            // The raw tracker gave both animals track 0 on frame 0; Track All grouped them
+            // apart and marked the shared key ambiguous (-1), as commitTrackedFrame does.
+            const a = new Instance([[0, 0]], 0, 'predicted', 0);
+            const b = new Instance([[5, 5]], 0, 'predicted', 0);
+            const fg = new FrameGroup(0);
+            fg.addInstance('cam0', a);
+            fg.addInstance('cam0', b);
+            session.frameGroups.set(0, fg);
+            const gA = new InstanceGroup(1, idA.id); gA.instances.set('cam0', a);
+            const gB = new InstanceGroup(2, idB.id); gB.instances.set('cam0', b);
+            session.instanceGroups.set(0, [gA, gB]);
+            session.setFrameIdentity(0, 'cam0', 0, -1);
+            // On the next frame the tracker told them apart (Track All records every frame).
+            const fg1 = new FrameGroup(1);
+            fg1.addInstance('cam0', new Instance([[0, 1]], 0, 'predicted', 0));
+            fg1.addInstance('cam0', new Instance([[5, 6]], 1, 'predicted', 0));
+            session.frameGroups.set(1, fg1);
+            session.setFrameIdentity(1, 'cam0', 0, idA.id);
+            session.setFrameIdentity(1, 'cam0', 1, idB.id);
+
+            let res;
+            const warned = warningsDuring(function () { res = session.propagateIdentitiesToTracks(); });
+
+            assertEqual(res.tracks, 2, 'one track per identity');
+            assertEqual(a.trackIdx, session.tracks.indexOf('Alice'), "Alice's pose is on Alice's track");
+            assertEqual(b.trackIdx, session.tracks.indexOf('Bob'), "Bob's pose is on Bob's track");
+            assertEqual(res.ambiguousRawKeys, 0, 'no store row went trackless (there is no store)');
+            assertDeepEqual(warned, [], 'no warning that rows stayed trackless');
         });
     });
 
