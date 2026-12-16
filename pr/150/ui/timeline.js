@@ -8,12 +8,171 @@
  * ES module. Exports `Timeline`.
  */
 
-import { getTrackColor, NULL_ID_COLOR } from './overlays.js';
-import { isCameraTracked } from './settings.js';
+import { getTrackColor, NULL_ID_COLOR } from './overlays.js?v=e3e1fb8881b6';
+import { someValidPoint3d, points3dNodeCount, hasPoint3d } from '../pose/pose-data.js?v=e3e1fb8881b6';
+import { isCameraTracked } from './settings.js?v=e3e1fb8881b6';
+
+/**
+ * Parse a `session.frameIdentityMap` key ("frameIdx:camName:trackIdx") into
+ * its parts. Splits on the FIRST colon for frameIdx and the LAST colon for
+ * trackIdx — camera names aren't guaranteed colon-free, so a naive 3-way
+ * split would misparse one whose name contains ':'. Mirrors the equivalent
+ * inline parsing in `ui/track-identity-ops.js` (`deleteTrackAt`), but uses
+ * `indexOf`/`substring` instead of `split(':')`+`slice`/`join` — this runs
+ * once per entry in `session.frameIdentityMap` on every identity-timeline
+ * rebuild, which can be hundreds of thousands of calls on a large project,
+ * so avoiding the extra array allocations measurably cuts the constant
+ * factor (no behavior change).
+ * @param {string} key
+ * @returns {{frameIdx: number, camName: string, trackIdx: number}|null}
+ */
+function _parseFrameIdentityKey(key) {
+    var i1 = key.indexOf(':');
+    var i2 = key.lastIndexOf(':');
+    if (i1 < 0 || i2 <= i1) return null;
+    var frameIdx = parseInt(key.substring(0, i1), 10);
+    var trackIdx = parseInt(key.substring(i2 + 1), 10);
+    var camName = key.substring(i1 + 1, i2);
+    if (!Number.isFinite(frameIdx) || !Number.isFinite(trackIdx)) return null;
+    return { frameIdx: frameIdx, camName: camName, trackIdx: trackIdx };
+}
 
 // ============================================================================
 // Timeline class
 // ============================================================================
+
+/**
+ * Union of two sorted, non-overlapping run lists, as one sorted list with
+ * adjacent or overlapping runs coalesced. O(|a| + |b|); the inputs are not
+ * modified.
+ * @param {Array<{start:number,end:number}>} a
+ * @param {Array<{start:number,end:number}>} b
+ * @returns {Array<{start:number,end:number}>}
+ */
+function mergeRunLists(a, b) {
+    var merged = [];
+    var last = null;
+    var ai = 0, bi = 0;
+    while (ai < a.length || bi < b.length) {
+        var seg = (bi >= b.length || (ai < a.length && a[ai].start <= b[bi].start))
+            ? a[ai++] : b[bi++];
+        if (last !== null && seg.start <= last.end + 1) {
+            if (seg.end > last.end) last.end = seg.end;
+        } else {
+            last = { start: seg.start, end: seg.end };
+            merged.push(last);
+        }
+    }
+    return merged;
+}
+
+/**
+ * The frames one timeline row covers (a camera's track or identity), added
+ * one frame at a time and kept as runs. Frames normally arrive in ascending
+ * order (the project's groups are walked frame by frame), so `add` only
+ * extends or closes the current run: no per-frame storage. A frame below the
+ * current run (resident frames walked after the groups, a group list not in
+ * frame order) goes to a typed side buffer, folded in by `toSegments`.
+ * Frames are frame indices: integers in [0, 2^31).
+ * @private
+ */
+class _FrameRuns {
+    constructor() {
+        this.n = 0;          // frames added (repeats included); > 0 = the row has data
+        this.runs = [];      // closed runs, ascending
+        this.start = -1;     // the open run (none while start < 0)
+        this.end = -2;
+        this.extra = null;   // Int32Array of out-of-order frames
+        this.nExtra = 0;
+    }
+
+    add(f) {
+        this.n++;
+        var e = this.end;
+        if (f === e) return;                              // repeat
+        if (f === e + 1) { this.end = f; return; }       // extends the run
+        if (f > e) {                                      // a new run
+            if (this.start >= 0) this.runs.push({ start: this.start, end: e });
+            this.start = f;
+            this.end = f;
+            return;
+        }
+        if (this.extra === null) this.extra = new Int32Array(16);
+        else if (this.nExtra === this.extra.length) {
+            var grown = new Int32Array(this.extra.length * 2);
+            grown.set(this.extra);
+            this.extra = grown;
+        }
+        this.extra[this.nExtra++] = f;
+    }
+
+    /** @returns {Array<{start:number,end:number}>} sorted maximal runs (a new array) */
+    toSegments() {
+        var runs = this.runs.slice();
+        if (this.start >= 0) runs.push({ start: this.start, end: this.end });
+        if (this.nExtra === 0) return runs;
+        var frames = this.extra.subarray(0, this.nExtra).slice().sort();   // typed sort: numeric
+        var extraRuns = [];
+        var s = frames[0], e = frames[0];
+        for (var i = 1; i < frames.length; i++) {
+            var f = frames[i];
+            if (f === e) continue;
+            if (f === e + 1) { e = f; continue; }
+            extraRuns.push({ start: s, end: e });
+            s = f; e = f;
+        }
+        extraRuns.push({ start: s, end: e });
+        return mergeRunLists(runs, extraRuns);
+    }
+}
+
+// --- Building the rows in slices ---------------------------------------------
+// The row builders are generators (`_rowBuildSteps`) that pause where a sliced
+// build may hand the thread back; run straight through they are the old builds.
+
+/** A build that never pauses. */
+var NO_SLICES = { due: function () { return false; } };
+
+/** Run steps to the end. */
+function drainSteps(steps) { while (!steps.next().done) { /* run */ } }
+
+/**
+ * How often a sliced build looks at the clock: every `frames` frames of the
+ * group walk, every `fimStretch` per-detection identity entries. Exported so a
+ * test can make them small (the rows do not depend on them).
+ */
+export var rowBuildTuning = { frames: 256, fimStretch: 65536 };
+
+/** A slice of a background row build, in ms (an idle period's time left, at most). */
+var ROW_SLICE_MS = 10;
+
+function nowMs() { return typeof performance !== 'undefined' ? performance.now() : Date.now(); }
+
+/** Run `fn` when the page is idle (or soon, without requestIdleCallback); `fn(deadlineMs)`. */
+function whenIdle(fn) {
+    if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(function (d) {
+            var left = d && typeof d.timeRemaining === 'function' ? d.timeRemaining() : ROW_SLICE_MS;
+            fn(nowMs() + Math.max(1, Math.min(ROW_SLICE_MS, left)));
+        }, { timeout: 1000 });
+    } else {
+        setTimeout(function () { fn(nowMs() + ROW_SLICE_MS); }, 16);
+    }
+}
+
+/**
+ * A stamp of the resident frames (`frameGroups` keys): their count and two sums.
+ * Rows read them, so a build in slices gives up if this changes while it runs.
+ * One pass, no sort and no string: on a fully loaded project every frame is
+ * resident, and this runs at the end of a run.
+ */
+function residentStamp(session) {
+    var n = 0, s1 = 0, s2 = 0;
+    if (session && session.frameGroups) {
+        for (var k of session.frameGroups.keys()) { n++; s1 += k; s2 += (k % 65521) * (k % 65519); }
+    }
+    return n + ':' + s1 + ':' + s2;
+}
 
 export class Timeline {
 
@@ -42,6 +201,13 @@ export class Timeline {
         /** @type {Function|null} */
         this._onFrameChange = options.onFrameChange || null;
 
+        /**
+         * Reads the toolbar's Tracks / Identity coloring (`state.colorByIdentity`)
+         * so track rows wear the same palette as the canvas (`getTrackColor`).
+         * @type {Function|null}
+         */
+        this._getColorByIdentity = options.getColorByIdentity || null;
+
         /** @type {Function|null} */
         this._onRangeSelect = options.onRangeSelect || null;
 
@@ -52,6 +218,9 @@ export class Timeline {
 
         /** Current frame index (0-based) */
         this._currentFrame = 0;
+
+        /** Pending `requestAnimationFrame` id of a coalesced redraw (`_requestRedraw`). */
+        this._redrawRaf = 0;
 
         /** Horizontal zoom level (1 = all frames fit in view) */
         this._zoom = 1;
@@ -205,18 +374,100 @@ export class Timeline {
 
         // --- Create canvas ---------------------------------------------------
 
+        // The wrapper's scroll height is the timeline's FULL content height,
+        // carried by this spacer; the canvas is only a BAND of it around what
+        // is visible (`_placeBand`). It used to be the full content height:
+        // 3,600 x 12,704 device pixels (~183 MB) on a 17-camera, 561-row
+        // project, every redraw rasterizing all of it although the scroll area
+        // shows about a sixth. The band is at most the visible height plus one
+        // margin above and one below, positioned in content coordinates, so
+        // native scrolling still moves it smoothly; a scroll that nears its
+        // edge re-centres it and redraws.
+        /** @type {HTMLDivElement} */
+        this._spacerEl = document.createElement('div');
+        this._spacerEl.className = 'timeline-spacer';
+        this._spacerEl.style.width = '1px';
+        this._spacerEl.style.height = '0';
+        this._spacerEl.style.pointerEvents = 'none';
+        this._trackScrollEl.appendChild(this._spacerEl);
+        // A band edge reached mid-fling shows the wrapper for a frame: make it
+        // read as timeline background rather than a gap.
+        this._trackScrollEl.style.background = this.BG_COLOR;
+
         /** @type {HTMLCanvasElement} */
         this._canvas = document.createElement('canvas');
         this._canvas.style.display = 'block';
-        this._canvas.style.width = '100%';
-        this._canvas.style.height = '100%';
+        this._canvas.style.position = 'absolute';
+        this._canvas.style.left = '0';
+        this._canvas.style.top = '0';
         this._canvas.style.cursor = 'pointer';
-        // Canvas lives inside the scroll wrapper so vertical overflow
-        // produces a scrollbar instead of clipping.
         this._trackScrollEl.appendChild(this._canvas);
+
+        /** The canvas band, in content CSS px: top and height (`_placeBand`). */
+        this._bandTop = 0;
+        this._bandHeight = 0;
+        /** Backing-store scale of the band (devicePixelRatio, clamped under the canvas size cap). */
+        this._effDpr = 1;
 
         /** @type {CanvasRenderingContext2D} */
         this._ctx = this._canvas.getContext('2d');
+
+        // --- Playhead element ------------------------------------------------
+        //
+        // The playhead is the ONLY frame-dependent thing on the timeline, so it
+        // is not painted into the canvas: it is this element, laid over the
+        // canvas inside the scroll wrapper (so it scrolls with the rows) and
+        // moved with a CSS transform. Changing frame repaints nothing.
+        //
+        // It used to be painted, and every frame step redrew the whole canvas
+        // to move it. On a 17-camera, 561-row project that canvas is
+        // 3,600 x 12,704 device pixels, and repainting it on every step of a
+        // held arrow key (30 ms key repeat) outran the GPU at a Retina scale
+        // factor: Chrome's 2D-canvas rate limiter then blocked the page for
+        // 230-450 ms every ~0.6 s, holding stepping to ~19 frames/s
+        // (`CanvasRenderingContext2D::FinalizeFrame` -> "GPU backpressure" in a
+        // trace). It also replaces the playback-only snapshot-and-blit path.
+        //
+        // Same geometry as the old painted playhead: a 2.5 px line from the top
+        // to the label area (`_positionPlayhead`), and a 10 x 6 px triangle
+        // standing on its foot. pointer-events:none, so the canvas keeps every
+        // click, drag and wheel.
+        /** @type {HTMLDivElement} */
+        this._playheadEl = document.createElement('div');
+        this._playheadEl.className = 'timeline-playhead';
+        var _phStyle = this._playheadEl.style;
+        _phStyle.position = 'absolute';
+        _phStyle.left = '0';
+        _phStyle.top = '0';
+        _phStyle.width = '0';
+        _phStyle.height = '0';
+        _phStyle.pointerEvents = 'none';
+        _phStyle.zIndex = '2';
+        _phStyle.willChange = 'transform';
+        _phStyle.display = 'none';
+        this._playheadLineEl = document.createElement('div');
+        var _plStyle = this._playheadLineEl.style;
+        _plStyle.position = 'absolute';
+        _plStyle.left = '-1.25px';
+        _plStyle.top = '0';
+        _plStyle.width = '2.5px';
+        _plStyle.height = '0';
+        _plStyle.background = this.PLAYHEAD_COLOR;
+        this._playheadHeadEl = document.createElement('div');
+        var _pfStyle = this._playheadHeadEl.style;
+        _pfStyle.position = 'absolute';
+        _pfStyle.left = '-5px';
+        _pfStyle.top = '0';
+        _pfStyle.width = '0';
+        _pfStyle.height = '0';
+        _pfStyle.borderLeft = '5px solid transparent';
+        _pfStyle.borderRight = '5px solid transparent';
+        _pfStyle.borderBottom = '6px solid ' + this.PLAYHEAD_COLOR;
+        this._playheadEl.appendChild(this._playheadLineEl);
+        this._playheadEl.appendChild(this._playheadHeadEl);
+        this._trackScrollEl.appendChild(this._playheadEl);
+        /** Line length the playhead element was last laid out for (css px), or null. */
+        this._playheadBottom = null;
 
         // --- Tooltip element -------------------------------------------------
 
@@ -311,6 +562,8 @@ export class Timeline {
         this._canvas.addEventListener('touchmove', this._onTouchMove, { passive: false });
         this._canvas.addEventListener('touchend', this._onTouchEnd);
         this._canvas.addEventListener('contextmenu', this._onContextMenu);
+        this._onTrackScroll = this._handleTrackScroll.bind(this);
+        this._trackScrollEl.addEventListener('scroll', this._onTrackScroll, { passive: true });
 
         // --- ResizeObserver --------------------------------------------------
 
@@ -327,15 +580,143 @@ export class Timeline {
     // -----------------------------------------------------------------------
 
     /**
-     * Update the current frame indicator.
-     * @param {number} frameIdx
+     * Fit the canvas to the band of content around the visible rows: from one
+     * margin above the scroll position to one margin below the visible
+     * bottom (margin = the visible height, at least 256 px), clamped to the
+     * content. Reallocates the backing store only when the band's pixel size
+     * changes (or `force`), positions the canvas at the band's top, and sets
+     * the context transform so drawing stays in CONTENT coordinates —
+     * anything outside the band is simply clipped. Returns whether the band
+     * moved or resized (the caller then redraws).
+     *
+     * Browsers cap a <canvas> backing store at ~32767px per side; setting a
+     * canvas larger fails to allocate and renders as the broken-canvas "sad
+     * face". The band is rarely that tall now, but the ratio is still scaled
+     * down to stay under the cap (CSS size unchanged; only backing resolution
+     * drops).
+     *
+     * @param {boolean} [force]
+     * @returns {boolean}
+     * @private
      */
-    setCurrentFrame(frameIdx) {
+    _placeBand(force) {
+        var w = this._cssWidth || 0, h = this._cssHeight || 0;
+        var viewH = Math.max(0, this._viewHeight || 0);
+        var margin = Math.max(viewH, 256);
+        var bandH = Math.min(h, viewH + 2 * margin);
+        var scrollTop = this._trackScrollEl ? (this._trackScrollEl.scrollTop || 0) : 0;
+        var bandTop = Math.max(0, Math.min(Math.round(scrollTop - margin), Math.max(0, h - bandH)));
+        var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+        var MAX_CANVAS = 32000;
+        var effDpr = dpr;
+        if (w > 0 && w * effDpr > MAX_CANVAS) effDpr = MAX_CANVAS / w;
+        if (bandH > 0 && bandH * effDpr > MAX_CANVAS) effDpr = MAX_CANVAS / bandH;
+        var pw = Math.max(1, Math.floor(w * effDpr)), ph = Math.max(1, Math.floor(bandH * effDpr));
+        var resized = force || this._canvas.width !== pw || this._canvas.height !== ph || this._effDpr !== effDpr;
+        var moved = bandTop !== this._bandTop;
+        if (!resized && !moved) return false;
+        if (this._canvas.width !== pw) this._canvas.width = pw;
+        if (this._canvas.height !== ph) this._canvas.height = ph;
+        if (resized) this._canvas.style.height = bandH + 'px';
+        if (moved || resized) this._canvas.style.top = bandTop + 'px';
+        this._bandTop = bandTop;
+        this._bandHeight = bandH;
+        this._effDpr = effDpr;
+        // (Re)set every time: assigning width/height resets the context state.
+        this._ctx.setTransform(effDpr, 0, 0, effDpr, 0, -bandTop * effDpr);
+        return true;
+    }
+
+    /**
+     * The track area scrolled: if the visible rows come within half a margin
+     * of the band's edge, move the band and redraw it. Scrolling inside the
+     * band costs nothing — the canvas scrolls natively with the content.
+     * @private
+     */
+    _handleTrackScroll() {
+        var h = this._cssHeight || 0;
+        if (!h) return;
+        var viewH = Math.max(0, this._viewHeight || 0);
+        var half = Math.max(viewH, 256) / 2;
+        var top = this._trackScrollEl.scrollTop || 0;
+        var needTop = Math.max(0, top - half), needBottom = Math.min(h, top + viewH + half);
+        if (needTop >= this._bandTop && needBottom <= this._bandTop + this._bandHeight) return;
+        if (this._placeBand(false)) this.redraw();
+    }
+
+    /**
+     * Update the current frame indicator.
+     *
+     * Only the playhead depends on the current frame, and it is a positioned
+     * element rather than part of the canvas (see the constructor), so this
+     * moves it and repaints nothing — unless following the frame scrolls the
+     * visible window (zoomed in, frame off screen), which moves the track bars
+     * and markers too and so redraws the canvas.
+     *
+     * `opts.playback` (passed by `ui/rendering.js` while video plays) is
+     * accepted and no longer changes anything: playback used to need its own
+     * snapshot-and-blit fast path because every call repainted the canvas.
+     *
+     * @param {number} frameIdx
+     * @param {{playback?: boolean}} [opts]
+     */
+    setCurrentFrame(frameIdx, opts) {
         frameIdx = this._clampFrame(frameIdx);
         if (frameIdx === this._currentFrame) return;
         this._currentFrame = frameIdx;
+        var prevScroll = this._scrollFrame;
         this._ensureFrameVisible(frameIdx);
-        this.redraw();
+        if (this._scrollFrame !== prevScroll) { this.redraw(); return; }
+        this._positionPlayhead();
+    }
+
+    /**
+     * Lay the playhead element out at `_currentFrame`: a CSS transform for the
+     * position (compositor-only), and — only when the layout changed — the
+     * line's length and the triangle's top. Hidden when the frame is outside
+     * the visible window, exactly where the painted playhead used to be
+     * skipped. Called by `redraw()` (layout may have changed) and by
+     * `setCurrentFrame` (only the frame did).
+     * @private
+     */
+    _positionPlayhead() {
+        var el = this._playheadEl;
+        if (!el) return;
+        var H = this._cssHeight || 0;
+        var x = this._frameToX(this._currentFrame + 0.5);
+        if (!H || !(x >= this.LEFT_MARGIN - 2) || x > this._cssWidth - this.RIGHT_PADDING + 2) {
+            if (el.style.display !== 'none') el.style.display = 'none';
+            return;
+        }
+        // Down to the top of the label area, or the bottom of the canvas when
+        // labels are hidden — the painted playhead's rule.
+        var layout = this._layout || { labelAreaTop: H - this.LABEL_AREA_HEIGHT, showLabels: true };
+        var lineBottom = layout.showLabels ? layout.labelAreaTop : H;
+        if (this._playheadBottom !== lineBottom) {
+            this._playheadBottom = lineBottom;
+            this._playheadLineEl.style.height = lineBottom + 'px';
+            this._playheadHeadEl.style.top = (lineBottom - 6) + 'px';
+        }
+        el.style.transform = 'translateX(' + x + 'px)';
+        if (el.style.display !== 'block') el.style.display = 'block';
+    }
+
+    /**
+     * Redraw on the next animation frame, coalescing however many requests
+     * arrive before it. For a change to the timeline's data that is not itself
+     * followed by a redraw (`setFrameModified`): frame steps no longer repaint
+     * the canvas, so nothing else would show it. Synchronous where there is no
+     * `requestAnimationFrame`.
+     * @private
+     */
+    _requestRedraw() {
+        if (typeof requestAnimationFrame !== 'function') { this.redraw(); return; }
+        if (this._redrawRaf) return;
+        var self = this;
+        this._redrawRaf = requestAnimationFrame(function () {
+            self._redrawRaf = 0;
+            self.redraw();
+        });
     }
 
     /**
@@ -353,6 +734,7 @@ export class Timeline {
             return;
         }
 
+        this._staleRows = false;
         this._rebuildSegments(session);
         this._buildFrameMarkers(session);
         // Initial-load sizing: `setData` is the "new project/session
@@ -409,7 +791,6 @@ export class Timeline {
      * number labels at the bottom remain visible as long as possible.
      */
     resize() {
-        var dpr = window.devicePixelRatio || 1;
         var rect = this._container.getBoundingClientRect();
         var w = Math.round(rect.width);
 
@@ -431,24 +812,15 @@ export class Timeline {
         var h = Math.max(natural, availableH);
         if (h < 0) h = 0;
 
-        // Browsers cap a <canvas> backing store at ~32767px per side; setting a
-        // canvas larger fails to allocate and the element renders as the broken-
-        // canvas "sad face". A tall timeline (e.g. 8 views × their tracks/
-        // identities) makes h*dpr exceed that. Scale the backing-store device
-        // ratio down just enough to stay under the cap — CSS size (style.width/
-        // height) and scroll are unchanged, so only backing resolution drops,
-        // and only when the timeline is extremely tall.
-        var MAX_CANVAS = 32000;
-        var effDpr = dpr;
-        if (w > 0 && w * effDpr > MAX_CANVAS) effDpr = MAX_CANVAS / w;
-        if (h > 0 && h * effDpr > MAX_CANVAS) effDpr = MAX_CANVAS / h;
-        this._canvas.width = Math.max(1, Math.floor(w * effDpr));
-        this._canvas.height = Math.max(1, Math.floor(h * effDpr));
+        // The spacer carries the full content height (the wrapper's scroll
+        // height, so scrolling is unchanged); the canvas covers only a band
+        // of it (`_placeBand`).
+        this._spacerEl.style.height = h + 'px';
         this._canvas.style.width = w + 'px';
-        this._canvas.style.height = h + 'px';
-        this._ctx.setTransform(effDpr, 0, 0, effDpr, 0, 0);
         this._cssWidth = w;
         this._cssHeight = h;
+        this._viewHeight = availableH;
+        this._placeBand(true);
         this._clampScroll();
         this._scrollbarTrack.style.left = this.LEFT_MARGIN + 'px';
         this._scrollbarTrack.style.right = this.RIGHT_PADDING + 'px';
@@ -574,9 +946,10 @@ export class Timeline {
         const H = this._cssHeight;
         if (!W || !H) return;
 
-        // --- Background ---
+        // --- Background (the band; everything below draws in content
+        // coordinates and the canvas clips it to the band) ---
         ctx.fillStyle = this.BG_COLOR;
-        ctx.fillRect(0, 0, W, H);
+        ctx.fillRect(0, this._bandTop, W, this._bandHeight || H);
 
         // --- Compute layout (applies collapse priority) ---
         const layout = this._computeLayout(H);
@@ -627,8 +1000,8 @@ export class Timeline {
             ctx.fillRect(x0, 0, x1 - x0, H);
         }
 
-        // --- Current frame playhead ---
-        this._drawPlayhead(ctx, H);
+        // --- Current frame playhead: an element, not paint (see the constructor) ---
+        this._positionPlayhead();
 
         // --- Scrollbar ---
         this._updateScrollbar();
@@ -638,6 +1011,8 @@ export class Timeline {
      * Destroy the timeline: remove event listeners, observer, and DOM elements.
      */
     destroy() {
+        if (this._redrawRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this._redrawRaf);
+        this._redrawRaf = 0;
         this._canvas.removeEventListener('mousedown', this._onMouseDown);
         this._canvas.removeEventListener('mousemove', this._onMouseMove);
         window.removeEventListener('mouseup', this._onMouseUp);
@@ -647,6 +1022,7 @@ export class Timeline {
         this._canvas.removeEventListener('touchmove', this._onTouchMove);
         this._canvas.removeEventListener('touchend', this._onTouchEnd);
         this._canvas.removeEventListener('contextmenu', this._onContextMenu);
+        if (this._trackScrollEl) this._trackScrollEl.removeEventListener('scroll', this._onTrackScroll);
         this._resizeObserver.disconnect();
         // Canvas now lives inside _trackScrollEl, not directly on the
         // container. Remove the wrapper (which carries the canvas with it).
@@ -672,47 +1048,13 @@ export class Timeline {
      * @private
      */
     _buildTrackSegments(session) {
+        drainSteps(this._trackSegmentSteps(session, NO_SLICES));
+    }
+
+    /** `_buildTrackSegments` as steps: pauses (yields) when `slicer.due()`, for a build in slices. */
+    *_trackSegmentSteps(session, slicer) {
         this._trackSegments = [];
         this._trackNames = [];
-
-        // Find max track index across all data (not just session.tracks.length,
-        // which may be stale if tracks were added dynamically)
-        var maxTrackIdx = session.tracks ? session.tracks.length - 1 : -1;
-        if (session.trackOccupancy) {
-            for (var [, occ] of session.trackOccupancy) {
-                if (occ.nTracks - 1 > maxTrackIdx) maxTrackIdx = occ.nTracks - 1;
-            }
-        }
-        if (session.instanceGroups) {
-            for (var [_fi, grps] of session.instanceGroups) {
-                for (var _gi = 0; _gi < grps.length; _gi++) {
-                    // Use per-instance trackIdx, not group.identityId, which
-                    // can drift — swapAssignTrack updates trackIdx on each
-                    // instance but `group.identityId` is only set for the
-                    // group the dropdown was changed on, at the moment of
-                    // the change.
-                    for (var [, _inst] of grps[_gi].instances) {
-                        if (_inst.trackIdx != null && _inst.trackIdx > maxTrackIdx) {
-                            maxTrackIdx = _inst.trackIdx;
-                        }
-                    }
-                }
-            }
-        }
-        for (var [_fi2, fg] of session.frameGroups) {
-            for (var [_cn, insts] of fg.instances) {
-                for (var _ii = 0; _ii < insts.length; _ii++) {
-                    if (insts[_ii].trackIdx > maxTrackIdx) maxTrackIdx = insts[_ii].trackIdx;
-                }
-            }
-            for (var [_cn2, ulList] of fg.unlinkedInstances) {
-                for (var _ui = 0; _ui < ulList.length; _ui++) {
-                    if (ulList[_ui].instance.trackIdx > maxTrackIdx) maxTrackIdx = ulList[_ui].instance.trackIdx;
-                }
-            }
-        }
-
-        var numTracks = maxTrackIdx + 1;
 
         // Collect camera names. When the session has been annotated with
         // `_uploadedCameras` (set by session-loader / slp-import after video
@@ -724,10 +1066,26 @@ export class Timeline {
             cameraNames = cameraNames.filter(function (n) { return allowed.has(n); });
         }
 
-        // When no tracks exist but the session has cameras with uploaded
-        // videos, fall through into the camera loop below so each camera
-        // still gets an empty-row placeholder. The early-return removed.
-        if (numTracks === 0 && cameraNames.length === 0) return;
+        // Rows exist only per camera; with no camera there is nothing to build.
+        // (When no tracks exist but cameras do, the camera loop below still
+        // gives each camera an empty-row placeholder.)
+        if (cameraNames.length === 0) return;
+
+        // This runs after every whole-project run (Track All, Triangulate
+        // All, ...) on projects with ~500k groups x 8 cameras, in one task,
+        // so the per-member work is kept to an index lookup and an int
+        // append: frames go into a typed buffer per (camera, track)
+        // (`_FrameRuns`), never a Set or a string key per member.
+        var camIndex = new Map();   // camera name -> its first index in cameraNames
+        for (var cix = 0; cix < cameraNames.length; cix++) {
+            if (!camIndex.has(cameraNames[cix])) camIndex.set(cameraNames[cix], cix);
+        }
+        var camRuns = [];   // per camera: Map<trackIdx, _FrameRuns>
+        var camOcc = [];    // per camera: Map<trackIdx, [{start,end}]> (occupancy)
+        for (var cix2 = 0; cix2 < cameraNames.length; cix2++) {
+            camRuns.push(new Map());
+            camOcc.push(new Map());
+        }
 
         // --- Build segments from track occupancy (lazy H5 / SLP sessions) ---
         // Occupancy is a static "as-loaded" prediction grid. Once a frame
@@ -737,45 +1095,44 @@ export class Timeline {
         // frames the live `fg.instances` data is authoritative. We skip
         // those frames when building occupancy segments; otherwise the
         // old track's bar would persist even after reassignment.
-        var materializedFrames = new Set();
-        if (session.frameGroups) {
-            for (var [_mfIdx] of session.frameGroups) materializedFrames.add(_mfIdx);
-        }
-        var occSegmentMap = {};  // "trackIdx:camName" -> [{start, end}, ...]
-        if (session.trackOccupancy) {
-            // Sorted materialized-frame array (built once) for the sparse branch's
-            // segment splitting.
-            var sortedMat = null;
+        if (session.trackOccupancy && session.trackOccupancy.size > 0) {
+            var materializedFrames = [];
+            if (session.frameGroups) {
+                for (var [_mfIdx] of session.frameGroups) materializedFrames.push(_mfIdx);
+            }
+            // Sorted materialized frames (built once): the sparse branch
+            // splits its runs at them; the dense branch marks them in a mask.
+            var sortedMat = materializedFrames.sort(function (a, b) { return a - b; });
             for (var oci = 0; oci < cameraNames.length; oci++) {
                 var occCam = cameraNames[oci];
+                if (camIndex.get(occCam) !== oci) continue;   // a repeated name reads the first one's
                 var occ = session.trackOccupancy.get(occCam);
                 if (!occ) continue;
+                var occOut = camOcc[oci];
                 if (occ.sparse) {
                     // Sparse (lazy `.slp`): per-track run-segments are precomputed.
                     // Subtract materialized frames — for those the live fg.instances
                     // data below is authoritative (track may have been reassigned).
-                    if (sortedMat === null) {
-                        sortedMat = materializedFrames.size > 0
-                            ? Array.from(materializedFrames).sort(function (a, b) { return a - b; })
-                            : [];
-                    }
                     if (occ.segments) {
                         for (var occEnt of occ.segments) {
-                            var occTrS = occEnt[0];
                             var segs = occEnt[1];
                             if (!segs || segs.length === 0) continue;
                             var subd = this._subtractFramesFromSegments(segs, sortedMat);
-                            if (subd.length > 0) occSegmentMap[occTrS + ':' + occCam] = subd;
+                            if (subd.length > 0) occOut.set(occEnt[0], subd);
                         }
                     }
                     continue;
+                }
+                var matMask = new Uint8Array(occ.nFrames);
+                for (var mk = 0; mk < sortedMat.length; mk++) {
+                    var mf = sortedMat[mk];
+                    if (mf >= 0 && mf < occ.nFrames) matMask[mf] = 1;
                 }
                 for (var occTr = 0; occTr < occ.nTracks; occTr++) {
                     var occSegments = [];
                     var occStart = -1;
                     for (var occFi = 0; occFi < occ.nFrames; occFi++) {
-                        var present = occ.data[occFi * occ.nTracks + occTr]
-                            && !materializedFrames.has(occFi);
+                        var present = occ.data[occFi * occ.nTracks + occTr] && !matMask[occFi];
                         if (present) {
                             if (occStart < 0) occStart = occFi;
                         } else {
@@ -786,16 +1143,20 @@ export class Timeline {
                         }
                     }
                     if (occStart >= 0) occSegments.push({ start: occStart, end: occ.nFrames - 1 });
-                    if (occSegments.length > 0) {
-                        occSegmentMap[occTr + ':' + occCam] = occSegments;
-                    }
+                    if (occSegments.length > 0) occOut.set(occTr, occSegments);
+                    if (slicer.due()) yield;
                 }
             }
         }
 
-        // --- Build per-track-per-camera frame sets from frameGroups/instanceGroups ---
-        // key: "trackIdx:camName" → Set<frameIdx>
-        var trackCamFrames = {};
+        // --- Per-track-per-camera frames from instanceGroups/frameGroups ---
+        // A member counts when its trackIdx is a track (>= 0); null/undefined
+        // never does. Members on cameras without a row are skipped.
+        function addFrame(ci, t, frameIdx) {
+            var runs = camRuns[ci].get(t);
+            if (runs === undefined) { runs = new _FrameRuns(); camRuns[ci].set(t, runs); }
+            runs.add(frameIdx);
+        }
 
         // Scan grouped instances (instanceGroups). Key off each member's
         // actual `trackIdx`, not `group.identityId`. swapAssignTrack only
@@ -804,16 +1165,26 @@ export class Timeline {
         // the new one — using identityId here would phantom-draw the new
         // track's bar across the past frames too.
         if (session.instanceGroups) {
-            for (var [frameIdx, groups] of session.instanceGroups) {
-                for (var gi = 0; gi < groups.length; gi++) {
-                    for (var [camName, gInst] of groups[gi].instances) {
-                        var gt = gInst && gInst.trackIdx != null ? gInst.trackIdx : -1;
-                        if (gt < 0) continue;
-                        var key = gt + ':' + camName;
-                        if (!trackCamFrames[key]) trackCamFrames[key] = new Set();
-                        trackCamFrames[key].add(frameIdx);
-                    }
-                }
+            // Map.forEach, not for...of: destructuring each member entry
+            // allocated a [camera, instance] pair per member (~400 MB of
+            // short-lived garbage per build on the large project).
+            var memberFrame = 0;
+            var visitMember = function (gInst, camName) {
+                if (!gInst) return;
+                var gt = gInst.trackIdx;
+                if (gt == null || !(gt >= 0)) return;
+                var gci = camIndex.get(camName);
+                if (gci === undefined) return;
+                addFrame(gci, gt, memberFrame);
+            };
+            // In the Map's frame order, by key (no entry pair per frame), pausing
+            // every 256 frames when the build is sliced.
+            var igKeys = session.instanceGroups.keys(), walked = 0;
+            for (var igNext = igKeys.next(); !igNext.done; igNext = igKeys.next()) {
+                memberFrame = igNext.value;
+                var igGroups = session.instanceGroups.get(memberFrame);
+                for (var gi = 0; gi < igGroups.length; gi++) igGroups[gi].instances.forEach(visitMember);
+                if (++walked % rowBuildTuning.frames === 0 && slicer.due()) yield;
             }
         }
 
@@ -821,39 +1192,25 @@ export class Timeline {
         for (var [frameIdx2, fg] of session.frameGroups) {
             // Linked instances (fg.instances)
             for (var [camName2, instances] of fg.instances) {
+                var lci = camIndex.get(camName2);
+                if (lci === undefined) continue;
                 for (var i = 0; i < instances.length; i++) {
                     var t = instances[i].trackIdx;
-                    if (t >= 0) {
-                        var key2 = t + ':' + camName2;
-                        if (!trackCamFrames[key2]) trackCamFrames[key2] = new Set();
-                        trackCamFrames[key2].add(frameIdx2);
-                    }
+                    if (t == null || !(t >= 0)) continue;
+                    addFrame(lci, t, frameIdx2);
                 }
             }
             // Unlinked instances (fg.unlinkedInstances)
             for (var [camName3, ulList] of fg.unlinkedInstances) {
+                var uci = camIndex.get(camName3);
+                if (uci === undefined) continue;
                 for (var u = 0; u < ulList.length; u++) {
                     var t2 = ulList[u].instance.trackIdx;
-                    if (t2 >= 0) {
-                        var key3 = t2 + ':' + camName3;
-                        if (!trackCamFrames[key3]) trackCamFrames[key3] = new Set();
-                        trackCamFrames[key3].add(frameIdx2);
-                    }
+                    if (t2 == null || !(t2 >= 0)) continue;
+                    addFrame(uci, t2, frameIdx2);
                 }
             }
         }
-
-        // Collect all track indices from any source (occupancy or frameGroups)
-        var allTrackIndices = new Set();
-        for (var tcfKey in trackCamFrames) {
-            var colonPos = tcfKey.indexOf(':');
-            if (colonPos > 0) allTrackIndices.add(parseInt(tcfKey.substring(0, colonPos)));
-        }
-        for (var occMapKey in occSegmentMap) {
-            var oColon = occMapKey.indexOf(':');
-            if (oColon > 0) allTrackIndices.add(parseInt(occMapKey.substring(0, oColon)));
-        }
-        var sortedTrackIndices = Array.from(allTrackIndices).sort(function(a, b) { return a - b; });
 
         // Build segments ordered by camera then track (view-first layout).
         // For each camera, count how many real track rows it produces; if
@@ -862,29 +1219,35 @@ export class Timeline {
         var rowCap = this.MAX_TRACK_ROWS_PER_CAMERA;
         for (var ci = 0; ci < cameraNames.length; ci++) {
             var camRowsBefore = this._trackSegments.length;
+            var slot = camIndex.get(cameraNames[ci]);
+            var runsByTrack = camRuns[slot];
+            var occByTrack = camOcc[slot];
+
+            // Track indices with data on this camera, ascending.
+            var camTracks = [];
+            for (var [rt] of runsByTrack) camTracks.push(rt);
+            for (var [ot] of occByTrack) if (!runsByTrack.has(ot)) camTracks.push(ot);
+            camTracks.sort(function (a, b) { return a - b; });
 
             // 1. Collect every candidate track row for this camera (in track-index
             //    order) with its first-appearance frame, used only to rank for the cap.
             var candidates = [];
-            for (var ti = 0; ti < sortedTrackIndices.length; ti++) {
-                var t3 = sortedTrackIndices[ti];
-                var camKey = t3 + ':' + cameraNames[ci];
-                var frameSet = trackCamFrames[camKey];
-                var occSegs = occSegmentMap[camKey];
+            for (var ti = 0; ti < camTracks.length; ti++) {
+                var t3 = camTracks[ti];
+                var runs3 = runsByTrack.get(t3);
+                var occSegs = occByTrack.get(t3);
 
                 var segments;
-                if (occSegs && (!frameSet || frameSet.size === 0)) {
+                if (!runs3) {
                     // Only occupancy data — fast path, use segments directly
                     segments = occSegs;
-                } else if (!occSegs && frameSet && frameSet.size > 0) {
+                } else if (!occSegs) {
                     // Only frameGroup/instanceGroup frames
-                    segments = this._framesToSegments(frameSet);
-                } else if (occSegs && frameSet && frameSet.size > 0) {
-                    // Both — merge occupancy segments with fg frames without
-                    // expanding occupancy into a full frame set (memory-efficient).
-                    segments = this._mergeSegmentsWithFrames(occSegs, frameSet);
+                    segments = runs3.toSegments();
                 } else {
-                    continue;
+                    // Both — merge occupancy segments with the frames' runs
+                    // without expanding occupancy into frames.
+                    segments = this._mergeSegmentLists(occSegs, runs3.toSegments());
                 }
 
                 if (!segments || segments.length === 0) continue;
@@ -922,8 +1285,8 @@ export class Timeline {
                 var trackName = session.tracks[ct] || ('track_' + ct);
                 // The "No ID" track is the null track → same gray the ID panel
                 // uses for its "No ID" row.
-                var color = (session.isNoIdTrack && session.isNoIdTrack(ct))
-                    ? NULL_ID_COLOR : getTrackColor(ct);
+                var noIdTrack = !!(session.isNoIdTrack && session.isNoIdTrack(ct));
+                var color = noIdTrack ? NULL_ID_COLOR : getTrackColor(ct, this._colorByIdentity());
 
                 this._trackSegments.push({
                     trackIdx: ct,
@@ -933,6 +1296,7 @@ export class Timeline {
                     trackName: trackName,
                     treeRole: 'middle', // assigned in finalizeTreeRoles pass
                     _isTrack: true,     // marker for visibility filter (Block 2)
+                    _trackColored: !noIdTrack,   // recolored by recolorTracks()
                 });
                 this._trackNames.push(''); // placeholder, finalized below
             }
@@ -1029,48 +1393,17 @@ export class Timeline {
     }
 
     /**
-     * Merge an existing sorted non-overlapping segment list with a set of extra
-     * frames, returning a new sorted non-overlapping segment list. Does NOT
-     * expand the input segments into a full frame Set, so the memory cost is
-     * O(|segments| + |extraFrames|) rather than O(total frames covered).
+     * Union of two sorted, non-overlapping segment lists, as one sorted list
+     * with adjacent or overlapping segments coalesced. O(|a| + |b|); the
+     * inputs are not modified.
      *
-     * @param {Array<{start:number,end:number}>} segments - sorted, non-overlapping
-     * @param {Set<number>} extraFrameSet
+     * @param {Array<{start:number,end:number}>} a
+     * @param {Array<{start:number,end:number}>} b
      * @returns {Array<{start:number,end:number}>}
      * @private
      */
-    _mergeSegmentsWithFrames(segments, extraFrameSet) {
-        var extras = Array.from(extraFrameSet).sort(function (a, b) { return a - b; });
-        var extraSegs = [];
-        for (var i = 0; i < extras.length; i++) {
-            extraSegs.push({ start: extras[i], end: extras[i] });
-        }
-
-        // Merge two sorted segment lists by start
-        var all = [];
-        var ai = 0, bi = 0;
-        while (ai < segments.length && bi < extraSegs.length) {
-            if (segments[ai].start <= extraSegs[bi].start) {
-                all.push(segments[ai++]);
-            } else {
-                all.push(extraSegs[bi++]);
-            }
-        }
-        while (ai < segments.length) all.push(segments[ai++]);
-        while (bi < extraSegs.length) all.push(extraSegs[bi++]);
-
-        // Coalesce adjacent/overlapping segments
-        if (all.length === 0) return [];
-        var merged = [{ start: all[0].start, end: all[0].end }];
-        for (var k = 1; k < all.length; k++) {
-            var last = merged[merged.length - 1];
-            if (all[k].start <= last.end + 1) {
-                if (all[k].end > last.end) last.end = all[k].end;
-            } else {
-                merged.push({ start: all[k].start, end: all[k].end });
-            }
-        }
-        return merged;
+    _mergeSegmentLists(a, b) {
+        return mergeRunLists(a, b);
     }
 
     /**
@@ -1090,8 +1423,7 @@ export class Timeline {
         if (!session.instanceGroups) return false;
         for (var [, grps] of session.instanceGroups) {
             for (var gi = 0; gi < grps.length; gi++) {
-                var pts = grps[gi].points3d;
-                if (pts && pts.some(function (p) { return p != null; })) return true;
+                if (someValidPoint3d(grps[gi].points3d)) return true;
             }
         }
         return false;
@@ -1114,7 +1446,7 @@ export class Timeline {
         for (var [frameIdx, groups] of session.instanceGroups) {
             for (var gi = 0; gi < groups.length; gi++) {
                 var g = groups[gi];
-                if (!g.points3d || !g.points3d.some(function (p) { return p != null; })) continue;
+                if (!someValidPoint3d(g.points3d)) continue;
                 var id = g.identityId;
                 if (id == null) continue;
                 if (!idFrames[id]) { idFrames[id] = new Set(); idOrder.push(id); }
@@ -1129,11 +1461,12 @@ export class Timeline {
             this._trackSegments.push({
                 trackIdx: idv,
                 cameraName: CAM,
-                color: getTrackColor(idv),
+                color: getTrackColor(idv, this._colorByIdentity()),
                 segments: this._framesToSegments(idFrames[idv]),
                 trackName: name,
                 treeRole: 'middle',
                 _isIdentity: true,
+                _trackColored: true,
             });
             this._trackNames.push('');
         }
@@ -1148,10 +1481,23 @@ export class Timeline {
     }
 
     _rebuildSegments(session) {
+        // A rebuild here supersedes any build in slices (it would swap in older rows).
+        this._cancelBackgroundRows();
+        this._staleRows = false;
+        drainSteps(this._rowBuildSteps(session, NO_SLICES));
+        this._finishRows(session);
+    }
+
+    /**
+     * The rows' build (`_trackSegments` / `_trackNames`, per display mode), as
+     * steps that pause (yield) when `slicer.due()`. Writes only those two
+     * fields, so a build in slices can run on a scratch object (`_startBackgroundRows`).
+     */
+    *_rowBuildSteps(session, slicer) {
         if (this._is3DPointsProject(session)) {
             this._build3DPointsSegments(session);
         } else if (this._displayMode === 'identities') {
-            this._buildIdentitySegments(session);
+            yield* this._identitySegmentSteps(session, slicer);
         } else if (this._displayMode === 'both') {
             // Build tracks then identities, then interleave by camera so
             // each camera's rows are contiguous in the row list. Without
@@ -1159,11 +1505,11 @@ export class Timeline {
             // [tracks_camA, tracks_camB, identities_camA, identities_camB]
             // which produces 4 camera groups (camA, camB, camA, camB) and
             // breaks the Block 1 tree grouping.
-            this._buildTrackSegments(session);
+            yield* this._trackSegmentSteps(session, slicer);
             var trackSegs = this._trackSegments;
             this._trackSegments = [];
             this._trackNames = [];
-            this._buildIdentitySegments(session);
+            yield* this._identitySegmentSteps(session, slicer);
             var idSegs = this._trackSegments;
 
             // Group rows by camera, preserving the camera order from the
@@ -1207,9 +1553,12 @@ export class Timeline {
                 }
             }
         } else {
-            this._buildTrackSegments(session);
+            yield* this._trackSegmentSteps(session, slicer);
         }
+    }
 
+    /** After the rows' build, on the timeline itself: visibility filter, tree grouping, label margin. */
+    _finishRows(session) {
         // --- Block 2 (Prompt 4): apply per-session visibility filter.
         // Drops rows whose camera / track / identity is in the session's
         // hidden Sets. Runs unconditionally (no-op when all sets are
@@ -1613,6 +1962,11 @@ export class Timeline {
      * @private
      */
     _buildIdentitySegments(session) {
+        drainSteps(this._identitySegmentSteps(session, NO_SLICES));
+    }
+
+    /** `_buildIdentitySegments` as steps: pauses (yields) when `slicer.due()`, for a build in slices. */
+    *_identitySegmentSteps(session, slicer) {
         this._trackSegments = [];
         this._trackNames = [];
 
@@ -1626,14 +1980,39 @@ export class Timeline {
         }
         var hasIdentities = !!(session.identities && session.identities.length > 0);
 
-        // Build identity -> camName -> Set<frameIdx>
-        var idCamFrames = {};  // "identityId:camName" -> Set<frameIdx>
-        // Frames the tracker explicitly marked as "no identity" (-1) get a
-        // gray "No ID" row per camera, keyed under this sentinel prefix.
-        var NO_ID_KEY = '__noid__';
+        // Per camera: identity id -> its frames, and the frames the tracker
+        // explicitly marked as "no identity" (-1), which get a gray "No ID"
+        // row. The fallback pass below visits every frameIdentityMap entry
+        // (~4M after Track All on a large project) in one task, so frames go
+        // into typed buffers (`_FrameRuns`), never a string key + Set entry
+        // per detection.
+        var camSlot = new Map();   // camera name -> its first index in cameraNames
+        var idRuns = [], noIdRuns = [];
+        for (var cs = 0; cs < cameraNames.length; cs++) {
+            if (!camSlot.has(cameraNames[cs])) camSlot.set(cameraNames[cs], cs);
+            idRuns.push(new Map());
+            noIdRuns.push(new _FrameRuns());
+        }
+        function addIdentityFrame(camName, identityId, frameIdx) {
+            var slot = camSlot.get(camName);
+            if (slot === undefined) return;
+            var runs = idRuns[slot].get(identityId);
+            if (runs === undefined) { runs = new _FrameRuns(); idRuns[slot].set(identityId, runs); }
+            runs.add(frameIdx);
+        }
+        function addNoIdFrame(camName, frameIdx) {
+            var slot = camSlot.get(camName);
+            if (slot !== undefined) noIdRuns[slot].add(frameIdx);
+        }
 
         if (hasIdentities) {
+            // Pass 1: materialized frames (session.frameGroups) — AUTHORITATIVE.
+            // Live per-instance data always wins over the fallback below (a
+            // frame's instance may have been deleted/reassigned since the
+            // fallback source was written).
+            var materializedFrames = new Set();
             for (var [frameIdx, fg] of session.frameGroups) {
+                materializedFrames.add(frameIdx);
                 // Grouped instances
                 for (var [camName, instances] of fg.instances) {
                     for (var i = 0; i < instances.length; i++) {
@@ -1641,33 +2020,67 @@ export class Timeline {
                         if (idId == null) {
                             if (session.isExplicitNoIdentity &&
                                 session.isExplicitNoIdentity(camName, instances[i].trackIdx, frameIdx)) {
-                                var nKey = NO_ID_KEY + ':' + camName;
-                                if (!idCamFrames[nKey]) idCamFrames[nKey] = new Set();
-                                idCamFrames[nKey].add(frameIdx);
+                                addNoIdFrame(camName, frameIdx);
                             }
                             continue;
                         }
-                        var segKey = idId + ':' + camName;
-                        if (!idCamFrames[segKey]) idCamFrames[segKey] = new Set();
-                        idCamFrames[segKey].add(frameIdx);
+                        addIdentityFrame(camName, idId, frameIdx);
                     }
                 }
-                // Unlinked instances
+                // Unlinked instances. Resolved with the UNLINKED resolver, not
+                // the track-keyed one: a TRACKLESS ungrouped instance keeps its
+                // identity on the instance (`Instance.identityId`, stamped by
+                // `unlinkGroup` — a null track cannot be keyed in
+                // frameIdentityMap; luc3d #201). Asking `getIdentityIdForTrack`
+                // for a null track reads the shared per-camera "-1" slot
+                // instead, so every trackless ungrouped detection was missing
+                // from the ID timeline even though the canvas and the Ungrouped
+                // Instances row both showed its identity.
                 for (var [camName2, ulList] of fg.unlinkedInstances) {
                     for (var u = 0; u < ulList.length; u++) {
-                        var idId2 = session.getIdentityIdForTrack(camName2, ulList[u].instance.trackIdx, frameIdx);
+                        var idId2 = session.getIdentityIdForUnlinkedInstance(
+                            camName2, ulList[u].instance, frameIdx);
                         if (idId2 == null) {
                             if (session.isExplicitNoIdentity &&
                                 session.isExplicitNoIdentity(camName2, ulList[u].instance.trackIdx, frameIdx)) {
-                                var nKey2 = NO_ID_KEY + ':' + camName2;
-                                if (!idCamFrames[nKey2]) idCamFrames[nKey2] = new Set();
-                                idCamFrames[nKey2].add(frameIdx);
+                                addNoIdFrame(camName2, frameIdx);
                             }
                             continue;
                         }
-                        var segKey2 = idId2 + ':' + camName2;
-                        if (!idCamFrames[segKey2]) idCamFrames[segKey2] = new Set();
-                        idCamFrames[segKey2].add(frameIdx);
+                        addIdentityFrame(camName2, idId2, frameIdx);
+                    }
+                }
+            }
+
+            // Pass 2: session.frameIdentityMap fallback — covers frames NOT
+            // (yet) materialized in session.frameGroups. Under lazy loading,
+            // frameGroups only holds frames the user has actually visited
+            // (#167), but frameIdentityMap is restored/written for the WHOLE
+            // tracked range (Track All / Triangulate All write it per-frame
+            // as they process every frame, and nothing ever evicts it
+            // per-frame) — so it's the cheap, complete, whole-project source
+            // for identity presence. The raw map value already tells us
+            // everything (>=0 → identityId, <0 → explicit no-identity), no
+            // per-key helper calls needed.
+            if (session.frameIdentityMap) {
+                var visitEntry = function (fFrame, fCam, fTrack, fIdentity) {
+                    if (materializedFrames.has(fFrame)) return;
+                    if (fIdentity < 0) addNoIdFrame(fCam, fFrame);
+                    else addIdentityFrame(fCam, fIdentity, fFrame);
+                };
+                var fimScan = typeof session.frameIdentityScan === 'function' ? session.frameIdentityScan() : null;
+                if (fimScan) {
+                    // In stretches of positions, pausing between them when sliced:
+                    // the stretches visit what one scan visits, in the same order.
+                    for (var fimAt = 0; fimAt < fimScan.span; ) {
+                        fimAt = session.forEachFrameIdentity(visitEntry, fimAt, Math.min(fimScan.span, fimAt + rowBuildTuning.fimStretch));
+                        if (fimAt < fimScan.span && slicer.due()) yield;
+                    }
+                } else if (typeof session.forEachFrameIdentity === 'function') {
+                    session.forEachFrameIdentity(visitEntry);
+                } else {
+                    for (var rec of session.frameIdentityEntries()) {
+                        visitEntry(rec.frameIdx, rec.camName, rec.trackIdx, rec.identityId);
                     }
                 }
             }
@@ -1678,29 +2091,18 @@ export class Timeline {
         // camera with no identity rows still gets an empty placeholder.
         for (var ci = 0; ci < cameraNames.length; ci++) {
             var camRowsBefore = this._trackSegments.length;
+            var slot = camSlot.get(cameraNames[ci]);
             if (hasIdentities) {
                 for (var idIdx = 0; idIdx < session.identities.length; idIdx++) {
                     var ident = session.identities[idIdx];
-                    var sKey = ident.id + ':' + cameraNames[ci];
-                    var frameSet = idCamFrames[sKey];
-                    if (!frameSet || frameSet.size === 0) continue;
-
-                    var sorted = Array.from(frameSet).sort(function (a, b) { return a - b; });
-                    var segments = [];
-                    var segStart = -1, segEnd = -1;
-                    for (var si = 0; si < sorted.length; si++) {
-                        var f = sorted[si];
-                        if (segStart < 0) { segStart = f; segEnd = f; }
-                        else if (f === segEnd + 1) { segEnd = f; }
-                        else { segments.push({ start: segStart, end: segEnd }); segStart = f; segEnd = f; }
-                    }
-                    if (segStart >= 0) segments.push({ start: segStart, end: segEnd });
+                    var runs = idRuns[slot].get(ident.id);
+                    if (runs === undefined) continue;
 
                     this._trackSegments.push({
                         trackIdx: ident.id,
                         cameraName: cameraNames[ci],
                         color: ident.color || '#667eea',
-                        segments: segments,
+                        segments: runs.toSegments(),
                         trackName: ident.name,
                         treeRole: 'middle',
                         _isIdentity: true, // marker for visibility filter (Block 2)
@@ -1711,13 +2113,13 @@ export class Timeline {
             // No-ID row: frames the tracker marked explicit-none (-1) for this
             // camera. Rendered in space gray so proofreaders see un-identified
             // instances — and the frames they occur on — in the tracks/id window.
-            var noIdFrames = idCamFrames[NO_ID_KEY + ':' + cameraNames[ci]];
-            if (noIdFrames && noIdFrames.size > 0) {
+            var noIdFrames = noIdRuns[slot];
+            if (noIdFrames.n > 0) {
                 this._trackSegments.push({
                     trackIdx: -1,
                     cameraName: cameraNames[ci],
                     color: NULL_ID_COLOR,
-                    segments: this._framesToSegments(noIdFrames),
+                    segments: noIdFrames.toSegments(),
                     trackName: 'No ID',
                     treeRole: 'middle',
                     _isIdentity: true,
@@ -1741,15 +2143,24 @@ export class Timeline {
     }
 
     /**
-     * Set the timeline display mode and refresh.
+     * Set the timeline display mode and refresh. The Tracks / IDs / Both
+     * buttons are not touched here: go through `setTimelineDisplayMode`
+     * (`ui/timeline-controller.js`), which keeps them in step.
      * @param {'tracks'|'identities'|'both'} mode
+     * @param {{refresh?: boolean}} [opts]  `refresh: false` leaves the rows for
+     *   the caller's own `refreshTracks` to rebuild (once, not twice)
      */
-    setDisplayMode(mode) {
+    setDisplayMode(mode, opts) {
         this._displayMode = mode;
-        if (this._session) {
+        if (this._session && !(opts && opts.refresh === false)) {
             this._rebuildSegments(this._session);
             this.resize();  // resize recalculates canvas height for new row count + redraws
         }
+    }
+
+    /** @returns {'tracks'|'identities'|'both'} the display mode */
+    getDisplayMode() {
+        return this._displayMode;
     }
 
     /**
@@ -1850,9 +2261,14 @@ export class Timeline {
         const X_CONNECTOR = X_CAM_RIGHT + (maxCamW > 0 ? colGap : 0);
         const X_TRACK = X_CONNECTOR + maxConnW;
 
+        // Rows outside the canvas band would be clipped anyway; skip them.
+        const bandTop = this._bandTop || 0;
+        const bandBottom = this._bandHeight ? bandTop + this._bandHeight : Infinity;
+
         for (let t = 0; t < this._trackSegments.length; t++) {
             const track = this._trackSegments[t];
             const rowY = top + rowYPositions[t];
+            if (rowY + this.TRACK_ROW_HEIGHT < bandTop || rowY > bandBottom) continue;
             const labelY = rowY + this.TRACK_ROW_HEIGHT / 2;
 
             // Tracking-excluded: this camera is turned off in the Tracking Wizard
@@ -2248,41 +2664,6 @@ export class Timeline {
         ctx.textAlign = 'left';
     }
 
-    /**
-     * Draw the playhead (current frame indicator).
-     * @private
-     */
-    _drawPlayhead(ctx, H) {
-        const x = this._frameToX(this._currentFrame + 0.5);
-        if (x < this.LEFT_MARGIN - 2 || x > this._cssWidth - this.RIGHT_PADDING + 2) return;
-
-        // The playhead always extends down to the top of the label area
-        // (or to the bottom of the canvas when labels are hidden). It is
-        // drawn slightly bolder than the grouped-instance white bars so
-        // it stays clearly distinguishable.
-        const layout = this._layout || { labelAreaTop: H - this.LABEL_AREA_HEIGHT, showLabels: true };
-        const lineBottom = layout.showLabels ? layout.labelAreaTop : H;
-
-        ctx.strokeStyle = this.PLAYHEAD_COLOR;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, lineBottom);
-        ctx.stroke();
-
-        // Triangle at bottom of the non-label area, pointing down.
-        const triH = 6;
-        const triW = 5;
-        const triY = lineBottom;
-        ctx.fillStyle = this.PLAYHEAD_COLOR;
-        ctx.beginPath();
-        ctx.moveTo(x, triY - triH);
-        ctx.lineTo(x - triW, triY);
-        ctx.lineTo(x + triW, triY);
-        ctx.closePath();
-        ctx.fill();
-    }
-
     // -----------------------------------------------------------------------
     // Coordinate conversion
     // -----------------------------------------------------------------------
@@ -2499,7 +2880,7 @@ export class Timeline {
         if (x >= this.LEFT_MARGIN && x <= this._cssWidth - this.RIGHT_PADDING) {
             const frame = this._clampFrame(this._xToFrame(x));
             const marker = this._frameMarkers.get(frame);
-            let text = 'Frame ' + (frame + 1);
+            let text = 'Frame ' + (frame + 1).toLocaleString('en-US');
             if (marker) {
                 const parts = [];
                 if (marker.hasUser) parts.push('user');
@@ -2507,7 +2888,10 @@ export class Timeline {
                 if (marker.modified) parts.push('modified');
                 if (parts.length > 0) text += ' (' + parts.join(', ') + ')';
             }
-            this._showTooltip(x, y, text);
+            // `y` is relative to the canvas BAND; the tooltip lives in the
+            // container, so place it from the pointer's client position.
+            var crect = this._container.getBoundingClientRect();
+            this._showTooltip(x, e.clientY - crect.top, text);
         } else {
             this._hideTooltip();
         }
@@ -2576,7 +2960,7 @@ export class Timeline {
                 this._currentFrame = frame;
                 this._emitFrameChange(frame);
                 if (this._onDragEnd) this._onDragEnd(frame);
-                this.redraw();
+                this._positionPlayhead();
             }
         }
     }
@@ -2698,7 +3082,7 @@ export class Timeline {
         const frame = this._clampFrame(this._xToFrame(x));
         this._currentFrame = frame;
         this._emitFrameChange(frame);
-        this.redraw();
+        this._positionPlayhead();
     }
 
     /**
@@ -2717,7 +3101,7 @@ export class Timeline {
         if (frame !== this._currentFrame) {
             this._currentFrame = frame;
             this._emitFrameChange(frame);
-            this.redraw();
+            this._positionPlayhead();
         }
     }
 
@@ -2779,15 +3163,42 @@ export class Timeline {
     setFrameModified(frameIdx, modified) {
         if (modified === undefined) modified = true;
         const marker = this._frameMarkers.get(frameIdx);
+        var changed;
         if (marker) {
+            changed = marker.modified !== modified;
             marker.modified = modified;
         } else {
+            changed = !!modified;
             this._frameMarkers.set(frameIdx, {
                 hasUser: false,
                 hasPredicted: false,
                 modified: modified,
             });
         }
+        // The white "modified" line is canvas paint. A frame step used to
+        // repaint the canvas, which is what made a flag set here appear; it no
+        // longer does (only the playhead element moves), so ask for a redraw —
+        // coalesced, since bulk operations set thousands of frames in a loop.
+        if (changed) this._requestRedraw();
+    }
+
+    /** @private Whether the canvas is coloring by Identity right now. */
+    _colorByIdentity() {
+        return !!(this._getColorByIdentity && this._getColorByIdentity());
+    }
+
+    /**
+     * Repaint the track-colored rows in the palette of the current Tracks /
+     * Identity coloring, without rebuilding them: the segments do not depend
+     * on it, and a rebuild walks every frame of every camera.
+     */
+    recolorTracks() {
+        var on = this._colorByIdentity();
+        for (var i = 0; i < this._trackSegments.length; i++) {
+            var row = this._trackSegments[i];
+            if (row._trackColored) row.color = getTrackColor(row.trackIdx, on);
+        }
+        this.redraw();
     }
 
     /**
@@ -2824,6 +3235,16 @@ export class Timeline {
     refreshTracks(session, opts) {
         if (!session) return;
         this._session = session;
+        // A collapsed timeline draws nothing: the rebuild waits for it to be
+        // opened (`catchUp`, from toggleTimeline). It walks every group of the
+        // project (~0.2 s on an 8-camera, 108,000-frame one), and Track All
+        // closes the timeline as it finishes, so rows built then were never seen.
+        if (this.isCollapsed()) {
+            this._staleRows = true;
+            this._startBackgroundRows();   // so reopening has them ready
+            return;
+        }
+        this._staleRows = false;
         this._rebuildSegments(session);
         if (opts && opts.keepSize) {
             // Segments rebuilt; row positions reflowed; outer container
@@ -2838,6 +3259,82 @@ export class Timeline {
             this._growContainerToFit();
         }
         this.resize();
+    }
+
+    /** Is the timeline collapsed (`.collapsed` on its container, ui/timeline-controller.js)? */
+    isCollapsed() {
+        return !!(this._container && this._container.classList && this._container.classList.contains('collapsed'));
+    }
+
+    /**
+     * Rebuild the rows a `refreshTracks` skipped while the timeline was
+     * collapsed. Called by `toggleTimeline` as it opens the timeline, before
+     * anything measures the rows (`getPreferredHeight`). Returns whether it rebuilt.
+     */
+    catchUp() {
+        if (!this._staleRows || !this._session) return false;
+        // A build in slices still running: finish it now (or rebuild if it can't).
+        if (this._bgRows && this._bgRows.session === this._session && this._finishBackgroundRows(this._bgRows, Infinity)) return true;
+        this._staleRows = false;
+        this._rebuildSegments(this._session);
+        return true;
+    }
+
+    /**
+     * Build the rows of a collapsed timeline in the background, in idle-time
+     * slices of at most ROW_SLICE_MS, so reopening it has them ready. The build
+     * runs on a scratch object (`Object.create(this)`: reads fall through to the
+     * timeline, the builders' two fields land on the scratch) and is swapped in
+     * whole when done; `_finishRows` then runs on the timeline. Any rebuild
+     * (`_rebuildSegments`) or a new `refreshTracks` cancels it. It gives up —
+     * the rows stay stale, for `catchUp` — when the resident frames or the
+     * identity map's layout change while it runs (rows read both).
+     */
+    _startBackgroundRows() {
+        this._cancelBackgroundRows();
+        var session = this._session;
+        if (!session) return;
+        var slicer = { deadline: 0, due: function () { return nowMs() >= this.deadline; } };
+        var scratch = Object.create(this);
+        var scan = typeof session.frameIdentityScan === 'function' ? session.frameIdentityScan() : null;
+        var job = this._bgRows = {
+            session: session, scratch: scratch, slicer: slicer,
+            steps: this._rowBuildSteps.call(scratch, session, slicer),
+            resident: residentStamp(session), fimStamp: scan ? scan.stamp : null,
+        };
+        var self = this;
+        var slice = function (deadline) {
+            if (self._bgRows !== job) return;                 // cancelled / replaced
+            if (!self._finishBackgroundRows(job, deadline)) {
+                if (self._bgRows === job) whenIdle(slice);    // more to do
+            }
+        };
+        whenIdle(slice);
+    }
+
+    /**
+     * Run `job` until `deadline` (ms, `Infinity` = to the end). Returns true when
+     * its rows were swapped in; false when it paused, or gave up (then
+     * `_bgRows` is cleared and the rows stay stale).
+     */
+    _finishBackgroundRows(job, deadline) {
+        var session = job.session;
+        var scan = typeof session.frameIdentityScan === 'function' ? session.frameIdentityScan() : null;
+        if ((scan ? scan.stamp : null) !== job.fimStamp) { this._bgRows = null; return false; }
+        job.slicer.deadline = deadline;
+        if (!job.steps.next().done) return false;
+        this._bgRows = null;
+        if (residentStamp(session) !== job.resident) return false;
+        this._trackSegments = job.scratch._trackSegments;
+        this._trackNames = job.scratch._trackNames;
+        this._finishRows(session);
+        this._staleRows = false;
+        return true;
+    }
+
+    /** Drop a build in slices, if one is running. */
+    _cancelBackgroundRows() {
+        this._bgRows = null;
     }
 
     /**

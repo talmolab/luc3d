@@ -574,12 +574,18 @@
             var inst = new Instance([[100, 100], [150, 150]], 0, 'user', 1.0);
             var ul = new UnlinkedInstance(inst, 'cam1');
 
-            // Spy on fillStyle to detect assignment color
+            // Spy on fillStyle (nodes) and strokeStyle (lines)
             var fillStyles = [];
+            var strokeStyles = [];
             var origArc = ctx.arc.bind(ctx);
+            var origStroke = ctx.stroke.bind(ctx);
             ctx.arc = function (x, y, r, sa, ea) {
                 fillStyles.push(ctx.fillStyle);
                 return origArc(x, y, r, sa, ea);
+            };
+            ctx.stroke = function () {
+                strokeStyles.push(ctx.strokeStyle);
+                return origStroke.apply(null, arguments);
             };
 
             // Draw with assignment selection
@@ -592,14 +598,22 @@
             });
 
             ctx.arc = origArc;
+            ctx.stroke = origStroke;
 
-            // The fill style for nodes should be the assignment color (#fbbf24)
+            // A pose's nodes are drawn the dark shade of its colour
+            // (`poseNodeColor`, ui/overlays.js) and its lines in the colour
+            // itself; selected for grouping, that colour is the assignment
+            // colour (#fbbf24).
+            var nodeShade = poseNodeColor('#fbbf24');
             var hasAssignColor = fillStyles.some(function (s) {
-                return s === '#fbbf24';
+                return s === nodeShade;
             });
             assertTrue(hasAssignColor,
-                'should use assignment color #fbbf24 for selected unlinked. Got styles: [' +
-                fillStyles.join(', ') + ']');
+                'nodes of a selected unlinked pose should be ' + nodeShade + ', the dark shade of the ' +
+                'assignment color #fbbf24. Got styles: [' + fillStyles.join(', ') + ']');
+            assertTrue(strokeStyles.indexOf('#fbbf24') >= 0,
+                'lines of a selected unlinked pose should be the assignment color #fbbf24. Got: [' +
+                strokeStyles.join(', ') + ']');
         });
 
         it('drawUnlinkedInstances uses default color for unselected', function () {
@@ -615,10 +629,16 @@
             var ul = new UnlinkedInstance(inst, 'cam1');
 
             var fillStyles = [];
+            var strokeStyles = [];
             var origArc = ctx.arc.bind(ctx);
+            var origStroke = ctx.stroke.bind(ctx);
             ctx.arc = function (x, y, r, sa, ea) {
                 fillStyles.push(ctx.fillStyle);
                 return origArc(x, y, r, sa, ea);
+            };
+            ctx.stroke = function () {
+                strokeStyles.push(ctx.strokeStyle);
+                return origStroke.apply(null, arguments);
             };
 
             // Draw without assignment selection (empty array)
@@ -630,11 +650,14 @@
             });
 
             ctx.arc = origArc;
+            ctx.stroke = origStroke;
 
-            // Should NOT use assignment color
+            // Should NOT use the assignment color: not for its nodes (drawn
+            // in a color's dark shade, `poseNodeColor`) nor its lines.
+            var nodeShade = poseNodeColor('#fbbf24');
             var hasAssignColor = fillStyles.some(function (s) {
-                return s === '#fbbf24';
-            });
+                return s === nodeShade || s === '#fbbf24';
+            }) || strokeStyles.indexOf('#fbbf24') >= 0;
             assertFalse(hasAssignColor,
                 'should NOT use assignment color for unselected unlinked');
         });
@@ -775,8 +798,8 @@
 
                 // The unlinked instance should be findable
                 var hit = mgr.findNearestUnlinkedNode(
-                    ulList[0].instance.points[0][0],
-                    ulList[0].instance.points[0][1],
+                    ulList[0].instance.getX(0),
+                    ulList[0].instance.getY(0),
                     'cam1', 0
                 );
                 assertNotNull(hit, 'new unlinked is findable by hit test');
@@ -961,6 +984,63 @@
                     'cam1 instance is same object (not copied)');
                 assertTrue(returnedCam2.instance === cam2Inst,
                     'cam2 instance is same object (not copied)');
+            } finally {
+                env.cleanup();
+            }
+        });
+    });
+
+    // ================================================================
+    // Deselect must clear BOTH selection fields
+    //
+    // Two different fields track an unlinked selection: `assignmentSelection`
+    // (what the amber ring and the Ungrouped Instances row highlight read) and
+    // `selectedUnlinked` (what `_deleteSelected` acts on). Toggling an instance
+    // off used to splice only the first, leaving the instance armed for Delete
+    // with nothing anywhere on screen saying it was still selected.
+    // ================================================================
+
+    describe('Assignment - deselect clears the Delete target too', function () {
+
+        it('toggling an unlinked instance off clears selectedUnlinked', function () {
+            var env = buildEnv();
+            try {
+                env.mgr.setAssignmentMode(true);
+                env.mgr.selectedUnlinked = env.unlinked1;
+                env.mgr.addToAssignmentSelection(env.unlinked1);
+                assertEqual(env.mgr.assignmentSelection.length, 1, 'selected');
+
+                env.mgr.addToAssignmentSelection(env.unlinked1); // toggles off
+                assertEqual(env.mgr.assignmentSelection.length, 0,
+                    'no longer in the assignment selection');
+                assertNull(env.mgr.selectedUnlinked,
+                    'and no longer the Delete target — the two must not drift apart');
+            } finally {
+                env.cleanup();
+            }
+        });
+
+        it('a full click-click on the same unlinked instance leaves nothing selected', function () {
+            var env = buildEnv();
+            try {
+                // unlinked1's first node is at video (100, 100); the canvas is
+                // 1:1 with the video and pinned at viewport (0, 0) by
+                // createMockCanvas, so client coords are the video coords.
+                function clickIt() {
+                    env.canvas1.dispatchEvent(makeMouseEvent('mousedown', 100, 100));
+                    document.dispatchEvent(makeMouseEvent('mouseup', 100, 100));
+                }
+
+                clickIt();
+                assertEqual(env.mgr.assignmentSelection.length, 1, 'first click selects');
+                assertTrue(env.mgr.selectedUnlinked === env.unlinked1,
+                    'first click arms it for Delete');
+
+                clickIt();
+                assertEqual(env.mgr.assignmentSelection.length, 0, 'second click deselects');
+                assertNull(env.mgr.selectedUnlinked,
+                    'second click disarms Delete — otherwise Delete would remove an ' +
+                    'instance with no visible selection');
             } finally {
                 env.cleanup();
             }

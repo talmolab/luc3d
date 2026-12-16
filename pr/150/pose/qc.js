@@ -19,11 +19,11 @@
 // CLASSIFICATION (thresholded → issues). `classify()` re-runs cheaply on threshold
 // drag without recomputing any geometry.
 
-import { state } from '../ui/app-state.js';
+import { state } from '../ui/app-state.js?v=e3e1fb8881b6';
 import {
     computeFundamentalMatrix,
-} from './triangulation.js';
-import { getNodeWeightArray, isCameraTracked } from '../ui/settings.js';
+} from './triangulation.js?v=e3e1fb8881b6';
+import { getNodeWeightArray, isCameraTracked } from '../ui/settings.js?v=e3e1fb8881b6';
 
 // ---------------------------------------------------------------------------
 // Node / view inclusion — excluded nodes (weight 0) and excluded camera views
@@ -279,13 +279,13 @@ function extract2D(session, frameGroup, numNodes) {
         const insts = instancesInView(frameGroup, camName);
         // Low-node-count.
         for (let i = 0; i < insts.length; i++) {
-            const vis = countVisible(insts[i].points);
+            const vis = countVisible(insts[i].toPointsArray());
             lowNodes.push({ view: camName, trackIdx: insts[i].trackIdx, visibleNodes: vis, numNodes: numNodes });
         }
         // Duplicate detection — pairwise within the view.
         for (let a = 0; a < insts.length; a++) {
             for (let b = a + 1; b < insts.length; b++) {
-                const pa = insts[a].points, pb = insts[b].points;
+                const pa = insts[a].toPointsArray(), pb = insts[b].toPointsArray();
                 // Shared visible nodes.
                 let shared = 0, sumd = 0;
                 const len = Math.min(pa.length, pb.length);
@@ -364,11 +364,12 @@ function extractSwaps(entries, minErr) {
                 const cam = cams[ci];
                 if (!repB[cam] || !viewIncluded(cam)) continue;
                 const instA = gA.getInstance(cam), instB = gB.getInstance(cam);
-                if (!instA || !instB || !instA.points || !instB.points) continue;
-                const nk = Math.min(instA.points.length, instB.points.length, repA[cam].length, repB[cam].length);
+                if (!instA || !instB) continue;
+                const ptsA = instA.toPointsArray(), ptsB = instB.toPointsArray();
+                const nk = Math.min(ptsA.length, ptsB.length, repA[cam].length, repB[cam].length);
                 for (let k = 0; k < nk; k++) {
                     if (!nodeIncluded(k)) continue;
-                    const dA = instA.points[k], dB = instB.points[k];
+                    const dA = ptsA[k], dB = ptsB[k];
                     const rA = repA[cam][k], rB = repB[cam][k];
                     if (!dA || !dB || !rA || !rB) continue;
                     const dAA = dist2d(dA, rA), dAB = dist2d(dA, rB);
@@ -727,7 +728,7 @@ export async function runProjectQC(session, opts, onProgress) {
                     seenTrack.add(key);
                     let arr = series2d.get(key);
                     if (!arr) { arr = []; series2d.set(key, arr); }
-                    arr.push({ frameIdx: frameIdx, points: insts[i].points, view: camName, trackIdx: tk });
+                    arr.push({ frameIdx: frameIdx, points: insts[i].toPointsArray(), view: camName, trackIdx: tk });
                 }
             }
         }
@@ -854,7 +855,7 @@ function epipolarPerNode(group, cameras, Fcache) {
     let numKp = 0;
     for (let c = 0; c < camNames.length; c++) {
         const inst = group.getInstance(camNames[c]);
-        if (inst && inst.points) { numKp = inst.points.length; break; }
+        if (inst) { numKp = inst.numNodes; break; }
     }
     if (!numKp) return null;
     const out = new Array(numKp).fill(null);
@@ -870,9 +871,11 @@ function epipolarPerNode(group, cameras, Fcache) {
                 if (!F) { F = Fcache[camNames[j] + '|' + camNames[i]]; swap = true; }
                 if (!F) continue;
                 const ia = group.getInstance(camNames[i]), ib = group.getInstance(camNames[j]);
-                if (!ia || !ib || !ia.points[k] || !ib.points[k]) continue;
-                const p1 = swap ? ib.points[k] : ia.points[k];
-                const p2 = swap ? ia.points[k] : ib.points[k];
+                if (!ia || !ib) continue;
+                const qa = ia.getPoint(k), qb = ib.getPoint(k);
+                if (!qa || !qb) continue;
+                const p1 = swap ? qb : qa;
+                const p2 = swap ? qa : qb;
                 const la = F[0][0] * p1[0] + F[0][1] * p1[1] + F[0][2];
                 const lb = F[1][0] * p1[0] + F[1][1] * p1[1] + F[1][2];
                 const lc = F[2][0] * p1[0] + F[2][1] * p1[1] + F[2][2];

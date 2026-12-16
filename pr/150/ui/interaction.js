@@ -14,7 +14,60 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js';
+import { Instance } from '../pose/pose-data.js?v=e3e1fb8881b6';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=e3e1fb8881b6';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=e3e1fb8881b6';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=e3e1fb8881b6';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=e3e1fb8881b6';
+import { findLabelHit } from './node-label-hits.js?v=e3e1fb8881b6';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=e3e1fb8881b6';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=e3e1fb8881b6';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=e3e1fb8881b6';
+import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=e3e1fb8881b6';
+
+// ============================================
+// Alt + wheel instance rotation
+// ============================================
+
+/**
+ * Degrees the skeleton turns per wheel notch. Matches SLEAP, whose
+ * `QtNode.wheelEvent` does `angleDelta / 20` on Qt's 120-units-per-notch
+ * scale (`sleap/gui/widgets/video.py`) — 6 degrees a notch.
+ * @type {number}
+ */
+const ROTATE_DEG_PER_NOTCH = 6;
+
+/**
+ * How long (ms) a hover rotation gesture stays latched after the last wheel
+ * event before it commits. A wheel gesture has no "mouse up", so the commit —
+ * re-triangulation, the 3D rebuild, the timeline's modified flag — is deferred
+ * to the end of the burst instead of running on every tick, exactly as a drag
+ * commits once on release rather than on every mousemove.
+ * @type {number}
+ */
+const ROTATE_IDLE_COMMIT_MS = 200;
+
+/**
+ * Wheel movement in notches, positive for a downward/away scroll.
+ *
+ * `deltaY` is only comparable across devices after `deltaMode` is folded in:
+ * Chrome reports ~100 px per notch for a mouse, Firefox 3 lines. A macOS
+ * trackpad reports pixels too, just many small ones — which is what makes the
+ * rotation continuous rather than stepped there (see the module note on
+ * trackpad support).
+ *
+ * `deltaX` is deliberately ignored. SLEAP sums Qt's x and y deltas, but on a
+ * trackpad the incidental horizontal component of a two-finger scroll then
+ * fights the vertical one and can cancel it outright.
+ *
+ * @param {WheelEvent} e
+ * @returns {number}
+ */
+function wheelNotches(e) {
+    if (e.deltaMode === 1) return e.deltaY / 3;    // DOM_DELTA_LINE
+    if (e.deltaMode === 2) return e.deltaY;        // DOM_DELTA_PAGE
+    return e.deltaY / 100;                         // DOM_DELTA_PIXEL
+}
 
 // ============================================
 // InteractionManager
@@ -42,8 +95,57 @@ export class InteractionManager {
      *   (double-click interaction).
      * @param {Function} callbacks.onNodeSetNull - (viewName, instanceGroup, nodeIdx) => void  (toggle null state)
      *   Called after a right-click toggles a node's visibility.
+     * @param {Function} [callbacks.onUnlinkedNodeSetNull] - (viewName, instance, nodeIdx) => void
+     *   Called after a right-click toggles a node of an unlinked (ungrouped) instance.
      * @param {Function} callbacks.requestRedraw - () => void
      *   Triggers a full overlay redraw across all views.
+     * @param {Function} [callbacks.isPlaneEditMode] - () => boolean
+     *   True while "Defining Plane Mode" is active. Plane annotations are ONLY
+     *   editable in that mode; outside it they draw but never take a click, so
+     *   they can never compete with pose instances during normal annotation.
+     * @param {Function} [callbacks.getPlaneInstances] - (viewName) => PlaneInstance[]
+     *   The plane annotation on a view. Supplied as a callback (rather than an
+     *   import) to keep this module free of a dependency on the plane feature.
+     * @param {Function} [callbacks.getPlaneNodeIndices] - (viewName) => number[]|null
+     *   Which node indices of those instances are actually SHOWN on this view.
+     *   A plane instance covers the feature's whole node pool, and a node whose
+     *   only plane is not placed here draws nothing — without this filter it
+     *   would still take a click, so the user would grab an invisible node.
+     *   null (or no callback) means "all of them".
+     * @param {Function} [callbacks.getPlaneEdges] - (planeInstance) => [number,number][]
+     *   The connections drawn on that view, as index pairs, for edge hit testing.
+     * @param {Function} [callbacks.getPlaneNodeSize] - () => number
+     *   The drawn plane-node radius in canvas px, so the hit radius follows the
+     *   Plane Appearance ▸ Node Size slider.
+     * @param {Function} [callbacks.beginPlaneDrag] -
+     *   (viewName, nodeIdx, wholePlane) => {allowed:boolean, indices:number[]|null}
+     *   Asked once, at mousedown, before a plane drag starts. `allowed:false`
+     *   refuses it (the feature reports why — a node may be pinned), and the
+     *   click still selects. `indices` restricts a whole-plane translate to
+     *   those node indices; null means every point of the instance. Without the
+     *   callback a drag is allowed and unrestricted.
+     * @param {Function} [callbacks.isPlaneDataLocked] - () => boolean
+     *   True while something ELSE is reading plane geometry and must not have
+     *   it change underneath — the Set Angle dialog, which stays open over a
+     *   live 3D view. Plane nodes still hit-test, select and hover (so a click
+     *   meant for a corner cannot fall through and grab a pose node instead);
+     *   only the MUTATIONS are refused. The drag path asks `beginPlaneDrag`,
+     *   which refuses for this reason among others; the right-click null toggle
+     *   has no such gate of its own, so it asks this directly. Like
+     *   `beginPlaneDrag`'s `allowed:false`, the callback reports the reason to
+     *   the user itself — a refusal this module cannot explain would read as a
+     *   broken click.
+     * @param {Function} [callbacks.onPlaneChanged] - (planeInstance,
+     *   movedIndices|null, {moved:boolean}) => void. `moved` distinguishes a
+     *   DRAG (the user positioned these points) from a null-toggle (they did
+     *   not), which the plane feature needs to decide whether a reprojected
+     *   point has become the user's own annotation.
+     *   Called after a plane node/instance drag completes or a node is toggled
+     *   off, so the app can invalidate exactly what changed and refresh the
+     *   Define Plane panel. `movedIndices` are the node indices the edit
+     *   touched; null means "unknown".
+     * @param {Function} [callbacks.onPlaneSelectionChanged] - (planeInstance|null) => void
+     *   Called when the selected plane changes.
      */
     constructor(callbacks) {
         /** @type {Object} */
@@ -90,10 +192,36 @@ export class InteractionManager {
          *   nodeIdx: number,
          *   startPos: number[],
          *   currentPos: number[],
-         *   originalPoints: (number[]|null)[]|null
+         *   originalPoints: (number[]|null)[]|null,
+         *   pivot: number[]|null,
+         *   rotationDeg: number
          * }|null}
          */
         this.dragInfo = null;
+
+        // ------------------------------------------------------------------
+        // Alt + wheel rotation state
+        // ------------------------------------------------------------------
+
+        /**
+         * The in-flight hover rotation gesture (Alt+wheel over a node with no
+         * button held), or null. The button-held variant rides on `dragInfo`
+         * instead — see `_onDragWheel`.
+         * @type {{
+         *   viewName: string,
+         *   frameIdx: number,
+         *   instance: Instance,
+         *   group: InstanceGroup|null,
+         *   unlinked: UnlinkedInstance|null,
+         *   nodeIdx: number,
+         *   pivot: number[],
+         *   originalPoints: (number[]|null)[],
+         *   angleDeg: number,
+         *   timer: number|null
+         * }|null}
+         * @private
+         */
+        this._rotateGesture = null;
 
         // ------------------------------------------------------------------
         // Assignment mode state
@@ -124,11 +252,35 @@ export class InteractionManager {
         this.editGroupTarget = null;
 
         // ------------------------------------------------------------------
+        // Plane annotation state (View ▸ Define Planes)
+        // ------------------------------------------------------------------
+
+        /** @type {PlaneInstance|null} Currently selected plane placement */
+        this.selectedPlane = null;
+
+        /** @type {number} Selected plane node index (-1 = whole instance) */
+        this.selectedPlaneNodeIdx = -1;
+
+        /**
+         * @type {{viewName:string, planeId:number, nodeIdx:number}|null}
+         * Hovered plane node, for the hover highlight.
+         */
+        this.hoveredPlaneNode = null;
+
+        // ------------------------------------------------------------------
         // Hit-test configuration
         // ------------------------------------------------------------------
 
         /** @type {number} Maximum distance in video pixels for a hit-test match */
         this.hitThreshold = 12;
+
+        /**
+         * @type {number} Hit radius for plane nodes, in video px before the
+         * display-to-video correction. Planes draw at a fixed canvas-px size
+         * (they have no Visibility-panel slider to read), so this is a
+         * constant rather than a slider lookup.
+         */
+        this.planeHitRadius = 8;
 
         // ------------------------------------------------------------------
         // Internal bookkeeping for attach/detach
@@ -168,7 +320,10 @@ export class InteractionManager {
         const view = this._findView(state, viewName);
         if (!view) return [clientX, clientY];
 
-        const canvas = view.overlayCanvas;
+        // The VIDEO canvas's box: the overlay canvas shares it, except on a
+        // zoomed-in view, where it is a window onto part of it
+        // (`ui/overlay-window.js`). Both sit in the same zoomed wrapper.
+        const canvas = view.canvas || view.overlayCanvas;
         if (!canvas) return [clientX, clientY];
 
         // getBoundingClientRect() includes CSS transforms (zoom/pan/rotation),
@@ -202,13 +357,16 @@ export class InteractionManager {
         const unrotX = dx * cosR - dy * sinR;
         const unrotY = dx * sinR + dy * cosR;
 
-        // The un-rotated canvas display size (CSS size * zoom scale)
+        // The un-rotated canvas display size (CSS size * zoom scale). At
+        // native resolution the vertical scale differs a hair from the
+        // horizontal one (`VideoController.nativeZoomScales`).
         const wrapper = canvas.closest('.canvas-wrapper');
         const zoom = view.zoom ? view.zoom.scale : 1;
+        const zoomY = (view.zoom && view.zoom.native && view.zoom.scaleY > 0) ? view.zoom.scaleY : zoom;
         const cssW = parseFloat(canvas.style.width) || canvas.offsetWidth;
         const cssH = parseFloat(canvas.style.height) || canvas.offsetHeight;
         const displayW = cssW * zoom;
-        const displayH = cssH * zoom;
+        const displayH = cssH * zoomY;
 
         // Position relative to the un-rotated canvas top-left
         const canvasX = unrotX + displayW / 2;
@@ -227,9 +385,11 @@ export class InteractionManager {
     /**
      * Compute the shortest distance from point (px, py) to a line segment
      * defined by endpoints (ax, ay) and (bx, by).
+     * With `wedgeHalf` > 0 the edge is drawn as a wedge from A (that half-width)
+     * to a tip at B, and the distance is measured from the wedge, 0 inside it.
      * @returns {number} Distance in the same coordinate space.
      */
-    _pointToSegmentDist(px, py, ax, ay, bx, by) {
+    _pointToSegmentDist(px, py, ax, ay, bx, by, wedgeHalf) {
         const dx = bx - ax;
         const dy = by - ay;
         const lenSq = dx * dx + dy * dy;
@@ -240,7 +400,20 @@ export class InteractionManager {
         if (t > 1) t = 1;
         const projX = ax + t * dx;
         const projY = ay + t * dy;
-        return Math.sqrt((px - projX) * (px - projX) + (py - projY) * (py - projY));
+        const dist = Math.sqrt((px - projX) * (px - projX) + (py - projY) * (py - projY));
+        return wedgeHalf ? Math.max(0, dist - wedgeHalf * (1 - t)) : dist;
+    }
+
+    /**
+     * Half-width of the wedges an instance type is drawn with, 0 when it draws
+     * lines. `lineStyleId` is the Visibility row that styles it.
+     * @private
+     */
+    _edgeWedgeHalf(lineStyleId, nodeSizeId) {
+        const styleEl = document.getElementById(lineStyleId);
+        if (!styleEl || styleEl.getAttribute('data-value') !== 'wedge') return 0;
+        const sizeEl = document.getElementById(nodeSizeId);
+        return wedgeHalfWidth(sizeEl ? parseInt(sizeEl.value) || 4 : 4);
     }
 
     /**
@@ -254,12 +427,14 @@ export class InteractionManager {
     _displayToVideo(state, viewName) {
         if (!state) return 1;
         const view = this._findView(state, viewName);
-        if (view && view.overlayCanvas) {
-            const cssW = parseFloat(view.overlayCanvas.style.width) || view.overlayCanvas.offsetWidth;
+        // The video box (see `canvasToVideo` for why not the overlay canvas).
+        const boxEl = view ? (view.canvas || view.overlayCanvas) : null;
+        if (boxEl) {
+            const cssW = parseFloat(boxEl.style.width) || boxEl.offsetWidth;
             const zoom = view.zoom ? view.zoom.scale : 1;
             const displayW = cssW * zoom;
             if (displayW > 0) {
-                return (view.videoWidth || view.overlayCanvas.width) / displayW;
+                return (view.videoWidth || boxEl.width) / displayW;
             }
         }
         return 1;
@@ -286,6 +461,69 @@ export class InteractionManager {
      * }|null} The nearest hit, or null if nothing is within threshold.
      */
     findNearestNode(videoX, videoY, viewName, frameIdx) {
+        const hit = this._findNearestNodeShape(videoX, videoY, viewName, frameIdx);
+        // A user node under the cursor wins; otherwise a node NAME under it
+        // grabs its node, as in SLEAP, ahead of an edge or a prediction drawn
+        // beneath the label.
+        if (hit && hit.nodeIdx >= 0 && !hit.hitReprojected && !this._isPredictedHit(hit, viewName)) {
+            return hit;
+        }
+        const label = this._findNodeLabel(viewName, frameIdx, videoX, videoY);
+        if (label) {
+            const groups = this._getInstanceGroups(frameIdx) || [];
+            for (let g = 0; g < groups.length; g++) {
+                if (groups[g].getInstance(viewName) !== label.instance) continue;
+                return {
+                    instanceGroupIdx: g,
+                    instanceGroup: groups[g],
+                    instanceIdx: g,
+                    nodeIdx: label.nodeIdx,
+                    // Loses to any node or edge of an ungrouped instance in
+                    // `onMouseDown`'s comparison; ties with an ungrouped
+                    // label go to that one, which is drawn on top.
+                    distance: Number.MAX_VALUE,
+                    hitReprojected: false,
+                    viaLabel: true,
+                };
+            }
+        }
+        return hit;
+    }
+
+    /**
+     * True when a `_findNearestNodeShape` hit is on a predicted instance.
+     * @private
+     */
+    _isPredictedHit(hit, viewName) {
+        const inst = hit.instanceGroup ? hit.instanceGroup.getInstance(viewName) : null;
+        return !!inst && inst.type === 'predicted';
+    }
+
+    /**
+     * The user-instance node whose NAME label is under (videoX, videoY) on
+     * this view, from where the last overlay draw painted the labels
+     * (`view.nodeLabelHits`, `ui/node-label-hits.js`). Only a draw of this
+     * same frame counts.
+     *
+     * @returns {{instance: Object, nodeIdx: number}|null}
+     * @private
+     */
+    _findNodeLabel(viewName, frameIdx, videoX, videoY) {
+        const state = this._getState();
+        const view = state ? this._findView(state, viewName) : null;
+        const rec = view ? view.nodeLabelHits : null;
+        if (!rec || rec.frameIdx !== frameIdx) return null;
+        return findLabelHit(rec.entries, videoX, videoY, function (inst) {
+            const t = inst.type || 'user';
+            return t !== 'predicted' && t !== 'reprojected';
+        });
+    }
+
+    /**
+     * `findNearestNode`'s geometric test: nodes, then edges, no labels.
+     * @private
+     */
+    _findNearestNodeShape(videoX, videoY, viewName, frameIdx) {
         const groups = this._getInstanceGroups(frameIdx);
         if (!groups || groups.length === 0) return null;
 
@@ -324,7 +562,7 @@ export class InteractionManager {
                 // Collect candidate instances for this group in this view
                 var candidates = [];
                 var mainInst = group.getInstance(viewName);
-                if (mainInst && mainInst.points) {
+                if (mainInst && mainInst.numNodes > 0) {
                     var mainType = mainInst.type || 'user';
                     var visUserEl = document.getElementById('visUser');
                     var visPredEl = document.getElementById('visPredicted');
@@ -339,12 +577,12 @@ export class InteractionManager {
                 // Also consider reprojected instance, but ONLY if there's no main
                 // instance for this view — reprojected should never block clicking
                 // the main instance (user or predicted)
-                if (!mainInst || !mainInst.points) {
+                if (!mainInst || mainInst.numNodes === 0) {
                     var visReprojEl2 = document.getElementById('visReprojections');
                     if (typePassFilters[pass]('reprojected') &&
                         (!visReprojEl2 || visReprojEl2.checked)) {
-                        var reprojInst = group.getReprojectedInstance ? group.getReprojectedInstance(viewName) : null;
-                        if (reprojInst && reprojInst.points) {
+                        var reprojInst = getOrComputeReprojectedInstance(group, viewName);
+                        if (reprojInst && reprojInst.numNodes > 0) {
                             candidates.push({ inst: reprojInst, isReproj: true });
                         }
                     }
@@ -355,12 +593,11 @@ export class InteractionManager {
                     var hitReprojected = candidates[ci].isReproj;
 
                     // --- Node hit testing ---
-                    for (let n = 0; n < instance.points.length; n++) {
-                        const pt = instance.points[n];
-                        if (pt == null) continue;
+                    for (let n = 0; n < instance.numNodes; n++) {
+                        if (!instance.hasPoint(n)) continue;
 
-                        const dx = pt[0] - videoX;
-                        const dy = pt[1] - videoY;
+                        const dx = instance.getX(n) - videoX;
+                        const dy = instance.getY(n) - videoY;
                         const dist = Math.sqrt(dx * dx + dy * dy);
 
                         if (dist < nodeThreshold && dist < bestDist) {
@@ -378,14 +615,19 @@ export class InteractionManager {
 
                     // --- Edge hit testing (only if no node was hit for this instance) ---
                     if (edges && !best) {
+                        const wedgeHalf = hitReprojected
+                            ? this._edgeWedgeHalf('visReprojLineStyle', 'visReprojNodeSize')
+                            : instance.type === 'predicted'
+                                ? this._edgeWedgeHalf('visPredPostLineStyle', 'visPredNodeSize')
+                                : this._edgeWedgeHalf('visUserPostLineStyle', 'visUserNodeSize');
                         for (let ei = 0; ei < edges.length; ei++) {
                             const edge = edges[ei];
-                            const ptA = instance.points[edge[0]];
-                            const ptB = instance.points[edge[1]];
-                            if (ptA == null || ptB == null) continue;
+                            if (!instance.hasPoint(edge[0]) || !instance.hasPoint(edge[1])) continue;
 
                             const edgeDist = this._pointToSegmentDist(
-                                videoX, videoY, ptA[0], ptA[1], ptB[0], ptB[1]);
+                                videoX, videoY,
+                                instance.getX(edge[0]), instance.getY(edge[0]),
+                                instance.getX(edge[1]), instance.getY(edge[1]), wedgeHalf);
 
                             if (edgeDist < edgeThreshold && edgeDist < bestDist) {
                                 bestDist = edgeDist;
@@ -410,6 +652,136 @@ export class InteractionManager {
     }
 
     /**
+     * True while plane annotations are editable — i.e. "Defining Plane Mode"
+     * is on AND the app supplied the plane callbacks. Every plane branch below
+     * is gated on this, so with no callbacks wired the whole feature is inert.
+     * @returns {boolean}
+     * @private
+     */
+    _planeEditable() {
+        return !!(this.callbacks.isPlaneEditMode &&
+            this.callbacks.isPlaneEditMode() &&
+            this.callbacks.getPlaneInstances);
+    }
+
+    /**
+     * Find the nearest plane node (or plane edge) to a video-space position.
+     *
+     * Mirrors `findNearestNode`: nodes first, then edges, with the same
+     * screen-space-constant thresholds so the feel matches pose editing at
+     * every zoom level. An edge hit returns `nodeIdx: -1`, which the caller
+     * resolves via `_resolveNearestNode`.
+     *
+     * Only the indices `getPlaneNodeIndices` reports as shown here are
+     * considered — see that callback's note: an instance covers the feature's
+     * whole node pool, so without the filter a node that draws nothing on this
+     * view would still be grabbable.
+     *
+     * @param {number} videoX
+     * @param {number} videoY
+     * @param {string} viewName
+     * @returns {{ plane: PlaneInstance, nodeIdx: number, distance: number }|null}
+     */
+    findNearestPlaneNode(videoX, videoY, viewName) {
+        if (!this._planeEditable()) return null;
+        const planes = this.callbacks.getPlaneInstances(viewName);
+        if (!planes || planes.length === 0) return null;
+        const shown = this.planeNodeIndexSet(viewName);
+
+        const state = this._getState();
+        const displayToVideo = this._displayToVideo(state, viewName);
+        // Follow the shared Node Size slider so what you can grab is always
+        // what you can see; `planeHitRadius` is the fallback when the plane
+        // feature supplies no size callback.
+        const nodeSize = this.callbacks.getPlaneNodeSize
+            ? this.callbacks.getPlaneNodeSize() : this.planeHitRadius;
+        const nodeThreshold = nodeSize + 3 + 2 * displayToVideo;
+        const edgeThreshold = 3 + 2 * displayToVideo;
+
+        let best = null;
+        let bestDist = Infinity;
+
+        for (let p = 0; p < planes.length; p++) {
+            const plane = planes[p];
+            if (!plane || plane.numNodes === 0) continue;
+
+            for (let n = 0; n < plane.numNodes; n++) {
+                if (shown && !shown.has(n)) continue;
+                if (!plane.hasPoint(n)) continue;
+                const dx = plane.getX(n) - videoX;
+                const dy = plane.getY(n) - videoY;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                if (dist < nodeThreshold && dist < bestDist) {
+                    bestDist = dist;
+                    best = { plane: plane, nodeIdx: n, distance: dist };
+                }
+            }
+        }
+        // Nodes always win over edges, so only fall back to edge hit testing
+        // when nothing landed on a node.
+        if (best) return best;
+
+        const edgesFor = this.callbacks.getPlaneEdges;
+        if (!edgesFor) return null;
+        for (let p2 = 0; p2 < planes.length; p2++) {
+            const plane2 = planes[p2];
+            if (!plane2 || plane2.numNodes === 0) continue;
+            const edges = edgesFor(plane2) || [];
+            for (let ei = 0; ei < edges.length; ei++) {
+                const a = edges[ei][0], b = edges[ei][1];
+                if (!plane2.hasPoint(a) || !plane2.hasPoint(b)) continue;
+                const d = this._pointToSegmentDist(
+                    videoX, videoY,
+                    plane2.getX(a), plane2.getY(a),
+                    plane2.getX(b), plane2.getY(b));
+                if (d < edgeThreshold && d < bestDist) {
+                    bestDist = d;
+                    best = { plane: plane2, nodeIdx: -1, distance: d };
+                }
+            }
+        }
+        return best;
+    }
+
+    /**
+     * The set of plane-node indices shown on a view, or null for "all".
+     * @param {string} viewName
+     * @returns {Set<number>|null}
+     * @private
+     */
+    planeNodeIndexSet(viewName) {
+        if (!this.callbacks.getPlaneNodeIndices) return null;
+        const list = this.callbacks.getPlaneNodeIndices(viewName);
+        return list ? new Set(list) : null;
+    }
+
+    /**
+     * Select a plane placement (and optionally one of its nodes). Selecting a
+     * plane clears the pose selection and vice versa — they are mutually
+     * exclusive, so the status bar and panel never claim two things at once.
+     *
+     * @param {PlaneInstance|null} plane
+     * @param {number} [nodeIdx=-1]
+     */
+    selectPlane(plane, nodeIdx) {
+        if (nodeIdx === undefined) nodeIdx = -1;
+        const changed = (this.selectedPlane !== plane ||
+            this.selectedPlaneNodeIdx !== nodeIdx);
+        this.selectedPlane = plane;
+        this.selectedPlaneNodeIdx = nodeIdx;
+        if (plane) {
+            // Mutually exclusive with the pose selection.
+            this.selectedInstanceGroup = null;
+            this.selectedNodeIdx = -1;
+            this.selectedReprojected = false;
+            this.selectedUnlinked = null;
+        }
+        if (changed && this.callbacks.onPlaneSelectionChanged) {
+            this.callbacks.onPlaneSelectionChanged(plane);
+        }
+    }
+
+    /**
      * Find the nearest unlinked instance node to the given video-space position.
      *
      * @param {number} videoX
@@ -419,6 +791,35 @@ export class InteractionManager {
      * @returns {{ unlinked: UnlinkedInstance, nodeIdx: number, distance: number }|null}
      */
     findNearestUnlinkedNode(videoX, videoY, viewName, frameIdx) {
+        const hit = this._findNearestUnlinkedShape(videoX, videoY, viewName, frameIdx);
+        // As `findNearestNode`: a user node wins, then a node's name label.
+        if (hit && hit.nodeIdx >= 0 && hit.unlinked.instance &&
+            hit.unlinked.instance.type !== 'predicted') {
+            return hit;
+        }
+        const label = this._findNodeLabel(viewName, frameIdx, videoX, videoY);
+        if (label) {
+            const state = this._getState();
+            const fg = state && state.session ? state.session.getFrameGroup(frameIdx) : null;
+            const list = fg ? (fg.getUnlinkedInstances(viewName) || []) : [];
+            for (let u = 0; u < list.length; u++) {
+                if (list[u].instance !== label.instance) continue;
+                return {
+                    unlinked: list[u],
+                    nodeIdx: label.nodeIdx,
+                    distance: Number.MAX_VALUE,
+                    viaLabel: true,
+                };
+            }
+        }
+        return hit;
+    }
+
+    /**
+     * `findNearestUnlinkedNode`'s geometric test: nodes, then edges, no labels.
+     * @private
+     */
+    _findNearestUnlinkedShape(videoX, videoY, viewName, frameIdx) {
         const state = this._getState();
         if (!state || !state.session) return null;
 
@@ -457,8 +858,7 @@ export class InteractionManager {
         for (let pass = 0; pass < ulTypePassFilters.length; pass++) {
             for (let u = 0; u < unlinkedList.length; u++) {
                 const ul = unlinkedList[u];
-                const points = ul.instance.points;
-                if (!points) continue;
+                if (ul.instance.numNodes === 0) continue;
 
                 var ulType = ul.instance.type || 'user';
                 var visUserChk = document.getElementById('visUser');
@@ -471,12 +871,11 @@ export class InteractionManager {
                 // --- Node hit testing ---
                 // Use <= so later (newer) instances in the array win ties,
                 // matching the render order where newer instances draw on top.
-                for (let n = 0; n < points.length; n++) {
-                    const pt = points[n];
-                    if (pt == null) continue;
+                for (let n = 0; n < ul.instance.numNodes; n++) {
+                    if (!ul.instance.hasPoint(n)) continue;
 
-                    const dx = pt[0] - videoX;
-                    const dy = pt[1] - videoY;
+                    const dx = ul.instance.getX(n) - videoX;
+                    const dy = ul.instance.getY(n) - videoY;
                     const dist = Math.sqrt(dx * dx + dy * dy);
 
                     if (dist < nodeThreshold && dist <= bestDist) {
@@ -491,14 +890,17 @@ export class InteractionManager {
 
                 // --- Edge hit testing (only if no node was hit for this instance) ---
                 if (edges && !best) {
+                    const wedgeHalf = ulType === 'predicted'
+                        ? this._edgeWedgeHalf('visPredPreLineStyle', 'visPredNodeSize')
+                        : this._edgeWedgeHalf('visUserPreLineStyle', 'visUserNodeSize');
                     for (let ei = 0; ei < edges.length; ei++) {
                         const edge = edges[ei];
-                        const ptA = points[edge[0]];
-                        const ptB = points[edge[1]];
-                        if (ptA == null || ptB == null) continue;
+                        if (!ul.instance.hasPoint(edge[0]) || !ul.instance.hasPoint(edge[1])) continue;
 
                         const edgeDist = this._pointToSegmentDist(
-                            videoX, videoY, ptA[0], ptA[1], ptB[0], ptB[1]);
+                            videoX, videoY,
+                            ul.instance.getX(edge[0]), ul.instance.getY(edge[0]),
+                            ul.instance.getX(edge[1]), ul.instance.getY(edge[1]), wedgeHalf);
 
                         if (edgeDist < edgeThreshold && edgeDist <= bestDist) {
                             bestDist = edgeDist;
@@ -567,6 +969,15 @@ export class InteractionManager {
                 if (this.assignmentSelection[i].id === unlinked.id) {
                     // Toggle off: clicking the same instance removes it
                     this.assignmentSelection.splice(i, 1);
+                    // …and it stops being THE selection. `selectedUnlinked` is
+                    // what `_deleteSelected` acts on, while the amber ring is
+                    // driven by `assignmentSelection` — leaving the two out of
+                    // step meant a toggled-off instance was still armed for
+                    // Delete with nothing on screen (and no highlighted row in
+                    // the Ungrouped Instances table) to say so.
+                    if (this.selectedUnlinked && this.selectedUnlinked.id === unlinked.id) {
+                        this.selectedUnlinked = null;
+                    }
                     this._requestRedraw();
                     if (this.callbacks.onAssignmentSelectionChanged) {
                         this.callbacks.onAssignmentSelectionChanged(this.assignmentSelection.length);
@@ -620,6 +1031,10 @@ export class InteractionManager {
         this.selectedNodeIdx = nodeIdx;
         this.selectedReprojected = !!reprojected;
 
+        // A pose selection and a plane selection are mutually exclusive (see
+        // selectPlane) so exactly one thing is ever reported as selected.
+        if (this.selectedPlane) this.selectPlane(null, -1);
+
         // When clearing linked selection (null), also clear unlinked selection
         if (!instanceGroup) {
             this.selectedUnlinked = null;
@@ -649,6 +1064,7 @@ export class InteractionManager {
     clearSelection() {
         this.select(null, -1);
         this.selectedUnlinked = null;
+        this.selectPlane(null, -1);
     }
 
     // ======================================================================
@@ -670,7 +1086,15 @@ export class InteractionManager {
         var state = this._getState();
         if (!state) return;
 
+        // Any click ends an in-flight Alt+wheel rotation, so it cannot be
+        // reinterpreted as part of whatever gesture starts here.
+        this._commitRotateGesture();
+
         this.lastInteractedView = viewName;
+
+        // A magnifier left up from the last drag shows a node this press is
+        // moving on from; a new drag brings it back.
+        hideDragMagnifiers();
 
         // Guard: clean up any stale drag state from a missed mouseup
         if (this.isDragging) {
@@ -685,9 +1109,56 @@ export class InteractionManager {
         var vx = coords[0], vy = coords[1];
         var frameIdx = state.currentFrame;
 
-        // --- Right-click / Ctrl+click (macOS trackpad): toggle node null ---
-        if (e.button === 2 || (e.button === 0 && e.ctrlKey)) {
+        // --- Ctrl+click (Cmd+click on a Mac): copy the pose under the
+        // pointer, as in SLEAP 1.6.5 (ui/pose-copy.js). The copy follows the
+        // mouse until the button is let go. Off in Defining Plane Mode (which
+        // locks Add Instance) and Edit Group mode (clicks edit the group):
+        // there it is a plain click.
+        if (isCopyPoseClick(e) && this._copyPoseAt(viewName, vx, vy, frameIdx)) {
             e.preventDefault();
+            e.stopPropagation();
+            e._consumedByInteraction = true;
+            this._requestRedraw();
+            return;
+        }
+
+        // --- Right-click / Ctrl+click on a Mac (its right-click): toggle node null ---
+        if (isNodeToggleClick(e)) {
+            e.preventDefault();
+
+            // Planes take priority while Defining Plane Mode is on. Outside
+            // that mode `_planeEditable()` is false and this never fires, so
+            // normal annotation is untouched.
+            var planeNullHit = this.findNearestPlaneNode(vx, vy, viewName);
+            if (planeNullHit) {
+                var pnIdx = planeNullHit.nodeIdx;
+                if (pnIdx === -1) {
+                    pnIdx = this._resolveNearestNode(planeNullHit.plane, vx, vy,
+                        this.planeNodeIndexSet(viewName));
+                }
+                if (pnIdx < 0) return;
+                // Nulling a plane node invalidates its 3D (`onPlaneChanged` >
+                // `invalidateNode3D`), so it is a geometry edit like a drag —
+                // and like a refused drag, the click still SELECTS, so the node
+                // stays reachable.
+                if (this.callbacks.isPlaneDataLocked &&
+                    this.callbacks.isPlaneDataLocked()) {
+                    this.selectPlane(planeNullHit.plane, -1);
+                    this._requestRedraw();
+                    return;
+                }
+                planeNullHit.plane.toggleNodeNull(pnIdx);
+                this.selectPlane(planeNullHit.plane, -1);
+                if (this.callbacks.onPlaneChanged) {
+                    // `moved: false` — toggling a node off is not the user
+                    // placing it, so it must not be treated as one. See the
+                    // callback's doc for what turns on that distinction.
+                    this.callbacks.onPlaneChanged(planeNullHit.plane, [pnIdx],
+                        { moved: false });
+                }
+                this._requestRedraw();
+                return;
+            }
 
             // Check both linked (InstanceGroup) and unlinked instances
             var hit = this.findNearestNode(vx, vy, viewName, frameIdx);
@@ -720,12 +1191,7 @@ export class InteractionManager {
                 this.select(hit.instanceGroup, -1, hit.hitReprojected);
                 if (hit.hitReprojected) {
                     // Toggle null directly on the reprojected instance
-                    if (!hitInstance.nulledNodes) hitInstance.nulledNodes = new Set();
-                    if (hitInstance.nulledNodes.has(nullNodeIdx)) {
-                        hitInstance.nulledNodes.delete(nullNodeIdx);
-                    } else {
-                        hitInstance.nulledNodes.add(nullNodeIdx);
-                    }
+                    hitInstance.toggleNulled(nullNodeIdx);
                     this._requestRedraw();
                     if (this.callbacks.onNodeSetNull) {
                         this.callbacks.onNodeSetNull(viewName, hit.instanceGroup, nullNodeIdx);
@@ -742,20 +1208,57 @@ export class InteractionManager {
                     ulNullNodeIdx = this._resolveNearestNode(ulInst, vx, vy);
                 }
                 if (ulNullNodeIdx < 0) return;
-                // Toggle null directly on the unlinked instance
-                if (!ulInst.nulledNodes) ulInst.nulledNodes = new Set();
-                if (ulInst.nulledNodes.has(ulNullNodeIdx)) {
-                    ulInst.nulledNodes.delete(ulNullNodeIdx);
-                } else {
-                    ulInst.nulledNodes.add(ulNullNodeIdx);
-                }
+                // Toggle null directly on the unlinked instance (`toggleNulled`
+                // also clears a loaded node's occlusion when un-hiding it).
+                ulInst.toggleNulled(ulNullNodeIdx);
                 this._requestRedraw();
+                if (this.callbacks.onUnlinkedNodeSetNull) {
+                    this.callbacks.onUnlinkedNodeSetNull(viewName, ulInst, ulNullNodeIdx);
+                }
             }
             return;
         }
 
         // --- Left click only ---
         if (e.button !== 0) return;
+
+        // --- Plane annotation (Defining Plane Mode only) ---
+        // Checked before everything else so a plane node is always grabbable
+        // while the mode is on, even when it sits on top of a pose instance.
+        // A MISS falls through to the normal handling below, so pose editing
+        // keeps working inside the mode.
+        var planeHit = this.findNearestPlaneNode(vx, vy, viewName);
+        if (planeHit) {
+            var planeInst = planeHit.plane;
+            var planeNodeIdx = planeHit.nodeIdx;
+            if (planeNodeIdx === -1) {
+                planeNodeIdx = this._resolveNearestNode(planeInst, vx, vy,
+                    this.planeNodeIndexSet(viewName));
+            }
+            this.selectPlane(planeInst, -1);
+            if (planeNodeIdx >= 0) {
+                // Ask the plane feature whether this drag may start at all (a
+                // pinned node refuses) and, for an Alt+drag, which points it
+                // may carry — a plane instance covers every node in the pool,
+                // so translating all of them would drag unrelated planes too.
+                var planePlan = this.callbacks.beginPlaneDrag
+                    ? this.callbacks.beginPlaneDrag(viewName, planeNodeIdx, !!e.altKey)
+                    : { allowed: true, indices: null };
+                // Alt+drag translates the whole plane; plain drag moves the
+                // one node. Same two modes as a UserInstance drag — see
+                // _startDrag's `altDragSource`.
+                if (!planePlan || planePlan.allowed !== false) {
+                    this._startDrag(viewName, -1, planeNodeIdx, vx, vy, null,
+                        e.altKey ? planeInst : null, planeInst,
+                        planePlan ? planePlan.indices : null);
+                }
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            e._consumedByInteraction = true;
+            this._requestRedraw();
+            return;
+        }
 
         // --- Edit Group mode: intercept clicks ---
         if (this.editGroupMode && this.editGroupTarget) {
@@ -913,6 +1416,7 @@ export class InteractionManager {
                 if (dragNodeIdx >= 0) {
                     this._startDrag(viewName, linkedHit.instanceGroupIdx, dragNodeIdx,
                         vx, vy, null, e.altKey ? linkedHit.instanceGroup.getInstance(viewName) : null);
+                    if (linkedHit.viaLabel) this._grabByLabel(hitInst, dragNodeIdx, vx, vy);
                 }
                 e.preventDefault();
                 e.stopPropagation();
@@ -924,19 +1428,19 @@ export class InteractionManager {
             var predInst = ulHit.unlinked.instance;
             // Compute centroid of visible points for placing missing nodes
             var _cx = 0, _cy = 0, _cc = 0;
-            for (var _pi = 0; _pi < predInst.points.length; _pi++) {
-                if (predInst.points[_pi] != null) {
-                    _cx += predInst.points[_pi][0]; _cy += predInst.points[_pi][1]; _cc++;
+            for (var _pi = 0; _pi < predInst.numNodes; _pi++) {
+                if (predInst.hasPoint(_pi)) {
+                    _cx += predInst.getX(_pi); _cy += predInst.getY(_pi); _cc++;
                 }
             }
             if (_cc > 0) { _cx = Math.round(_cx / _cc); _cy = Math.round(_cy / _cc); }
             var _nulled = new Set();
             var _nullCount = 0;
-            for (var _ni = 0; _ni < predInst.points.length; _ni++) {
-                if (predInst.points[_ni] == null) _nullCount++;
+            for (var _ni = 0; _ni < predInst.numNodes; _ni++) {
+                if (!predInst.hasPoint(_ni)) _nullCount++;
             }
             var _nullIdx = 0;
-            var clonedPoints = predInst.points.map(function(pt, idx) {
+            var clonedPoints = predInst.toPointsArray().map(function(pt, idx) {
                 if (pt != null) return [pt[0], pt[1]];
                 // Missing point — fan out from centroid so they don't overlap
                 if (_cc > 0) {
@@ -1011,6 +1515,7 @@ export class InteractionManager {
                 if (ulDragNodeIdx >= 0) {
                     this._startDrag(viewName, -1, ulDragNodeIdx,
                         vx, vy, ulHit.unlinked, e.altKey ? ulHit.unlinked : null);
+                    if (ulHit.viaLabel) this._grabByLabel(ulHit.unlinked.instance, ulDragNodeIdx, vx, vy);
                 }
             } else {
                 // Predicted: no drag, toggle immediately on click
@@ -1045,8 +1550,10 @@ export class InteractionManager {
                 }
             }
             this.clearSelection();
-            // Double-click on empty space: reset zoom
-            if (e.detail >= 2 && this.callbacks.onDoubleClickEmpty) {
+            // Double-click on empty space: reset zoom — unless the view has
+            // just done so (`_viewZoomReset`: Alt+double-click anywhere in the
+            // view, `loading/video.js`, as in SLEAP 1.6.5).
+            if (e.detail >= 2 && !e._viewZoomReset && this.callbacks.onDoubleClickEmpty) {
                 this.callbacks.onDoubleClickEmpty(viewName);
             }
         }
@@ -1076,9 +1583,30 @@ export class InteractionManager {
         this.lastCursorPos = [vx, vy];
         this.lastInteractedView = viewName;
 
+        // Plane hover takes priority for the same reason mousedown does —
+        // inside the mode a plane node must always be the thing you can grab.
+        var prevPlaneHover = this.hoveredPlaneNode;
+        var planeHover = this.findNearestPlaneNode(vx, vy, viewName);
+        var planeHoverNodeIdx = planeHover ? planeHover.nodeIdx : -1;
+        if (planeHover && planeHoverNodeIdx === -1) {
+            planeHoverNodeIdx = this._resolveNearestNode(planeHover.plane, vx, vy,
+                this.planeNodeIndexSet(viewName));
+        }
+        this.hoveredPlaneNode = planeHover
+            ? { viewName: viewName, planeId: planeHover.plane.id, nodeIdx: planeHoverNodeIdx }
+            : null;
+        var planeHoverChanged = !this._planeHoversEqual(prevPlaneHover, this.hoveredPlaneNode);
+
         // Update hover state
         var frameIdx = state.currentFrame;
-        var hit = this.findNearestNode(vx, vy, viewName, frameIdx);
+        var hit = planeHover ? null : this.findNearestNode(vx, vy, viewName, frameIdx);
+        // A grouped node's name loses to an ungrouped user instance under it,
+        // as on a press (`onMouseDown`), so the hover shows what a press grabs.
+        if (hit && hit.viaLabel) {
+            var ulOver = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+            if (ulOver && ulOver.unlinked.instance &&
+                ulOver.unlinked.instance.type !== 'predicted') hit = null;
+        }
 
         var prevHover = this.hoveredNode;
         if (hit) {
@@ -1093,26 +1621,101 @@ export class InteractionManager {
 
         // Also check unlinked instances for cursor feedback
         var hoverUnlinked = false;
-        if (!this.hoveredNode) {
-            var ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+        var ulHit = null;
+        if (!this.hoveredNode && !planeHover) {
+            ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
             if (ulHit) hoverUnlinked = true;
         }
 
+        // The node's name, and a prediction's per-node score, as SLEAP's
+        // tooltip shows them (ui/node-tooltip.js).
+        // Not over a name label: the name is already right there.
+        var overLabel = (hit && hit.viaLabel) || (!hit && ulHit && ulHit.viaLabel);
+        setNodeTooltipTarget(overLabel ? null
+            : this._nodeTooltipTarget(state, viewName, frameIdx, hit, ulHit),
+            e.clientX, e.clientY);
+
         // Update cursor style on the overlay canvas
+        var anyHover = this.hoveredNode || hoverUnlinked || planeHover;
         var view = this._findView(state, viewName);
         if (view && view.overlayCanvas) {
-            if ((this.hoveredNode || hoverUnlinked) && e.altKey) {
+            if (anyHover && e.altKey) {
                 view.overlayCanvas.style.cursor = 'move';
             } else {
-                view.overlayCanvas.style.cursor = (this.hoveredNode || hoverUnlinked) ? 'pointer' : 'default';
+                view.overlayCanvas.style.cursor = anyHover ? 'pointer' : 'default';
             }
         }
 
         // Redraw if hover state changed (for highlight rendering)
         var hoverChanged = !this._hoveredNodesEqual(prevHover, this.hoveredNode);
-        if (hoverChanged) {
+        if (hoverChanged || planeHoverChanged) {
             this._requestRedraw();
         }
+    }
+
+    /**
+     * What the node tooltip says about this hover, or null when it says
+     * nothing: on an edge (SLEAP's tooltips are on nodes), a plane node, or
+     * empty space. The score is the node's own, and only a prediction has one
+     * (`Session.predictedNodeScore`); a reprojection is named without one.
+     *
+     * `color` is the color the hovered instance is drawn FROM — its group's,
+     * or for an ungrouped one its track's, darkened when it shares a track
+     * number with another ungrouped instance in the view — taken from the same
+     * functions the renderer uses (`ui/overlays.js`), in the current Tracks /
+     * Identity mode. Where skeletons overlap, that is what says which one the
+     * tip is about.
+     *
+     * @param {Object} state
+     * @param {string} viewName
+     * @param {number} frameIdx
+     * @param {Object|null} hit - `findNearestNode`'s result
+     * @param {Object|null} ulHit - `findNearestUnlinkedNode`'s result
+     * @returns {{key: string, text: string, frameIdx: number, color: string|null}|null}
+     * @private
+     */
+    _nodeTooltipTarget(state, viewName, frameIdx, hit, ulHit) {
+        const session = state.session;
+        if (!session || !session.skeleton || !session.skeleton.nodes) return null;
+        const byIdentity = !!state.colorByIdentity;
+        let inst = null, nodeIdx = -1, who = '', color = null;
+        if (hit) {
+            nodeIdx = hit.nodeIdx;
+            who = 'g' + hit.instanceGroupIdx + (hit.hitReprojected ? 'r' : '');
+            if (!hit.hitReprojected) inst = hit.instanceGroup.getInstance(viewName);
+            if (nodeIdx >= 0) color = getGroupColor(hit.instanceGroup, session, byIdentity, frameIdx, viewName);
+        } else if (ulHit) {
+            nodeIdx = ulHit.nodeIdx;
+            who = 'u' + ulHit.unlinked.id;
+            inst = ulHit.unlinked.instance;
+            if (nodeIdx >= 0) {
+                // Duplicates are counted per type, as the renderer draws
+                // ungrouped predictions and user instances in separate passes.
+                const fg = session.getFrameGroup(frameIdx);
+                const list = fg ? fg.getUnlinkedInstances(viewName) : [];
+                const dup = unlinkedDupIndices(list, inst.type || 'user').get(inst) || 0;
+                color = unlinkedBaseColor(inst, dup, session, ulHit.unlinked.cameraName, byIdentity, frameIdx);
+            }
+        }
+        const name = nodeIdx >= 0 ? session.skeleton.nodes[nodeIdx] : undefined;
+        if (name == null) return null;
+        return {
+            key: viewName + '|' + frameIdx + '|' + who + '|' + nodeIdx,
+            text: nodeTooltipText(name, session.predictedNodeScore(viewName, frameIdx, inst, nodeIdx)),
+            frameIdx: frameIdx,
+            color: color || null,
+        };
+    }
+
+    /**
+     * Compare two hoveredPlaneNode objects for equality.
+     * @private
+     */
+    _planeHoversEqual(a, b) {
+        if (a === b) return true;
+        if (a == null || b == null) return false;
+        return a.viewName === b.viewName && a.planeId === b.planeId &&
+            a.nodeIdx === b.nodeIdx;
     }
 
     /**
@@ -1139,13 +1742,19 @@ export class InteractionManager {
         // Only finalize if the drag actually moved
         const dx = info.currentPos[0] - info.startPos[0];
         const dy = info.currentPos[1] - info.startPos[1];
-        const didMove = info.thresholdMet && Math.sqrt(dx * dx + dy * dy) > 0.5;
+        // A pure Alt+wheel rotation never clears the drag deadzone, so it has
+        // to count as a change in its own right.
+        const didRotate = !!info.rotationDeg;
+        const didMove = didRotate ||
+            (info.thresholdMet && Math.sqrt(dx * dx + dy * dy) > 0.5);
 
         if (didMove) {
-            // Determine the instance being dragged (linked or unlinked)
+            // Determine the instance being dragged (plane, linked or unlinked)
             let instance = null;
             let group = null;
-            if (info.unlinked) {
+            if (info.plane) {
+                instance = info.plane;
+            } else if (info.unlinked) {
                 instance = info.unlinked.instance;
             } else {
                 const groups = this._getInstanceGroups(state.currentFrame);
@@ -1155,35 +1764,48 @@ export class InteractionManager {
                 }
             }
 
-            if (instance && instance.points) {
+            if (instance && instance.numNodes > 0) {
+                // A dragged pose instance is promoted to 'user' (that is how
+                // nudging a prediction adopts it). A plane keeps its own type —
+                // promoting it would put a PlaneInstance into the pose
+                // pipeline's vocabulary.
+                const promoteType = !info.plane;
                 if (info.mode === 'instance' && info.originalPoints) {
-                    // Whole-instance drag: finalize all translated points
-                    const fdx = info.currentPos[0] - info.startPos[0];
-                    const fdy = info.currentPos[1] - info.startPos[1];
-                    for (var fi = 0; fi < instance.points.length; fi++) {
-                        if (info.originalPoints[fi]) {
-                            instance.points[fi] = [
-                                info.originalPoints[fi][0] + fdx,
-                                info.originalPoints[fi][1] + fdy
-                            ];
-                        }
-                    }
-                    instance.type = 'user';
-                } else if (info.nodeIdx >= 0 && instance.points.length > info.nodeIdx) {
+                    // Whole-instance drag: finalize the rotate-then-translate,
+                    // restricted to the grabbed plane's nodes when this is a
+                    // plane (`indexFilter`).
+                    const d = this._dragDelta(info);
+                    this._applyInstanceTransform(instance, info.originalPoints,
+                        info.pivot, info.rotationDeg, d[0], d[1], info.indexFilter);
+                    if (promoteType) instance.type = 'user';
+                } else if (info.nodeIdx >= 0 && instance.numNodes > info.nodeIdx) {
                     // Single-node drag: finalize the single point
-                    instance.points[info.nodeIdx] = [info.currentPos[0], info.currentPos[1]];
-                    instance.type = 'user';
+                    const t = this._nodeDragTarget(info, state);
+                    instance.setPoint(info.nodeIdx, t[0], t[1]);
+                    if (promoteType) instance.type = 'user';
                 }
 
                 instance.modified = true;
 
                 // Notify the application
-                if (group && this.callbacks.onNodeMoved) {
+                if (info.plane) {
+                    if (this.callbacks.onPlaneChanged) {
+                        // Name exactly which nodes moved, so the feature can
+                        // invalidate their 3D and nothing else's.
+                        this.callbacks.onPlaneChanged(info.plane,
+                            info.mode === 'instance'
+                                ? (info.indexFilter ? Array.from(info.indexFilter) : null)
+                                : [info.nodeIdx],
+                            { moved: true });
+                    }
+                } else if (group && this.callbacks.onNodeMoved) {
                     this.callbacks.onNodeMoved(
                         info.viewName,
                         group,
                         info.nodeIdx,
-                        [info.currentPos[0], info.currentPos[1]]
+                        info.mode === 'instance'
+                            ? [info.currentPos[0], info.currentPos[1]]
+                            : this._nodeDragTarget(info, state).slice()
                     );
                 } else if (info.unlinked && this.callbacks.onUnlinkedNodeMoved) {
                     this.callbacks.onUnlinkedNodeMoved(
@@ -1214,7 +1836,13 @@ export class InteractionManager {
         if (this.lastInteractedView === viewName) {
             this.lastCursorPos = null;
         }
-        if (this.hoveredNode && this.hoveredNode.viewName === viewName) {
+        hideNodeTooltip();
+        var hadPlaneHover = false;
+        if (this.hoveredPlaneNode && this.hoveredPlaneNode.viewName === viewName) {
+            this.hoveredPlaneNode = null;
+            hadPlaneHover = true;
+        }
+        if (hadPlaneHover || (this.hoveredNode && this.hoveredNode.viewName === viewName)) {
             this.hoveredNode = null;
 
             const state = this._getState();
@@ -1225,6 +1853,310 @@ export class InteractionManager {
 
             this._requestRedraw();
         }
+    }
+
+    // ======================================================================
+    // Alt + wheel instance rotation
+    // ======================================================================
+
+    /**
+     * Rigidly place every point of `instance` from the snapshot in
+     * `originalPoints`: rotate `angleDeg` about `pivot`, then translate by
+     * (dx, dy).
+     *
+     * Always recomputed from the snapshot rather than applied incrementally,
+     * so a long burst of wheel ticks cannot accumulate rounding drift and the
+     * rotation composes cleanly with an Alt+drag happening at the same time.
+     *
+     * Video coordinates are y-down, so a positive `angleDeg` reads as
+     * clockwise on screen — the same sense as SLEAP's `setRotation`.
+     *
+     * Points absent from the snapshot stay absent; the pivot node is
+     * invariant under the rotation and only follows the translation.
+     *
+     * @param {Instance} instance
+     * @param {(number[]|null)[]} originalPoints
+     * @param {number[]|null} pivot - [x, y] in video coords; no rotation without one
+     * @param {number} angleDeg
+     * @param {number} dx
+     * @param {number} dy
+     * @param {Set<number>|null} [indexFilter] - Move only these node indices.
+     *   Plane annotation needs it: a `PlaneInstance` covers a SHARED node pool,
+     *   so a drag must carry the grabbed plane's nodes and leave every other
+     *   plane's where they are. null = every point, which is every pose drag.
+     * @private
+     */
+    _applyInstanceTransform(instance, originalPoints, pivot, angleDeg, dx, dy, indexFilter) {
+        const rad = (angleDeg || 0) * Math.PI / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const px = pivot ? pivot[0] : 0;
+        const py = pivot ? pivot[1] : 0;
+        const rotate = !!pivot && rad !== 0;
+
+        for (let i = 0; i < instance.numNodes; i++) {
+            if (indexFilter && !indexFilter.has(i)) continue;
+            const p = originalPoints[i];
+            if (!p) continue;
+            if (rotate) {
+                const ox = p[0] - px;
+                const oy = p[1] - py;
+                instance.setPoint(i,
+                    px + ox * cos - oy * sin + dx,
+                    py + ox * sin + oy * cos + dy);
+            } else {
+                instance.setPoint(i, p[0] + dx, p[1] + dy);
+            }
+        }
+    }
+
+    /**
+     * Translation applied by the drag portion of an Alt+drag so far. Zero
+     * until the drag deadzone is cleared, so scrolling without moving the
+     * mouse rotates in place.
+     * @param {Object} info - `this.dragInfo`
+     * @returns {number[]} [dx, dy]
+     * @private
+     */
+    _dragDelta(info) {
+        if (!info.thresholdMet) return [0, 0];
+        return [info.currentPos[0] - info.startPos[0],
+                info.currentPos[1] - info.startPos[1]];
+    }
+
+    /**
+     * The instance an active drag is moving (grouped or ungrouped), or null.
+     * @param {Object} info - `this.dragInfo`
+     * @returns {Instance|null}
+     * @private
+     */
+    _dragInstance(info) {
+        // A PLANE is carried on `dragInfo` directly: it lives outside
+        // `frameGroups` and its drag passes `instanceGroupIdx = -1`, so the
+        // group lookup below would index `groups[-1]` and throw. Checked first
+        // for the same reason `_onDragMove` resolves it first.
+        if (info.plane) return info.plane;
+        if (info.unlinked) return info.unlinked.instance;
+        const state = this._getState();
+        if (!state) return null;
+        if (info.instanceGroupIdx < 0) return null;
+        const groups = this._getInstanceGroups(state.currentFrame);
+        if (!groups || groups.length <= info.instanceGroupIdx) return null;
+        return groups[info.instanceGroupIdx].getInstance(info.viewName);
+    }
+
+    /**
+     * Wheel during an active Alt+drag (whole-instance drag): rotate the
+     * instance about the node the drag started on.
+     *
+     * This is SLEAP's gesture — Alt+press a node, keep the button down, then
+     * scroll (`QtNode.mousePressEvent` arms `dragParent` and sets the
+     * transform origin; `QtNode.wheelEvent` turns the instance). As there, the
+     * cursor does not have to stay over the node and Alt does not have to stay
+     * down once the drag is armed: the handler is document-level, in the
+     * capture phase, so it also beats the video cell's wheel-to-zoom.
+     *
+     * @param {WheelEvent} e
+     * @private
+     */
+    _onDragWheel(e) {
+        if (!this.isDragging || !this.dragInfo) return;
+        const info = this.dragInfo;
+        // A plain single-node drag has nothing to rotate — leave the wheel to
+        // the zoom handler rather than silently swallowing it.
+        if (info.mode !== 'instance' || !info.originalPoints || !info.pivot) return;
+
+        const notches = wheelNotches(e);
+        if (notches) {
+            // Scroll up (negative deltaY) turns clockwise, matching SLEAP.
+            info.rotationDeg -= notches * ROTATE_DEG_PER_NOTCH;
+            const instance = this._dragInstance(info);
+            if (instance && instance.numNodes > 0) {
+                const d = this._dragDelta(info);
+                this._applyInstanceTransform(instance, info.originalPoints,
+                    info.pivot, info.rotationDeg, d[0], d[1], info.indexFilter);
+            }
+            this._requestRedraw();
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    /**
+     * Handle a wheel event over an overlay canvas.
+     *
+     * Alt+wheel over a node rotates that node's instance about it, with no
+     * mouse button held. This is a deliberate superset of SLEAP's gesture:
+     * SLEAP requires the button to stay down, which on a macOS trackpad means
+     * click-and-hold while two-finger scrolling. Hold-free Alt+wheel makes the
+     * feature usable from a trackpad. The button-held form still works and is
+     * handled by `_onDragWheel`.
+     *
+     * A wheel with no Alt is left alone, so plain scroll still zooms. An
+     * Alt+wheel is ALWAYS consumed, even when there is nothing under the
+     * cursor to turn: while Option is held the wheel belongs to rotation, and
+     * a stray event that wandered off the skeleton must not zoom the view out
+     * from under a rotation in progress. `loading/video.js` stands its
+     * wheel-to-zoom down on `altKey` for the same reason, covering the
+     * letterbox margin of the cell where this canvas is not under the cursor
+     * at all. Releasing Option restores zoom immediately.
+     *
+     * @param {WheelEvent} e
+     * @param {string} viewName
+     */
+    onWheel(e, viewName) {
+        if (!e.altKey) return;
+        // An armed Alt+drag owns the wheel; its document-level capture handler
+        // normally stops the event before it reaches us, but never rotate twice.
+        if (this.isDragging) return;
+
+        const notches = wheelNotches(e);
+        if (!notches) { this._consumeWheel(e); return; }
+
+        const state = this._getState();
+        if (!state) { this._consumeWheel(e); return; }
+
+        let g = this._rotateGesture;
+        if (g && (g.viewName !== viewName || g.frameIdx !== state.currentFrame)) {
+            // The gesture belongs to another view or another frame — bank it
+            // and start over rather than turning a stale instance.
+            this._commitRotateGesture();
+            g = null;
+        }
+        if (!g) {
+            g = this._beginRotateGesture(e, viewName, state);
+            // Nothing rotatable under the cursor. Swallow it anyway rather
+            // than falling through to zoom — see the note above.
+            if (!g) { this._consumeWheel(e); return; }
+        }
+
+        g.angleDeg -= notches * ROTATE_DEG_PER_NOTCH;
+        this._applyInstanceTransform(g.instance, g.originalPoints, g.pivot,
+            g.angleDeg, 0, 0);
+        this._scheduleRotateCommit();
+        this._requestRedraw();
+        this._consumeWheel(e);
+    }
+
+    /**
+     * Take a wheel event out of circulation: no browser default, and no
+     * bubbling to the `.video-cell` wheel-to-zoom handler that encloses every
+     * overlay canvas.
+     * @param {WheelEvent} e
+     * @private
+     */
+    _consumeWheel(e) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    /**
+     * Arm a hover rotation gesture on whatever editable instance sits under
+     * the cursor. Mirrors the Alt+drag entry rules: reprojected instances are
+     * not editable, a predicted one is converted to user first, and an edge
+     * hit resolves to its nearest node.
+     *
+     * @param {WheelEvent} e
+     * @param {string} viewName
+     * @param {Object} state
+     * @returns {Object|null} The new gesture, or null if there is nothing to rotate.
+     * @private
+     */
+    _beginRotateGesture(e, viewName, state) {
+        const coords = this.canvasToVideo(e.clientX, e.clientY, viewName);
+        const vx = coords[0], vy = coords[1];
+        const frameIdx = state.currentFrame;
+
+        let instance = null;
+        let group = null;
+        let unlinked = null;
+
+        const hit = this.findNearestNode(vx, vy, viewName, frameIdx);
+        if (hit && !hit.hitReprojected) {
+            group = hit.instanceGroup;
+            let inst = group.getInstance(viewName);
+            if (inst && inst.type === 'reprojected') return null;
+            if (inst && inst.type === 'predicted') {
+                this._convertToUserInstance(group);
+                inst = group.getInstance(viewName);
+            }
+            instance = inst;
+        } else if (!hit) {
+            const ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+            // Predicted ungrouped instances are select-only, as for dragging.
+            if (ulHit && ulHit.unlinked.instance &&
+                ulHit.unlinked.instance.type !== 'predicted') {
+                unlinked = ulHit.unlinked;
+                instance = unlinked.instance;
+            }
+        }
+
+        if (!instance || instance.numNodes === 0) return null;
+
+        const nodeIdx = this._resolveNearestNode(instance, vx, vy);
+        if (nodeIdx < 0) return null;
+
+        const originalPoints = instance.toPointsArray();
+        const pivot = originalPoints[nodeIdx];
+        if (!pivot) return null;
+
+        // Same feedback as starting an Alt+drag on the instance.
+        if (group) this.select(group, -1);
+
+        this._rotateGesture = {
+            viewName: viewName,
+            frameIdx: frameIdx,
+            instance: instance,
+            group: group,
+            unlinked: unlinked,
+            nodeIdx: nodeIdx,
+            pivot: [pivot[0], pivot[1]],
+            originalPoints: originalPoints,
+            angleDeg: 0,
+            timer: null,
+        };
+        return this._rotateGesture;
+    }
+
+    /**
+     * (Re)start the idle timer that ends the current hover rotation gesture.
+     * @private
+     */
+    _scheduleRotateCommit() {
+        const g = this._rotateGesture;
+        if (!g) return;
+        if (g.timer !== null) clearTimeout(g.timer);
+        const self = this;
+        g.timer = setTimeout(function () { self._commitRotateGesture(); },
+            ROTATE_IDLE_COMMIT_MS);
+    }
+
+    /**
+     * End the in-flight hover rotation gesture, notifying the application the
+     * same way a finished drag does. The points were already moved on each
+     * wheel tick; this is the one deferred, expensive half (dirty flag,
+     * re-triangulation, 3D rebuild).
+     * @private
+     */
+    _commitRotateGesture() {
+        const g = this._rotateGesture;
+        if (!g) return;
+        if (g.timer !== null) clearTimeout(g.timer);
+        this._rotateGesture = null;
+
+        if (!g.angleDeg) return;
+
+        g.instance.type = 'user';
+        g.instance.modified = true;
+
+        if (g.group && this.callbacks.onNodeMoved) {
+            this.callbacks.onNodeMoved(g.viewName, g.group, g.nodeIdx,
+                [g.pivot[0], g.pivot[1]]);
+        } else if (g.unlinked && this.callbacks.onUnlinkedNodeMoved) {
+            this.callbacks.onUnlinkedNodeMoved(g.viewName, g.instance);
+        }
+        this._requestRedraw();
     }
 
     // ======================================================================
@@ -1241,10 +2173,18 @@ export class InteractionManager {
      * @param {KeyboardEvent} e
      */
     onKeyDown(e) {
-        // Do not intercept when the user is typing in an input
-        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
-            return;
+        // Bank a pending Alt+wheel rotation before a key that might change the
+        // frame (the arrows, Home/End, a frame jump) lands, so the commit
+        // cannot attribute the edit to the frame the user moved to. Modifiers
+        // are excluded — Alt is held down for the whole rotation gesture.
+        if (e.key !== 'Alt' && e.key !== 'Shift' && e.key !== 'Control' &&
+            e.key !== 'Meta' && e.key !== 'AltGraph') {
+            this._commitRotateGesture();
         }
+
+        // Do not intercept a key that belongs to whatever has focus (a text
+        // field takes every key; a checkbox takes only Space) — see #163.
+        if (shouldIgnoreShortcut(e)) return;
 
         const state = this._getState();
         if (!state) return;
@@ -1331,6 +2271,7 @@ export class InteractionManager {
                     },
                     mouseleave: function () { self.onMouseLeave(vn); },
                     contextmenu: function (e) { e.preventDefault(); },
+                    wheel: function (e) { self.onWheel(e, vn); },
                 };
             })(viewName);
 
@@ -1339,6 +2280,11 @@ export class InteractionManager {
             canvas.addEventListener('mouseup', handlers.mouseup);
             canvas.addEventListener('mouseleave', handlers.mouseleave);
             canvas.addEventListener('contextmenu', handlers.contextmenu);
+            // Non-passive: Alt+wheel over a node rotates instead of zooming,
+            // which needs preventDefault. The listener sits on the overlay
+            // canvas, inside the `.video-cell` that owns wheel-to-zoom, so a
+            // stopPropagation here is what keeps the two from both firing.
+            canvas.addEventListener('wheel', handlers.wheel, { passive: false });
 
             this._boundHandlers.set(viewName, { canvas: canvas, handlers: handlers });
         }
@@ -1360,8 +2306,13 @@ export class InteractionManager {
             canvas.removeEventListener('mouseup', h.mouseup);
             canvas.removeEventListener('mouseleave', h.mouseleave);
             canvas.removeEventListener('contextmenu', h.contextmenu);
+            canvas.removeEventListener('wheel', h.wheel, { passive: false });
         }
         this._boundHandlers.clear();
+
+        // Bank an in-flight rotation before the listeners go away, so its
+        // already-applied points are not left uncommitted.
+        this._commitRotateGesture();
 
         // Clean up any active drag listeners
         this._removeDragListeners();
@@ -1385,18 +2336,21 @@ export class InteractionManager {
      * @param {Instance} instance - The instance whose points to search
      * @param {number} vx - Click X in video coordinates
      * @param {number} vy - Click Y in video coordinates
+     * @param {Set<number>|null} [allowed] - Restrict to these indices. Plane
+     *   annotation passes the nodes actually shown on the view, so an edge hit
+     *   cannot resolve to a node that draws nothing there.
      * @returns {number} Resolved node index, or -1 if no valid node found
      * @private
      */
-    _resolveNearestNode(instance, vx, vy) {
-        if (!instance || !instance.points) return -1;
+    _resolveNearestNode(instance, vx, vy, allowed) {
+        if (!instance || instance.numNodes === 0) return -1;
         var bestIdx = -1;
         var bestDist = Infinity;
-        for (var ni = 0; ni < instance.points.length; ni++) {
-            var pt = instance.points[ni];
-            if (pt == null) continue;
-            var dx = pt[0] - vx;
-            var dy = pt[1] - vy;
+        for (var ni = 0; ni < instance.numNodes; ni++) {
+            if (allowed && !allowed.has(ni)) continue;
+            if (!instance.hasPoint(ni)) continue;
+            var dx = instance.getX(ni) - vx;
+            var dy = instance.getY(ni) - vy;
             var d = Math.sqrt(dx * dx + dy * dy);
             if (d < bestDist) {
                 bestDist = d;
@@ -1467,19 +2421,33 @@ export class InteractionManager {
      * @param {number} vy - Start Y in video coords
      * @param {UnlinkedInstance|null} unlinked
      * @param {Object|null} altDragSource - If Alt+drag, the instance or unlinked to copy points from
+     * @param {PlaneInstance|null} [plane] - When dragging a plane annotation,
+     *   the instance itself. Planes live outside `frameGroups`, so unlike a
+     *   grouped instance they cannot be re-resolved from `instanceGroupIdx`
+     *   mid-drag and are carried on `dragInfo` directly.
+     * @param {number[]|null} [indexFilter] - Whole-instance drags move only
+     *   these node indices. Used by plane annotation, whose instance covers a
+     *   shared node pool: an Alt+drag must carry the grabbed plane's nodes and
+     *   leave every other plane's where they are. null = every point.
      * @private
      */
-    _startDrag(viewName, instanceGroupIdx, nodeIdx, vx, vy, unlinked, altDragSource) {
+    _startDrag(viewName, instanceGroupIdx, nodeIdx, vx, vy, unlinked, altDragSource, plane,
+        indexFilter) {
         // Clean up any previous drag listeners
         this._removeDragListeners();
 
         var originalPoints = null;
+        var pivot = null;
         var mode = 'node';
         if (altDragSource) {
             mode = 'instance';
             var srcInst = unlinked ? unlinked.instance : altDragSource;
-            if (srcInst && srcInst.points) {
-                originalPoints = srcInst.points.map(function (p) { return p ? [p[0], p[1]] : null; });
+            if (srcInst && srcInst.numNodes > 0) {
+                originalPoints = srcInst.toPointsArray();
+                // The grabbed node is the rotation pivot for Alt+wheel, the
+                // same point SLEAP passes to `setTransformOriginPoint`.
+                var pv = (nodeIdx >= 0) ? originalPoints[nodeIdx] : null;
+                if (pv) pivot = [pv[0], pv[1]];
             }
         }
 
@@ -1495,7 +2463,11 @@ export class InteractionManager {
             startPos: [vx, vy],
             currentPos: [vx, vy],
             unlinked: unlinked,
+            plane: plane || null,
             originalPoints: originalPoints,
+            indexFilter: (indexFilter && indexFilter.length) ? new Set(indexFilter) : null,
+            pivot: pivot,
+            rotationDeg: 0,
             thresholdMet: false,
         };
 
@@ -1503,8 +2475,67 @@ export class InteractionManager {
         var self = this;
         this._dragMoveHandler = function (e) { self._onDragMove(e); };
         this._dragUpHandler = function (e) { self._onDragUp(e); };
+        this._dragWheelHandler = function (e) { self._onDragWheel(e); };
         document.addEventListener('mousemove', this._dragMoveHandler, true); // capture phase
         document.addEventListener('mouseup', this._dragUpHandler, true); // capture phase
+        // Capture phase and non-passive so Alt+wheel rotation beats the video
+        // cell's wheel-to-zoom no matter where the cursor has wandered to.
+        document.addEventListener('wheel', this._dragWheelHandler,
+            { capture: true, passive: false });
+    }
+
+    /**
+     * A node drag that began on the node's name label: from here on the node
+     * moves with the cursor by the same offset it had at the press (SLEAP
+     * hands the label's drag to its node, which moves by the drag's delta).
+     * @private
+     */
+    _grabByLabel(instance, nodeIdx, vx, vy) {
+        if (!this.dragInfo || !instance || !instance.hasPoint(nodeIdx)) return;
+        this.dragInfo.grabOffset = [instance.getX(nodeIdx) - vx, instance.getY(nodeIdx) - vy];
+    }
+
+    /**
+     * Where a single-node drag puts its node: under the cursor
+     * (`info.currentPos`), or, for a drag started on the node's name, at the
+     * offset it had from the cursor at the press. Both the moves and the
+     * release go through this, or the release would snap the node back
+     * under the cursor.
+     * @returns {number[]} [x, y] in video px
+     * @private
+     */
+    _nodeDragTarget(info, state) {
+        if (!info.grabOffset) return info.currentPos;
+        return [this._clampToView(state, info.viewName, info.currentPos[0] + info.grabOffset[0], 0),
+            this._clampToView(state, info.viewName, info.currentPos[1] + info.grabOffset[1], 1)];
+    }
+
+    /**
+     * `dragInfo` for the overlay's drag preview, whose `currentPos` is where
+     * the dragged node IS (`_nodeDragTarget`), not the cursor: they differ
+     * for a drag started on the node's name.
+     * @returns {Object|null}
+     */
+    dragPreviewInfo() {
+        const info = this.dragInfo;
+        if (!info || !info.grabOffset || info.mode === 'instance') return info;
+        return Object.assign({}, info, { currentPos: this._nodeDragTarget(info, this._getState()) });
+    }
+
+    /**
+     * Clamp one video coordinate (axis 0 = x, 1 = y) to the view's video.
+     * @private
+     */
+    _clampToView(state, viewName, v, axis) {
+        if (v < 0) v = 0;
+        var view = state ? this._findView(state, viewName) : null;
+        if (view) {
+            var max = axis === 0
+                ? (view.videoWidth || (view.overlayCanvas ? view.overlayCanvas.width : 0))
+                : (view.videoHeight || (view.overlayCanvas ? view.overlayCanvas.height : 0));
+            if (max > 0 && v > max) v = max;
+        }
+        return v;
     }
 
     /**
@@ -1552,7 +2583,9 @@ export class InteractionManager {
 
         // Determine the instance being dragged
         var instance = null;
-        if (info.unlinked) {
+        if (info.plane) {
+            instance = info.plane;
+        } else if (info.unlinked) {
             instance = info.unlinked.instance;
         } else {
             if (!state) state = this._getState();
@@ -1565,26 +2598,49 @@ export class InteractionManager {
             }
         }
 
-        if (instance && instance.points) {
+        if (instance && instance.numNodes > 0) {
             if (info.mode === 'instance' && info.originalPoints) {
-                var dx = vx - info.startPos[0];
-                var dy = vy - info.startPos[1];
-                for (var pi = 0; pi < instance.points.length; pi++) {
-                    if (info.originalPoints[pi]) {
-                        instance.points[pi] = [
-                            info.originalPoints[pi][0] + dx,
-                            info.originalPoints[pi][1] + dy
-                        ];
-                    }
-                }
-            } else if (info.nodeIdx >= 0 && instance.points.length > info.nodeIdx) {
-                instance.points[info.nodeIdx] = [vx, vy];
+                // Rotation (Alt+wheel) and translation share one transform so
+                // the two compose within a single gesture. `indexFilter` keeps
+                // a plane drag to the grabbed plane's own nodes.
+                this._applyInstanceTransform(instance, info.originalPoints,
+                    info.pivot, info.rotationDeg,
+                    vx - info.startPos[0], vy - info.startPos[1],
+                    info.indexFilter);
+            } else if (info.nodeIdx >= 0 && instance.numNodes > info.nodeIdx) {
+                var target = this._nodeDragTarget(info, state);
+                instance.setPoint(info.nodeIdx, target[0], target[1]);
             }
         }
+
+        this._showMagnifier(info, instance, state, e);
 
         e.preventDefault();
         e.stopPropagation();
         this._requestRedraw();
+    }
+
+    /**
+     * The drag magnifier (`ui/drag-magnifier.js`): the video under the
+     * grabbed node, zoomed, in the view's corner, where the node's own marker
+     * does not hide it. The grabbed node is `info.nodeIdx` for a node drag
+     * and the pivot of an Alt+drag; both are read off the instance after it
+     * moved, so the inset follows the node, not the cursor.
+     * @private
+     */
+    _showMagnifier(info, instance, state, e) {
+        if (!instance || !(info.nodeIdx >= 0) || typeof instance.hasPoint !== 'function' ||
+            !(info.nodeIdx < instance.numNodes) || !instance.hasPoint(info.nodeIdx)) return;
+        if (!state) state = this._getState();
+        const view = state ? this._findView(state, info.viewName) : null;
+        if (!view) return;
+        const d2v = this._displayToVideo(state, info.viewName);
+        showDragMagnifier(view, [instance.getX(info.nodeIdx), instance.getY(info.nodeIdx)], {
+            cssPerVideo: d2v > 0 ? 1 / d2v : 1,
+            frameIdx: state.currentFrame,
+            clientX: e ? e.clientX : NaN,
+            clientY: e ? e.clientY : NaN,
+        });
     }
 
     /**
@@ -1609,6 +2665,8 @@ export class InteractionManager {
      * @private
      */
     _endDrag() {
+        // The magnifier stays a moment so its − / + can be clicked.
+        if (this.dragInfo) releaseDragMagnifier(this.dragInfo.viewName);
         this.isDragging = false;
         this.dragInfo = null;
         window.__mvguiDragging = false;
@@ -1627,6 +2685,11 @@ export class InteractionManager {
         if (this._dragUpHandler) {
             document.removeEventListener('mouseup', this._dragUpHandler, true);
             this._dragUpHandler = null;
+        }
+        if (this._dragWheelHandler) {
+            document.removeEventListener('wheel', this._dragWheelHandler,
+                { capture: true });
+            this._dragWheelHandler = null;
         }
     }
 
@@ -1659,21 +2722,74 @@ export class InteractionManager {
      */
     _toggleNodeNull(viewName, group, nodeIdx) {
         const instance = group.getInstance(viewName);
-        if (!instance || !instance.points) return;
+        if (!instance || instance.numNodes === 0) return;
 
-        if (!instance.nulledNodes) instance.nulledNodes = new Set();
-
-        if (instance.nulledNodes.has(nodeIdx)) {
-            instance.nulledNodes.delete(nodeIdx);
-        } else {
-            instance.nulledNodes.add(nodeIdx);
-        }
+        // `toggleNulled` also clears a loaded node's occlusion when un-hiding
+        // it, so the save writes it visible again.
+        instance.toggleNulled(nodeIdx);
 
         if (this.callbacks.onNodeSetNull) {
             this.callbacks.onNodeSetNull(viewName, group, nodeIdx);
         }
 
         this._requestRedraw();
+    }
+
+    /**
+     * Copy the pose under the pointer in `viewName` (Ctrl+click, Cmd+click on
+     * a Mac; ui/pose-copy.js): a new ungrouped user pose on the same spot,
+     * selected as a click on an ungrouped pose selects it, and dragged whole
+     * from the clicked node until the button is let go, as SLEAP grabs its
+     * copy. The source is the pose a plain click would take, a prediction or a
+     * reprojection too, and is left as it was.
+     *
+     * @returns {boolean} whether a copy was made
+     * @private
+     */
+    _copyPoseAt(viewName, vx, vy, frameIdx) {
+        if (this.editGroupMode) return false;
+        if (this.callbacks.isPlaneEditMode && this.callbacks.isPlaneEditMode()) return false;
+        var state = this._getState();
+        if (!state || !state.session) return false;
+
+        var linkedHit = this.findNearestNode(vx, vy, viewName, frameIdx);
+        var ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+        // The plain click's choice: a grouped pose wins over an ungrouped
+        // prediction, else the nearer, an ungrouped one on a tie (drawn on top).
+        if (linkedHit && ulHit) {
+            var ulPredicted = ulHit.unlinked.instance && ulHit.unlinked.instance.type === 'predicted';
+            if (ulPredicted || linkedHit.distance < ulHit.distance) ulHit = null;
+            else linkedHit = null;
+        }
+        var source = null;
+        if (linkedHit) {
+            source = linkedHit.hitReprojected
+                ? (linkedHit.instanceGroup.reprojectedInstances
+                    ? linkedHit.instanceGroup.reprojectedInstances.get(viewName) : null)
+                : linkedHit.instanceGroup.getInstance(viewName);
+        } else if (ulHit) {
+            source = ulHit.unlinked.instance;
+        }
+        var copy = copyPose(source);
+        if (!copy) return false;
+
+        var ul = state.session.addUnlinkedInstance(frameIdx, viewName, copy);
+        this.select(null, -1);
+        this.selectedUnlinked = ul;
+        if (!this.assignmentMode) {
+            this.assignmentMode = true;
+            this.assignmentSelection = [];
+        }
+        this.addToAssignmentSelection(ul);
+        if (this.callbacks.onPoseCopied) this.callbacks.onPoseCopied(viewName, ul, source);
+
+        var nodeIdx = this._resolveNearestNode(copy, vx, vy);
+        if (nodeIdx >= 0) {
+            this._unlinkedWasSelected = false;
+            this._unlinkedClickTarget = ul;
+            this._startDrag(viewName, -1, nodeIdx, vx, vy, ul, ul);
+        }
+        return true;
     }
 
     /**
@@ -1693,16 +2809,15 @@ export class InteractionManager {
         for (const [camName, instance] of group.instances) {
             if (instance.type === 'predicted') {
                 // For null points, try to fill from reprojected instance and mark occluded
-                var reprojInst = group.getReprojectedInstance
-                    ? group.getReprojectedInstance(camName) : null;
+                var reprojInst = getOrComputeReprojectedInstance(group, camName);
                 var nulled = instance.nulledNodes || new Set();
 
                 // Compute centroid of visible points as fallback for missing nodes
                 var cx = 0, cy = 0, cCount = 0;
-                for (var ci = 0; ci < instance.points.length; ci++) {
-                    if (instance.points[ci] != null) {
-                        cx += instance.points[ci][0];
-                        cy += instance.points[ci][1];
+                for (var ci = 0; ci < instance.numNodes; ci++) {
+                    if (instance.hasPoint(ci)) {
+                        cx += instance.getX(ci);
+                        cy += instance.getY(ci);
                         cCount++;
                     }
                 }
@@ -1710,18 +2825,18 @@ export class InteractionManager {
 
                 // Count null points for fan-out spacing
                 var nullTotal = 0;
-                for (var ni = 0; ni < instance.points.length; ni++) {
-                    if (instance.points[ni] == null) nullTotal++;
+                for (var ni = 0; ni < instance.numNodes; ni++) {
+                    if (!instance.hasPoint(ni)) nullTotal++;
                 }
                 var nullSeq = 0;
 
                 // Deep copy the points array, filling nulls from reprojection or centroid
-                instance.points = instance.points.map(function (pt, idx) {
+                instance.setPointsFrom(instance.toPointsArray().map(function (pt, idx) {
                     if (pt != null) return [pt[0], pt[1]];
                     // Point is null — try reprojection first
-                    if (reprojInst && reprojInst.points && reprojInst.points[idx] != null) {
+                    if (reprojInst && reprojInst.hasPoint(idx)) {
                         nulled.add(idx);
-                        return [reprojInst.points[idx][0], reprojInst.points[idx][1]];
+                        return reprojInst.getPoint(idx);
                     }
                     // No reprojection — fan out from centroid so nodes don't overlap
                     if (cCount > 0) {
@@ -1733,7 +2848,7 @@ export class InteractionManager {
                                 Math.round(cy + Math.sin(angle) * spread)];
                     }
                     return null;
-                });
+                }));
                 if (nulled.size > 0) {
                     instance.nulledNodes = nulled;
                 }
@@ -1754,41 +2869,103 @@ export class InteractionManager {
         }
     }
 
+    // ======================================================================
+    // Picking a pose by keyboard (keys 1–9 and `, as in SLEAP 1.6.5)
+    // ======================================================================
+
     /**
-     * Cycle selection through the instance groups at the current frame.
-     * Tab = forward, Shift+Tab = backward.
+     * The poses drawn in `viewName` on the current frame, in the order keys
+     * 1–9 count them (`posesInView`, ui/pose-pick.js): grouped poses, then
+     * ungrouped ones, each only while User / Predictions are shown.
      *
-     * @param {boolean} reverse - If true, cycle backward.
+     * @param {string} viewName
+     * @returns {Array<{group: InstanceGroup}|{unlinked: UnlinkedInstance}>}
+     */
+    posesInView(viewName) {
+        const state = this._getState();
+        if (!state || !state.session || !viewName) return [];
+        const frameIdx = state.currentFrame;
+        const groups = this._getInstanceGroups(frameIdx) || [];
+        const fg = state.session.getFrameGroup ? state.session.getFrameGroup(frameIdx) : null;
+        const unlinked = fg && fg.getUnlinkedInstances ? (fg.getUnlinkedInstances(viewName) || []) : [];
+        const box = function (id) {
+            const el = typeof document !== 'undefined' ? document.getElementById(id) : null;
+            return !el || !!el.checked;
+        };
+        return posesDrawnInView(groups, unlinked, viewName, {
+            user: box('visUser'),
+            predicted: box('visPredicted'),
+            reprojected: box('visReprojections'),
+        });
+    }
+
+    /**
+     * Select the `n`th pose (1–9) drawn in `viewName`. Past the last pose
+     * nothing changes, as in SLEAP; nor in Edit Group mode, where a click on a
+     * pose edits the group instead of selecting.
+     *
+     * @param {string} viewName
+     * @param {number} n
+     * @returns {{group: InstanceGroup}|{unlinked: UnlinkedInstance}|null} the
+     *   pose selected, or null
+     */
+    selectPoseByNumber(viewName, n) {
+        if (this.editGroupMode) return null;   // clicks edit the group there
+        const entry = poseNumber(this.posesInView(viewName), n);
+        if (entry) this._selectPoseEntry(entry, viewName);
+        return entry;
+    }
+
+    /**
+     * Select the pose after the current one in `viewName`, from the last back
+     * to the first; the first when the selection is not a pose drawn there.
+     *
+     * @param {string} viewName
+     * @returns {{group: InstanceGroup}|{unlinked: UnlinkedInstance}|null}
+     */
+    selectNextPose(viewName) {
+        if (this.editGroupMode) return null;
+        const current = this.selectedInstanceGroup && !this.selectedReprojected
+            ? { group: this.selectedInstanceGroup }
+            : (this.selectedUnlinked ? { unlinked: this.selectedUnlinked } : null);
+        const entry = nextPose(this.posesInView(viewName), current);
+        if (entry) this._selectPoseEntry(entry, viewName);
+        return entry;
+    }
+
+    /**
+     * Select a pose the way a click on it does, without the click's edits (a
+     * click on a grouped prediction turns it into a user pose; a key only
+     * selects). A grouped pose becomes the selected group, so the dashed box,
+     * the dimming of other animals and the tinted names follow. An ungrouped
+     * pose joins the grouping selection, replacing any pose of the same view
+     * there, as a click does; it is never toggled off by a key.
      * @private
      */
-    _cycleSelection(reverse) {
-        const state = this._getState();
-        if (!state) return;
-
-        const groups = this._getInstanceGroups(state.currentFrame);
-        if (!groups || groups.length === 0) return;
-
-        let currentIdx = -1;
-        if (this.selectedInstanceGroup) {
-            for (let i = 0; i < groups.length; i++) {
-                if (groups[i] === this.selectedInstanceGroup) {
-                    currentIdx = i;
-                    break;
-                }
+    _selectPoseEntry(entry, viewName) {
+        this.lastInteractedView = viewName;
+        if (entry.group) {
+            this.selectedUnlinked = null;
+            if (this.assignmentMode) {
+                this.assignmentSelection = [];
+                this.setAssignmentMode(false);
+                if (this.callbacks.onAssignmentCancelled) this.callbacks.onAssignmentCancelled();
             }
-        }
-
-        let nextIdx;
-        if (currentIdx === -1) {
-            // Nothing selected yet - pick first or last
-            nextIdx = reverse ? groups.length - 1 : 0;
-        } else if (reverse) {
-            nextIdx = (currentIdx - 1 + groups.length) % groups.length;
+            this.select(entry.group, -1);
         } else {
-            nextIdx = (currentIdx + 1) % groups.length;
+            const ul = entry.unlinked;
+            this.select(null, -1);
+            this.selectedUnlinked = ul;
+            if (!this.assignmentMode) {
+                this.assignmentMode = true;
+                this.assignmentSelection = [];
+            }
+            let already = false;
+            for (let i = 0; i < this.assignmentSelection.length; i++) {
+                if (this.assignmentSelection[i].id === ul.id) { already = true; break; }
+            }
+            if (!already) this.addToAssignmentSelection(ul);
         }
-
-        this.select(groups[nextIdx], -1);
         this._requestRedraw();
     }
 
@@ -1799,6 +2976,16 @@ export class InteractionManager {
      * removes the entire group from all cameras.
      * Otherwise, removes only the instance for the last-clicked camera.
      * If that was the last camera in the group, removes the whole group.
+     *
+     * On a lazy project every path first removes the deleted instances' rows
+     * from the columnar store (`deleteTargetsFromStore`) and only then edits
+     * the resident frame. Editing the frame alone is not a delete there: a
+     * predicted-only frame is released by every windowed sweep and playback
+     * eviction and re-hydrated from the store, and the streaming save writes
+     * the store rows of any camera-frame without a user instance — so the
+     * instance came back either way. The store call must come FIRST, while the
+     * victims are still in the group and frame, because it renumbers the
+     * survivors' `_rawInstIndex` and recognises the victims by theirs.
      *
      * @param {boolean} [deleteAll=false] - If true, delete from all cameras
      * @private
@@ -1816,6 +3003,7 @@ export class InteractionManager {
             const deletedViews = viewName ? [viewName] : [];
             this.clearSelection();
 
+            deleteTargetsFromStore(state.session, [unlinkedTarget(frameIdx, ul)]);
             const fg = state.session.getFrameGroup(frameIdx);
             if (fg) {
                 fg.removeUnlinkedById(ul.id);
@@ -1845,6 +3033,8 @@ export class InteractionManager {
         // Clear selection before modifying data
         this.clearSelection();
 
+        deleteTargetsFromStore(state.session, groupMemberTargets(frameIdx, group, deletedViews));
+
         if (deleteAll || !viewName) {
             // Full group removal (existing behavior)
             state.session.removeInstanceGroup(frameIdx, group);
@@ -1865,13 +3055,11 @@ export class InteractionManager {
             if (instance) {
                 group.instances.delete(viewName);
 
-                // Drop the reprojection-error connector lines for this
-                // view immediately. overlays.js draws them from
-                // group.observedPoints[viewName] → group.reprojections[viewName],
-                // so clearing observedPoints stops the draw on next refresh.
-                if (group.observedPoints) {
-                    delete group.observedPoints[viewName];
-                }
+                // Drops the reprojection-error connector lines for this view
+                // immediately: overlays.js draws them from the member instance's
+                // points → group.reprojections[viewName], and `observedPoints` is
+                // derived from `group.instances` (luc3d #189), so deleting the
+                // member above is what stops the draw.
 
                 // Remove from FrameGroup too
                 const fg = state.session.getFrameGroup(frameIdx);
