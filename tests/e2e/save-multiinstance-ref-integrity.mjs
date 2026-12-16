@@ -12,8 +12,7 @@
  * `InstanceGroup`s can collide onto the identical `[lfIndex, 0]` ref, so on
  * reload the WRONG animal's 2D pose/track gets attached to a group.
  *
- * Verified against Elly's real ~108k-frame×3-camera cage5 dataset (see
- * scratch/2026-07-13-elly-perf/): with the old heuristic, 8 real ref
+ * Verified against a real ~108k-frame, 3-camera, 5-animal cage recording: with the old heuristic, 8 real ref
  * collisions occurred in the first 3000 frames alone. The existing
  * multi-session/reopen-calibration/lazy-calibration e2e tests all use exactly
  * ONE instance per camera per frame, where `instIndex = 0` is trivially
@@ -35,19 +34,17 @@
  * reconstruction path — asserting each group's 2D pose is the CORRECT
  * animal's, not a neighbor's.
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8094);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
 try {
-  const browser = await chromium.launch();
+  const browser = await launchBrowser();
   const page = await browser.newPage();
   page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
   if (process.env.SHOW_PHASES) page.on('console', m => { const t = m.text(); if (t.includes('phase:')) console.log('  [page]', t); });

@@ -36,6 +36,11 @@
 // Deliberately NOT changed: H.264 only, the callers' own bitrate maths, and a
 // keyframe every 60 frames. Codec fallback (VP9/AV1) is a separate decision —
 // this module just makes it a one-line change when someone wants it.
+//
+// Which encoder: on Windows the exports ask for the SOFTWARE H.264 encoder,
+// because Chrome's hardware encoder there loses ~3 MB of GPU memory per frame
+// encoded from a canvas holding decoded video, until the browser quits (see
+// ui/encoder-acceleration.js). Elsewhere the browser chooses, as before.
 
 import {
     Output,
@@ -45,6 +50,7 @@ import {
     StreamTarget,
     canEncodeVideo,
 } from 'mediabunny';
+import { encoderAcceleration } from './encoder-acceleration.js';
 
 export const MP4_MIME = 'video/mp4';
 
@@ -62,32 +68,50 @@ export function videoEncodingAvailable() {
  * `V3D_RES`) but degrading to mediabunny's own level pick when this machine
  * cannot encode that exact string.
  *
+ * It first asks for `acceleration` (default: `encoderAcceleration()`, the
+ * software encoder on Windows), and if nothing encodes that way, for the
+ * browser's own choice, so an export never fails because of the preference.
+ *
  * `canEncodeVideo` *validates* `fullCodecString` against the codec and throws a
  * TypeError on a mismatch, so a malformed preference is caught here rather than
  * at `start()` time, mid-export.
  *
- * @returns {Promise<{codec:string, fullCodecString?:string}|null>} null when
- *   this browser cannot encode H.264 at this size at all.
+ * @param {string|null} [acceleration]  WebCodecs `hardwareAcceleration` to ask
+ *   for first; null = the browser's choice; omitted = `encoderAcceleration()`.
+ * @returns {Promise<{codec:string, fullCodecString?:string,
+ *   hardwareAcceleration?:string}|null>} null when this browser cannot encode
+ *   H.264 at this size at all.
  */
-export async function resolveH264Config(width, height, bitrate, preferredCodecString) {
+export async function resolveH264Config(width, height, bitrate, preferredCodecString, acceleration) {
     if (!videoEncodingAvailable()) return null;
+    var accel = acceleration === undefined ? encoderAcceleration() : acceleration;
+    var tries = accel ? [accel, null] : [null];
+    for (var t = 0; t < tries.length; t++) {
+        var cfg = await probeH264(width, height, bitrate, preferredCodecString, tries[t]);
+        if (cfg) return cfg;
+    }
+    return null;
+}
 
+async function probeH264(width, height, bitrate, preferredCodecString, accel) {
+    var extra = accel ? { hardwareAcceleration: accel } : {};
     if (preferredCodecString) {
         try {
-            var okExact = await canEncodeVideo('avc', {
+            var okExact = await canEncodeVideo('avc', Object.assign({
                 width: width, height: height, bitrate: bitrate,
                 fullCodecString: preferredCodecString,
-            });
-            if (okExact) return { codec: 'avc', fullCodecString: preferredCodecString };
+            }, extra));
+            if (okExact) return Object.assign({ codec: 'avc', fullCodecString: preferredCodecString }, extra);
         } catch (e) {
-            // Malformed/mismatched preference — fall back to the plain codec.
-            console.warn('[video-encode] ignoring codec string ' + preferredCodecString + ':', e.message);
+            // Malformed/mismatched preference — fall back to the plain codec
+            // (said once, on the browser's-choice pass).
+            if (!accel) console.warn('[video-encode] ignoring codec string ' + preferredCodecString + ':', e.message);
         }
     }
 
     try {
-        if (await canEncodeVideo('avc', { width: width, height: height, bitrate: bitrate })) {
-            return { codec: 'avc' };
+        if (await canEncodeVideo('avc', Object.assign({ width: width, height: height, bitrate: bitrate }, extra))) {
+            return Object.assign({ codec: 'avc' }, extra);
         }
     } catch (e) { /* treated as unsupported below */ }
 
@@ -117,7 +141,8 @@ export async function resolveH264Config(width, height, bitrate, preferredCodecSt
  * @param {number} [opts.keyFrameEveryFrames=60]
  * @param {FileSystemFileHandle} [opts.fileHandle]
  * @returns {Promise<{addFrame:Function, finish:Function, cancel:Function,
- *                    streaming:boolean, codec:string, fastStart:(string|false)}>}
+ *                    streaming:boolean, codec:string, fastStart:(string|false),
+ *                    hardwareAcceleration:(string|null)}>}
  */
 export async function createMp4Writer(opts) {
     var canvas = opts.canvas;
@@ -177,6 +202,7 @@ export async function createMp4Writer(opts) {
         keyFrameInterval: keyEvery / fps,
     };
     if (cfg.fullCodecString) sourceConfig.fullCodecString = cfg.fullCodecString;
+    if (cfg.hardwareAcceleration) sourceConfig.hardwareAcceleration = cfg.hardwareAcceleration;
 
     var source = new CanvasSource(canvas, sourceConfig);
 
@@ -241,6 +267,8 @@ export async function createMp4Writer(opts) {
         streaming: streaming,
         codec: cfg.fullCodecString || cfg.codec,
         fastStart: fastStart,
+        /** The `hardwareAcceleration` asked for, or null for the browser's choice. */
+        hardwareAcceleration: cfg.hardwareAcceleration || null,
         get framesAdded() { return added; },
     };
 }

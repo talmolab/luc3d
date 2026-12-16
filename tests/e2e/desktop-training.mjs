@@ -33,12 +33,21 @@
  *     with Choose… gives its checkpoint (a legacy .h5 for Fine-tune), with a head-mismatch warning from its
  *     training_config.yaml; Resume refuses an .h5 and Start waits; training_prepare gets each model's
  *     `init`; View Metrics lists the runs with the real numbers, a row opens the detail (boxplot + list).
+ * 10. Pending models, while the first one trains (four Top-Down models A, B, C, D): only pending rows have a ✕
+ *     (the running one none), a model none of whose heads started has a handle (+ a ✕ for all its heads); the ✕
+ *     asks (in-app): Esc, Keep and a click outside keep the head, Remove marks it "removed"; a REAL mouse drag of
+ *     C's handle above B (drop line, C dimmed) and ↑ / ↓ on the focused handle reorder the models, never above the
+ *     running one; D's header ✕ removes both its heads and D leaves the list; the run then stages and trains them in the NEW order (A,
+ *     C, then B with its centroid only: removed heads are never staged nor run; Rust's in-order rule holds);
+ *     "5 of 8 models trained; 3 removed"; post-training inference skips B (a Top-Down model with a removed head)
+ *     and D, and says so.
  *
  *
  * The settings live in the Models modal (Training ▸ Edit models…, `#trnModelsModal`): the model's type and
  * configs in its side panel, the run's (views, validation split, runs folder, post-training inference) in its
- * Run settings fold; its edits reach the run only on Apply (the runs folder picker acts at once). One model
- * ("All views") trains here, so rows carry the head only; the panel shows a summary card.
+ * Run settings fold; its edits reach the run only on Apply (the runs folder picker acts at once). The panel starts
+ * with no model; One model, all views ("All views", added first) trains here, so rows carry the head only; the
+ * panel shows a summary card.
  *
  * Usage: node tests/e2e/desktop-training.mjs   (PORT= to move its server; SHOT=file.png screenshots 7, SHOT9=file.png 9)
  */
@@ -48,7 +57,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTrainingSession } from './fixtures/training-session.js';
-import { openModels, applyModels } from './fixtures/training-models.js';
+import { openModels, applyModels, addAllViewsModel } from './fixtures/training-models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -91,6 +100,8 @@ function installMock(cfg) {
         runsPicks: ['refuse', 'ok'],
         stopped: new Set(), cancelled: new Set(), released: new Set(),
         inference: [],        // run_python_command argv (post-training inference)
+        ran: [],              // training_run's run names, in the order they ran (dry runs not counted)
+        next: {},             // token -> the model index Rust runs next (it refuses any other)
         modelPicks: [],       // what pick_model_directory returns, in order
         inputPick(p, directories) { grants.push({ path: p, kind: 'dir' }); mock.picks.push({ paths: [p], directories, seq: mock.picks.length + 1 }); },
         put(p, bytes) { files.set(p, bytes); mkdirp(parent(p)); },
@@ -138,6 +149,10 @@ function installMock(cfg) {
                 send({ event: 'finished', data: { success: false, code: 2, stopped: false, cancelled: false, modelDir: null, error: null } });
                 return false;
             }
+            // Rust runs a staged run's models in order: `model N is not the next model of this run`.
+            if ((mock.next[token] || 0) !== modelIndex) throw 'TRAINING_NOT_ALLOWED: model ' + modelIndex + ' is not the next model of this run';
+            mock.next[token] = modelIndex + 1;
+            mock.ran.push(runName);
             const plan = mock.runPlan.shift() || 'ok';
             mock.stopped.delete(token);   // Rust's stop flag belongs to the running model, not the token
             if (plan === 'fail') {
@@ -226,6 +241,7 @@ try {
     console.log('\n1. Desktop with sleap-nn');
     await page.waitForFunction(() => /sleap-nn 0\.3\.5/.test(document.getElementById('trnEnvLine').textContent), null, { timeout: 20000 });
     await loadTrainingSession(page);
+    await addAllViewsModel(page);
     await openModels(page, { run: true });
     await page.selectOption('#trnModelType', 'top_down');
     const s1 = await page.evaluate(() => ({
@@ -518,6 +534,127 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('trnMetrics'));
     check(true, 'Esc closes the detail, then the table');
+
+    console.log('\n10. Pending models: remove and reorder while the first one trains');
+    await page.click('#trnTrainAgain');
+    const ids10 = await page.evaluate(async () => (await import('./ui/training-panel.js'))._setTrainingModels([
+        { name: 'A', views: ['cam1'] }, { name: 'B', views: ['cam2'] }, { name: 'C', views: ['cam1', 'cam2'] }, { name: 'D', views: ['cam2'] }]));
+    const [mA, mB, mC, mD] = ids10;
+    for (const id of ids10) {
+        await page.evaluate(async (i) => (await import('./ui/training-panel.js')).openTrainingModels({ modelId: i }), id);
+        await page.waitForSelector('#trnModelsModal');
+        await page.selectOption('#trnModelType', 'top_down');
+        await applyModels(page);
+    }
+    await openModels(page, { run: true });
+    await page.selectOption('#trnPostTarget', 'random');
+    await applyModels(page);
+    await page.waitForFunction(() => !document.getElementById('trnStart').disabled, null, { timeout: 20000 });
+    const nPrep10 = await page.evaluate(() => window.__mock.prepared.length);
+    const nRan10 = await page.evaluate(() => { window.__mock.inference.length = 0; window.__mock.stopped.clear(); window.__mock.runPlan.push('hold'); return window.__mock.ran.length; });
+    await page.click('#trnStart');
+    const row = (id) => '#trnRows .trn-row[data-row="' + id + '"]';
+    await page.waitForFunction((sel) => { const r = document.querySelector(sel); return r && /1 \/ \d+ epochs/.test(r.textContent); }, row(mA + '#0'), { timeout: 30000 });
+    const heads = () => page.evaluate(() => Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model));
+    const c10 = await page.evaluate((ms) => ({
+        removable: Array.from(document.querySelectorAll('#trnRows .trn-row')).filter((r) => r.querySelector('.pq-remove')).map((r) => r.dataset.row),
+        grips: ms.map((m) => !!document.querySelector('#trnRows .trn-group-head[data-model="' + m + '"] .pq-grip')),
+        headX: ms.map((m) => !!document.querySelector('#trnRows .trn-group-head[data-model="' + m + '"] .pq-remove')),
+        xLabel: (document.querySelector('#trnRows .trn-row .pq-remove') || {}).ariaLabel || '',
+    }), ids10);
+    check(c10.removable.join() === [mA + '#1', mB + '#0', mB + '#1', mC + '#0', mC + '#1', mD + '#0', mD + '#1'].join(), 'only pending rows have a ✕ (the running one none)', c10);
+    check(c10.grips.join() === 'false,true,true,true' && c10.headX.join() === 'false,true,true,true', 'the started model is fixed; the others have a handle and a ✕ for all their heads', c10);
+    // The ✕ asks; Esc, Keep and a click outside keep the head.
+    const askOpen = async (sel) => { await page.click(sel + ' .pq-remove'); await page.waitForSelector('.ask-modal'); };
+    const pendingB1 = () => page.evaluate(async (id) => (await import('./ui/training-panel.js'))._trainingState().run.rows.find((r) => r.id === id).status === 'pending', mB + '#1');
+    await askOpen(row(mB + '#1'));
+    const q10 = await page.evaluate(() => ({ text: document.querySelector('.ask-modal-message').textContent, title: document.querySelector('.ask-modal h3').textContent,
+        ok: document.querySelector('.ask-modal-ok').textContent, okDanger: document.querySelector('.ask-modal-ok').classList.contains('danger'),
+        keep: document.querySelector('.ask-modal-cancel').textContent }));
+    check(q10.text === 'Remove Centered Instance · B from this run? It has not started.' && q10.title === 'Remove from run' && q10.ok === 'Remove' && q10.okDanger && q10.keep === 'Keep',
+        'a small in-app question: "Remove Centered Instance · B from this run? It has not started." Remove (danger) / Keep', q10);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const kEsc = await pendingB1();
+    await askOpen(row(mB + '#1'));
+    await page.click('.ask-modal-cancel');
+    const kKeep = await pendingB1();
+    await askOpen(row(mB + '#1'));
+    await page.mouse.click(5, 5);
+    await page.waitForFunction(() => !document.querySelector('.ask-modal'));
+    const kOut = await pendingB1();
+    check(kEsc && kKeep && kOut, 'Esc, Keep and a click outside keep it', { kEsc, kKeep, kOut });
+    await askOpen(row(mB + '#1'));
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction((sel) => / — removed$/.test(document.querySelector(sel + ' .trn-row-text').textContent), row(mB + '#1'));
+    const r10 = await page.evaluate(([sel, b]) => ({ text: document.querySelector(sel + ' .trn-row-text').textContent, x: !!document.querySelector(sel + ' .pq-remove'),
+        bHeadX: !!document.querySelector('#trnRows .trn-group-head[data-model="' + b + '"] .pq-remove'), log: document.getElementById('trnLog').textContent }), [row(mB + '#1'), mB]);
+    check(r10.text === 'Centered Instance — removed' && !r10.x && !r10.bHeadX && /Removed from the run: Centered Instance · B/.test(r10.log),
+        'Remove: the row says "removed" (no ✕ left), the log says so', r10);
+    // A REAL mouse drag: C's handle above B.
+    await page.locator('#trnRows').scrollIntoViewIfNeeded();
+    const g = await page.locator('#trnRows .trn-group-head[data-model="' + mC + '"] .pq-grip').boundingBox();
+    const tB = await page.locator('#trnRows .trn-group-head[data-model="' + mB + '"]').boundingBox();
+    await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(g.x + g.width / 2, g.y - 8, { steps: 3 });
+    await page.mouse.move(g.x + g.width / 2, tB.y + 2, { steps: 8 });
+    const mid = await page.evaluate((c) => ({ line: !!document.querySelector('#trnRows .pq-drop-line:not([hidden])'),
+        dim: Array.from(document.querySelectorAll('#trnRows .pq-dragging')).every((e) => e.getAttribute('data-pq-block') === c) && document.querySelectorAll('#trnRows .pq-dragging').length === 3 }), mC);
+    await page.mouse.up();
+    await page.waitForFunction((want) => Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model).join() === want, [mA, mC, mB, mD].join());
+    check(mid.line && mid.dim, 'while dragging: a drop line, the model (header + heads) dimmed', mid);
+    check(true, 'a mouse drag moved C above B: A, C, B');
+    // Not above the running model.
+    const gC = await page.locator('#trnRows .trn-group-head[data-model="' + mC + '"] .pq-grip').boundingBox();
+    const tA = await page.locator('#trnRows .trn-group-head[data-model="' + mA + '"]').boundingBox();
+    await page.mouse.move(gC.x + gC.width / 2, gC.y + gC.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(gC.x + gC.width / 2, tA.y - 20, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    check((await heads()).join() === [mA, mC, mB, mD].join(), 'a drop above the running model is not possible (it lands below it)', await heads());
+    // The keyboard: ↓ then Alt+↑ on the focused handle.
+    await page.focus('#trnRows .trn-group-head[data-model="' + mC + '"] .pq-grip');
+    await page.keyboard.press('ArrowDown');
+    const k1 = await heads();
+    const kf = await page.evaluate(() => { const a = document.activeElement; return a && a.classList.contains('pq-grip') ? a.closest('[data-pq-block]').getAttribute('data-pq-block') : null; });
+    await page.keyboard.press('Alt+ArrowUp');
+    const k2 = await heads();
+    check(k1.join() === [mA, mB, mC, mD].join() && kf === mC && k2.join() === [mA, mC, mB, mD].join(), '↓ / Alt+↑ on the focused handle move it one place (the focus stays on it)', { k1, kf, k2 });
+    check(/Models still to train, in their new order: A, C, B, D/.test(await page.textContent('#trnLog')), 'the log gives the new order (A\'s pending head first)');
+    // A model's header ✕ removes all its heads.
+    await page.click('#trnRows .trn-group-head[data-model="' + mD + '"] .pq-remove');
+    await page.waitForSelector('.ask-modal');
+    const qD = await page.textContent('.ask-modal-message');
+    await page.click('.ask-modal-ok');
+    await page.waitForFunction((d) => !document.querySelector('#trnRows .trn-group-head[data-model="' + d + '"], #trnRows .trn-row[data-row^="' + d + '#"]'), mD);
+    const gD = await page.evaluate(async (d) => ({ heads: Array.from(document.querySelectorAll('#trnRows .trn-group-head')).map((h) => h.dataset.model),
+        rows: (await import('./ui/training-panel.js'))._trainingState().run.rows.filter((r) => r.block === d).map((r) => r.status + (r.removed ? '/removed' : '')),
+        log: document.getElementById('trnLog').textContent }), mD);
+    check(qD === 'Remove model D (Centroid, Centered Instance) from this run? It has not started.' && gD.heads.join() === [mA, mC, mB].join() &&
+        gD.rows.join() === 'cancelled/removed,cancelled/removed' && /Removed from the run: model D/.test(gD.log),
+        'a model\'s header ✕ asks "Remove model D (Centroid, Centered Instance) …"; both heads removed, D leaves the list', { qD, gD });
+    // Let the run go on: A finishes, then C, then B (its centroid only).
+    await page.click('#trnStopEarly');
+    await page.waitForFunction(() => /Complete|Failed/.test((document.querySelector('#trnProgress .inf-status-text') || {}).textContent || ''), null, { timeout: 60000 });
+    await page.waitForFunction(() => { const b = document.getElementById('trnPostInference'); return b && !b.hidden && /merged into the project|failed|skipped/.test(b.textContent); }, null, { timeout: 60000 });
+    const e10 = await page.evaluate(([np, nr]) => ({
+        status: document.querySelector('#trnProgress .inf-status-text').textContent,
+        banner: document.querySelector('#trnProgress .trn-banner-ok').textContent,
+        prepared: window.__mock.prepared.slice(np).map((a) => a.models.map((m) => m.runName.replace(/^\d{6}_\d{6}\./, '').replace(/\.n=\d+$/, ''))),
+        ran: window.__mock.ran.slice(nr).map((n) => n.replace(/^\d{6}_\d{6}\./, '').replace(/\.n=\d+$/, '')),
+        box: document.getElementById('trnPostInference').textContent,
+        inference: window.__mock.inference.map((c) => c.args),
+    }), [nPrep10, nRan10]);
+    check(e10.status === 'Complete' && /5 of 8 models trained; 3 removed from the run/.test(e10.banner), 'Complete: "5 of 8 models trained; 3 removed from the run."', e10);
+    check(JSON.stringify(e10.prepared) === JSON.stringify([['centroid.A', 'centered_instance.A'], ['centroid.C', 'centered_instance.C'], ['centroid.B']]),
+        'staged in the NEW order: A, C, then B with its centroid only (the removed head is never staged)', e10.prepared);
+    check(e10.ran.join() === 'centroid.A,centered_instance.A,centroid.C,centered_instance.C,centroid.B', 'trained in the new order; the removed head never ran', e10.ran);
+    const mp10 = (a) => { const out = []; a.forEach((x, i) => { if (x === '--model_paths') out.push(a[i + 1]); }); return out.join(); };
+    check(/Removed from the run \(not run\): B, D/.test(e10.box) && e10.inference.length === 2 && e10.inference.every((a) => !/\.B\./.test(mp10(a))) &&
+        /centroid\.A\./.test(mp10(e10.inference[0])) && /centroid\.C\./.test(mp10(e10.inference[1])),
+        'post-training inference runs A (cam1) and C (cam2), skips B (a removed head) and D (removed) and says so', { box: e10.box, models: e10.inference.map(mp10) });
 } catch (e) {
     console.error(e);
     fails++;

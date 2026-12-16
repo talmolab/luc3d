@@ -27,8 +27,8 @@ import { answerTrackSetup } from './fixtures/track-setup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const DATASET = process.env.DATASET ||
-    '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/20260713_174659-194366_05mice_flippers';
+const DATASET = process.env.DATASET;
+if (!DATASET) { console.error('Set DATASET=<session folder> (e.g. a 5-mouse, 8-camera recording)'); process.exit(2); }
 const PORT = Number(process.env.PORT || 8241);
 const NANIMALS = process.env.NANIMALS || '5';
 const EXCLUDE = new RegExp(process.env.EXCLUDE || '(^|/)\\.|/troubleshooting/');

@@ -82,8 +82,9 @@ export function buildTrainSpec(o) {
 }
 
 /**
- * The progress rows of a run: one per model of each group, in run order.
- * @param {Array<{group: {id: string, name: string}, models: Array<{label: string, head: string, maxEpochs: number}>}>} plan
+ * The progress rows of a run: one per model of each group, in run order. A row carries its group's id and name
+ * (`groupId`, `groupName`) and its head's own label (`headLabel`: "Centroid"), which the Training Monitor groups by.
+ * @param {Array<{group: {id: string, name: string}, models: Array<{label: string, head: string, maxEpochs: number, headLabel?: string}>}>} plan
  */
 export function initialRows(plan) {
     const rows = [];
@@ -91,7 +92,9 @@ export function initialRows(plan) {
         for (const m of g.models) {
             const p = emptyModelProgress(m.label, m.maxEpochs);
             p.groupId = g.group.id;
+            p.groupName = g.group.name;
             p.head = m.head;
+            p.headLabel = m.headLabel || m.label;
             p.modelDir = null;
             rows.push(p);
         }
@@ -123,7 +126,7 @@ export function finishRow(row, outcome) {
 /**
  * The text of a progress row's label (sleap-app's rows: "Training: Centroid (1/2)", "Centroid —
  * 12 epochs, best val_loss: 0.0031", "… — failed at epoch 3", "… — cancelled at epoch 3",
- * "… (pending)" / "(not started)").
+ * "… (pending)" / "(not started)"; LUCID: "… — removed", a pending row taken out of the run, `pose/pending-queue.js`).
  */
 export function rowText(row, index, count, running) {
     if (row.status === 'running') return 'Training: ' + row.label + ' (' + (index + 1) + '/' + count + ')';
@@ -131,6 +134,7 @@ export function rowText(row, index, count, running) {
         return row.label + ' — ' + row.epochSamples.length + ' epochs' +
             (row.bestValLoss != null ? ', best val_loss: ' + row.bestValLoss.toFixed(4) : '');
     }
+    if (row.removed) return row.label + ' — removed';
     if (row.status === 'failed') return row.label + ' — failed at epoch ' + row.epoch;
     if (row.status === 'cancelled') return row.label + ' — cancelled at epoch ' + row.epoch;
     return row.label + (running ? ' (pending)' : ' (not started)');
