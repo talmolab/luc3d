@@ -7,10 +7,10 @@
 // playback-rate helper. Extracted from app.js per the consolidated
 // Pass 3 plan, Module 9.
 
-import { triangulateAllRoute } from '../pose/triangulate-all-core.js?v=184fe74b2e70';
+import { triangulateAllRoute } from '../pose/triangulate-all-core.js?v=4108abb6ad74';
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline, VIEW_NAMES,
-         getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js?v=184fe74b2e70';
+         getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js?v=4108abb6ad74';
 // Block 1 (Prompt 4): the timeline collapse/fit/sync helpers and the
 // Ctrl/Cmd+J keyboard shortcut installer live in `timeline-controller.js`.
 // Import them explicitly so the local call sites in this file (menu
@@ -22,81 +22,82 @@ import {
     installTimelineShortcuts,
     getCachedTimelineHeight,
     setCachedTimelineHeight,
-} from './timeline-controller.js?v=184fe74b2e70';
+} from './timeline-controller.js?v=4108abb6ad74';
 import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, UnlinkedInstance, Identity, Session,
-         someValidPoint3d } from '../pose/pose-data.js?v=184fe74b2e70';
+         someValidPoint3d } from '../pose/pose-data.js?v=4108abb6ad74';
 import { ensureLazyFrameData, batchLoadLazyFrames, getInstanceGroupsForFrame, evictLazyFrames,
          loadAllLazyFrames, updateTimelineForFrame, triangulateAndReproject,
-         resolveTriangulationMethod, frameHasGroupedUserInstances } from '../pose/triangulation.js?v=184fe74b2e70';
-import { LAZY_PLAYBACK_AHEAD } from '../pose/lazy-residency.js?v=184fe74b2e70';
-import { drawAllOverlays, getVisibilitySettings, updateFrameCounters, setReprojErrorVisible } from './rendering.js?v=184fe74b2e70';
+         resolveTriangulationMethod, frameHasGroupedUserInstances } from '../pose/triangulation.js?v=4108abb6ad74';
+import { LAZY_PLAYBACK_AHEAD } from '../pose/lazy-residency.js?v=4108abb6ad74';
+import { drawAllOverlays, getVisibilitySettings, updateFrameCounters, setReprojErrorVisible } from './rendering.js?v=4108abb6ad74';
 import { updateInfoPanel, updateFrameInfo, updateTriangulationBadge,
          populateVideosTable, populateCamerasTable, populateSkeletonTable,
          setupSkeletonEditing, exportSkeletonJSON,
          ensureSession, populateSessionAssignTable, populateUnassignedVideos,
-         populateTimelineVisibility } from './info-panel.js?v=184fe74b2e70';
-import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js?v=184fe74b2e70';
-import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-frame-3d.js?v=184fe74b2e70';
+         populateTimelineVisibility } from './info-panel.js?v=4108abb6ad74';
+import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js?v=4108abb6ad74';
+import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-frame-3d.js?v=4108abb6ad74';
+import { originState } from './plane-state.js?v=4108abb6ad74';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
-import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js?v=184fe74b2e70';
+import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js?v=4108abb6ad74';
 // View ▸ Define Planes — "Defining Plane Mode".
-import { togglePlaneMode, syncPlanes3D } from './plane-definition.js?v=184fe74b2e70';
-import { toggleClickCorners } from './plane-click-corners.js?v=184fe74b2e70';
+import { togglePlaneMode, syncPlanes3D } from './plane-definition.js?v=4108abb6ad74';
+import { toggleClickCorners } from './plane-click-corners.js?v=4108abb6ad74';
 // The Visibility panel's `Planes` section — the four ids, named from the one
 // module that reads them so this file cannot drift from it.
-import { PLANE_VIS_IDS } from './plane-visibility.js?v=184fe74b2e70';
+import { PLANE_VIS_IDS } from './plane-visibility.js?v=4108abb6ad74';
 import { newProject, markDirty, clearDirty, quickSave, saveAs, saveCompactCopy, saveProjectSlp, saveProject,
-         handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=184fe74b2e70';
-import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js?v=184fe74b2e70';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=184fe74b2e70';
-import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js?v=184fe74b2e70';
+         handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js?v=4108abb6ad74';
+import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js?v=4108abb6ad74';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=4108abb6ad74';
+import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js?v=4108abb6ad74';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
-         loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js?v=184fe74b2e70';
-import { OnDemandVideoDecoder, VideoController } from '../loading/video.js?v=184fe74b2e70';
-import { loadDemoProject } from '../loading/demo-project.js?v=184fe74b2e70';
+         loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js?v=4108abb6ad74';
+import { OnDemandVideoDecoder, VideoController } from '../loading/video.js?v=4108abb6ad74';
+import { loadDemoProject } from '../loading/demo-project.js?v=4108abb6ad74';
 
 // Pass 3i-1: tracker functions moved out of app.js.
-import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js?v=184fe74b2e70';
+import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js?v=4108abb6ad74';
 // The toolbar's Animals field, beside Track Frame / Track All.
-import { wireAnimalCountField } from './animal-count-field.js?v=184fe74b2e70';
-import { wireTailMarkField } from './tail-mark-field.js?v=184fe74b2e70';
-import { wireReprojThresholdField } from './reproj-threshold-field.js?v=184fe74b2e70';
-import { wireSkeletonCheckField } from './skeleton-check-field.js?v=184fe74b2e70';
-import { wireToolbarMenuKeys, keyboardFocus, returnFocusTo } from './toolbar-menu-keys.js?v=184fe74b2e70';
+import { wireAnimalCountField } from './animal-count-field.js?v=4108abb6ad74';
+import { wireTailMarkField } from './tail-mark-field.js?v=4108abb6ad74';
+import { wireReprojThresholdField } from './reproj-threshold-field.js?v=4108abb6ad74';
+import { wireSkeletonCheckField } from './skeleton-check-field.js?v=4108abb6ad74';
+import { wireToolbarMenuKeys, keyboardFocus, returnFocusTo } from './toolbar-menu-keys.js?v=4108abb6ad74';
 // Track Frame Range (#212): the Track Frame split button's dropdown entry.
-import { showTrackRangeModal } from './track-range-modal.js?v=184fe74b2e70';
-import { showAlignViewsModal } from './view-align-modal.js?v=184fe74b2e70';
+import { showTrackRangeModal } from './track-range-modal.js?v=4108abb6ad74';
+import { showAlignViewsModal } from './view-align-modal.js?v=4108abb6ad74';
 // The deployed release beside the menu bar's Settings button.
-import { showVersionLabel } from './version-label.js?v=184fe74b2e70';
-import { onColorByChange, setColorByIdentity } from './color-by.js?v=184fe74b2e70';
+import { showVersionLabel } from './version-label.js?v=4108abb6ad74';
+import { onColorByChange, setColorByIdentity } from './color-by.js?v=4108abb6ad74';
 import { TRAIL_PRESETS, MAX_TRAIL_FRAMES, trailPresetFor, trailLabel, trailFrames, trailRate,
          formatTrailSeconds, trailSecondsForFrames, parseTrailSeconds, parseTrailFrames,
-         setTrailSeconds, onTrailSecondsChange } from './trail-presets.js?v=184fe74b2e70';
-import { TRAIL_SHADES, TRACK_COLORS, trailShadeFor, trailColor, symmetryEdgesFor } from './overlays.js?v=184fe74b2e70';
-import { installSeekbarTooltip } from './seekbar-tooltip.js?v=184fe74b2e70';
-import { installSeekbarPreview } from './seekbar-preview.js?v=184fe74b2e70';
-import { showReadoutFrame, refreshReadoutTotals } from './frame-readout.js?v=184fe74b2e70';
-import { installSeekbarMarkers, seekbarMarkerAt, describeSwitchMarker, setSeekbarMarkerFrames } from './seekbar-markers.js?v=184fe74b2e70';
-import { installSeekbarTicks, refreshSeekbarTicks } from './seekbar-ticks.js?v=184fe74b2e70';
+         setTrailSeconds, onTrailSecondsChange } from './trail-presets.js?v=4108abb6ad74';
+import { TRAIL_SHADES, TRACK_COLORS, trailShadeFor, trailColor, symmetryEdgesFor } from './overlays.js?v=4108abb6ad74';
+import { installSeekbarTooltip } from './seekbar-tooltip.js?v=4108abb6ad74';
+import { installSeekbarPreview } from './seekbar-preview.js?v=4108abb6ad74';
+import { showReadoutFrame, refreshReadoutTotals } from './frame-readout.js?v=4108abb6ad74';
+import { installSeekbarMarkers, seekbarMarkerAt, describeSwitchMarker, setSeekbarMarkerFrames } from './seekbar-markers.js?v=4108abb6ad74';
+import { installSeekbarTicks, refreshSeekbarTicks } from './seekbar-ticks.js?v=4108abb6ad74';
 // Pass 3i-2: triangulation orchestration moved out of app.js.
-import { triangulateCurrentFrame, triangulateAllFrames } from '../pose/triangulation.js?v=184fe74b2e70';
+import { triangulateCurrentFrame, triangulateAllFrames } from '../pose/triangulation.js?v=4108abb6ad74';
 // User settings: default triangulation method + editable keyboard bindings.
 import { getDefaultTriangulationMethod, setDefaultTriangulationMethod, onDefaultTriangulationMethodChange, setHandler,
          dispatchEvent, getActions, formatBinding, getSmoothingParams, setSmoothingParams,
-         onSmoothingParamsChange } from './settings.js?v=184fe74b2e70';
+         onSmoothingParamsChange } from './settings.js?v=4108abb6ad74';
 // luc3d #134: post-triangulation temporal smoothing of the 3D tracks.
 import { smoothSessionAsync, smoothFrame, unsmoothSession, resolveSmoothingParams, hasSmoothed3d,
-    removeSmoothing, restoreSmoothing, describeSmoothingConfig, SMOOTH_METHOD_ADAPTIVE } from '../pose/temporal-smoothing.js?v=184fe74b2e70';
-import { syncSmoothingButton, noteSmoothingScope } from './smoothing-button.js?v=184fe74b2e70';
-import { smoothingRunOf } from '../import-export/smoothing-metadata.js?v=184fe74b2e70';
-import { showLoadingProgress, createProgressPacer, yieldToPaint } from './loading-overlay.js?v=184fe74b2e70';
-import { shouldIgnoreShortcut, installFocusRelease } from './keyboard-target.js?v=184fe74b2e70';
-import { showSettingsModal } from './settings-modal.js?v=184fe74b2e70';
+    removeSmoothing, restoreSmoothing, describeSmoothingConfig, SMOOTH_METHOD_ADAPTIVE } from '../pose/temporal-smoothing.js?v=4108abb6ad74';
+import { syncSmoothingButton, noteSmoothingScope } from './smoothing-button.js?v=4108abb6ad74';
+import { smoothingRunOf } from '../import-export/smoothing-metadata.js?v=4108abb6ad74';
+import { showLoadingProgress, createProgressPacer, yieldToPaint } from './loading-overlay.js?v=4108abb6ad74';
+import { shouldIgnoreShortcut, installFocusRelease } from './keyboard-target.js?v=4108abb6ad74';
+import { showSettingsModal } from './settings-modal.js?v=4108abb6ad74';
 // Pass 3i-3: addNewInstanceSmart and update3DViewport moved to pose/initialization.js.
-import { addNewInstanceSmart, update3DViewport, navigateToFrame } from '../pose/initialization.js?v=184fe74b2e70';
-import { runIdSwitchChecks, setIdSwitchNavigator, setIdSwitchRefresher, updateIdSwitchProgress } from './id-switch-modal.js?v=184fe74b2e70';
-import { setTrackSummaryNavigator } from './track-summary-modal.js?v=184fe74b2e70';
+import { addNewInstanceSmart, update3DViewport, navigateToFrame } from '../pose/initialization.js?v=4108abb6ad74';
+import { runIdSwitchChecks, setIdSwitchNavigator, setIdSwitchRefresher, updateIdSwitchProgress } from './id-switch-modal.js?v=4108abb6ad74';
+import { setTrackSummaryNavigator } from './track-summary-modal.js?v=4108abb6ad74';
 // Pass 3f / 3i-4: identity-assignment workflow symbols moved out of app.js.
 // (`swapTracks` joined this module in 3i-4; `seekToLabeledFrame` is now in-module.)
 import {
@@ -105,10 +106,10 @@ import {
     startManualAssignment,
     purgeTriangulationDataForGroup,
     swapTracks,
-} from './identity-assignment.js?v=184fe74b2e70';
+} from './identity-assignment.js?v=4108abb6ad74';
 // Custom Instance Delete: DOM-free matching/cascade/durability logic. Imports no
 // project modules itself, which is why it can also be unit tested in isolation.
-import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js?v=184fe74b2e70';
+import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js?v=4108abb6ad74';
 // Pass 3g: export-modals workflow symbols moved out of app.js.
 import {
     exportLabels, exportPoints3dH5, exportReprojH5,
@@ -116,21 +117,22 @@ import {
     showSlpExportPerSessionModal,
     showTriangulateMultiFrameModal,
     showGroupByTrackModal, groupByIdentityAndTriangulateAll, showExport3DVideoModal,
-} from './export-modals.js?v=184fe74b2e70';
-import { showOverlayExportModal } from './overlay-export-modal.js?v=184fe74b2e70';
+} from './export-modals.js?v=4108abb6ad74';
+import { showOverlayExportModal } from './overlay-export-modal.js?v=4108abb6ad74';
 // Pass 3h: sessions-panes workflow symbols moved out of app.js.
 import {
     panelRenderers, multiSelectViews, activatePanelForView, scrollViewStripTo,
     refreshPaneInteractions, clearMultiSelect, clampRotation, syncRotationUI,
     populateViewStrip, populateSessionsPanel, populateSessionStrip,
     showMoveVideoModal, removeSession, switchSession,
-} from './sessions-panes.js?v=184fe74b2e70';
+} from './sessions-panes.js?v=4108abb6ad74';
 import {
     nameExists, countNulledByCamera, deleteTrackAt, deleteIdentityAt,
-} from './track-identity-ops.js?v=184fe74b2e70';
-import { setSessionRotation } from './video-filters.js?v=184fe74b2e70';
-import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js?v=184fe74b2e70';
-import { toggleOutlineBrush } from './outline-brush.js?v=184fe74b2e70';
+} from './track-identity-ops.js?v=4108abb6ad74';
+import { setSessionRotation } from './video-filters.js?v=4108abb6ad74';
+import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js?v=4108abb6ad74';
+import { toggleOutlineBrush } from './outline-brush.js?v=4108abb6ad74';
+import { hideDragMagnifiers } from './drag-magnifier.js?v=4108abb6ad74';
 
 /**
  * The handle File ▸ Save may write back to for a file opened with
@@ -1547,9 +1549,13 @@ export function setupMenus() {
             viewport3d.fitToScene();
         }
         var hasCage = !!(state.session && state.session.campyCage);
-        setStatus(on
+        var msg = on
             ? (hasCage ? '3D view stands on the cage floor' : 'Align 3D View to Cage is on: this session has no cage, so the 3D view keeps the calibration\'s frame')
-            : '3D view shows the calibration\'s own frame', 'info');
+            : '3D view shows the calibration\'s own frame';
+        // A Set Origin frame wins over both (Viewport3D.shownFrame).
+        if (originState.frame) msg = (on ? 'Align 3D View to Cage is on' : 'Align 3D View to Cage is off')
+            + ': the origin you set stays in front until you reset it';
+        setStatus(msg, 'info');
     });
 
     document.getElementById('menuResetView').addEventListener('click', function () {
@@ -2354,14 +2360,16 @@ export function setupUI() {
     document.addEventListener('keydown', function (e) {
         if (shouldIgnoreShortcut(e)) return;
 
-        // Identity assignment: 1-9 (no modifier) — works on groups AND unlinked
-        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+        // Identity assignment: Alt+1-9 (Option on a Mac) — works on groups AND
+        // unlinked. By key code: Option+digit types another character on a
+        // Mac. The bare digits pick a pose (selectPose1-9, as in SLEAP).
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code >= 'Digit1' && e.code <= 'Digit9') {
             if (!state.session || !interactionManager) return;
             var selectedGroup = interactionManager.selectedInstanceGroup;
             var selectedUl = interactionManager.selectedUnlinked;
             if (!selectedGroup && !selectedUl) return; // Nothing selected
             e.preventDefault();
-            var identityNum = parseInt(e.key) - 1;
+            var identityNum = parseInt(e.code.replace('Digit', '')) - 1;
             while (state.session.identities.length <= identityNum) {
                 state.session.addIdentity('id_' + state.session.identities.length);
             }
@@ -2453,6 +2461,50 @@ export function setupUI() {
     setHandler('definePlanes', function () { togglePlaneMode(); });
     // K: Define Planes' Click corners (ui/plane-click-corners.js); says so outside the mode.
     setHandler('planeClickCorners', function () { toggleClickCorners(); });
+
+    // Picking a pose by keyboard, as in SLEAP 1.6.5 (ui/pose-pick.js): 1-9
+    // select the Nth pose drawn in the view, ` the next one. The view is the
+    // one under the pointer, else the solo view, else the active pane.
+    function poseKeyView() {
+        if (!interactionManager) return null;
+        var names = state.views.map(function (v) { return v.name; });
+        var lv = interactionManager.lastInteractedView;
+        if (interactionManager.lastCursorPos && lv && names.indexOf(lv) >= 0) return lv;
+        if (state.viewMode === 'single' && state.views[state.singleViewIndex]) return state.views[state.singleViewIndex].name;
+        var av = getActiveView();
+        if (av) return av.name;
+        if (lv && names.indexOf(lv) >= 0) return lv;
+        return names.length ? names[0] : null;
+    }
+    // Edit Group mode takes clicks on poses as membership edits, not as
+    // selections, so the keys pick nothing there.
+    function poseKeysBlocked() {
+        if (!interactionManager || !interactionManager.editGroupMode) return false;
+        setStatus('Finish editing the group first (Enter), or cancel it (Esc)', 'info');
+        return true;
+    }
+    function afterPosePick(entry, view, what) {
+        if (!entry) {
+            setStatus('No ' + what + ' in ' + view, 'info');
+            return;
+        }
+        drawAllOverlays(state.currentFrame);
+        updateInfoPanel();
+    }
+    for (var _pk = 1; _pk <= 9; _pk++) {
+        (function (n) {
+            setHandler('selectPose' + n, function () {
+                var view = poseKeyView();
+                if (!view || !state.session || poseKeysBlocked()) return;
+                afterPosePick(interactionManager.selectPoseByNumber(view, n), view, 'pose ' + n);
+            });
+        })(_pk);
+    }
+    setHandler('selectNextPose', function () {
+        var view = poseKeyView();
+        if (!view || !state.session || poseKeysBlocked()) return;
+        afterPosePick(interactionManager.selectNextPose(view), view, 'pose');
+    });
 
     // Single dispatcher for catalog-driven shortcuts. Runs before the structural
     // handlers below; if a catalog action matches it consumes the event.
@@ -2628,6 +2680,12 @@ export function setupUI() {
         refreshOutlinePanel();
     });
 
+    // The drag magnifier: turning it off hides one still showing.
+    var visDragMagnifierEl = document.getElementById('visDragMagnifier');
+    if (visDragMagnifierEl) visDragMagnifierEl.addEventListener('change', function () {
+        if (!visDragMagnifierEl.checked) hideDragMagnifiers();
+    });
+
     // Checkbox toggles. `visUnlinkedBadge` only changes what is PAINTED — it
     // cannot hide the instance a selection points at, so the deselect sweep below
     // is a no-op for it; it rides along purely for the redraw.
@@ -2721,7 +2779,7 @@ export function setupUI() {
         'visOutlineFill',
     ];
     var visCheckIds = ['visLegend', 'visUser', 'visPredicted', 'visReprojections', 'visErrors',
-        'visUnlinkedBadge', 'visSymmetryEdges', 'visOutlines',
+        'visUnlinkedBadge', 'visSymmetryEdges', 'visOutlines', 'visDragMagnifier',
         'vis3dLabelShow', 'vis3dSphereShow', 'vis3dPyramidShow',
         'vis3dNodeShow', 'vis3dEdgeShow'].concat(planeVisCheckIds);
     var visStyleIds = [

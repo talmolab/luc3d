@@ -22,7 +22,7 @@
  *
  * DOM-free. Depends on: pose/triangulation-core.js.
  */
-import { triangulatePointDLT, reprojectPointCamera } from './triangulation-core.js?v=184fe74b2e70';
+import { triangulatePointDLT, reprojectPointCamera } from './triangulation-core.js?v=4108abb6ad74';
 
 /** A corner whose cameras disagree by more than this (px) is red (campy's CAGE_CLICK_PX). */
 export const CORNER_AGREE_PX = 12;

@@ -18,17 +18,17 @@
 // Imports ui/plane-definition.js, which calls `setupCampyCagePanel` and
 // `refreshCampyCagePanel`; nothing runs at import time, so the cycle is safe.
 
-import { state, viewport3d } from './app-state.js?v=184fe74b2e70';
-import { planeModel, refreshPlanePanel, syncPlanes3D, redraw } from './plane-definition.js?v=184fe74b2e70';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=184fe74b2e70';
-import { downloadBytes } from '../import-export/file-io.js?v=184fe74b2e70';
-import { planeMetadataConflict } from '../import-export/plane-metadata.js?v=184fe74b2e70';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=184fe74b2e70';
-import { activeViewFrame } from './view-frame-3d.js?v=184fe74b2e70';
-import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js?v=184fe74b2e70';
-import { readCage, floorPlane } from '../pose/cage-file.js?v=184fe74b2e70';
-import { cornerSaveProblem } from '../pose/plane-corner-check.js?v=184fe74b2e70';
-import { triangulatePoints } from '../pose/triangulation.js?v=184fe74b2e70';
+import { state, viewport3d } from './app-state.js?v=4108abb6ad74';
+import { planeModel, refreshPlanePanel, syncPlanes3D, redraw } from './plane-definition.js?v=4108abb6ad74';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=4108abb6ad74';
+import { downloadBytes } from '../import-export/file-io.js?v=4108abb6ad74';
+import { planeMetadataConflict } from '../import-export/plane-metadata.js?v=4108abb6ad74';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=4108abb6ad74';
+import { activeViewFrame } from './view-frame-3d.js?v=4108abb6ad74';
+import { addCageToModel, cageFileFromModel, cageFileText, cagePlaneMetadata } from '../pose/cage-planes.js?v=4108abb6ad74';
+import { readCage, floorPlane } from '../pose/cage-file.js?v=4108abb6ad74';
+import { cornerSaveProblem } from '../pose/plane-corner-check.js?v=4108abb6ad74';
+import { triangulatePoints } from '../pose/triangulation.js?v=4108abb6ad74';
 
 /** The section's explanation (its ⓘ). */
 export const CAMPY_CAGE_INFO = 'The cage file campy and LUC3D share (calibration.cage.json): open it as nodes and planes, '

@@ -24,8 +24,8 @@
 
 import {
     readCage, movedCage, cameraPose, cageForCameras, sub, add, mul, dot, cross, unit, matMul, transpose, matVec,
-    CAGE_REBASE_MM, CAGE_REBASE_DEG,
-} from './cage-file.js?v=184fe74b2e70';
+    CAGE_REBASE_MM, CAGE_REBASE_DEG, CAGE_KIND, CAGE_VERSION,
+} from './cage-file.js?v=4108abb6ad74';
 
 /** Is `name` a campy cage file (`*.cage.json`)? Never a calibration. */
 export function isCampyCageName(name) {
@@ -41,6 +41,35 @@ export function isCampyCageName(name) {
  */
 export function parseCampyCage(text) {
     return readCage(text);
+}
+
+/**
+ * A cage (as `parseCampyCage` returns it) as the text of a campy cage file
+ * (`docs/cage-file.md`): kind, version, units, corners, up, height, margin,
+ * and, when the cage has them, its clicks, reproj_px, named points, planes,
+ * the cameras it was measured against and who made it (version 2; a bare box
+ * stays version 1). `parseCampyCage` reads it back as the same cage. Set as
+ * New Calibration and Export New Calibration write the session's cage, moved
+ * into the new frame (`cageInOriginFrame`), beside the re-based calibration
+ * (`REBASED_CAGE_NAME`). Height and margin are lengths, so a rigid move keeps
+ * them; clicks are pixels, which a rigid move of world and cameras keeps too.
+ */
+export function campyCageText(cage) {
+    var hasClicks = cage.clicks && Object.keys(cage.clicks).length > 0;
+    var v2 = !!(cage.points || cage.planes || cage.cameras || hasClicks);
+    var j = { kind: CAGE_KIND, version: v2 ? CAGE_VERSION : 1 };
+    if (cage.units) j.units = cage.units;
+    j.corners = cage.corners.map(function (p) { return [+p[0], +p[1], +p[2]]; });
+    j.up = [+cage.up[0], +cage.up[1], +cage.up[2]];
+    j.height = cage.height;
+    if (cage.margin !== undefined && isFinite(+cage.margin)) j.margin = +cage.margin;
+    if (hasClicks) j.clicks = cage.clicks;
+    if (cage.reproj_px != null && isFinite(+cage.reproj_px)) j.reproj_px = +cage.reproj_px;
+    if (cage.points) j.points = cage.points;
+    if (cage.planes) j.planes = cage.planes;
+    if (cage.cameras) j.cameras = cage.cameras;
+    if (cage.made) j.made = cage.made;
+    return JSON.stringify(j, null, 2) + '\n';
 }
 
 /**
@@ -141,8 +170,29 @@ export function cageFromProvenance(provenance, cameras) {
     if (!cage) return refuse('it is not a campy cage');
     var stored = entry.cameras;
     if (!Array.isArray(stored) || !stored.length) return refuse('it names no cameras');
+    return moveCageWithCameras(cage, stored, cameras);
+}
+
+/**
+ * Move `cage` (`parseCampyCage`'s shape) from the world of the cameras it was
+ * measured with (`wasCameras`: LUC3D `Camera`s or stored {name, rotation,
+ * translation}) into the world of `nowCameras`, matched by name. Every camera
+ * in `wasCameras` must be in `nowCameras`, and all of them must have moved by
+ * the same rigid motion: R = R_c'ᵀ·R_c and t = R_c'ᵀ·(t_c − t_c') from the
+ * first, each camera's centre moved within `CAGE_REBASE_MM` of where it is
+ * now and its rotation within `CAGE_REBASE_DEG`. Unmoved cameras give the cage
+ * as it is; a re-based calibration (Set as New Calibration) moves it with
+ * them. -> {cage, reason}: the moved cage, or null with the reason (a camera
+ * missing, cameras that did not move together, a camera with no pose).
+ * Extra cameras in `nowCameras` do not count.
+ */
+export function moveCageWithCameras(cage, wasCameras, nowCameras) {
+    var refuse = function (reason) { return { cage: null, reason: reason }; };
+    if (!cage) return refuse('there is no cage');
+    var stored = wasCameras;
+    if (!Array.isArray(stored) || !stored.length) return refuse('it names no cameras');
     var byName = new Map();
-    (cameras || []).forEach(function (c) { if (c && c.name != null && !byName.has(String(c.name))) byName.set(String(c.name), c); });
+    (nowCameras || []).forEach(function (c) { if (c && c.name != null && !byName.has(String(c.name))) byName.set(String(c.name), c); });
     var was = [], now = [];
     for (var i = 0; i < stored.length; i++) {
         var s = stored[i];

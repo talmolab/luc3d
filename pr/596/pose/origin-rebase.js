@@ -66,10 +66,9 @@
 //
 // DOM-free, so it is testable directly.
 
-import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics } from './origin-frame.js?v=184fe74b2e70';
-import { movedCage } from './cage-file.js?v=184fe74b2e70';
+import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics, cageInOriginFrame } from './origin-frame.js?v=4108abb6ad74';
 import { points3dNodeCount, hasPoint3d, pooledPoints3d, isPoints3dFromFile, markPoints3dFromFile,
-    unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js?v=184fe74b2e70';
+    unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js?v=4108abb6ad74';
 
 /**
  * The SESSION-scoped tally fields — exactly what one `perSession` record
@@ -505,10 +504,9 @@ export async function planOriginRebase(sessions, model, frame, opts) {
         // Left behind, the 3D view would stand on a floor in the old frame and
         // the outlines' mirrors would be in the wrong place.
         // A version 2 cage's named points and the cameras it was measured
-        // against move too (`movedCage`), so Define Planes opens it in place.
-        if (s2.campyCage) {
-            cagePlans.push({ session: s2, next: movedCage(s2.campyCage, R, frame.translation) });
-        }
+        // against move too (`cageInOriginFrame` -> `movedCage`), so Define
+        // Planes opens it in place.
+        if (s2.campyCage) cagePlans.push({ session: s2, next: cageInOriginFrame(s2.campyCage, frame) });
         for (var ci = 0; ci < s2.cameras.length && !cancelled; ci++) {
             var cam = s2.cameras[ci];
             var reb = rebaseExtrinsics(cam.rotationMatrix, cam.tvec, frame);

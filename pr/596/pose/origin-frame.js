@@ -6,7 +6,7 @@
 // triangulation, plane fit, 3D node dragging) exists to produce the two
 // inputs this module consumes: a point and a direction.
 //
-// DOM-free and dependency-free on purpose — this is the part worth testing
+// DOM-free, and its one import (`cage-file.js`) is import-free — this is the part worth testing
 // directly, and the part a later step will want to call from a save path.
 //
 // CONVENTION (stated once, used everywhere):
@@ -19,6 +19,8 @@
 // because they answer different questions and confusing them silently flips a
 // sign: `origin` is "where the new origin sits in the old frame", `t` is "what
 // to add after rotating". The inverse is `p_old = Rᵀ · p_new + origin`.
+
+import { movedCage } from './cage-file.js?v=4108abb6ad74';
 
 /** Squared length of a 3-vector. @private */
 function len2(v) {
@@ -226,6 +228,25 @@ export function applyOriginFrame(frame, p) {
         R[1][0] * p[0] + R[1][1] * p[1] + R[1][2] * p[2] + t[1],
         R[2][0] * p[0] + R[2][1] * p[1] + R[2][2] * p[2] + t[2],
     ];
+}
+
+/**
+ * A campy cage (`session.campyCage`, as `parseCampyCage` reads it) expressed
+ * in the frame: corners are points (`applyOriginFrame`), `up` is a direction
+ * (`mulMat3Vec3`); height and margin are lengths and stay. The cage lives in
+ * its calibration's world, so it moves wherever the calibration does: Set as
+ * New Calibration (`planOriginRebase`) and Export New Calibration both write
+ * this one beside the re-based calibration. A version 2 cage's named points
+ * and stored cameras move too. A new object; null for no cage.
+ * @param {?Object} cage @param {Object} frame - from `buildOriginFrame`
+ * @returns {?Object}
+ */
+export function cageInOriginFrame(cage, frame) {
+    if (!cage) return null;
+    // `movedCage` is `p' = R·p + t`, which is `applyOriginFrame` (t is the
+    // frame's translation, −R·origin); it also moves a version 2 cage's named
+    // points and the cameras it was measured against.
+    return movedCage(cage, frame.R, frame.translation);
 }
 
 /**
