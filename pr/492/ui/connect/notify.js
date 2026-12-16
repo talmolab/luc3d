@@ -9,7 +9,7 @@
  *  - vanilla DOM; not a modal (no scrim, no focus, ignores Esc), text selectable;
  *  - no notification history (LUCID has no Notifications panel).
  */
-import { button, icon } from './dom.js?v=0e5b75badbde';
+import { button, icon } from './dom.js?v=f67217be46f3';
 
 const TOAST_MS = 4000;
 const MAX_VISIBLE = 3;

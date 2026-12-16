@@ -11,17 +11,17 @@
  *  - resumes the stream when its worker's link comes back; the log follows its end while read there;
  *  - Copy falls back to a hidden textarea.
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=0e5b75badbde';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=0e5b75badbde';
-import { isErrorLine, logLineClassName } from '../../pose/connect/process-log.js?v=0e5b75badbde';
-import { endJobConfirm } from '../../pose/connect/job-groups.js?v=0e5b75badbde';
-import { toTrainingStatus } from '../../pose/connect/worker-ui-helpers.js?v=0e5b75badbde';
-import { askConfirm } from '../ask.js?v=0e5b75badbde';
-import { notify } from './notify.js?v=0e5b75badbde';
-import { railIconSvg } from '../panel-rail-icons.js?v=0e5b75badbde';
-import { createLossPlot } from './loss-plot.js?v=0e5b75badbde';
-import { trapModal } from './layers.js?v=0e5b75badbde';
-import { el, button } from './dom.js?v=0e5b75badbde';
+import { useConnectStore } from '../../pose/connect/store.js?v=f67217be46f3';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=f67217be46f3';
+import { isErrorLine, logLineClassName } from '../../pose/connect/process-log.js?v=f67217be46f3';
+import { endJobConfirm } from '../../pose/connect/job-groups.js?v=f67217be46f3';
+import { toTrainingStatus } from '../../pose/connect/worker-ui-helpers.js?v=f67217be46f3';
+import { askConfirm } from '../ask.js?v=f67217be46f3';
+import { notify } from './notify.js?v=f67217be46f3';
+import { railIconSvg } from '../panel-rail-icons.js?v=f67217be46f3';
+import { createLossPlot } from './loss-plot.js?v=f67217be46f3';
+import { trapModal } from './layers.js?v=f67217be46f3';
+import { el, button } from './dom.js?v=f67217be46f3';
 
 /** Tailwind class names of `logLineClassName` mapped to the Connect window's own. */
 function logClass(line) {

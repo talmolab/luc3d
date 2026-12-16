@@ -23,21 +23,21 @@
  *    open asks for a video folder and the cameras have no calibration;
  *  - Download .slp goes through `downloadBytes`; Esc waits while merging (while Open fetches the run it cancels).
  */
-import { useConnectStore } from '../../pose/connect/store.js?v=0e5b75badbde';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=0e5b75badbde';
-import { runJobsToOpen, combinePredictions } from '../../pose/connect/open-predictions-plan.js?v=0e5b75badbde';
-import { state } from '../app-state.js?v=0e5b75badbde';
-import { parseSlpForImport, handleLoadSlpFile } from '../../import-export/slp-import.js?v=0e5b75badbde';
-import { validateSkeletonCompatibility } from '../../import-export/slp-merge.js?v=0e5b75badbde';
-import { downloadBytes } from '../../import-export/file-io.js?v=0e5b75badbde';
-import { newProject, markDirty } from '../../import-export/save-load.js?v=0e5b75badbde';
-import { askConfirm } from '../ask.js?v=0e5b75badbde';
-import { mergeViewPredictions } from '../inference-merge.js?v=0e5b75badbde';
-import { fetchAndLoadJobs, fetchJobPredictions, openProjectInfo } from './remote-inference.js?v=0e5b75badbde';
-import { notify } from './notify.js?v=0e5b75badbde';
-import { railIconSvg } from '../panel-rail-icons.js?v=0e5b75badbde';
-import { trapModal } from './layers.js?v=0e5b75badbde';
-import { el, button, errMsg } from './dom.js?v=0e5b75badbde';
+import { useConnectStore } from '../../pose/connect/store.js?v=f67217be46f3';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=f67217be46f3';
+import { runJobsToOpen, combinePredictions } from '../../pose/connect/open-predictions-plan.js?v=f67217be46f3';
+import { state } from '../app-state.js?v=f67217be46f3';
+import { parseSlpForImport, handleLoadSlpFile } from '../../import-export/slp-import.js?v=f67217be46f3';
+import { validateSkeletonCompatibility } from '../../import-export/slp-merge.js?v=f67217be46f3';
+import { downloadBytes } from '../../import-export/file-io.js?v=f67217be46f3';
+import { newProject, markDirty } from '../../import-export/save-load.js?v=f67217be46f3';
+import { askConfirm } from '../ask.js?v=f67217be46f3';
+import { mergeViewPredictions } from '../inference-merge.js?v=f67217be46f3';
+import { fetchAndLoadJobs, fetchJobPredictions, openProjectInfo } from './remote-inference.js?v=f67217be46f3';
+import { notify } from './notify.js?v=f67217be46f3';
+import { railIconSvg } from '../panel-rail-icons.js?v=f67217be46f3';
+import { trapModal } from './layers.js?v=f67217be46f3';
+import { el, button, errMsg } from './dom.js?v=f67217be46f3';
 
 const DEFAULT_MODE = 'replace';
 const NONE = 'No predictions were found for this job.';

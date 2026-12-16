@@ -300,7 +300,7 @@ async function settle(page, what) {
     // By the clock, not a count of tries: at a high machine load each try takes seconds.
     for (const end = Date.now() + 240000; Date.now() < end && !done;) {
         const s = await page.evaluate(() => {
-            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
+            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
             if (b) { b.click(); return { done: false }; }
             return { done: window.__done, prompt: !!document.getElementById('videoSelectOverlay') };
         });

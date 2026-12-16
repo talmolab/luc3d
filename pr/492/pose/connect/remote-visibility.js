@@ -16,10 +16,10 @@
  * in — no store/connectStore dependency here, so it's trivially testable and
  * reusable from both the data-summary UI (PR3b) and `trainingStore`.
  */
-import { isWorkerPath, translatePath, detectPrefixDiff } from "./path-mappings.js?v=0e5b75badbde";
+import { isWorkerPath, translatePath, detectPrefixDiff } from "./path-mappings.js?v=f67217be46f3";
 
 /**
- * @typedef {import("./path-mappings.js?v=0e5b75badbde").PathMapping} PathMapping
+ * @typedef {import("./path-mappings.js?v=f67217be46f3").PathMapping} PathMapping
  *
  * @typedef {"no-location" | "not-found" | "outside-shares" | "error"} HiddenReason
  *
