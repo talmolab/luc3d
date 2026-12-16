@@ -6,42 +6,43 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=d8e117bba97f';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=d8e117bba97f';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=d8e117bba97f';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=5e82f69a53aa';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=5e82f69a53aa';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=5e82f69a53aa';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=d8e117bba97f';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=d8e117bba97f';
-import { drawFrameOverlays } from './overlays.js?v=d8e117bba97f';
-import { syncViewLegends } from './view-legend.js?v=d8e117bba97f';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=d8e117bba97f';
-import { poseCheckOf } from '../pose/pose-check-session.js?v=d8e117bba97f';
-import { syncSeekbarPoseFlags } from './seekbar-pose-flags.js?v=d8e117bba97f';
+} from '../pose/triangulation.js?v=5e82f69a53aa';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=5e82f69a53aa';
+import { drawFrameOverlays } from './overlays.js?v=5e82f69a53aa';
+import { syncViewLegends } from './view-legend.js?v=5e82f69a53aa';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=5e82f69a53aa';
+import { poseCheckOf } from '../pose/pose-check-session.js?v=5e82f69a53aa';
+import { syncSeekbarPoseFlags } from './seekbar-pose-flags.js?v=5e82f69a53aa';
 
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=d8e117bba97f';
-import { drawAnimalOutlines } from './animal-outlines.js?v=d8e117bba97f';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=5e82f69a53aa';
+import { drawAnimalOutlines } from './animal-outlines.js?v=5e82f69a53aa';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=d8e117bba97f';
-import { syncTailMarkField } from './tail-mark-field.js?v=d8e117bba97f';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=d8e117bba97f';
-import { syncDragMagnifierFrame } from './drag-magnifier.js?v=d8e117bba97f';
-import { syncSmoothingButton } from './smoothing-button.js?v=d8e117bba97f';
-import { syncRunButtons } from './run-buttons.js?v=d8e117bba97f';
+import { syncAnimalCountField } from './animal-count-field.js?v=5e82f69a53aa';
+import { syncTailMarkField } from './tail-mark-field.js?v=5e82f69a53aa';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=5e82f69a53aa';
+import { syncDragMagnifierFrame } from './drag-magnifier.js?v=5e82f69a53aa';
+import { syncSmoothingButton } from './smoothing-button.js?v=5e82f69a53aa';
+import { syncRunButtons } from './run-buttons.js?v=5e82f69a53aa';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=d8e117bba97f';
-import { updateFrameInfo } from './info-panel.js?v=d8e117bba97f';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=5e82f69a53aa';
+import { updateFrameInfo } from './info-panel.js?v=5e82f69a53aa';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=5e82f69a53aa';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=d8e117bba97f';
+} from './frame-counters.js?v=5e82f69a53aa';
 
 // A view's verdict function for drawFrameOverlays' pose-check marks.
 function poseCheckOfView(session, viewName) {
@@ -865,6 +866,8 @@ export function drawAllOverlays(frameIdx, viewFrames, opts) {
         _lastAuxUpdate = _auxNow;
         updateFrameInfo(frameIdx, instanceGroups);
         if (timeline) timeline.setCurrentFrame(frameIdx, state.isPlaying ? { playback: true } : undefined);
+        // Suggestions panel: labeled dots and the on-screen row (no-op off screen).
+        refreshSuggestionsPanel();
     }
 }
 

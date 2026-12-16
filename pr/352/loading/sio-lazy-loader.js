@@ -31,15 +31,15 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=d8e117bba97f';
-import { unionTrackNames } from './track-union.js?v=d8e117bba97f';
-import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=d8e117bba97f';
-import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=d8e117bba97f';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=d8e117bba97f';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=5e82f69a53aa';
+import { unionTrackNames } from './track-union.js?v=5e82f69a53aa';
+import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=5e82f69a53aa';
+import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=5e82f69a53aa';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=5e82f69a53aa';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=d8e117bba97f';
+} from './lazy-store-rows.js?v=5e82f69a53aa';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -291,7 +291,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=d8e117bba97f', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=5e82f69a53aa', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -737,7 +737,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=d8e117bba97f', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=5e82f69a53aa', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -1392,6 +1392,25 @@ export class SioLazyLoader {
             var s = scores ? Number(scores[pStart + k]) : NaN;
             return Number.isFinite(s) ? s : NaN;
         };
+    }
+
+    /**
+     * The model's score for one PREDICTED instance of the store, by the
+     * `instanceRow` `forEachInstanceRow` hands out — the Suggestions panel's
+     * Mean Score for a frame that is not resident (`ui/suggestions-panel.js`).
+     * @param {string} camName
+     * @param {number} instanceRow
+     * @returns {number} NaN when the row is a user instance or has no score
+     */
+    instanceScore(camName, instanceRow) {
+        var labels = this.labelsByCam.get(camName);
+        var store = labels && labels._lazyDataStore;
+        var idn = store && store.instancesData;
+        if (!idn || !(instanceRow >= 0)) return NaN;
+        var rawType = idn.instance_type ? idn.instance_type[instanceRow] : undefined;
+        if (Number(rawType == null ? 0 : rawType) === 0) return NaN;
+        var s = idn.score ? Number(idn.score[instanceRow]) : NaN;
+        return Number.isFinite(s) ? s : NaN;
     }
 
     /**
