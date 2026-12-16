@@ -1725,7 +1725,8 @@ session graph that holds them.
     become which tracks is `identityTrackPlan()` (`{names, idToTrackIdx}`, changes
     nothing), which the `.slp` exporters also read. Its rules:
     - **A null TRACK is not a null identity (luc3d #111).** An instance's
-      incoming `trackIdx` is replaced, never a precondition: `identityTrackPlan`
+      incoming `trackIdx` is replaced, never a precondition: `identityTrackPlan({
+      withTrackless: true })` (IDs→Tracks only; the exporters' plan is unchanged)
       also counts each group's `identityId` and a trackless unlinked instance's
       `identityId` (`frameIdentityMap` cannot name a trackless detection), and
       `remapInstance` splits on whether the instance has a track. Tracked is
