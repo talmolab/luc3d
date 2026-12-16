@@ -1,7 +1,7 @@
 /**
  * ui/panel-rail.js — the right-edge icon rail and the stack of collapsible
- * panel sections it drives (Instances, Visibility, ID Switches, Videos,
- * Cameras, Skeleton, Session, Memory). It replaced the horizontal tab bar.
+ * panel sections it drives (Instances, Visibility, ID Switches, Outlines, Videos,
+ * Suggestions, Cameras, Skeleton, Session, Memory). It replaced the horizontal tab bar.
  *
  * Modelled on sleap-app's sidebar (`AppShell.tsx` `Sidebar`, rules in
  * `appStore.ts` `togglePanelOpen` / `openPanel` / `closePanel` /
@@ -43,7 +43,7 @@
  * `setupPanelRail` (it lives in `ui/ui-wiring.js`, which would close a cycle
  * for `ui/id-switch-modal.js` and `ui/plane-definition.js`).
  */
-import { railIconSvg } from './panel-rail-icons.js?v=94c8cf8ffb74';
+import { railIconSvg } from './panel-rail-icons.js?v=8c1ef04c49be';
 
 /** Rail and stack order = the old tab bar's order. `tab` is the `.panel-tab-content` element id. */
 export const PANEL_RAIL_PANELS = [
@@ -52,6 +52,7 @@ export const PANEL_RAIL_PANELS = [
     { tab: 'tabIdSwitches', label: 'ID Switches', icon: 'arrow-left-right' },
     { tab: 'tabOutlines', label: 'Outlines', icon: 'lasso' },
     { tab: 'tabVideos', label: 'Videos', icon: 'film' },
+    { tab: 'tabSuggestions', label: 'Suggestions', icon: 'lightbulb' },
     { tab: 'tabCameras', label: 'Cameras', icon: 'camera' },
     { tab: 'tabSkeleton', label: 'Skeleton', icon: 'bone' },
     { tab: 'tabSession', label: 'Session', icon: 'folder-tree' },

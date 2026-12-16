@@ -14,16 +14,16 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=94c8cf8ffb74';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=94c8cf8ffb74';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=94c8cf8ffb74';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=94c8cf8ffb74';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=94c8cf8ffb74';
-import { findLabelHit } from './node-label-hits.js?v=94c8cf8ffb74';
-import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=94c8cf8ffb74';
-import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=94c8cf8ffb74';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=94c8cf8ffb74';
-import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=94c8cf8ffb74';
+import { Instance } from '../pose/pose-data.js?v=8c1ef04c49be';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=8c1ef04c49be';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=8c1ef04c49be';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=8c1ef04c49be';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=8c1ef04c49be';
+import { findLabelHit } from './node-label-hits.js?v=8c1ef04c49be';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=8c1ef04c49be';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=8c1ef04c49be';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=8c1ef04c49be';
+import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=8c1ef04c49be';
 
 // ============================================
 // Alt + wheel instance rotation

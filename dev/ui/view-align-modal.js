@@ -21,12 +21,12 @@
  * ui/sessions-panes.js (syncRotationUI), ui/rendering.js, save-load.js.
  */
 
-import { state, videoController, getActiveSession } from './app-state.js?v=94c8cf8ffb74';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=94c8cf8ffb74';
-import { drawAllOverlays } from './rendering.js?v=94c8cf8ffb74';
-import { syncRotationUI } from './sessions-panes.js?v=94c8cf8ffb74';
-import { getSessionRotation, setSessionRotation, clampRotationSetting } from './video-filters.js?v=94c8cf8ffb74';
-import { alignViewRotations } from '../pose/view-align.js?v=94c8cf8ffb74';
+import { state, videoController, getActiveSession } from './app-state.js?v=8c1ef04c49be';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=8c1ef04c49be';
+import { drawAllOverlays } from './rendering.js?v=8c1ef04c49be';
+import { syncRotationUI } from './sessions-panes.js?v=8c1ef04c49be';
+import { getSessionRotation, setSessionRotation, clampRotationSetting } from './video-filters.js?v=8c1ef04c49be';
+import { alignViewRotations } from '../pose/view-align.js?v=8c1ef04c49be';
 
 // The last references applied, by camera name, so reopening the dialog (or
 // opening it on the next session of the same rig) starts from the same ones.
