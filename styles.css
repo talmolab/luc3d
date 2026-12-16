@@ -3921,25 +3921,6 @@ button.tri-dropdown-item > *,
   cursor: default;
 }
 
-.sugg-group-tools {
-  margin-bottom: 6px;
-}
-
-.sugg-group-tools .sugg-hint {
-  flex: 1;
-  min-width: 0;
-}
-
-.sugg-mini {
-  padding: 1px 6px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
 .sugg-table {
   table-layout: fixed;
 }
