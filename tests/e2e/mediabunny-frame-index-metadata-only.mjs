@@ -3,7 +3,7 @@
  * MediaBunnyVideoBackend builds its frame index (`_frameTimes`) from
  * `EncodedPacketSink.packets(…, { metadataOnly: true })` (LUCID local patch
  * "luc3d frame-index", lib/sleap-io/chunk-X76PRJK6.js). Without that option the
- * walk reads every packet's BYTES — the whole file, 254 MB per HardFight camera —
+ * walk reads every packet's BYTES — the whole file, 254 MB per camera of an 8-camera recording —
  * only to collect timestamps.
  *
  * The patch is only safe if metadata-only iteration yields exactly the same
@@ -17,7 +17,7 @@
  * Inputs: a B-frame H.264 video generated here with ffmpeg (`-bf 3 -g 10`, so
  * decode order != presentation order — the case where an index bug would show),
  * skipped with a note if ffmpeg is absent; `DATASET=<folder>` adds every `.mp4`
- * under it (e.g. the 8 HardFight_1kModels cameras). Files go in through a file
+ * under it (e.g. the 8 cameras of a recording). Files go in through a file
  * input, so they need not live under the served root.
  *
  * Decode correctness on top of the index is covered by

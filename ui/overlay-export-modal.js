@@ -29,6 +29,7 @@ import { DockviewComponent, themeDark } from 'https://cdn.jsdelivr.net/npm/dockv
 
 import { state, videoController, getActiveSession } from './app-state.js';
 import { Viewport3D } from './viewport3d.js';
+import { applyShownFrames } from './view-frame-3d.js';
 import {
     drawFrameOverlays, drawLegend, drawViewNameLabel, getTrackColor, getGroupColor,
     TRAIL_SHADES, DEFAULT_TRAIL_SHADE, trailShadeFor,
@@ -742,6 +743,8 @@ export function showOverlayExportModal() {
                 skeletonNodeShape: attr('vis3dNodeStyle', 'circle'),
                 preserveDrawingBuffer: true,
             });
+            // The frame the main 3D view shows: the user's origin, else the cage floor.
+            applyShownFrames(vp3d, session);
             vp3d.setFrame(getInstanceGroupsForFrame(previewFrame));
             // `fitToScene` needs the real viewport aspect, and dockview sizes the
             // panel after `init`. Fitting too early frames the scene for a
@@ -1043,7 +1046,7 @@ export function showOverlayExportModal() {
      *
      * ZOOM FIDELITY — magnification and pan centre match the main window; the
      * visible CROP cannot. The main window's crop is produced by `.video-cell`'s
-     * `overflow:hidden` at the cell's aspect; an export tile has its own aspect, so a
+     * `overflow:clip` at the cell's aspect; an export tile has its own aspect, so a
      * wider tile simply shows more video. At high zoom near a frame edge that means
      * black past the edge, exactly as the main window would show if its cell were
      * that shape. This is inherent to honouring zoom in a differently-shaped box.
