@@ -2,9 +2,8 @@
  * test-quick-save.js - Tests for quick save (Ctrl+S) feature
  *
  * `markDirty`, `clearDirty`, `quickSave`, `saveAs`, and the shared
- * `state` object live inside index.html's inline <script>. Neither the
- * Node runner (run-node.js) nor the browser test runner loads that
- * script, so every test in this file is effectively a "full-page
+ * `state` object live inside index.html's inline <script>. The test
+ * runner does not load that script, so every test in this file is effectively a "full-page
  * context only" test — each guard below short-circuits when the
  * required globals aren't defined, matching the pre-existing pattern
  * in `dirty indicator dot visibility toggles`.
@@ -55,7 +54,9 @@
             markDirty();
             markDirty();
             assertTrue(state.isDirty, 'isDirty should still be true');
-            assertEqual(document.title, '\u2022 Lucid');
+            // One dot however often: "\u2022 LUC3D", or "\u2022 <project> - LUC3D" when an
+            // earlier test opened a project (ui/page-title.js).
+            assertTrue(/^\u2022 (?:.+ - )?LUC3D$/.test(document.title), 'one dot, then the title: ' + document.title);
         });
 
         it('dirty indicator dot visibility toggles', function () {

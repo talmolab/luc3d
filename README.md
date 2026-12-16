@@ -1,8 +1,12 @@
+<p align="center">
+  <img src="docs/assets/luc3d-wordmark.png" alt="LUC3D" width="320">
+</p>
+
 # luc3d (Label Unification and Correspondence in 3D Annotation GUI)
 Label Unification and Correspondence in 3D Annotation GUI in Web Browser
 Multi-view pose annotation GUI. No build system — pure vanilla JS served as static files.
 
-![lucidGUI](https://github.com/user-attachments/assets/bc89788a-bf2b-4816-89ff-b23fa4ef0b5b)
+<img width="3450" height="1804" alt="luc3d image" src="https://github.com/user-attachments/assets/f013dc6b-c10c-4f1d-a70a-1a18a105dbd0" />
 
 Full documentation, tutorials, and user guides: (https://talmolab.github.io/luc3d-docs)
 
@@ -20,25 +24,80 @@ Full documentation, tutorials, and user guides: (https://talmolab.github.io/luc3
 - `styles.css` — All styling
 
 ## Local Development
+The same commands work on macOS, Linux and Windows.
 ```bash
-python3 -m http.server 8080 --bind 0.0.0.0
+python3 server.py 8080
 # App: http://localhost:8080/
 # Tests: http://localhost:8080/tests/test-runner.html
 ```
-## Web Deployment from Main 
+`python3 -m http.server 8080 --bind 0.0.0.0` also works, but does not support
+`--offline` (below).
+
+### Offline
+Four dependencies (three.js, mp4box, dockview-core, yaml) normally load from a
+CDN. Fetch them once, while connected, and the app runs with no network:
 ```bash
-https://talmolab.github.io/luc3d/
+python3 scripts/offline_deps.py install
+python3 server.py --offline
 ```
 
-## Dependencies (CDN only)
-- Three.js 0.147
-- mp4box.js
-- All loaded via script tags in index.html
+## Command line
+`cli/track.mjs` runs Track All, Triangulate All, Temporal Smoothing and Save in
+plain Node (no browser, no video), e.g. on a cluster:
+```bash
+node cli/track.mjs --slp rec/*/*.predictions.slp --calibration rec/calibration.toml --num-animals 3 --fps 30 --out rec/tracked.slp
+```
+Usage, settings and Slurm notes: [`cli/README.md`](cli/README.md).
+
+## Web Deployment
+
+<a href="https://luc3d.sleap.ai/" target="_blank" rel="noopener noreferrer">Access the live site here</a>
+
+Or copy into the browser:
+```
+https://luc3d.sleap.ai/
+```
+
+The live site is the newest full release, updated whenever a release is
+published — pushes to `main` and pre-releases do not change it. `/stable/` is an
+alias that redirects here:
+```
+https://luc3d.sleap.ai/stable/
+```
+
+
+Newest release, pre-releases included.
+
+```
+https://luc3d.sleap.ai/latest/
+```
+
+Contains most recent pushes to `main` branch
+
+```
+https://luc3d.sleap.ai/dev/
+```
+
+The menu bar says which one you are on, right of **Settings**: the release
+(e.g. `v1.0.5`) on the live site and `/latest/`, `dev · <commit>` on `/dev/`.
+
+
+## Requirements
+
+Chrome or Edge — the app uses the File System Access and WebCodecs APIs, which
+Firefox and Safari do not support.
+
+Nothing to install; all libraries load automatically (~11 MB on first visit,
+cached afterwards). Most of them are served from this site, but four still come
+from a CDN, so a cold load needs internet — see [Offline](#offline) to remove
+that dependency.
 
 ## Tests
 Browser-based tests in `tests/test-runner.html`. Open in browser to run.
 
 ## Python Scripts
+- `scripts/offline_deps.py` — Vendor the CDN dependencies into `lib/` for offline
+  use (`install` / `check` / `bundle` / `clean`). Standard library only.
 - `scripts/json_to_slp.py` — Convert JSON export to SLEAP .slp format
 - `scripts/json_to_h5.py` — Convert JSON export to HDF5 format
-- Require: h5py, numpy
+- `json_to_*.py` require: h5py, numpy

@@ -14,19 +14,58 @@ import {
     triangulatePoints,
     reprojectPoint,
     reprojectPoints,
-    computeInstanceDistance,
+    computeInstanceDistanceTo,
     hungarianAlgorithm
 } from './triangulation.js';
-import { CrossViewTracker, Detection } from './cross-view-tracker.js';
-import { InstanceGroup } from './pose-data.js';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js';
+import { points3dNodeCount, hasPoint3d, readPoint3d } from './pose-data.js';
+// The tracking pass itself (DOM-free, shared with the command-line LUCID).
+import {
+    thr, snapshotTrackingThresholds, computeMaxInstancesPerView, buildTrackerDetections,
+    commitTrackedFrame, createTrackerRun, stepTrackerFrame, clearTrackingState,
+    trackableFrameBounds, clearTrackingStateInRange,
+} from './track-all-core.js';
+export { commitTrackedFrame, trackableFrameBounds };
 
 // Pass 3i-1: tracker UI/integration (was in app.js)
-import { state, interactionManager, timeline, getActiveSession } from '../ui/app-state.js';
-import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold, isCameraTracked } from '../ui/settings.js';
-import { setStatus, showLoading, hideLoading } from '../import-export/save-load.js';
-import { loadAllLazyFrames } from './triangulation.js';
-import { drawAllOverlays } from '../ui/rendering.js';
+import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js';
+import {
+    getNodeWeightArray, getNodeWeight, updateNodeWeights, getTrackingThreshold,
+    isCameraTracked, getTrackingThresholdDefs, updateTrackingThresholds,
+} from '../ui/settings.js';
+import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js';
+import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js';
+import { startTrackerWorker } from './tracker-pool.js';
+import { passesDetectionFilter } from './detection-filter-stats.js';
+import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js';
+import { hasRealCalibration } from './placeholder-cameras.js';
+import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js';
 import { updateInfoPanel } from '../ui/info-panel.js';
+import { setColorByIdentity } from '../ui/color-by.js';
+import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js';
+import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js';
+import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js';
+import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js';
+import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js';
+import { collapseViewport3D } from '../ui/panel-visibility.js';
+import { noteTrackRun } from './run-state.js';
+import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js';
+import { resolveIdentityCues } from './identity-cues.js';
+import { createTailMarkReader } from '../ui/tail-mark-reader.js';
+
+/**
+ * A frame index as the USER sees it: 1-based.
+ *
+ * Every frame number the app shows is 1-based — the `#currentFrame` readout
+ * (`frameIdx + 1`), the copy/paste status lines, the Export Video Overlays
+ * range modal — while every index it stores is 0-based. These status strings
+ * were printing the raw index, so "frame 682" in the status bar meant the
+ * frame the transport was calling 683.
+ */
+function displayFrame(frameIdx) {
+    return (frameIdx + 1).toLocaleString();
+}
 
 // Explicit "no identity" per-frame value. Written for visible instances that
 // landed in no group this frame so that getIdentity*ForTrack returns null for
@@ -40,7 +79,7 @@ var EXPLICIT_NONE = -1;
 var _fMatrixCache = {};   // "cam1:cam2" → F matrix
 var _undistortCache = new WeakMap();  // Instance → undistorted points
 
-// Per-node weights for the current track run (parallel to Instance.points), set
+// Per-node weights for the current track run (parallel to skeleton nodes), set
 // at the start of matchFrameInstances from the user's Tracking Wizard settings.
 // null ⇒ every node weighted 1. A node weighted 0 is excluded from all costs.
 var _nodeWeights = null;
@@ -50,18 +89,6 @@ function nodeWeight(k) {
     if (!_nodeWeights) return 1;
     var w = _nodeWeights[k];
     return (typeof w === 'number' && isFinite(w)) ? w : 1;
-}
-
-// User-editable tracking thresholds for the current run (Tracking Wizard),
-// snapshotted at the start of matchFrameInstances. null ⇒ read live defaults.
-var _thresholds = null;
-
-// Effective value of a tracking threshold by id (run snapshot, else live default).
-function thr(id) {
-    if (_thresholds && typeof _thresholds[id] === 'number' && isFinite(_thresholds[id])) {
-        return _thresholds[id];
-    }
-    return getTrackingThreshold(id);
 }
 
 function getCachedF(camA, camB) {
@@ -76,14 +103,10 @@ function getUndistortedPoints(inst, cam) {
     var cached = _undistortCache.get(inst);
     if (cached) return cached;
     var pts = [];
-    for (var k = 0; k < inst.points.length; k++) {
-        if (inst.points[k] == null) {
-            pts.push(null);
-        } else if (cam.undistortPoint) {
-            pts.push(cam.undistortPoint(inst.points[k]));
-        } else {
-            pts.push(inst.points[k]);
-        }
+    for (var k = 0, nK = inst.numNodes; k < nK; k++) {
+        var p = inst.getPoint(k);
+        if (p == null) pts.push(null);
+        else pts.push(cam.undistortPoint ? cam.undistortPoint(p) : p);
     }
     _undistortCache.set(inst, pts);
     return pts;
@@ -104,16 +127,25 @@ function clearFrameCache() {
  */
 function epipolarScore(instA, camA, instB, camB) {
     var F = getCachedF(camA, camB);
-    var ptsA = instA.points, ptsB = instB.points;
-    var numKp = Math.min(ptsA.length, ptsB.length);
+    var numKp = Math.min(instA.numNodes, instB.numNodes);
+    var ptA = [0, 0], ptB = [0, 0];
     var totalErr = 0, validCount = 0;
 
     for (var k = 0; k < numKp; k++) {
-        if (ptsA[k] == null || ptsB[k] == null) continue;
+        if (!instA.readPoint(k, ptA) || !instB.readPoint(k, ptB)) continue;
         var w = nodeWeight(k);
         if (w <= 0) continue;
-        var x1 = ptsA[k][0], y1 = ptsA[k][1];
-        var x2 = ptsB[k][0], y2 = ptsB[k][1];
+        var x1 = ptA[0], y1 = ptA[1];
+        // `ptB` — the reusable buffer `instB.readPoint(k, ptB)` just filled.
+        // Was `ptsB[k]`, a leftover from the pre-#185 boxed per-node arrays that
+        // this loop replaced; `ptsB` has not existed since, so every call threw
+        // `ReferenceError: ptsB is not defined`. Unreachable from the app (the
+        // live tracker is `CrossViewTracker`; `matchFrameInstances` is
+        // bench/test-only surface with no app caller), which is how it survived —
+        // but `tests/test-tracker-luc3d.mjs` covers this path and was failing
+        // outright, and it is not part of the `test-runner.html` suite that
+        // `run-unit-tests.mjs` drives, so nothing reported it.
+        var x2 = ptB[0], y2 = ptB[1];
         var l0 = F[0][0]*x1 + F[0][1]*y1 + F[0][2];
         var l1 = F[1][0]*x1 + F[1][1]*y1 + F[1][2];
         var l2 = F[2][0]*x1 + F[2][1]*y1 + F[2][2];
@@ -146,8 +178,8 @@ function reprojectionScore(instA, camA, instB, camB) {
         if (pt3d == null) continue;
         var repA = reprojectPoint(pt3d, PA);
         var repB = reprojectPoint(pt3d, PB);
-        var dxA = instA.points[k][0] - repA[0], dyA = instA.points[k][1] - repA[1];
-        var dxB = instB.points[k][0] - repB[0], dyB = instB.points[k][1] - repB[1];
+        var dxA = instA.getX(k) - repA[0], dyA = instA.getY(k) - repA[1];
+        var dxB = instB.getX(k) - repB[0], dyB = instB.getY(k) - repB[1];
         totalOks += w * (Math.exp(-(dxA*dxA + dyA*dyA) / sigma2x2) +
                      Math.exp(-(dxB*dxB + dyB*dyB) / sigma2x2)) / 2;
         validCount += w;
@@ -170,31 +202,24 @@ function crossViewScore(instA, camA, instB, camB) {
 
 // Number of present (non-null) keypoints in an instance — the geometry half of
 // the detection filter. Missing keypoints are stored as null (see getUndistortedPoints).
-function countVisibleNodes(points) {
-    if (!points) return 0;
-    var n = 0;
-    for (var k = 0; k < points.length; k++) if (points[k] != null) n++;
-    return n;
-}
-
 // Detection-pool gate: drop garbage/low-confidence instances before they enter
 // cross-view matching. Both gates default to 0 (no-op), so behavior is unchanged
 // unless the Tracking Wizard / bench sets them.
 //   filterMinVisibleNodes — geometry gate, needs no per-detection score (sleap-3d Stage-1 = 8)
 //   filterMinInstanceScore — confidence gate, only applies when inst.score is available (sleap-3d = 0.85)
-function passesDetectionFilter(inst, minVis, minScore) {
-    if (minVis > 0 && countVisibleNodes(inst.points) < minVis) return false;
-    if (minScore > 0 && inst.score != null && inst.score < minScore) return false;
-    return true;
-}
+//   filterMinMeanNodeScore — sleap-nn's mean node score (missing node = 0), only for predictions with node scores
+// `passesDetectionFilter` lives in pose/detection-filter-stats.js, which the
+// Tracking Wizard's readout also counts with, so the two cannot disagree.
 
-function collectInstances(frameGroup, cameras) {
+function collectInstances(frameGroup, cameras, session) {
     var camInstances = {};
     var camMap = {};
     var activeCams = [];
 
     var minVis = thr('filterMinVisibleNodes');
     var minScore = thr('filterMinInstanceScore');
+    var minNode = thr('filterMinMeanNodeScore');
+    var fi = frameGroup.frameIdx;
 
     for (var ci = 0; ci < cameras.length; ci++) {
         var cam = cameras[ci];
@@ -202,11 +227,11 @@ function collectInstances(frameGroup, cameras) {
         var all = [];
         var linked = frameGroup.getInstances(cam.name);
         if (linked) for (var i = 0; i < linked.length; i++) {
-            if (passesDetectionFilter(linked[i], minVis, minScore)) all.push(linked[i]);
+            if (passesDetectionFilter(linked[i], minVis, minScore, minNode, session, cam.name, fi)) all.push(linked[i]);
         }
         var unlinked = frameGroup.getUnlinkedInstances(cam.name);
         if (unlinked) for (var j = 0; j < unlinked.length; j++) {
-            if (passesDetectionFilter(unlinked[j].instance, minVis, minScore)) all.push(unlinked[j].instance);
+            if (passesDetectionFilter(unlinked[j].instance, minVis, minScore, minNode, session, cam.name, fi)) all.push(unlinked[j].instance);
         }
         if (all.length > 0) {
             camInstances[cam.name] = all;
@@ -241,18 +266,18 @@ export function matchFrameInstances(frameGroup, cameras, session, opts) {
     var prevTargets3d = opts.prevTargets3d || null;
 
     // Resolve user-defined per-node weights for this run (Tracking Wizard).
-    // Indexed to match Instance.points; null ⇒ all nodes weighted 1.
+    // Indexed to match skeleton nodes; null ⇒ all nodes weighted 1.
     _nodeWeights = (session && session.skeleton && Array.isArray(session.skeleton.nodes))
         ? getNodeWeightArray(session.skeleton.nodes)
         : null;
 
     // Snapshot the user-editable tracking thresholds once for this run so every
     // scoring/gate call sees a consistent set (Tracking Wizard).
-    _thresholds = getTrackingThresholds();
+    snapshotTrackingThresholds();
 
     clearFrameCache();
 
-    var collected = collectInstances(frameGroup, cameras);
+    var collected = collectInstances(frameGroup, cameras, session);
     var camInstances = collected.camInstances;
     var camMap = collected.camMap;
     var activeCams = collected.activeCams;
@@ -359,7 +384,7 @@ export function matchFrameInstances(frameGroup, cameras, session, opts) {
                 var aTrack = aInsts[aii].trackIdx;
                 if (assignments.has(acn + ':' + aTrack)) continue;
                 if (session.frameIdentityMap &&
-                    session.frameIdentityMap.has(fi + ':' + acn + ':' + aTrack)) continue;
+                    session.hasFrameIdentity(fi, acn, aTrack)) continue;
                 session.setFrameIdentity(fi, acn, aTrack, EXPLICIT_NONE);
             }
         }
@@ -411,7 +436,7 @@ function reorderGroupsByPrevTargets(groups, prevTargets3d, camMap, prevAssignmen
                     var cam = camMap[camName];
                     if (!cam) return;
                     var reproj = reprojectPoints(prevPts3d, cam.projectionMatrix);
-                    var d = computeInstanceDistance(reproj, inst.points, _nodeWeights);
+                    var d = computeInstanceDistanceTo(reproj, inst, _nodeWeights);
                     if (d < Infinity) { reprojTotal += d; reprojCount++; }
                 });
                 if (reprojCount > 0) {
@@ -423,14 +448,15 @@ function reorderGroupsByPrevTargets(groups, prevTargets3d, camMap, prevAssignmen
             // Signal 2: 3D distance
             if (prevPts3d && currPts3d) {
                 var totalDist3d = 0, count3d = 0;
-                var numKp = Math.min(prevPts3d.length, currPts3d.length);
+                var numKp = Math.min(points3dNodeCount(prevPts3d), points3dNodeCount(currPts3d));
+                var _pp = [0, 0, 0], _cp = [0, 0, 0];
                 for (var k = 0; k < numKp; k++) {
-                    if (prevPts3d[k] && currPts3d[k]) {
+                    if (readPoint3d(prevPts3d, k, _pp) && readPoint3d(currPts3d, k, _cp)) {
                         var w3d = nodeWeight(k);
                         if (w3d <= 0) continue;
-                        var dx = prevPts3d[k][0] - currPts3d[k][0];
-                        var dy = prevPts3d[k][1] - currPts3d[k][1];
-                        var dz = prevPts3d[k][2] - currPts3d[k][2];
+                        var dx = _pp[0] - _cp[0];
+                        var dy = _pp[1] - _cp[1];
+                        var dz = _pp[2] - _cp[2];
                         totalDist3d += w3d * Math.sqrt(dx*dx + dy*dy + dz*dz);
                         count3d += w3d;
                     }
@@ -451,7 +477,7 @@ function reorderGroupsByPrevTargets(groups, prevTargets3d, camMap, prevAssignmen
                     var cam = camMap[camName];
                     if (!cam || !prevInst) return;
                     var reproj = reprojectPoints(currPts3d, cam.projectionMatrix);
-                    var d = computeInstanceDistance(reproj, prevInst.points, _nodeWeights);
+                    var d = computeInstanceDistanceTo(reproj, prevInst, _nodeWeights);
                     if (d < Infinity) { oksTotal += Math.exp(-d / 50.0); oksCount++; }
                 });
                 if (oksCount > 0) { score += oksTotal / oksCount; scoreCount++; }
@@ -657,7 +683,7 @@ function matchPairwise(camInstances, camMap, activeCams, numAnimals, prevAssignm
                 var costRow = [];
                 for (var ii = 0; ii < insts3.length; ii++) {
                     costRow[ii] = used.has(ii) ? Infinity
-                        : computeInstanceDistance(reproj3, insts3[ii].points, _nodeWeights);
+                        : computeInstanceDistanceTo(reproj3, insts3[ii], _nodeWeights);
                 }
                 rows.push({ gi: gi, gate: reprojectionGate(groups[gi].size) });
                 cost3.push(costRow);
@@ -706,12 +732,12 @@ function triangulateGroup(group, camMap) {
     group.forEach(function(inst, cn) { cams.push(camMap[cn]); entries.push(inst); });
     if (cams.length < 2) return null;
 
-    var numKp = entries[0].points.length;
+    var numKp = entries[0].numNodes;
     var allObs = [];
     for (var k = 0; k < numKp; k++) {
         var obs = [];
         for (var c = 0; c < entries.length; c++) {
-            var pt = entries[c].points[k];
+            var pt = entries[c].getPoint(k);
             obs.push(pt && cams[c].undistortPoint ? cams[c].undistortPoint(pt) : pt);
         }
         allObs.push(obs);
@@ -743,17 +769,18 @@ function getTrackerHyperparams() {
 
 // Count null (non-triangulated) 3D nodes across the groups a tracking run
 // produced. `targets3d` is the per-frame array returned by matchFrameInstances;
-// each entry's `points3d` is a per-node array (null entry ⇒ that node could not
-// be triangulated). Single-view groups (points3d === null) are skipped — they
-// were never triangulated, so they are not "null nodes" in the 3D sense.
+// each entry's `points3d` is a flat Float64Array (an all-NaN triple ⇒ that node
+// could not be triangulated). Single-view groups (points3d === null) are skipped
+// — they were never triangulated, so they are not "null nodes" in the 3D sense.
 function countNullNodesInTargets(targets3d) {
     var nulls = 0;
     if (!targets3d) return 0;
     for (var i = 0; i < targets3d.length; i++) {
         var p = targets3d[i] && targets3d[i].points3d;
         if (!p) continue;
-        for (var k = 0; k < p.length; k++) {
-            if (p[k] == null) nulls++;
+        var n = points3dNodeCount(p);
+        for (var k = 0; k < n; k++) {
+            if (!hasPoint3d(p, k)) nulls++;
         }
     }
     return nulls;
@@ -768,45 +795,209 @@ function setNullNodesStatus(n) {
     }
 }
 
-// Tracker state: number of animals (null = unconstrained)
-var trackerNumAnimals = null;
-
-// Auto-detect cap: the largest instance count seen in any (camera, frame)
-// pair across the session. Without a cap, leftover groups that survive
-// reorder spawn fresh addIdentity('id_N') calls per frame and the identity
-// count drifts upward; capping at the data-derived max keeps the identity
-// pool stable at the true animal count.
-function computeMaxInstancesPerView(session) {
-    var max = 0;
-    var cams = session.cameras || [];
-    for (var fi of session.frameGroups.keys()) {
-        var fg = session.frameGroups.get(fi);
-        for (var ci = 0; ci < cams.length; ci++) {
-            var cn = cams[ci].name;
-            var linked = fg.getInstances(cn);
-            var unlinked = fg.getUnlinkedInstances(cn);
-            var count = (linked ? linked.length : 0) + (unlinked ? unlinked.length : 0);
-            if (count > max) max = count;
-        }
-    }
-    return max;
+// The number of animals lives on the SESSION (`Session.numAnimals`: a count,
+// 'auto', or null = never answered) so it is saved with the project — see
+// pose/pose-data.js. These two read it.
+function sessionNumAnimals(session) {
+    return (session && typeof session.numAnimals === 'number') ? session.numAnimals : null;
 }
+// A blank answer (auto-detect) is an answer too, so it must not bring the
+// first-use dialog back on every run — the toolbar's Animals field shows
+// "auto" and is where it gets changed afterwards.
+function numAnimalsAnswered(session) {
+    return !!session && session.numAnimals != null;
+}
+// The last count given in ANY session this page has seen. Pre-fills the dialog
+// for a session nobody has answered yet, which in a multi-session project of
+// the same animals makes each one a single Enter.
+var _lastNumAnimals = null;
+// Same for the tail-mark choice: the sessions of one study usually share it.
+var _lastTailMarkedIdentity = null;
+var _tailMarkListeners = [];
+// Told when the count changes, so the toolbar field follows the first-use
+// dialog and the Track Frame Range dialog. A listener that throws must not
+// stop the others.
+var _numAnimalsListeners = [];
 
-function promptNumAnimals() {
-    var input = prompt('Number of animals (leave empty for auto-detect):', trackerNumAnimals || '');
-    if (input === null) return false;  // cancelled
-    input = input.trim();
-    if (input === '') {
-        trackerNumAnimals = null;
-    } else {
-        var n = parseInt(input);
-        if (isNaN(n) || n < 1) {
-            setStatus('Invalid number', 'error');
-            return false;
-        }
-        trackerNumAnimals = n;
+// The first-use question (ui/track-setup-modal.js): the animal count, with the
+// node weights laid out under it for review. Resolves false on Cancel, and
+// then nothing is written. On Continue both are written before the run reads
+// them (`createTrackerRun` snapshots the weights). `updateNodeWeights` keeps
+// the stored overrides of nodes not shown — another skeleton's.
+// `withImageCheck` (Track All) also offers the image ID-switch check that runs
+// after the pass, with its options — the Tracking Wizard's own settings, read
+// when the pass ends, so an answer here applies to this run.
+async function askTrackSetup(session, title, withImageCheck) {
+    var answerTailMarks = withImageCheck;   // the whole-recording run: Track All's copy
+    var names = (session.skeleton && Array.isArray(session.skeleton.nodes)) ? session.skeleton.nodes : [];
+    var answer = await showTrackSetupModal({
+        title: title,
+        animals: sessionNumAnimals(session) || _lastNumAnimals,
+        nodes: names.map(function (n) { return { name: n, weight: getNodeWeight(n) }; }),
+        imageCheck: withImageCheck
+            ? getTrackingThresholdDefs().filter(function (d) { return IMAGE_CHECK_IDS.indexOf(d.id) >= 0; })
+            : null,
+        tailMarks: answerTailMarks ? { value: session.tailMarkedIdentity || _lastTailMarkedIdentity,
+            bands: session.identityMarks && session.identityMarks.tailBands } : null,
+    });
+    if (!answer) return false;  // cancelled
+    updateNodeWeights(answer.nodeWeights);
+    if (answer.thresholds) updateTrackingThresholds(answer.thresholds);
+    setTrackerNumAnimals(answer.animals);
+    if (answerTailMarks) {
+        if (answer.identityMarks) setIdentityMarks(answer.identityMarks);
+        else { setIdentityMarks(null); setTailMarkedIdentity(answer.tailMarkedIdentity); }
     }
     return true;
+}
+
+/**
+ * Which identity Track All gives the tail marks in the active session ("id_0"),
+ * or null when the tail-mark pass is off (pose/tail-mark.js). Project state, saved
+ * in the `.slp` like the animal count, because it describes these animals.
+ * @returns {?string}
+ */
+export function getTailMarkedIdentity() {
+    var session = getActiveSession();
+    return (session && session.tailMarkedIdentity) || null;
+}
+
+/**
+ * Set it. A change marks the project dirty and notifies the listeners. A no-op
+ * with no session: there is nothing to save it with.
+ * @param {?string} name
+ */
+export function setTailMarkedIdentity(name) {
+    var session = getActiveSession();
+    if (!session) return;
+    var next = name || null;
+    _lastTailMarkedIdentity = next;
+    if ((session.tailMarkedIdentity || null) === next && !(next && session.identityMarks)) return;
+    session.tailMarkedIdentity = next;
+    if (next) session.identityMarks = null;   // one or the other
+    markDirty();
+    for (var i = 0; i < _tailMarkListeners.length; i++) {
+        try { _tailMarkListeners[i](next); } catch (e) { /* ignore */ }
+    }
+}
+
+/** @param {(name: ?string) => void} fn  called whenever the choice changes (either kind) */
+export function onTailMarkedIdentityChange(fn) {
+    if (typeof fn === 'function') _tailMarkListeners.push(fn);
+}
+
+/**
+ * What each identity of the active session should show, per identity cue
+ * (`{tailBands: {id_0: 0, ...}}`), or null. Project state, like the tail-mark choice.
+ * @returns {?Object}
+ */
+export function getIdentityMarks() {
+    var session = getActiveSession();
+    return (session && session.identityMarks) || null;
+}
+
+/**
+ * Set it (null clears it). Setting it clears the two-animal tail-mark choice: one
+ * session uses one or the other. Marks the project dirty and notifies the listeners.
+ * @param {?Object} marks
+ */
+export function setIdentityMarks(marks) {
+    var session = getActiveSession();
+    if (!session) return;
+    var next = marks && Object.keys(marks).length ? marks : null;
+    if (JSON.stringify(session.identityMarks || null) === JSON.stringify(next) && !(next && session.tailMarkedIdentity)) return;
+    session.identityMarks = next;
+    if (next) session.tailMarkedIdentity = null;
+    markDirty();
+    for (var i = 0; i < _tailMarkListeners.length; i++) {
+        try { _tailMarkListeners[i](session.tailMarkedIdentity || null); } catch (e) { /* ignore */ }
+    }
+}
+
+// Read each animal's tail in every camera and swap labels so the chosen identity has
+// the marks throughout. Never fails the tracking pass: the labels then stay as tracked.
+async function runTailMarkPass(session) {
+    var t0 = performance.now();
+    var fps = state.fps > 0 ? state.fps : session.fps;
+    var res;
+    try {
+        // counting bands needs a sharper read than telling marked from plain
+        var reader = createTailMarkReader(session, fps, session.identityMarks
+            ? Object.assign({}, TAIL_BAND_READ, globalThis.__lucidTailBandRead || {}) : undefined);
+        if (reader.failed) res = { ok: false, reason: reader.failed };
+        else {
+            showLoadingProgress('Reading tail marks', 0, 1, { title: 'Track All' });
+            await yieldToPaint();
+            var pacer = createProgressPacer();
+            var onProgress = async function (done, total) {
+                if (!pacer.due()) return;
+                showLoadingProgress('Reading tail marks', done, total, { title: 'Track All' });
+                await pacer.yield();
+            };
+            if (session.identityMarks) {
+                // Any number of animals, each with its own marks (pose/identity-cues.js).
+                var expected = {};
+                Object.keys(session.identityMarks).forEach(function (cueId) {
+                    var m = session.identityMarks[cueId];
+                    Object.keys(m).forEach(function (name) { (expected[name] = expected[name] || {})[cueId] = m[name]; });
+                });
+                res = await resolveIdentityCues(session, {
+                    fps: fps, expected: expected, onProgress: onProgress,
+                    cues: session.identityMarks.tailBands ? [{ cue: createTailBandCue(), reader: reader }] : [],
+                });
+            } else {
+                res = await resolveTailMarks(session, {
+                    markedName: session.tailMarkedIdentity, fps: fps, reader: reader, onProgress: onProgress,
+                });
+            }
+        }
+    } catch (e) {
+        console.error('[TrackAll] tail marks failed:', e);
+        res = { ok: false, reason: 'failed — ' + e.message };
+    } finally { hideLoading(); }
+    res.elapsedMs = performance.now() - t0;
+    session._tailMarkResult = res;   // in memory only: for the study harness (tests/e2e/_real-tail-marks.mjs)
+    console.log('[TrackAll] tail marks:', res.ok ? res.swapped + ' stretches swapped, ' + res.samples + ' samples' : res.reason);
+    return res;
+}
+
+/**
+ * The ACTIVE session's animal count, or null for "auto-detect from the resident
+ * sample" (also what a never-answered session reads as). Read by the toolbar's
+ * Animals field and the Track Frame Range modal, which show the current value
+ * and set it inline — the modal so the first-use dialog never stacks on top of it.
+ * @returns {number|null}
+ */
+export function getTrackerNumAnimals() { return sessionNumAnimals(getActiveSession()); }
+
+/**
+ * Set the active session's animal count, used as `maxTargets` by every tracking
+ * entry point. Counts as the user's answer, so Track Frame / Track All stop
+ * asking — including for null, which is an explicit auto-detect. It is
+ * project state (saved in the `.slp`), so a change marks the project dirty.
+ * A no-op with no session: there is nothing to save it with.
+ * @param {number|null} n  A positive integer, or null/NaN for auto-detect.
+ */
+export function setTrackerNumAnimals(n) {
+    var session = getActiveSession();
+    if (!session) return;
+    var next = (typeof n === 'number' && isFinite(n) && n >= 1) ? Math.floor(n) : 'auto';
+    if (typeof next === 'number') _lastNumAnimals = next;
+    if (session.numAnimals === next) return;
+    session.numAnimals = next;
+    markDirty();
+    var count = sessionNumAnimals(session);
+    for (var i = 0; i < _numAnimalsListeners.length; i++) {
+        try { _numAnimalsListeners[i](count); } catch (e) { /* ignore */ }
+    }
+}
+
+/**
+ * Call `fn(count)` whenever the animal count changes (`count` null = auto).
+ * @param {(count: number|null) => void} fn
+ */
+export function onTrackerNumAnimalsChange(fn) {
+    if (typeof fn === 'function') _numAnimalsListeners.push(fn);
 }
 
 // ============================================
@@ -814,109 +1005,96 @@ function promptNumAnimals() {
 // (pose/cross-view-tracker.js). trackCurrentFrame/trackAll drive it.
 // ============================================
 
-var _groupIdCounter = 1;
-function nextGroupId() { return _groupIdCounter++; }
+// ---------------------------------------------------------------------------
+// Track All on a worker (pose/tracker-pool.js + pose/tracker-worker.js)
+// ---------------------------------------------------------------------------
+// The tracker runs on ONE worker, in frame order, while this thread hydrates
+// frames, sends their 2D and commits the results as they come back. The worker
+// runs the same CrossViewTracker on the same inputs in the same order, so the
+// identities, groups and 3D are bit-identical to `stepTrackerFrame`'s
+// (tests/e2e/track-all-worker.mjs; tests/e2e/_diag-trackall-ab.mjs on real data).
 
-function crossViewHyperparams() {
-    return {
-        corr2dWeight: thr('corr2dWeight'),
-        corr3dWeight: thr('corr3dWeight'),
-        velocityThreshold: thr('velocityThreshold'),
-        distanceThreshold: thr('distanceThreshold'),
-        timePenalty: thr('timePenalty'),
-    };
-}
-
-// Build Map(camName -> Detection[]) for one frame from linked + unlinked
-// instances (honoring the detection filter). Each Detection records whether it
-// came from the unlinked pool so commit can promote it into a group.
-function buildTrackerDetections(frameGroup, cameras, frameIdx) {
+// The worker's input for one frame: buildTrackerDetections' filter and slot
+// order exactly, minus the Detection — per camera (run order), each passing
+// detection's flat 2D (the pool copies it on submit; `Detection` reads nothing
+// else of its Instance), and, kept here, what commit needs back for each slot.
+function buildTrackerInputs(frameGroup, cameras, frameIdx, session) {
     var minVis = thr('filterMinVisibleNodes');
     var minScore = thr('filterMinInstanceScore');
-    var detsByCam = new Map();
+    var minNode = thr('filterMinMeanNodeScore');
+    var xys = new Array(cameras.length), metas = new Array(cameras.length);
     for (var ci = 0; ci < cameras.length; ci++) {
-        var cam = cameras[ci];
-        var dets = [];
-        var slot = 0;
+        var cam = cameras[ci], xy = [], meta = [];
         var linked = frameGroup.getInstances(cam.name);
         if (linked) for (var i = 0; i < linked.length; i++) {
-            if (!passesDetectionFilter(linked[i], minVis, minScore)) continue;
-            var dl = new Detection(linked[i], cam, frameIdx, slot++);
-            dl.unlinkedId = null;
-            dets.push(dl);
+            if (!passesDetectionFilter(linked[i], minVis, minScore, minNode, session, cam.name, frameIdx)) continue;
+            xy.push(linked[i]._xy);
+            meta.push({ frameIdx: frameIdx, instance: linked[i], unlinkedId: null });
         }
         var unlinked = frameGroup.getUnlinkedInstances(cam.name);
         if (unlinked) for (var j = 0; j < unlinked.length; j++) {
-            if (!passesDetectionFilter(unlinked[j].instance, minVis, minScore)) continue;
-            var du = new Detection(unlinked[j].instance, cam, frameIdx, slot++);
-            du.unlinkedId = unlinked[j].id;
-            dets.push(du);
+            if (!passesDetectionFilter(unlinked[j].instance, minVis, minScore, minNode, session, cam.name, frameIdx)) continue;
+            xy.push(unlinked[j].instance._xy);
+            meta.push({ frameIdx: frameIdx, instance: unlinked[j].instance, unlinkedId: unlinked[j].id });
         }
-        detsByCam.set(cam.name, dets);
+        xys[ci] = xy;
+        metas[ci] = meta;
     }
-    return detsByCam;
+    return { xys: xys, metas: metas };
 }
 
-// Persist a tracked frame: for each live target with a cross-view bundle THIS
-// frame, create an InstanceGroup, map the target's stable trackId to a session
-// Identity, write the per-frame identity entries, and promote unlinked members.
-function commitTrackedFrame(session, trk, frameIdx, trackToIdentity) {
-    var fg = session.getFrameGroup(frameIdx);
-    if (!fg) return;
-    for (var ti = 0; ti < trk.targets.length; ti++) {
-        var target = trk.targets[ti];
-        var members = [];
-        target.detsByCam.forEach(function (det, camName) {
-            if (det.frameIdx === frameIdx) members.push({ camName: camName, det: det });
-        });
-        if (members.length < 2) continue;   // need a genuine cross-view bundle
-
-        var identityId = trackToIdentity.get(target.trackId);
-        if (identityId == null) {
-            var ident = session.addIdentity('id_' + session.identities.length);
-            identityId = ident.id;
-            trackToIdentity.set(target.trackId, identityId);
-        }
-
-        var group = new InstanceGroup(nextGroupId(), identityId);
-        group.points3d = target.points3d;
-        for (var m = 0; m < members.length; m++) {
-            var camName = members[m].camName;
-            var det = members[m].det;
-            var inst = det.instance;
-            group.addInstance(camName, inst);
-            if (det.unlinkedId != null) {
-                fg.addInstance(camName, inst);          // promote into the linked pool
-                fg.removeUnlinkedById(det.unlinkedId);
-            }
-            session.setFrameIdentity(frameIdx, camName, inst.trackIdx, identityId);
-        }
-        if (!session.instanceGroups.has(frameIdx)) session.instanceGroups.set(frameIdx, []);
-        session.instanceGroups.get(frameIdx).push(group);
-    }
+// Start the run's worker; false (track inline) when it cannot start. Its
+// results are committed from its message handler, in frame order, counted as
+// main-thread work for the CPU line.
+async function attachTrackerWorker(session, run) {
+    run.pending = new Map();
+    run.pool = await startTrackerWorker(run.cameras, run.hp, function (fi, targets, live) {
+        commitWorkerFrame(session, run, fi, targets);
+        run.liveTargets = live;
+    }, { busyDuring: busyDuring });
+    return !!run.pool;
 }
 
-// Build a reusable tracking-run context shared across frames (the tracker
-// instance + the target→Identity map). Snapshots thresholds/hyperparams once.
-function createTrackerRun(session, cameras, maxTargets) {
-    _thresholds = getTrackingThresholds();     // snapshot for thr()
-    var hp = crossViewHyperparams();
-    // LUCID extension: cap live targets at the user's animal count when provided
-    // (null/undefined leaves the tracker faithful/uncapped). See CrossViewTracker.
-    if (maxTargets != null) hp.maxTargets = maxTargets;
-    // LUCID extension: per-node association weights from the Tracking Wizard
-    // (indexed to the session skeleton). null ⇒ every node weighted 1.
-    hp.nodeWeights = getNodeWeightArray(session.skeleton && session.skeleton.nodes);
-    return { trk: new CrossViewTracker(hp), trackToIdentity: new Map(), cameras: cameras };
-}
-
-// Advance a run by one frame: build detections, associate, and commit.
-function stepTrackerFrame(session, run, fi) {
+// Send frame `fi` to the worker (a frame with no FrameGroup is skipped, as in
+// stepTrackerFrame). Returns a promise to await before the next frame when the
+// worker is too far behind, else undefined.
+function submitTrackerFrame(session, run, fi) {
     var fg = session.getFrameGroup(fi);
-    if (!fg) return;
-    var detsByCam = buildTrackerDetections(fg, run.cameras, fi);
-    run.trk.trackFrame(detsByCam, run.cameras);
-    commitTrackedFrame(session, run.trk, fi, run.trackToIdentity);
+    if (!fg) return undefined;
+    var inp = buildTrackerInputs(fg, run.cameras, fi, session);
+    run.pending.set(fi, inp.metas);
+    run.pool.submit(fi, inp.xys);
+    return run.pool.saturated() ? idleWhile(run.pool.throttle()) : undefined;
+}
+
+// Commit one frame the worker tracked: `targets` as tracker-worker.js returns
+// them, rebuilt into the shape commitTrackedFrame reads off a CrossViewTracker
+// (targets in order; each one's this-frame members in its detsByCam order), so
+// the commit itself is the inline one, unchanged. The shim holds no stale view,
+// so its `points3d` must already be the members' — the worker sends
+// `membersPoints3d`, not the target's own 3D.
+function commitWorkerFrame(session, run, fi, targets) {
+    var metas = run.pending.get(fi);
+    run.pending.delete(fi);
+    var shim = new Array(targets.length);
+    for (var t = 0; t < targets.length; t++) {
+        var tg = targets[t], detsByCam = new Map();
+        for (var m = 0; m < tg.members.length; m += 2) {      // (camera index, slot) pairs
+            detsByCam.set(run.cameras[tg.members[m]].name, metas[tg.members[m]][tg.members[m + 1]]);
+        }
+        shim[t] = { trackId: tg.trackId, points3d: tg.points3d, detsByCam: detsByCam };
+    }
+    commitTrackedFrame(session, { targets: shim }, fi, run.trackToIdentity, run.identityPool);
+    run.committedFi = fi;
+}
+
+function closeTrackerWorker(run) {
+    if (run.pool) run.pool.close();
+}
+
+// What a tracking loop returns: identities assigned, and the tracker's live targets (the worker's, on one).
+function trackRunResult(session, run) {
+    return { numIdentities: session.identities.length, numTargets: run.pool ? run.liveTargets : run.trk.targets.length };
 }
 
 // Drive the CrossViewTracker over `frameIndices`, populating identities, the
@@ -928,8 +1106,8 @@ function stepTrackerFrame(session, run, fi) {
 // tracking and by the bench/test harnesses that read the return value directly.
 // For a repaint-friendly Track All with a live counter, use
 // `runCrossViewTrackerProgress`.
-export function runCrossViewTracker(session, cameras, frameIndices, propagate, maxTargets) {
-    var run = createTrackerRun(session, cameras, maxTargets);
+export function runCrossViewTracker(session, cameras, frameIndices, propagate, maxTargets, identityPool) {
+    var run = createTrackerRun(session, cameras, maxTargets, identityPool);
     for (var f = 0; f < frameIndices.length; f++) {
         stepTrackerFrame(session, run, frameIndices[f]);
     }
@@ -938,45 +1116,113 @@ export function runCrossViewTracker(session, cameras, frameIndices, propagate, m
 }
 
 // Async sibling of runCrossViewTracker used by Track All: identical association,
-// but yields to the event loop periodically so the loading overlay can repaint a
-// live "done/total" counter — a synchronous loop can never paint mid-run. The
-// awaited `onProgress(done, total)` callback returns a macrotask-yielding promise
-// (setTimeout 0), which is what actually lets the browser render each update.
-export async function runCrossViewTrackerProgress(session, cameras, frameIndices, propagate, maxTargets, onProgress) {
-    var run = createTrackerRun(session, cameras, maxTargets);
-    var total = frameIndices.length;
-    // Repaint ~every 5% of frames (≈20 updates total). Each update yields to the
-    // event loop for a browser repaint, which is expensive on a large run — so we
-    // update the counter infrequently to keep Track All fast, rather than smoothly.
-    var stride = Math.max(1, Math.ceil(total / 20));
-    for (var f = 0; f < total; f++) {
-        stepTrackerFrame(session, run, frameIndices[f]);
-        if (onProgress && ((f + 1) % stride === 0 || f === total - 1)) {
-            await onProgress(f + 1, total);
-        }
-    }
+// but yields to the browser periodically so the loading overlay can repaint a
+// live "done/total" counter and progress bar — a synchronous loop can never
+// paint mid-run. Yields are paced by the CLOCK (`createProgressPacer`, ~4/s),
+// not by frame count: this used to report every 5% of frames, which on a 36k-
+// frame project froze the overlay for ~1.7 s at a time. Each yield waits for one
+// paint, so ~4/s costs about a frame-time per 250 ms of work.
+// `onProgress(done, total)` (awaited) just updates the overlay; it is called
+// before each yield and once at the end.
+export async function runCrossViewTrackerProgress(session, cameras, frameIndices, propagate, maxTargets, onProgress, identityPool) {
+    var run = createTrackerRun(session, cameras, maxTargets, identityPool);
+    var res = await trackFrameListProgress(session, run, frameIndices, onProgress);
     if (propagate) session.propagateIdentitiesToTracks();
-    return { numIdentities: session.identities.length, numTargets: run.trk.targets.length };
+    return res;
 }
 
-export function trackCurrentFrame() {
+// The loop of runCrossViewTrackerProgress, on a run made by the caller — on its
+// worker when `run.pool` is set (attachTrackerWorker), where progress reports
+// the frames COMMITTED, not the frames sent.
+async function trackFrameListProgress(session, run, frameIndices, onProgress) {
+    var total = frameIndices.length;
+    var pacer = createProgressPacer();
+    var pool = run.pool, done = 0;
+    for (var f = 0; f < total; f++) {
+        if (pool) {
+            var wait = submitTrackerFrame(session, run, frameIndices[f]);
+            if (wait) await wait;
+        } else {
+            stepTrackerFrame(session, run, frameIndices[f]);
+        }
+        if (onProgress && pacer.due()) {
+            // On the worker: the frames up to the last one committed (frameIndices is ascending).
+            if (pool) { while (done < f + 1 && frameIndices[done] <= run.committedFi) done++; }
+            await onProgress(pool ? done : f + 1, total);
+            await pacer.yield();
+        }
+    }
+    if (pool) await idleWhile(pool.finish());
+    if (onProgress) await onProgress(total, total);
+    return trackRunResult(session, run);
+}
+
+// `opts`: { window, start, end }. `start`/`end` (inclusive) scope the sweep to
+// a frame range for Track Frame Range; omit both for Track All. `run` is
+// createTrackerRun's, with its worker attached (attachTrackerWorker) or not.
+async function sweepTrackAllFrames(session, run, onProgress, opts) {
+    opts = opts || {};
+    var nFrames = session.lazyLoader.nFrames;
+    var from = opts.start != null ? Math.max(0, opts.start) : 0;
+    var to = opts.end != null ? Math.min(nFrames - 1, opts.end) : nFrames - 1;
+    // The hydrate-window/process/release/GC mechanics live in
+    // `sweepLazyFrameWindows` (luc3d #195) — this was one of three identical
+    // copies. Behaviour is preserved exactly: `stepTrackerFrame` already
+    // early-returns on a frame with no `FrameGroup`, which is the same set the
+    // sweep skips, and the release policy (pin the on-screen frame + any
+    // user-edited frame) and GC cadence are the ones lifted from here. The
+    // sweep also owns progress pacing, reporting (position, total) to
+    // `onProgress` on its clock-based cadence.
+    var pool = run.pool;
+    if (!pool) {
+        await sweepLazyFrameWindows(session, function (fi) {
+            stepTrackerFrame(session, run, fi);
+        }, { window: opts.window || 2000, start: from, end: to, onProgress: onProgress });
+        return trackRunResult(session, run);
+    }
+    // On the worker: a window stays resident until its results are committed
+    // (they are written into its FrameGroups), so the sweep releases each one
+    // window late — hydrating the next while the worker finishes this one — and
+    // progress reports the frames committed, not the frames sent.
+    await sweepLazyFrameWindows(session, function (fi) {
+        return submitTrackerFrame(session, run, fi);
+    }, {
+        window: opts.window || 2000, start: from, end: to, releaseLag: 1,
+        beforeRelease: function (wStart, wEnd) { return idleWhile(pool.committedThrough(wEnd - 1)); },
+        onProgress: onProgress && function (done, total) {
+            return onProgress(done >= total ? total : Math.max(0, Math.min(done, run.committedFi - from + 1)), total);
+        },
+    });
+    await idleWhile(pool.finish());
+    return trackRunResult(session, run);
+}
+
+export async function trackCurrentFrame() {
     var session = getActiveSession();
     if (!session || !session.cameras || session.cameras.length === 0) {
         setStatus('No session with cameras loaded', 'error');
         return;
     }
+    // Cross-view tracking needs a real calibration, as Triangulate does.
+    // Placeholder cameras (a folder loaded with no calibration.toml,
+    // `pose/placeholder-cameras.js`) all sit at the world origin, so tracking
+    // on them would build groups from 3D with no baseline.
+    if (!hasRealCalibration(session)) {
+        showCalibrationRequiredPopup();
+        return;
+    }
     var fg = session.getFrameGroup(state.currentFrame);
     if (!fg) {
-        setStatus('No frame data at frame ' + state.currentFrame, 'error');
+        setStatus('No frame data at frame ' + displayFrame(state.currentFrame), 'error');
         return;
     }
 
-    // Prompt for number of animals on first use
-    if (trackerNumAnimals == null) {
-        if (!promptNumAnimals()) return;
+    // Ask for the number of animals (and show the node weights) on first use
+    if (!numAnimalsAnswered(session)) {
+        if (!(await askTrackSetup(session, 'Track Frame'))) return;
     }
 
-    var effectiveNumAnimals = trackerNumAnimals || computeMaxInstancesPerView(session);
+    var effectiveNumAnimals = sessionNumAnimals(session) || computeMaxInstancesPerView(session);
 
     // Honor per-view tracking inclusion from the Tracking Wizard: excluded views
     // are dropped from the association math entirely (still visible in the GUI).
@@ -986,6 +1232,10 @@ export function trackCurrentFrame() {
         return;
     }
 
+    // Every bail-out is above; from here on the frame's tracking state is
+    // rewritten, so the project no longer matches its file — see the matching
+    // call in runTrackingPass for why this is unconditional.
+    markDirty();
     try {
         // Single-frame pass (births only — no cross-frame history). Populates
         // identities + per-frame map + InstanceGroups for this frame;
@@ -993,12 +1243,15 @@ export function trackCurrentFrame() {
         // frame's prior tracker groups so repeated runs don't stack.
         session.instanceGroups.set(state.currentFrame, []);
         var lr = runCrossViewTracker(session, trackedCameras, [state.currentFrame], false, effectiveNumAnimals);
+        noteTrackRun(session);   // Track turns blue (ui/run-buttons.js)
+        // Show what tracking produced: the predictions only (User, Reproj, Errors off).
+        var predOnly = lr.numTargets > 0 && showPredictedOnly();
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session, { cap: true });
         if (lr.numTargets > 0) {
-            setStatus('Frame ' + state.currentFrame + ': ' + lr.numIdentities +
-                ' identities / ' + lr.numTargets + ' cross-view targets', 'success');
+            setStatus('Frame ' + displayFrame(state.currentFrame) + ': ' + lr.numIdentities +
+                ' identities / ' + lr.numTargets + ' cross-view targets' + (predOnly ? PREDICTED_ONLY_NOTE : ''), 'success');
         } else {
             setStatus('No cross-view matches found (need instances in 2+ views)', 'warning');
         }
@@ -1061,16 +1314,53 @@ export function findMatchForSelected() {
     // TODO: Visual highlight of matched instances (phase 2)
 }
 
-export async function trackAll() {
+/**
+ * Shared engine behind **Track All** and **Track Frame Range** (#212).
+ *
+ * The two differ in exactly three ways, all driven by `range`:
+ *   1. which frames are swept (whole project vs `[start, end]` inclusive);
+ *   2. what prior state is cleared (everything vs only the range — a range run
+ *      must leave the identities and grouping of frames outside it alone);
+ *   3. whether the identity pool is recycled (a range reuses the session's
+ *      existing identities in order, so repeatedly re-running the same range
+ *      under different Tracking Wizard settings — the #212 workflow — does not
+ *      mint a new id_N per animal per run).
+ *
+ * Neither propagates to tracks (`propagate = false`): the tracker assigns IDs
+ * and the user chooses when/which direction to propagate via
+ * Tracks ▸ Propagate IDs → Tracks.
+ *
+ * @param {{start:number, end:number}|null} range  null ⇒ the whole project
+ * @returns {Promise<{ok:boolean, start:?number, end:?number, identities:number,
+ *                     frames:number}>}
+ *   `ok` is false for every bail-out (no session, too few views, bad range, a
+ *   thrown run). On success `start`/`end` are the CLAMPED, normalized frames
+ *   actually swept — the caller cannot recompute them, since the request is
+ *   clamped to the project extent and reversed input is normalized. The Track
+ *   Frame Range modal uses `end` to park the viewer on the last tracked frame.
+ */
+async function runTrackingPass(range) {
+    var bail = { ok: false, start: null, end: null, identities: 0, frames: 0 };
+    var isRange = !!range;
+    var label = isRange ? 'TrackRange' : 'TrackAll';           // console prefix
+    var human = isRange ? 'Track Frame Range' : 'Track All';   // user-facing name
     var session = getActiveSession();
     if (!session || !session.cameras || session.cameras.length === 0) {
         setStatus('No session with cameras loaded', 'error');
-        return;
+        return bail;
     }
 
     if (session.cameras.length < 2) {
         setStatus('Need at least 2 cameras', 'warning');
-        return;
+        return bail;
+    }
+    // Cross-view tracking needs a real calibration, as Triangulate does.
+    // Placeholder cameras (a folder loaded with no calibration.toml,
+    // `pose/placeholder-cameras.js`) all sit at the world origin, so tracking
+    // on them would build groups from 3D with no baseline.
+    if (!hasRealCalibration(session)) {
+        showCalibrationRequiredPopup();
+        return bail;
     }
 
     // Honor per-view tracking inclusion from the Tracking Wizard: excluded views
@@ -1078,83 +1368,292 @@ export async function trackAll() {
     var cameras = session.cameras.filter(function (c) { return isCameraTracked(c.name); });
     if (cameras.length < 2) {
         setStatus('Need at least 2 views included in tracking (check the Tracking Wizard ▸ Camera Views)', 'warning');
-        return;
-    }
-
-    var frameIndices = session.frameIndices;
-    if (frameIndices.length === 0) {
-        setStatus('No frames to track', 'error');
-        return;
-    }
-
-    // Prompt for number of animals
-    if (trackerNumAnimals == null) {
-        if (!promptNumAnimals()) return;
+        return bail;
     }
 
     // Lazy sessions (large .slp session folders, #132) keep only a resident window
     // in `frameGroups`, so `session.frameIndices` covers just the VISITED frames —
     // but the cross-view tracker is sequential and needs EVERY frame in order.
-    // Materialize the whole project first, then re-read the full frame list.
-    // (Non-lazy sessions already have all frames resident — this is a no-op.)
-    if (session.lazyLoader) {
-        showLoading('Loading all ' + session.numFrames + ' frames for tracking…');
-        await new Promise(function (r) { setTimeout(r, 0); });
+    // A windowing-capable loader (SioLazyLoader) drives `sweepTrackAllFrames`
+    // below instead — materialize-a-window/step/release, never the whole
+    // project at once (the full `loadAllLazyFrames()` up front is kept only
+    // for a worker-backed lazy loader (small analysis .h5, no windowing) or a
+    // non-lazy session, where it's already a no-op).
+    var loader = session.lazyLoader;
+    var windowed = loader && loader.isSync && typeof loader.releaseWindow === 'function';
+
+    var frameIndices = session.frameIndices;
+    // A freshly-opened large project has ZERO resident frameGroups (nothing
+    // visited/scrubbed to yet) — session.frameIndices.length is 0 even though
+    // the project has 180k+ frames waiting in the lazy loader. Checking
+    // frameIndices alone here made Track All immediately bail with "No frames
+    // to track" on every large lazy project the very first time it was run,
+    // before ever reaching the windowed sweep below that doesn't need any
+    // frame pre-visited. Use the loader's real total when windowed.
+    var hasFrames = windowed ? loader.nFrames > 0 : frameIndices.length > 0;
+    if (!hasFrames) {
+        setStatus('No frames to track', 'error');
+        return bail;
+    }
+
+    // Ask for the number of animals, with the node weights for review. Track
+    // Frame Range collects the count in its own modal (blank there is an
+    // explicit "auto-detect"), so it never stacks this dialog on top of the one
+    // the user just filled in.
+    if (!isRange && !numAnimalsAnswered(session)) {
+        if (!(await askTrackSetup(session, human, true))) return bail;
+    }
+
+    // How long tracking took, for the summary box: from here (after the animal-count
+    // dialog, so the user's typing is not counted) to the end of the identity pass.
+    var trackStart = performance.now();
+
+    // A non-windowed lazy session materializes every frame first, so the run
+    // has two labelled stages; everything else is the identity pass alone.
+    var STEPS = (loader && !windowed) ? 2 : 1;
+    if (loader && !windowed) {
+        showLoadingProgress('Loading frames', 0, session.numFrames, { step: 1, steps: STEPS, title: human });
+        await yieldToPaint();
         try {
-            await loadAllLazyFrames(function (msg) { showLoading(msg); });
+            await loadAllLazyFrames(function (msg, done, total) {
+                showLoadingProgress('Loading frames', done, total, { step: 1, steps: STEPS });
+            });
         } catch (e) {
             hideLoading();
-            console.error('[TrackAll] failed to load all lazy frames:', e);
-            setStatus('Track All: could not load all frames — ' + e.message, 'error');
-            return;
+            console.error('[' + label + '] failed to load all lazy frames:', e);
+            setStatus(human + ': could not load all frames — ' + e.message, 'error');
+            return bail;
         }
         frameIndices = session.frameIndices;   // now the full project, not the window
     }
 
-    var effectiveNumAnimals = trackerNumAnimals || computeMaxInstancesPerView(session);
-    console.log('[TrackAll] numAnimals:', effectiveNumAnimals,
-        trackerNumAnimals ? '(user-set)' : '(auto-detected from max instances per view)',
-        'frames:', frameIndices.length);
-    console.time('[TrackAll] total');
+    // Resolve and clamp the range against the project's real extent. Done AFTER
+    // the materialization above so the non-windowed bounds see every frame.
+    var lo = null, hi = null;
+    if (isRange) {
+        var bounds = trackableFrameBounds(session);
+        if (!bounds) { setStatus('No frames to track', 'error'); return bail; }
+        // Guard NaN/non-integers explicitly: every comparison against NaN is
+        // false, so an unvalidated endpoint would sail past the `hi < lo` check
+        // below and the run would sweep nothing while reporting a NaN range.
+        if (!Number.isInteger(range.start) || !Number.isInteger(range.end)) {
+            setStatus('Invalid frame range', 'error');
+            return bail;
+        }
+        lo = Math.max(bounds.min, Math.min(range.start, range.end));
+        hi = Math.min(bounds.max, Math.max(range.start, range.end));
+        if (hi < lo) {
+            setStatus('Frame range ' + displayFrame(range.start) + '–' + displayFrame(range.end) +
+                ' lies outside this session (' + displayFrame(bounds.min) +
+                '–' + displayFrame(bounds.max) + ')', 'error');
+            return bail;
+        }
+        if (!windowed) {
+            frameIndices = frameIndices.filter(function (f) { return f >= lo && f <= hi; });
+            if (frameIndices.length === 0) {
+                setStatus('No frame data in ' + displayFrame(lo) + '–' + displayFrame(hi), 'warning');
+                return bail;
+            }
+        }
+    }
 
-    // Clear old identities/groups for a fresh run
-    session.identities = [];
-    session.frameIdentityMap = new Map();
-    session.instanceGroups = new Map();
+    var userNumAnimals = sessionNumAnimals(session);
+    var effectiveNumAnimals = userNumAnimals || computeMaxInstancesPerView(session);
+    var totalFrameCount = windowed
+        ? (isRange ? hi - lo + 1 : loader.nFrames)
+        : frameIndices.length;
+    console.log('[' + label + '] numAnimals:', effectiveNumAnimals,
+        userNumAnimals ? '(user-set)' : '(auto-detected from max instances per view)',
+        'frames:', totalFrameCount, windowed ? '(windowed)' : '',
+        isRange ? '(range ' + lo + '–' + hi + ', 0-based)' : '');
+    console.time('[' + label + '] total');
 
-    showLoading('Assigning identities: 0/' + frameIndices.length + ' frames…');
+    // Every bail-out is above; this is where the pass starts rewriting project
+    // state, so flag it unsaved here (save dot, `• Lucid` title, and the
+    // unload / switch-session prompts) — as triangulateAllFrames does. It is
+    // deliberately NOT conditional on what the run finds: the clear below runs
+    // first, so a re-run that matches nothing (or throws partway) has still
+    // wiped the previous result, and gating on numTargets/numIdentities would
+    // leave exactly that unflagged. Covers both sweeps (windowed and not).
+    markDirty();
 
-    // Drive the CrossViewTracker across all frames and populate IDENTITIES +
+    // ID-switch results (Tracks ▸ Check ID Switches; the ID Switches tab + timeline markers)
+    // describe the identities this pass is about to replace — drop them, for a range too.
+    clearIdSwitchResults(session);
+
+    // Clear old identities/groups for a fresh run. A range clears only its own
+    // frames and RECYCLES the existing identities (see runTrackingPass's doc);
+    // Track All wipes everything and lets commitTrackedFrame mint id_0…id_N.
+    var identityPool = null;
+    if (isRange) {
+        identityPool = session.identities.map(function (id) { return id.id; });
+        clearTrackingStateInRange(session, lo, hi);
+    } else {
+        clearTrackingState(session);
+    }
+
+    var stageOpts = { step: STEPS, steps: STEPS };
+    showLoadingProgress('Assigning identities', 0, totalFrameCount, Object.assign({ title: human }, stageOpts));   // the card's title, kept to hideLoading
+
+    // Drive the CrossViewTracker across the frames and populate IDENTITIES +
     // per-frame identity map + InstanceGroups only. Deliberately does NOT propagate
     // to tracks (propagate=false): the tracker assigns IDs, and the user chooses
     // when/which direction to propagate via Tracks ▸ Propagate IDs → Tracks (or
     // Tracks → IDs). Auto-rewriting Instance.trackIdx here would clobber the
     // imported track structure without consent.
+    var run = null;
     try {
-        // Yield once so the initial overlay paints before the run begins, then
-        // drive the async progress variant: it yields ~every 5% of frames and
-        // calls back with (done, total) so the counter advances without freezing
-        // at 0/N (infrequent so the repaints don't slow the run).
-        await new Promise(function (r) { setTimeout(r, 0); });
-        var lres = await runCrossViewTrackerProgress(
-            session, cameras, frameIndices, false, effectiveNumAnimals,
-            function (done, total) {
-                showLoading('Assigning identities: ' + done + '/' + total +
-                    ' frames (' + Math.round(done / total * 100) + '%)…');
-                return new Promise(function (r) { setTimeout(r, 0); });
-            });
+        // The tracker steps the frames in order — on one worker (pose/tracker-pool.js) while this thread
+        // hydrates frames and commits the results, or inline when the worker cannot start.
+        run = createTrackerRun(session, cameras, effectiveNumAnimals, identityPool);
+        var onWorker = await attachTrackerWorker(session, run);
+        // ...with its CPU line and graph (ui/loading-overlay.js; hideLoading stops it): the worker's busy
+        // time plus this thread's, or, inline, this thread alone — one core's share at most.
+        setLoadingCpu(onWorker
+            ? { mainThread: true, cpuBusyMs: run.pool.cpuBusyMs, counts: human + ': its tracker worker, and the main thread loading frames and writing back the results' }
+            : { mainThread: true, counts: human + ', which runs on the main thread: one core at most' });
+        // Paint the 0% overlay before the run begins, then drive the async
+        // progress variant: it paces its own yields (~4/s, clock-based — see
+        // `createProgressPacer`) and calls back with (done, total) just before
+        // each, so this callback only has to update the overlay.
+        await yieldToPaint();
+        var onProgress = function (done, total) {
+            showLoadingProgress('Assigning identities', done, total, stageOpts);
+        };
+        var lres = windowed
+            ? await sweepTrackAllFrames(session, run, onProgress, { start: lo, end: hi })
+            : await trackFrameListProgress(session, run, frameIndices, onProgress);
+        closeTrackerWorker(run);
+        var trackMs = performance.now() - trackStart;
+        noteTrackRun(session);   // Track turns blue (ui/run-buttons.js)
         hideLoading();
+        // Track All only: a range is a targeted re-run, whose labels stay what the range's tracker gave.
+        var tailMarks = !isRange && (session.tailMarkedIdentity || session.identityMarks) ? await runTailMarkPass(session) : null;
+        // The run's product is identities, so show them (#242): switch Color
+        // from Tracks to ID. Only when it assigned any — otherwise there is
+        // nothing new to look at. Recolors 3D, the timeline and the
+        // Visibility swatches through ui-wiring's handler; the 2D redraw is
+        // the one below.
+        // The three switches' own redraws are held: the one below draws
+        // their combined result (`holdOverlayDraws`, ui/rendering.js).
+        var switchedToIds = false, predOnly = false, trailsOn = false;
+        holdOverlayDraws(function () {
+            switchedToIds = lres.numIdentities > 0 && setColorByIdentity(state, true);
+            // ...and, after Track All, the timeline's rows from Tracks to IDs (its
+            // Tracks / IDs / Both toggle) for the same reason. IDs or Both already
+            // show them, so those stay; so does a range, inspected on the timeline
+            // as the user left it. The rows are rebuilt once, by refreshTracks below.
+            if (!isRange && lres.numIdentities > 0 && getTimelineDisplayMode() === 'tracks') {
+                setTimelineDisplayMode('identities', { refresh: false });
+            }
+            // ...and only the predictions (User, Reproj, Errors off), the layer tracking produced.
+            predOnly = lres.numIdentities > 0 && showPredictedOnly();
+            // ...and, after Track All, node trails at ¼ s if they are off: each
+            // animal's recent path is where an identity switch shows. A length the
+            // user already picked is left alone, and so is a range (a targeted
+            // re-run, inspected on the timeline). Through ui-wiring's handler, so
+            // the Trails menus and button follow.
+            trailsOn = !isRange && lres.numIdentities > 0 && !(state.trailSeconds > 0) &&
+                setTrailSeconds(state, TRACK_ALL_TRAIL_SECONDS);
+        });
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
+        // Track All closes the Timeline and the 3D viewer if they are open, handing
+        // the space back to the views where the new IDs are shown. There is no 3D
+        // pose to look at yet: tracking assigns IDs, and Triangulate All comes next.
+        // A range does not: it is a targeted re-run whose result the user is usually
+        // inspecting on the timeline. Closed FIRST, so the timeline's rebuild below waits
+        // for it to be reopened (Timeline.refreshTracks) instead of building hidden rows.
+        if (!isRange) {
+            collapseTimeline();
+            collapseViewport3D(viewport3d);
+        }
         if (timeline) timeline.refreshTracks(state.session, { cap: true });
-        console.timeEnd('[TrackAll] total');
-        setStatus('Assigned ' + lres.numIdentities + ' identities across ' +
-            frameIndices.length + ' frames — use Tracks ▸ Propagate IDs → Tracks to apply', 'success');
+        console.timeEnd('[' + label + '] total');
+        var doneMsg = 'Assigned ' + lres.numIdentities + ' identities across ' +
+            totalFrameCount.toLocaleString('en-US') + ' frames' +
+            (isRange ? ' (' + displayFrame(lo) + '–' + displayFrame(hi) + ')' : '') +
+            (switchedToIds ? ', now coloring by Identity' : '') +
+            (trailsOn ? ', node trails on (' + trailSecondsName(TRACK_ALL_TRAIL_SECONDS) + ')' : '') +
+            (tailMarks ? ', ' + describeTailMarks(tailMarks) : '') +
+            ' — use Tracks ▸ Propagate IDs → Tracks to apply' + (predOnly ? PREDICTED_ONLY_NOTE : '');
+        setStatus(doneMsg, 'success');
+        // Then check the result for identity switches (ui/id-switch-modal.js): by body
+        // size (Tracking Wizard `autoSwitchCheck`, default on) and/or by images
+        // (`autoImageSwitchCheck`, default off — minutes, needs the videos; with no GPU it runs on the CPU, slower).
+        // After a range this covers the WHOLE session's identities, so a re-tracked
+        // window is checked against the frames around it; with too little tracked
+        // data a check reports itself skipped. It never fails the tracking pass.
+        var autoSize = getTrackingThreshold('autoSwitchCheck') > 0, autoImage = getTrackingThreshold('autoImageSwitchCheck') > 0;
+        var checkRes = null;
+        if (lres.numIdentities > 1 && (autoSize || autoImage)) {
+            checkRes = await runIdSwitchChecks({ auto: true, statusPrefix: doneMsg, size: autoSize, image: autoImage });
+        }
+        // Track All ends on a summary box (ui/track-summary-modal.js): how tracking
+        // went and how long it and each check took, what the checks concluded — "not run" and "skipped" included, which
+        // the status line alone made look like "found nothing" — and the next step.
+        // A range does not: it is a targeted re-run, inspected on the timeline. The
+        // tracking already succeeded, so a summary that fails only logs.
+        if (!isRange) {
+            try {
+                // `runIdSwitchChecks` returns null only when there were no tracked 3D skeletons to check.
+                var noSkeletons = 'no tracked 3D skeletons';
+                var summaryOpts = {
+                    frames: totalFrameCount, animals: effectiveNumAnimals, animalsAuto: userNumAnimals == null,
+                    elapsedMs: trackMs,
+                    // The recording's rate, as the ID-switch checks read it (measured
+                    // from the video when one is loaded), for the real-time multiplier.
+                    fps: state.fps > 0 ? state.fps : (session.fps > 0 ? session.fps : 0),
+                    tailMarks: tailMarks ? describeTailMarks(tailMarks) : null,
+                };
+                var summaryChecks = {
+                    size: describeSwitchCheck(autoSize, checkRes && checkRes.size, lres.numIdentities, noSkeletons),
+                    image: describeSwitchCheck(autoImage, checkRes && checkRes.image, lres.numIdentities, noSkeletons),
+                };
+                // Kept on the session, so the ID Switches tab can reopen the box once it is closed
+                rememberTrackSummary(session, summaryOpts, summaryChecks, lres.numIdentities);
+                showTrackSummaryModal(summarizeTrackedIdentities(session, summaryOpts), summaryChecks, { session: session });
+            } catch (e) {
+                console.error('[' + label + '] summary failed:', e);
+            }
+        }
+        // Report the span actually swept. For Track All that is whatever the
+        // project turned out to hold; for a range it is the clamped, normalized
+        // window, which is what the caller needs to park the viewer on.
+        return {
+            ok: true,
+            start: isRange ? lo : (windowed ? 0 : frameIndices[0]),
+            end: isRange ? hi : (windowed ? loader.nFrames - 1 : frameIndices[frameIndices.length - 1]),
+            identities: lres.numIdentities,
+            frames: totalFrameCount,
+        };
     } catch (e) {
+        if (run) closeTrackerWorker(run);
         hideLoading();
-        console.error('[TrackAll] error:', e, e.stack);
-        setStatus('Track All error: ' + e.message, 'error');
+        console.error('[' + label + '] error:', e, e.stack);
+        setStatus(human + ' error: ' + e.message, 'error');
+        return bail;
     }
+}
+
+export async function trackAll() {
+    return runTrackingPass(null);
+}
+
+/**
+ * Track a contiguous frame range (#212) — the middle ground between Track Frame
+ * and Track All, for testing tracker settings against a known ID switch without
+ * re-running a whole long video.
+ *
+ * The run starts the tracker from scratch at `startFrame` (it carries NO history
+ * in from earlier frames), so identity assignment inside the range is
+ * independent of the frames around it.
+ *
+ * @param {number} startFrame  inclusive, clamped to the session's extent
+ * @param {number} endFrame    inclusive, clamped; order is normalized
+ */
+export async function trackFrameRange(startFrame, endFrame) {
+    return runTrackingPass({ start: startFrame, end: endFrame });
 }
 
 // Wire up tracker buttons

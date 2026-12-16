@@ -9,6 +9,7 @@
 
 import { state, videoController, paneManager, interactionManager } from './app-state.js';
 import { drawAllOverlays } from './rendering.js';
+import { showPanelTab } from './panel-rail.js';
 import { getInstanceGroupsForFrame } from '../pose/triangulation.js';
 import {
     analyzeFrame,
@@ -67,13 +68,7 @@ function fLabel(idx) { return 'F' + (idx + 1); }
 // ---------------------------------------------------------------------------
 
 export function showQCTab() {
-    const wrapper = el('infoPanelWrapper');
-    if (wrapper && wrapper.classList.contains('collapsed')) {
-        const toggle = el('infoPanelToggleBtn');
-        if (toggle) toggle.click();
-    }
-    const tabBtn = document.querySelector('.panel-tab[data-tab="tabQC"]');
-    if (tabBtn) tabBtn.click();
+    showPanelTab('tabQC');
 }
 
 // ---------------------------------------------------------------------------
@@ -146,8 +141,9 @@ function pickInstance(insts, trackIdx) {
 }
 function bboxOfInstance(inst) {
     let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity, n = 0;
-    for (let i = 0; i < inst.points.length; i++) {
-        const p = inst.points[i];
+    const instPts = inst.toPointsArray();
+    for (let i = 0; i < instPts.length; i++) {
+        const p = instPts[i];
         if (!p) continue;
         n++; minx = Math.min(minx, p[0]); miny = Math.min(miny, p[1]);
         maxx = Math.max(maxx, p[0]); maxy = Math.max(maxy, p[1]);
@@ -190,7 +186,7 @@ function buildHighlight(session, issue) {
             if (!inst) return;
             const bb = bboxOfInstance(inst);
             if (bb) boxes.push({ view: vn, minx: bb.minx, miny: bb.miny, maxx: bb.maxx, maxy: bb.maxy });
-            if (kps) kps.forEach(function (k) { const p = inst.points[k]; if (p) nodes.push({ view: vn, x: p[0], y: p[1] }); });
+            if (kps) kps.forEach(function (k) { const p = inst.getPoint(k); if (p) nodes.push({ view: vn, x: p[0], y: p[1] }); });
         });
     });
     if (!boxes.length && !nodes.length) return null;
@@ -535,7 +531,7 @@ export function updateQCBadge() {
 }
 
 // ---------------------------------------------------------------------------
-// Setup / wiring (called once at app init, after setupPanelTabs)
+// Setup / wiring (called once at app init, after setupPanelRail)
 // ---------------------------------------------------------------------------
 
 export function setupQCPanel() {

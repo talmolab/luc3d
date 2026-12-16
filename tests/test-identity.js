@@ -1,5 +1,5 @@
 (function () {
-    const { describe, it, assertEqual, assertNotNull, assertTrue, assertNull } = TestFramework;
+    const { describe, it, assertEqual, assertNotNull, assertTrue, assertFalse, assertNull } = TestFramework;
 
     // Identity is stored per-frame (frameIdentityMap); there is no global
     // track→identity map. assignTrackToIdentity / Track All only stamp frames
@@ -552,7 +552,7 @@
             var id = s.addIdentity('id_0');
             addInst(s, 0, 'CamA', 0);
             s.assignTrackToIdentity(0, id.id, 'CamA');
-            assertEqual(s.frameIdentityMap.get('0:CamA:0'), id.id);
+            assertEqual(s.getFrameIdentityValue(0, 'CamA', 0), id.id);
         });
 
         it('assignTrackToIdentity without camera stamps all cameras', function () {
@@ -565,8 +565,8 @@
             addInst(s, 0, 'CamA', 0);
             addInst(s, 0, 'CamB', 0);
             s.assignTrackToIdentity(0, id.id);
-            assertEqual(s.frameIdentityMap.get('0:CamA:0'), id.id);
-            assertEqual(s.frameIdentityMap.get('0:CamB:0'), id.id);
+            assertEqual(s.getFrameIdentityValue(0, 'CamA', 0), id.id);
+            assertEqual(s.getFrameIdentityValue(0, 'CamB', 0), id.id);
         });
 
         it('getIdentityForTrack with camera returns per-camera identity', function () {
@@ -788,7 +788,9 @@
         it('returns track color when session is null', function () {
             var inst = new Instance([[10, 20]], 0, 'predicted');
             var color = getInstanceColor(inst, null, 'CamA', true);
-            assertEqual(color, getTrackColor(0), 'should fall back to track color');
+            // Identity mode's track color, never Track mode's vivid one
+            // (tests/test-track-identity-palette.mjs).
+            assertEqual(color, getTrackColor(0, true), 'should fall back to track color');
         });
 
         it('changing identity changes color immediately', function () {
@@ -831,6 +833,119 @@
 
     // ---- frameIdentityMap serialization ----
 
+    // ---- frameIdentityMap packed-key codec (luc3d #185 follow-up #3) ----
+    // The map holds one entry per 2D detection project-wide (2,627,447 of them on
+    // the real 180k-frame x 5-camera project), so its keys are packed into a single
+    // exact-integer Number instead of a "frameIdx:camName:trackIdx" string — a
+    // measured 132 MB of a renderer heap that is hard-capped near 4 GB. These
+    // tests pin the codec's contract, including the two things that would cause
+    // SILENT identity loss if wrong: key collisions between distinct tuples, and
+    // the fallback for tuples that cannot be packed.
+    describe('frameIdentityMap packed-key codec', function () {
+        function mk(camNames, nTracks) {
+            var cams = camNames.map(function (n) {
+                return new Camera(n, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [8, 8]);
+            });
+            var tracks = [];
+            for (var i = 0; i < (nTracks || 4); i++) tracks.push('t' + i);
+            return new Session(cams, new Skeleton('s', ['a'], []), tracks);
+        }
+
+        it('packs in-range tuples into Numbers and round-trips them', function () {
+            var s = mk(['camA', 'camB']);
+            var cases = [
+                [0, 'camA', 0], [0, 'camB', -1], [1, 'camA', 3],
+                [99999, 'camB', 7], [1073741823, 'camA', 131070],
+            ];
+            for (var i = 0; i < cases.length; i++) {
+                var c = cases[i];
+                var k = s._fimKey(c[0], c[1], c[2]);
+                assertEqual(typeof k, 'number', 'key for ' + c.join(',') + ' is packed');
+                var d = s._fimDecode(k);
+                assertEqual(d.frameIdx, c[0], 'frameIdx round-trips for ' + c.join(','));
+                assertEqual(d.camName, c[1], 'camName round-trips for ' + c.join(','));
+                assertEqual(d.trackIdx, c[2], 'trackIdx round-trips for ' + c.join(','));
+            }
+        });
+
+        it('encodes the -1 "untracked" trackIdx distinctly from 0', function () {
+            var s = mk(['camA']);
+            assertTrue(s._fimKey(5, 'camA', -1) !== s._fimKey(5, 'camA', 0),
+                '-1 and 0 must not collide');
+            assertEqual(s._fimDecode(s._fimKey(5, 'camA', -1)).trackIdx, -1);
+        });
+
+        it('never collides across adjacent frame/camera/track tuples', function () {
+            var s = mk(['camA', 'camB', 'camC']);
+            var seen = new Map();
+            for (var f = 0; f < 6; f++) {
+                for (var c = 0; c < 3; c++) {
+                    for (var t = -1; t < 5; t++) {
+                        var key = s._fimKey(f, ['camA', 'camB', 'camC'][c], t);
+                        var tag = f + '|' + c + '|' + t;
+                        assertTrue(!seen.has(key), 'no collision for ' + tag +
+                            (seen.has(key) ? ' (clashes with ' + seen.get(key) + ')' : ''));
+                        seen.set(key, tag);
+                    }
+                }
+            }
+            assertEqual(seen.size, 6 * 3 * 6);
+        });
+
+        it('falls back to a legacy string key when the tuple cannot be packed', function () {
+            var s = mk(['camA']);
+            // trackIdx beyond the 17-bit field, and an unknown camera, are both
+            // unpackable — they must still store and read back correctly rather
+            // than silently dropping the identity.
+            var big = s._fimKey(0, 'camA', 999999);
+            assertEqual(typeof big, 'string', 'oversized trackIdx falls back to a string key');
+            var unknown = s._fimKey(0, 'nosuchcam', 0);
+            assertEqual(typeof unknown, 'string', 'unknown camera falls back to a string key');
+
+            s.setFrameIdentity(0, 'camA', 999999, 42);
+            assertEqual(s.getFrameIdentityValue(0, 'camA', 999999), 42,
+                'value stored under a fallback key reads back');
+            assertTrue(s.hasFrameIdentity(0, 'camA', 999999));
+            s.deleteFrameIdentity(0, 'camA', 999999);
+            assertFalse(s.hasFrameIdentity(0, 'camA', 999999));
+        });
+
+        it('ingests BOTH legacy string keys and packed numeric keys', function () {
+            var s = mk(['camA', 'camB']);
+            var packed = s._fimKey(3, 'camB', 2);
+            var n = s.ingestFrameIdentityEntries([
+                ['0:camA:0', 10],        // legacy on-disk form
+                ['1:camB:1', 11],        // legacy on-disk form
+                [packed, 12],            // already packed
+            ]);
+            assertEqual(n, 3, 'all three entries ingested');
+            assertEqual(s.getFrameIdentityValue(0, 'camA', 0), 10, 'legacy key ingested');
+            assertEqual(s.getFrameIdentityValue(1, 'camB', 1), 11, 'legacy key ingested');
+            assertEqual(s.getFrameIdentityValue(3, 'camB', 2), 12, 'packed key ingested');
+        });
+
+        it('always exports the legacy string form, whatever is held in memory', function () {
+            var s = mk(['camA']);
+            s.setFrameIdentity(7, 'camA', 2, 5);
+            var out = s.exportFrameIdentityEntries();
+            assertEqual(out.length, 1);
+            assertEqual(out[0][0], '7:camA:2', 'exported key is the on-disk string shape');
+            assertEqual(out[0][1], 5);
+        });
+
+        it('round-trips a camera name containing a colon', function () {
+            // The legacy parser splits on the FIRST and LAST colon precisely
+            // because camera names are not guaranteed colon-free; export/ingest
+            // must survive that.
+            var s = mk(['rig:cam:1']);
+            s.setFrameIdentity(4, 'rig:cam:1', 3, 9);
+            var s2 = mk(['rig:cam:1']);
+            s2.ingestFrameIdentityEntries(s.exportFrameIdentityEntries());
+            assertEqual(s2.getFrameIdentityValue(4, 'rig:cam:1', 3), 9,
+                'colon-containing camera name survives export -> ingest');
+        });
+    });
+
     describe('frameIdentityMap serialization', function () {
         it('round-trips through array of entries', function () {
             var cams = [
@@ -843,16 +958,21 @@
             s.setFrameIdentity(0, 'CamA', 1, id1.id);
 
             // Serialize
-            var entries = Array.from(s.frameIdentityMap.entries());
+            var entries = s.exportFrameIdentityEntries();
             assertEqual(entries.length, 2);
+            // The serialized form must stay the legacy "frameIdx:camName:trackIdx"
+            // string regardless of the in-memory key packing — that is what every
+            // already-saved project on disk contains.
+            assertTrue(entries.every(function (e) { return typeof e[0] === 'string'; }),
+                'serialized keys are strings');
+            assertTrue(entries.some(function (e) { return e[0] === '0:CamA:0'; }),
+                'serialized key keeps the frameIdx:camName:trackIdx shape');
 
             // Restore
             var s2 = new Session(cams, new Skeleton('s', ['a'], []), ['t0', 't1']);
-            for (var i = 0; i < entries.length; i++) {
-                s2.frameIdentityMap.set(entries[i][0], entries[i][1]);
-            }
-            assertEqual(s2.frameIdentityMap.get('0:CamA:0'), id0.id);
-            assertEqual(s2.frameIdentityMap.get('0:CamA:1'), id1.id);
+            s2.ingestFrameIdentityEntries(entries);
+            assertEqual(s2.getFrameIdentityValue(0, 'CamA', 0), id0.id);
+            assertEqual(s2.getFrameIdentityValue(0, 'CamA', 1), id1.id);
         });
     });
     // ---- Timeline tracklet stress test ----
@@ -1045,7 +1165,7 @@
             var s = makeSession().session;
             var id0 = s.identities[0];
             s.setFrameIdentity(0, 'cam1', 0, id0.id);
-            var val = s.frameIdentityMap.get('0:cam1:0');
+            var val = s.getFrameIdentityValue(0, 'cam1', 0);
             assertEqual(val, id0.id, 'per-frame override should be set');
         });
 
@@ -1086,11 +1206,11 @@
             var count = s.propagateIdentity(1, 'cam1', 0, id0.id);
             assertTrue(count >= 2, 'should affect frames 1 and 2');
             // Frame 0 should NOT have override
-            assertNull(s.frameIdentityMap.get('0:cam1:0') != null ? 'set' : null,
+            assertNull(s.getFrameIdentityValue(0, 'cam1', 0) != null ? 'set' : null,
                 'frame 0 should not be set');
             // Frame 1 and 2 should have override
-            assertEqual(s.frameIdentityMap.get('1:cam1:0'), id0.id, 'frame 1 should be set');
-            assertEqual(s.frameIdentityMap.get('2:cam1:0'), id0.id, 'frame 2 should be set');
+            assertEqual(s.getFrameIdentityValue(1, 'cam1', 0), id0.id, 'frame 1 should be set');
+            assertEqual(s.getFrameIdentityValue(2, 'cam1', 0), id0.id, 'frame 2 should be set');
         });
 
         it('manual identity change overrides Track All per-frame value', function () {
@@ -1128,6 +1248,156 @@
         });
     });
 
+    // luc3d #172 — a MANUAL identity switch is a statement about the rest of the
+    // video, so it must EXCHANGE the two identities from the current frame to the
+    // end of the timeline, in every view, independent of raw-track continuity.
+    // The old per-track `propagateIdentity` stopped at the first fragment
+    // boundary of the one raw track it followed, and only in the cameras the
+    // selected group had an instance in.
+    describe('swapIdentitiesForward (#172)', function () {
+        // Two animals, two cameras, FRAGMENTED raw tracks: animal `a` is on
+        // track 2*floor(f/2)+a, i.e. a new track index every 2 frames — the
+        // shape real per-camera tracker output has.
+        function makeFragmented(nFrames) {
+            var cams = [
+                new Camera('cam1', [[1,0,0],[0,1,0],[0,0,1]], [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]),
+                new Camera('cam2', [[1,0,0],[0,1,0],[0,0,1]], [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]),
+            ];
+            var tracks = [];
+            for (var t = 0; t < nFrames; t++) tracks.push('trk_' + t);
+            var session = new Session(cams, new Skeleton('s', ['a'], []), tracks);
+            session.addIdentity('animal0');
+            session.addIdentity('animal1');
+            var trackOf = function (f, a) { return 2 * Math.floor(f / 2) + a; };
+            for (var f = 0; f < nFrames; f++) {
+                var fg = new FrameGroup(f);
+                session.addFrameGroup(fg);
+                var groups = [];
+                for (var a = 0; a < 2; a++) {
+                    var g = new InstanceGroup(f * 2 + a + 1, a);
+                    for (var c = 0; c < 2; c++) {
+                        var cn = cams[c].name;
+                        var inst = new Instance([[10 + a * 50, 20]], trackOf(f, a), 'predicted');
+                        fg.addInstance(cn, inst);
+                        g.addInstance(cn, inst);
+                        session.setFrameIdentity(f, cn, trackOf(f, a), a);
+                    }
+                    groups.push(g);
+                }
+                session.instanceGroups.set(f, groups);
+            }
+            return { session: session, trackOf: trackOf };
+        }
+
+        // Identity as the app resolves it (per-frame entry for a live track).
+        function idAt(session, f, cn, trackIdx) {
+            return session.getIdentityIdForTrack(cn, trackIdx, f);
+        }
+
+        it('exchanges both identities on every frame from startFrame to the end', function () {
+            var d = makeFragmented(10);
+            var s = d.session;
+            var res = s.swapIdentitiesForward(4, 0, 1);
+            for (var f = 4; f < 10; f++) {
+                assertEqual(idAt(s, f, 'cam1', d.trackOf(f, 0)), 1, 'frame ' + f + ' animal0 → 1');
+                assertEqual(idAt(s, f, 'cam1', d.trackOf(f, 1)), 0, 'frame ' + f + ' animal1 → 0');
+            }
+            assertEqual(res.frames, 6, 'reports the 6 frames it changed');
+            assertEqual(res.entries, 24, '6 frames x 2 cameras x 2 animals per-frame entries');
+        });
+
+        it('crosses raw-track fragment boundaries (the #172 failure)', function () {
+            var d = makeFragmented(10);
+            var s = d.session;
+            // The correction frame's raw track only lives for frames 4-5, so a
+            // per-track propagation could reach at most frame 5.
+            assertEqual(d.trackOf(4, 0), d.trackOf(5, 0), 'fragment covers 4..5');
+            assertTrue(d.trackOf(9, 0) !== d.trackOf(4, 0), 'frame 9 is a different raw track');
+            s.swapIdentitiesForward(4, 0, 1);
+            assertEqual(idAt(s, 9, 'cam1', d.trackOf(9, 0)), 1,
+                'the LAST frame, four fragments later, is swapped');
+        });
+
+        it('reaches every camera, not just one view', function () {
+            var d = makeFragmented(6);
+            var s = d.session;
+            s.swapIdentitiesForward(2, 0, 1);
+            assertEqual(idAt(s, 5, 'cam2', d.trackOf(5, 0)), 1, 'cam2 swapped too');
+            assertEqual(idAt(s, 5, 'cam2', d.trackOf(5, 1)), 0, 'cam2 mirror swapped too');
+        });
+
+        it('leaves frames before startFrame untouched (#155 forward-only)', function () {
+            var d = makeFragmented(6);
+            var s = d.session;
+            s.swapIdentitiesForward(3, 0, 1);
+            for (var f = 0; f < 3; f++) {
+                assertEqual(idAt(s, f, 'cam1', d.trackOf(f, 0)), 0, 'frame ' + f + ' still animal0');
+                assertEqual(idAt(s, f, 'cam1', d.trackOf(f, 1)), 1, 'frame ' + f + ' still animal1');
+            }
+        });
+
+        it('keeps group-level identityId in sync (propagateIdentitiesToTracks reads it)', function () {
+            var d = makeFragmented(6);
+            var s = d.session;
+            s.swapIdentitiesForward(2, 0, 1);
+            var g0 = s.instanceGroups.get(5)[0], g1 = s.instanceGroups.get(5)[1];
+            assertEqual(g0.identityId, 1, 'group that was animal0 is now animal1');
+            assertEqual(g1.identityId, 0, 'group that was animal1 is now animal0');
+            var early = s.instanceGroups.get(0)[0];
+            assertEqual(early.identityId, 0, 'a group before startFrame is untouched');
+        });
+
+        it('is its own inverse — applying it twice restores the original', function () {
+            var d = makeFragmented(8);
+            var s = d.session;
+            s.swapIdentitiesForward(3, 0, 1);
+            s.swapIdentitiesForward(3, 0, 1);
+            for (var f = 0; f < 8; f++) {
+                assertEqual(idAt(s, f, 'cam1', d.trackOf(f, 0)), 0, 'frame ' + f + ' back to animal0');
+                assertEqual(idAt(s, f, 'cam1', d.trackOf(f, 1)), 1, 'frame ' + f + ' back to animal1');
+            }
+            assertEqual(s.instanceGroups.get(7)[0].identityId, 0, 'group identity restored');
+        });
+
+        it('a second correction later composes to "until the next correction"', function () {
+            var d = makeFragmented(10);
+            var s = d.session;
+            s.swapIdentitiesForward(2, 0, 1);   // fix from frame 2
+            s.swapIdentitiesForward(6, 0, 1);   // correct again at frame 6
+            assertEqual(idAt(s, 4, 'cam1', d.trackOf(4, 0)), 1, 'frames 2..5 keep the first fix');
+            assertEqual(idAt(s, 8, 'cam1', d.trackOf(8, 0)), 0, 'frames 6.. take the second');
+        });
+
+        it('is a no-op for equal or null identities', function () {
+            var d = makeFragmented(4);
+            var s = d.session;
+            assertEqual(s.swapIdentitiesForward(0, 1, 1).entries, 0, 'A === B changes nothing');
+            assertEqual(s.swapIdentitiesForward(0, null, 1).entries, 0, 'null A changes nothing');
+            assertEqual(idAt(s, 3, 'cam1', d.trackOf(3, 0)), 0, 'identities intact');
+        });
+
+        it('leaves unrelated identities alone', function () {
+            var d = makeFragmented(4);
+            var s = d.session;
+            s.addIdentity('animal2');
+            s.setFrameIdentity(3, 'cam1', 99, 2);
+            s.swapIdentitiesForward(0, 0, 1);
+            assertEqual(s.getFrameIdentityValue(3, 'cam1', 99), 2, 'identity 2 untouched');
+        });
+
+        it('handles legacy string keys as well as packed keys', function () {
+            var d = makeFragmented(4);
+            var s = d.session;
+            // A key that cannot be packed (out-of-range trackIdx) falls back to
+            // the legacy "frame:cam:track" string — it must swap too.
+            s.frameIdentityMap.set('3:cam1:999999', 0);
+            s.frameIdentityMap.set('0:cam1:999999', 0);
+            s.swapIdentitiesForward(2, 0, 1);
+            assertEqual(s.frameIdentityMap.get('3:cam1:999999'), 1, 'legacy key after startFrame swapped');
+            assertEqual(s.frameIdentityMap.get('0:cam1:999999'), 0, 'legacy key before startFrame untouched');
+        });
+    });
+
     describe('Session identity state consistency', function () {
         it('new tracks beyond original count are accessible', function () {
             var s = new Session([], new Skeleton('s', ['a'], []), ['track_0']);
@@ -1158,10 +1428,6 @@
     // =========================================================================
 
     describe('Track change propagation via info panel dropdown', function () {
-        // Simulates what the info panel dropdown handler should do:
-        // call swapAssignTrack for each camera in the group, then
-        // verify all future frames are updated.
-
         function makeMultiFrameSession() {
             var cams = [
                 new Camera('cam1', [[1,0,0],[0,1,0],[0,0,1]], [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]),
@@ -1182,76 +1448,10 @@
             return session;
         }
 
-        it('swapAssignTrack propagates track change to future frames', function () {
-            if (typeof swapAssignTrack !== 'function') return;
-            var session = makeMultiFrameSession();
-            // On frame 1, change track_0 instance to track_2 in cam1
-            var fg1 = session.getFrameGroup(1);
-            var cam1Insts = fg1.getInstances('cam1');
-            var instToChange = null;
-            for (var i = 0; i < cam1Insts.length; i++) {
-                if (cam1Insts[i].trackIdx === 0) { instToChange = cam1Insts[i]; break; }
-            }
-            assertNotNull(instToChange, 'should find track_0 instance');
-
-            var propagated = swapAssignTrack(1, 'cam1', instToChange, 2, session);
-
-            // Frame 1: instance should now be track_2
-            assertEqual(instToChange.trackIdx, 2, 'current frame instance is track_2');
-
-            // Frames 2-4: all cam1 instances that were track_0 should now be track_2
-            for (var f = 2; f < 5; f++) {
-                var fg = session.getFrameGroup(f);
-                var insts = fg.getInstances('cam1');
-                var hasTrack2 = false;
-                for (var j = 0; j < insts.length; j++) {
-                    if (insts[j].trackIdx === 2) hasTrack2 = true;
-                }
-                assertTrue(hasTrack2, 'frame ' + f + ' cam1 should have track_2 after propagation');
-            }
-
-            // Frame 0 should be unaffected
-            var fg0 = session.getFrameGroup(0);
-            var f0Insts = fg0.getInstances('cam1');
-            var f0HasTrack0 = false;
-            for (var k = 0; k < f0Insts.length; k++) {
-                if (f0Insts[k].trackIdx === 0) f0HasTrack0 = true;
-            }
-            assertTrue(f0HasTrack0, 'frame 0 cam1 should still have track_0');
-        });
-
-        it('swapAssignTrack swaps conflicting tracks', function () {
-            if (typeof swapAssignTrack !== 'function') return;
-            var session = makeMultiFrameSession();
-            // On frame 1, change track_0 → track_1 (which already exists)
-            var fg1 = session.getFrameGroup(1);
-            var cam1Insts = fg1.getInstances('cam1');
-            var inst0 = null, inst1 = null;
-            for (var i = 0; i < cam1Insts.length; i++) {
-                if (cam1Insts[i].trackIdx === 0) inst0 = cam1Insts[i];
-                if (cam1Insts[i].trackIdx === 1) inst1 = cam1Insts[i];
-            }
-            assertNotNull(inst0, 'should find track_0');
-            assertNotNull(inst1, 'should find track_1');
-
-            swapAssignTrack(1, 'cam1', inst0, 1, session);
-
-            // Frame 1: inst0 is now track_1, inst1 swapped to track_0
-            assertEqual(inst0.trackIdx, 1, 'inst0 should be track_1');
-            assertEqual(inst1.trackIdx, 0, 'inst1 should swap to track_0');
-
-            // Future frames should also be swapped
-            for (var f = 2; f < 5; f++) {
-                var fg = session.getFrameGroup(f);
-                var insts = fg.getInstances('cam1');
-                var tracks = {};
-                for (var j = 0; j < insts.length; j++) {
-                    tracks[insts[j].trackIdx] = true;
-                }
-                assertTrue(tracks[0] && tracks[1],
-                    'frame ' + f + ' should still have both tracks 0 and 1 (swapped)');
-            }
-        });
+        // swapAssignTrack (the Track dropdown: swap, carry forward, this camera
+        // only) is tested in tests/e2e/track-reassign-carries-forward.mjs. It
+        // cannot be tested here: ui/identity-assignment.js imports app.js, which
+        // this runner does not load, so the tests that were here never ran.
 
         it('identity change via propagateIdentity updates all future frames', function () {
             var session = makeMultiFrameSession();

@@ -158,13 +158,38 @@ describe('SLP Merge Helpers', function () {
             var sideInsts = fg.getInstances('side');
             assertEqual(backInsts.length, 1, 'Frame 0 should have 1 back instance');
             assertEqual(sideInsts.length, 1, 'Frame 0 should have 1 side instance');
-            assertDeepEqual(sideInsts[0].points[0], [150, 250], 'Side instance point 0 should be correct');
+            assertDeepEqual(sideInsts[0].getPoint(0), [150, 250], 'Side instance point 0 should be correct');
 
             // Check frame 5 was created
             var fg5 = session.frameGroups.get(5);
             assertNotNull(fg5, 'Frame 5 should exist');
             var sideInsts5 = fg5.getInstances('side');
             assertEqual(sideInsts5.length, 1, 'Frame 5 should have 1 side instance');
+        });
+
+        it('should not merge a video with no camera into a camera', function () {
+            var skeleton = new Skeleton('test', ['nose', 'tail'], [[0, 1]]);
+            var mtx = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+            var camA = new Camera('camA', mtx, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480]);
+            var camB = new Camera('camB', mtx, [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480]);
+            var frame = function (videoIdx) {
+                return { frameIdx: 0, videoIdx: videoIdx, instances: [{ points: [[videoIdx, 0], [videoIdx, 1]], trackIdx: 0, type: 'predicted', score: 0.9 }] };
+            };
+            var slpData = { frames: [frame(0), frame(1), frame(2)] };
+            var trackRemap = new Map([[0, 0]]);
+
+            // The file maps its videos: an unmapped one is no camera's.
+            var mapped = new Session([camA, camB], skeleton, ['track_0']);
+            mergeSlpFramesIntoSession(mapped, slpData, { 0: 'camA', 1: 'camB' }, [camA, camB], trackRemap, null);
+            assertEqual(mapped.frameGroups.get(0).getInstances('camA').length, 1, 'Video 2 is not merged into camA');
+            assertEqual(mapped.frameGroups.get(0).getInstances('camB').length, 1, 'camB holds its own');
+
+            // The file maps no video: each camera reads the video at its index, and
+            // the one past the last camera does not wrap round to camA.
+            var unmapped = new Session([camA, camB], skeleton, ['track_0']);
+            mergeSlpFramesIntoSession(unmapped, slpData, {}, [camA, camB], trackRemap, null);
+            assertEqual(unmapped.frameGroups.get(0).getInstances('camA').length, 1, 'Video 2 does not wrap round onto camA');
+            assertDeepEqual(unmapped.frameGroups.get(0).getInstances('camB')[0].getPoint(0), [1, 0], 'camB reads video 1');
         });
 
         it('should reorder points when nodeReorderMap is provided', function () {
@@ -197,9 +222,9 @@ describe('SLP Merge Helpers', function () {
             // After reorder: position 0 (A) = incoming[1] = [20,21]
             //                position 1 (B) = incoming[2] = [30,31]
             //                position 2 (C) = incoming[0] = [10,11]
-            assertDeepEqual(insts[0].points[0], [20, 21], 'Node A should be at position 0');
-            assertDeepEqual(insts[0].points[1], [30, 31], 'Node B should be at position 1');
-            assertDeepEqual(insts[0].points[2], [10, 11], 'Node C should be at position 2');
+            assertDeepEqual(insts[0].getPoint(0), [20, 21], 'Node A should be at position 0');
+            assertDeepEqual(insts[0].getPoint(1), [30, 31], 'Node B should be at position 1');
+            assertDeepEqual(insts[0].getPoint(2), [10, 11], 'Node C should be at position 2');
         });
     });
 
@@ -375,9 +400,9 @@ describe('SLP Merge Helpers', function () {
             var fgCheck = session.frameGroups.get(0);
             var cam2Insts = fgCheck.getInstances('cam2');
             assertEqual(cam2Insts.length, 1, 'Should have 1 cam2 instance');
-            assertDeepEqual(cam2Insts[0].points[0], [110, 111], 'Node A at position 0');
-            assertDeepEqual(cam2Insts[0].points[1], [120, 121], 'Node B at position 1');
-            assertDeepEqual(cam2Insts[0].points[2], [130, 131], 'Node C at position 2');
+            assertDeepEqual(cam2Insts[0].getPoint(0), [110, 111], 'Node A at position 0');
+            assertDeepEqual(cam2Insts[0].getPoint(1), [120, 121], 'Node B at position 1');
+            assertDeepEqual(cam2Insts[0].getPoint(2), [130, 131], 'Node C at position 2');
         });
     });
 });

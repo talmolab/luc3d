@@ -7,6 +7,7 @@
 // playback-rate helper. Extracted from app.js per the consolidated
 // Pass 3 plan, Module 9.
 
+import { triangulateAllRoute } from '../pose/triangulate-all-core.js';
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline, VIEW_NAMES,
          getActiveSession, hasRealVideo, setInstanceClipboard, getInstanceClipboard } from './app-state.js';
@@ -22,45 +23,93 @@ import {
     getCachedTimelineHeight,
     setCachedTimelineHeight,
 } from './timeline-controller.js';
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, UnlinkedInstance, Identity, Session } from '../pose/pose-data.js';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, UnlinkedInstance, Identity, Session,
+         someValidPoint3d } from '../pose/pose-data.js';
 import { ensureLazyFrameData, batchLoadLazyFrames, getInstanceGroupsForFrame, evictLazyFrames,
-         loadAllLazyFrames, updateTimelineForFrame, triangulateAndReproject } from '../pose/triangulation.js';
+         loadAllLazyFrames, updateTimelineForFrame, triangulateAndReproject,
+         resolveTriangulationMethod, frameHasGroupedUserInstances } from '../pose/triangulation.js';
+import { LAZY_PLAYBACK_AHEAD } from '../pose/lazy-residency.js';
 import { drawAllOverlays, getVisibilitySettings, updateFrameCounters, setReprojErrorVisible } from './rendering.js';
 import { updateInfoPanel, updateFrameInfo, updateTriangulationBadge,
          populateVideosTable, populateCamerasTable, populateSkeletonTable,
-         setupPanelTabs, setupSkeletonEditing, exportSkeletonJSON,
+         setupSkeletonEditing, exportSkeletonJSON,
          ensureSession, populateSessionAssignTable, populateUnassignedVideos,
          populateTimelineVisibility } from './info-panel.js';
+import { consumeInfoPanelStale, collapseViewport3D } from './panel-visibility.js';
+import { alignToCageEnabled, setAlignToCage, activeViewFrame } from './view-frame-3d.js';
+import { originState } from './plane-state.js';
 // Block 2 (Prompt 4): rename migration for the per-session hidden-track
 // / hidden-identity Sets when the user renames an entity.
 import { renameHiddenTrack, renameHiddenIdentity } from './timeline-visibility.js';
 import { runQCCurrentFrame, qcNext, qcPrev } from './qc-panel.js';
-import { newProject, markDirty, clearDirty, quickSave, saveAs, saveProjectSlp, saveProject,
+// View ▸ Define Planes — "Defining Plane Mode".
+import { togglePlaneMode, syncPlanes3D } from './plane-definition.js';
+// The Visibility panel's `Planes` section — the four ids, named from the one
+// module that reads them so this file cannot drift from it.
+import { PLANE_VIS_IDS } from './plane-visibility.js';
+import { newProject, markDirty, clearDirty, quickSave, saveAs, saveCompactCopy, saveProjectSlp, saveProject,
          handleLoadProject, showLoading, hideLoading, setStatus } from '../import-export/save-load.js';
 import { handleLoadSlpFile, handleAddSlp, handleLoadPoints3dH5 } from '../import-export/slp-import.js';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js';
 import { pickFiles, parseCalibrationJSON, exportCalibrationTOML, downloadTOML, parseSlpH5 } from '../import-export/file-io.js';
 import { handleLoadCalibration, handleLoadVideos, handleLoadMultiSession,
          loadSingleSessionFromCache, handleEmptySession, showSessionModeModal, autoAssignVideosToCameras } from '../loading/session-loader.js';
 import { OnDemandVideoDecoder, VideoController } from '../loading/video.js';
+import { loadDemoProject } from '../loading/demo-project.js';
 
 // Pass 3i-1: tracker functions moved out of app.js.
 import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js';
+// The toolbar's Animals field, beside Track Frame / Track All.
+import { wireAnimalCountField } from './animal-count-field.js';
+import { wireTailMarkField } from './tail-mark-field.js';
+import { wireReprojThresholdField } from './reproj-threshold-field.js';
+import { wireSkeletonCheckField } from './skeleton-check-field.js';
+import { wireToolbarMenuKeys, keyboardFocus, returnFocusTo } from './toolbar-menu-keys.js';
+// Track Frame Range (#212): the Track Frame split button's dropdown entry.
+import { showTrackRangeModal } from './track-range-modal.js';
+import { showAlignViewsModal } from './view-align-modal.js';
+// The deployed release beside the menu bar's Settings button.
+import { showVersionLabel } from './version-label.js';
+import { onColorByChange, setColorByIdentity } from './color-by.js';
+import { TRAIL_PRESETS, MAX_TRAIL_FRAMES, trailPresetFor, trailLabel, trailFrames, trailRate,
+         formatTrailSeconds, trailSecondsForFrames, parseTrailSeconds, parseTrailFrames,
+         setTrailSeconds, onTrailSecondsChange } from './trail-presets.js';
+import { TRAIL_SHADES, TRACK_COLORS, trailShadeFor, trailColor, symmetryEdgesFor } from './overlays.js';
+import { installSeekbarTooltip } from './seekbar-tooltip.js';
+import { installSeekbarPreview } from './seekbar-preview.js';
+import { showReadoutFrame, refreshReadoutTotals } from './frame-readout.js';
+import { installSeekbarMarkers, seekbarMarkerAt, describeSwitchMarker, setSeekbarMarkerFrames } from './seekbar-markers.js';
+import { installSeekbarTicks, refreshSeekbarTicks } from './seekbar-ticks.js';
 // Pass 3i-2: triangulation orchestration moved out of app.js.
 import { triangulateCurrentFrame, triangulateAllFrames } from '../pose/triangulation.js';
 // User settings: default triangulation method + editable keyboard bindings.
-import { getDefaultTriangulationMethod, setHandler, dispatchEvent, getActions, formatBinding } from './settings.js';
+import { getDefaultTriangulationMethod, setDefaultTriangulationMethod, onDefaultTriangulationMethodChange, setHandler,
+         dispatchEvent, getActions, formatBinding, getSmoothingParams, setSmoothingParams,
+         onSmoothingParamsChange } from './settings.js';
+// luc3d #134: post-triangulation temporal smoothing of the 3D tracks.
+import { smoothSessionAsync, smoothFrame, unsmoothSession, resolveSmoothingParams, hasSmoothed3d,
+    removeSmoothing, restoreSmoothing, describeSmoothingConfig, SMOOTH_METHOD_ADAPTIVE } from '../pose/temporal-smoothing.js';
+import { syncSmoothingButton, noteSmoothingScope } from './smoothing-button.js';
+import { smoothingRunOf } from '../import-export/smoothing-metadata.js';
+import { showLoadingProgress, createProgressPacer, yieldToPaint } from './loading-overlay.js';
+import { shouldIgnoreShortcut, installFocusRelease } from './keyboard-target.js';
 import { showSettingsModal } from './settings-modal.js';
 // Pass 3i-3: addNewInstanceSmart and update3DViewport moved to pose/initialization.js.
 import { addNewInstanceSmart, update3DViewport, navigateToFrame } from '../pose/initialization.js';
+import { runIdSwitchChecks, setIdSwitchNavigator, setIdSwitchRefresher, updateIdSwitchProgress } from './id-switch-modal.js';
+import { setTrackSummaryNavigator } from './track-summary-modal.js';
 // Pass 3f / 3i-4: identity-assignment workflow symbols moved out of app.js.
 // (`swapTracks` joined this module in 3i-4; `seekToLabeledFrame` is now in-module.)
 import {
     assignTrackToSelected, assignIdentityToSelected, propagateIdentityForward, swapAssignTrack,
     startEditGroup, finishEditGroup,
-    startManualAssignment, runSingleFrameTriangulation, showMultiFrameModal,
+    startManualAssignment,
     purgeTriangulationDataForGroup,
     swapTracks,
 } from './identity-assignment.js';
+// Custom Instance Delete: DOM-free matching/cascade/durability logic. Imports no
+// project modules itself, which is why it can also be unit tested in isolation.
+import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js';
 // Pass 3g: export-modals workflow symbols moved out of app.js.
 import {
     exportLabels, exportPoints3dH5, exportReprojH5,
@@ -69,9 +118,10 @@ import {
     showTriangulateMultiFrameModal,
     showGroupByTrackModal, groupByIdentityAndTriangulateAll, showExport3DVideoModal,
 } from './export-modals.js';
+import { showOverlayExportModal } from './overlay-export-modal.js';
 // Pass 3h: sessions-panes workflow symbols moved out of app.js.
 import {
-    panelRenderers, multiSelectViews,
+    panelRenderers, multiSelectViews, activatePanelForView, scrollViewStripTo,
     refreshPaneInteractions, clearMultiSelect, clampRotation, syncRotationUI,
     populateViewStrip, populateSessionsPanel, populateSessionStrip,
     showMoveVideoModal, removeSession, switchSession,
@@ -79,6 +129,19 @@ import {
 import {
     nameExists, countNulledByCamera, deleteTrackAt, deleteIdentityAt,
 } from './track-identity-ops.js';
+import { setSessionRotation } from './video-filters.js';
+import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js';
+import { toggleOutlineBrush } from './outline-brush.js';
+import { hideDragMagnifiers } from './drag-magnifier.js';
+
+/**
+ * The handle File ▸ Save may write back to for a file opened with
+ * `showOpenFilePicker`: an `.slp` only (Save writes `.slp` bytes, so never over
+ * a `.json` or an analysis `.h5`), else null.
+ */
+function saveTargetHandle(handle, file) {
+    return file && /\.slp$/i.test(file.name) ? handle : null;
+}
 
 // ============================================
 // Rename Track / Identity modal
@@ -407,6 +470,324 @@ function showDeleteModal(kind) {
     selectItem(items[0].idx);
 }
 
+/**
+ * Edit ▸ "Custom Instance Delete…" — LUCID's equivalent of SLEAP's
+ * Labels ▸ Custom Instance Delete… (`sleap/gui/dialogs/delete.py`), adapted to
+ * the multi-view model. All the matching/cascade/durability logic lives in the
+ * DOM-free `ui/custom-delete-ops.js`; this is only the dialog.
+ *
+ * Axes, in LUCID's own vocabulary:
+ *   Delete       user / predicted / all       (SLEAP's instance-type axis)
+ *   Grouping     any / grouped / ungrouped    (ORTHOGONAL to type — a grouped
+ *                                              instance is still user or
+ *                                              predicted; no SLEAP analogue)
+ *   in           current frame / current session   (SLEAP's "video" axis; a
+ *                                              LUCID session shares one frame
+ *                                              index space across its cameras)
+ *   in view      all views / one camera       (no SLEAP analogue)
+ *   with track / with identity                (SLEAP has the track axis only)
+ *
+ * Deliberate divergences from SLEAP, all safety-driven: SLEAP's dialog has no
+ * confirmation, leaves the deleted instance selected, and its `labels.clean()`
+ * also prunes unused TRACKS and SKELETONS project-wide. LUCID does none of that —
+ * it has an explicit `Delete Track…` and enforces one skeleton per project, so
+ * silently dropping a track because its last instance went would be data loss by
+ * surprise. Instead: a live match count, a per-camera breakdown (matching the
+ * Delete Track modal), an explicit cascade warning, and selection cleared.
+ *
+ * The cascade line is not decoration. A group must have >=2 members, so a delete
+ * can dissolve a group, auto-ungroup it (losing its 3D), and silently PROMOTE a
+ * predicted survivor of a formerly-mixed group to `type='user'`. Reporting only
+ * "N instances" hides two irreversible side effects.
+ *
+ * Esc closes (CLAUDE.md UI convention). Deletion is an explicit Delete-button
+ * click, never bound to Enter, since it cannot be undone.
+ */
+function showCustomDeleteModal() {
+    if (!state.session) { setStatus('No session', 'warning'); return; }
+    var session = state.session;
+    var hasTracks = !!(session.tracks && session.tracks.length);
+    var hasIdentities = !!(session.identities && session.identities.length);
+
+    function opt(value, label, sel) {
+        return '<option value="' + value + '"' + (sel ? ' selected' : '') + '>' + label + '</option>';
+    }
+    var rowStyle = 'style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0;"';
+    var selStyle = 'style="flex:1;max-width:62%;"';
+
+    var viewOpts = opt('', 'All views', true);
+    session.cameras.forEach(function (c) { viewOpts += opt('cam:' + c.name, c.name); });
+
+    var trackRow = '';
+    if (hasTracks) {
+        var trackOpts = opt('any', 'Any (incl. none)', true) + opt('none', 'No track set');
+        session.tracks.forEach(function (name, i) { trackOpts += opt('idx:' + i, name); });
+        trackRow = '<div ' + rowStyle + '><label>with track</label>' +
+            '<select id="cdTrack" ' + selStyle + '>' + trackOpts + '</select></div>';
+    }
+    var idRow = '';
+    if (hasIdentities) {
+        var idOpts = opt('any', 'Any (incl. none)', true) + opt('none', 'No identity set');
+        session.identities.forEach(function (id) { idOpts += opt('id:' + id.id, id.name); });
+        idRow = '<div ' + rowStyle + '><label>with identity</label>' +
+            '<select id="cdIdentity" ' + selStyle + '>' + idOpts + '</select></div>';
+    }
+
+    var overlay = document.createElement('div');
+    overlay.className = 'multi-frame-modal-overlay';
+    var modal = document.createElement('div');
+    modal.className = 'multi-frame-modal';
+    modal.innerHTML =
+        '<h3>Custom Instance Delete</h3>' +
+        '<div ' + rowStyle + '><label>Delete</label><select id="cdType" ' + selStyle + '>' +
+        opt('predicted', 'Predicted instances', true) +
+        opt('user', 'User instances') +
+        opt('all', 'All instances (user + predicted)') +
+        '</select></div>' +
+        '<div ' + rowStyle + '><label>Grouping</label><select id="cdGrouping" ' + selStyle + '>' +
+        opt('any', 'Any', true) + opt('grouped', 'Grouped only') + opt('ungrouped', 'Ungrouped only') +
+        '</select></div>' +
+        '<div ' + rowStyle + '><label>in</label><select id="cdFrames" ' + selStyle + '>' +
+        opt('currentFrame', 'Current frame', true) + opt('currentSession', 'Current session') +
+        '</select></div>' +
+        '<div ' + rowStyle + '><label>in view</label><select id="cdView" ' + selStyle + '>' + viewOpts + '</select></div>' +
+        trackRow + idRow +
+        '<div id="cdBreakdown" style="margin:10px 0 4px;max-height:120px;overflow-y:auto;"></div>' +
+        '<div class="delete-warning" id="cdCount">No instances match.</div>' +
+        '<div class="delete-warning" id="cdCascade" style="display:none;"></div>' +
+        '<div class="delete-warning" style="opacity:0.85;">This cannot be undone.</div>' +
+        '<div class="modal-actions">' +
+        '<button id="cdCancel">Cancel</button>' +
+        '<button class="danger" id="cdApply" disabled>Delete</button>' +
+        '</div>';
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+
+    var typeSel = modal.querySelector('#cdType');
+    var groupingSel = modal.querySelector('#cdGrouping');
+    var framesSel = modal.querySelector('#cdFrames');
+    var viewSel = modal.querySelector('#cdView');
+    var trackSel = modal.querySelector('#cdTrack');
+    var idSel = modal.querySelector('#cdIdentity');
+    var countEl = modal.querySelector('#cdCount');
+    var cascadeEl = modal.querySelector('#cdCascade');
+    var breakdownEl = modal.querySelector('#cdBreakdown');
+    var applyBtn = modal.querySelector('#cdApply');
+
+    function buildFilters() {
+        var trackMode = 'any', trackIdx = null;
+        if (trackSel) {
+            var tv = trackSel.value;
+            if (tv === 'none') trackMode = 'none';
+            else if (tv.indexOf('idx:') === 0) { trackMode = 'specific'; trackIdx = parseInt(tv.slice(4)); }
+        }
+        var identityMode = 'any', identityId = null;
+        if (idSel) {
+            var iv = idSel.value;
+            if (iv === 'none') identityMode = 'none';
+            else if (iv.indexOf('id:') === 0) { identityMode = 'specific'; identityId = parseInt(iv.slice(3)); }
+        }
+        return {
+            type: typeSel.value,
+            grouping: groupingSel.value,
+            view: viewSel.value.indexOf('cam:') === 0 ? viewSel.value.slice(4) : null,
+            trackMode: trackMode, trackIdx: trackIdx,
+            identityMode: identityMode, identityId: identityId,
+            frameScope: framesSel.value,
+        };
+    }
+
+    var lastFound = null;
+    function recompute() {
+        lastFound = collectDeletionTargets(session, buildFilters(), { currentFrame: state.currentFrame });
+        var n = lastFound.count;
+        countEl.textContent = n === 0
+            ? 'No instances match.'
+            : (n + ' instance' + (n === 1 ? '' : 's') + ' will be deleted.');
+        applyBtn.disabled = n === 0;
+
+        // Per-camera breakdown, same shape as the Delete Track modal's.
+        breakdownEl.textContent = '';
+        if (n > 0) {
+            var tbl = document.createElement('table');
+            tbl.style.cssText = 'font-size:11px;width:100%;border-collapse:collapse;';
+            var head = document.createElement('tr');
+            ['Camera', 'Instances'].forEach(function (h, i) {
+                var th = document.createElement('th');
+                th.textContent = h;
+                th.style.cssText = 'text-align:' + (i === 0 ? 'left' : 'right') +
+                    ';padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);';
+                head.appendChild(th);
+            });
+            tbl.appendChild(head);
+            session.cameras.forEach(function (c) {
+                var v = lastFound.byCamera[c.name] || 0;
+                if (!v) return;
+                var tr = document.createElement('tr');
+                var td0 = document.createElement('td');
+                td0.textContent = c.name;
+                td0.style.cssText = 'padding:1px 4px;color:var(--text-secondary);';
+                var td1 = document.createElement('td');
+                td1.textContent = String(v);
+                td1.style.cssText = 'padding:1px 4px;text-align:right;font-family:monospace;';
+                tr.appendChild(td0); tr.appendChild(td1);
+                tbl.appendChild(tr);
+            });
+            var trT = document.createElement('tr');
+            var tdL = document.createElement('td');
+            tdL.textContent = 'Total';
+            tdL.style.cssText = 'padding:2px 4px;font-weight:700;border-top:1px solid var(--border-color);';
+            var tdV = document.createElement('td');
+            tdV.textContent = String(n);
+            tdV.style.cssText = 'padding:2px 4px;text-align:right;font-family:monospace;font-weight:700;border-top:1px solid var(--border-color);';
+            trT.appendChild(tdL); trT.appendChild(tdV);
+            tbl.appendChild(trT);
+            breakdownEl.appendChild(tbl);
+        }
+
+        // Cascade consequences — surfaced because they are surprising and
+        // irreversible, not because they are errors.
+        var bits = [];
+        if (lastFound.groupsDissolved) bits.push(lastFound.groupsDissolved + ' group(s) removed');
+        if (lastFound.groupsUngrouped) bits.push(lastFound.groupsUngrouped + ' group(s) ungrouped');
+        if (lastFound.groupsLosing3d) bits.push(lastFound.groupsLosing3d + ' group(s) lose their 3D');
+        if (lastFound.instancesPromoted) {
+            bits.push(lastFound.instancesPromoted + ' predicted instance(s) promoted to User');
+        }
+        if (bits.length) {
+            cascadeEl.textContent = 'Also: ' + bits.join(' · ') + '.';
+            cascadeEl.style.display = '';
+        } else {
+            cascadeEl.style.display = 'none';
+        }
+    }
+
+    function close() {
+        document.removeEventListener('keydown', onKey);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+    function onKey(e) {
+        if (e.key === 'Escape') { e.preventDefault(); close(); }
+    }
+    document.addEventListener('keydown', onKey);
+
+    [typeSel, groupingSel, framesSel, viewSel, trackSel, idSel].forEach(function (el) {
+        if (el) el.addEventListener('change', recompute);
+    });
+
+    function doDelete() {
+        // Re-collect rather than trusting `lastFound`: the model can have moved
+        // under us (a background sweep, a scrub) since the last recompute.
+        var found = collectDeletionTargets(session, buildFilters(), { currentFrame: state.currentFrame });
+        if (found.count === 0) { close(); return; }
+
+        // Selection must go before the model changes — a stale
+        // selectedInstanceGroup/selectedUnlinked would point at a deleted object,
+        // and viewport3d.selectedInstanceIdx is a positional index into the
+        // per-frame group list, so it re-indexes under any group removal.
+        if (interactionManager) interactionManager.clearSelection();
+
+        var res = executeDeletion(session, found.targets);
+
+        // App-level triangulation caches are the caller's job (the ops module is
+        // import-free by design).
+        for (var i = 0; i < res.purgedGroups.length; i++) {
+            purgeTriangulationDataForGroup(res.purgedGroups[i].frameIdx, res.purgedGroups[i].group);
+        }
+
+        markDirty();
+        // Each frame's "modified" tick, then ONE rebuild of the track rows (a
+        // rebuild walks every group of the project; updateTimelineForFrame per
+        // touched frame would do it once per frame).
+        if (timeline) {
+            for (var f = 0; f < res.touchedFrames.length; f++) {
+                timeline.setFrameModified(res.touchedFrames[f], frameHasGroupedUserInstances(res.touchedFrames[f]));
+            }
+            timeline.refreshTracks(session, { cap: true });
+        }
+        if (viewport3d) viewport3d.setFrame(getInstanceGroupsForFrame(state.currentFrame));
+        drawAllOverlays(state.currentFrame);
+        updateInfoPanel();
+
+        // Report the DURABLE count when a store exists — "deleted 12" while the
+        // store still holds 12,000 is precisely the silence this bug class lives
+        // in (the swapTracks convention).
+        var shown = (res.durable != null) ? res.durable : res.deleted;
+        if (res.errorRows > 0) {
+            setStatus('Deleted ' + shown + ', but ' + res.errorRows +
+                ' row(s) FAILED and are still in the project — see the console', 'warning');
+        } else {
+            setStatus('Deleted ' + shown + ' instance' + (shown === 1 ? '' : 's'), 'success');
+        }
+        close();
+    }
+
+    modal.querySelector('#cdCancel').addEventListener('click', close);
+    applyBtn.addEventListener('click', doDelete);
+    recompute();
+}
+
+// The Keyboard Shortcuts help, rendered from the same catalog (getActions())
+// that drives Settings ▸ Keyboard Shortcuts.
+//
+// At MODULE scope deliberately. It has two callers in two different closures —
+// the Hot Keys menu item (wired in `setupMenus`) and the `showHotkeys` catalog
+// action (wired in `setupUI`) — and declaring it inside `setupMenus` meant the
+// second one threw `ReferenceError: showHotkeysHelp is not defined`, so `?` had
+// never opened the help at all. Nothing in here reads a closure variable: it
+// needs `getActions` / `formatBinding` and the DOM, both module-level.
+function showHotkeysHelp() {
+    // One at a time. `?` arrives through the catalog dispatcher, which does not
+    // consume the keydown for the listeners after it, so a second press while
+    // the help is already up would otherwise stack a second overlay.
+    if (document.getElementById('hotkeysClose')) return;
+
+    // Generated from the same catalog (ACTION_CATALOG via getActions) that
+    // drives Settings ▸ Keyboard Shortcuts, so this list stays in sync with
+    // the Settings page and any user rebindings.
+    function esc(s) {
+        return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    var overlay = document.createElement('div');
+    overlay.className = 'multi-frame-modal-overlay';
+    var modal = document.createElement('div');
+    modal.className = 'multi-frame-modal';
+    modal.style.maxWidth = '550px';
+
+    var rows = '';
+    var lastCategory = null;
+    getActions().forEach(function (a) {
+        if (a.category !== lastCategory) {
+            if (rows) rows += '<tr><td colspan="2" style="height:8px;"></td></tr>';
+            lastCategory = a.category;
+            rows += '<tr><td><b>' + esc(a.category) + '</b></td><td></td></tr>';
+        }
+        rows += '<tr><td><code>' + esc(formatBinding(a.binding)) + '</code></td><td>' + esc(a.label) + '</td></tr>';
+    });
+
+    modal.innerHTML =
+        '<h3>Keyboard Shortcuts</h3>' +
+        '<div style="max-height:60vh;overflow-y:auto;">' +
+        '<table class="data-table" style="font-size:12px;">' +
+        '<thead><tr><th>Key</th><th>Action</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table></div>' +
+        '<div class="modal-actions"><button id="hotkeysClose" class="primary">Close</button></div>';
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
+
+    function teardown() {
+        document.removeEventListener('keydown', onKey, true);
+        overlay.remove();
+    }
+    function onKey(ev) {
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); teardown(); }
+    }
+    document.addEventListener('keydown', onKey, true);
+    document.getElementById('hotkeysClose').addEventListener('click', teardown);
+    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) teardown(); });
+}
+
 // ============================================
 // Menu Setup
 // ============================================
@@ -474,6 +855,11 @@ export function setupMenus() {
         if (interactionManager) interactionManager._deleteSelected();
     });
 
+    document.getElementById('menuCustomDeleteInstance').addEventListener('click', function () {
+        closeMenus();
+        showCustomDeleteModal();
+    });
+
     document.getElementById('menuUnlinkGroup').addEventListener('click', function () {
         closeMenus();
         if (interactionManager && interactionManager.selectedInstanceGroup) {
@@ -487,15 +873,21 @@ export function setupMenus() {
         triangulateCurrentFrame(getDefaultTriangulationMethod());
     });
 
-    // Help menu: Documentation (external docs) and Settings (preferences modal).
-    document.getElementById('menuDocumentation').addEventListener('click', function () {
+    // Help menu: Documentation (external docs) and Settings (preferences modal),
+    // each also a direct button at the right end of the menu bar (#138).
+    function openDocs() {
         closeMenus();
         window.open('https://talmolab.github.io/luc3d-docs/', '_blank', 'noopener');
-    });
-    document.getElementById('menuSettings').addEventListener('click', function () {
+    }
+    function openSettings() {
         closeMenus();
         showSettingsModal();
-    });
+    }
+    document.getElementById('menuDocumentation').addEventListener('click', openDocs);
+    document.getElementById('menuSettings').addEventListener('click', openSettings);
+    document.getElementById('menuBarDocs').addEventListener('click', openDocs);
+    document.getElementById('menuBarSettings').addEventListener('click', openSettings);
+    showVersionLabel();
 
     // Tracks ▸ Tracking Wizard: opens the same Settings modal focused on the
     // Tracking Wizard panel (node weights, etc.).
@@ -518,6 +910,27 @@ export function setupMenus() {
         groupByIdentityAndTriangulateAll();
     });
 
+    // Tracks ▸ Check ID Switches (Body Size): flag close encounters whose
+    // post-encounter body sizes favour swapped identities (ui/id-switch-modal.js).
+    setIdSwitchNavigator(navigateToFrame);   // also used when a tracking pass runs the checks itself
+    setTrackSummaryNavigator(navigateToFrame);   // the Track All summary's Identities samples and maps
+    // After the tab fixes (or un-fixes) a switch, repaint everything that shows identities.
+    setIdSwitchRefresher(function () {
+        drawAllOverlays(state.currentFrame);
+        update3DViewport(state.currentFrame);
+        updateInfoPanel();
+        if (timeline) timeline.refreshTracks(state.session, { keepSize: true });
+    });
+    document.getElementById('menuCheckSizeSwitches').addEventListener('click', function () {
+        closeMenus();
+        runIdSwitchChecks({ size: true, navigateToFrame: navigateToFrame });
+    });
+    // Tracks ▸ Check ID Switches (Images): the same, by appearance — minutes, needs the videos (GPU, else CPU).
+    document.getElementById('menuCheckImageSwitches').addEventListener('click', function () {
+        closeMenus();
+        runIdSwitchChecks({ image: true, navigateToFrame: navigateToFrame });
+    });
+
     // Propagate Tracks → IDs (one-shot): each track label becomes an identity,
     // stamped per-frame on every instance. (Was the "Trust Track Labels"
     // toggle; now a single action.)
@@ -528,9 +941,9 @@ export function setupMenus() {
         var res = session.propagateTracksToIdentities();
         // Mark tracks as trusted (persisted in project metadata) and show IDs.
         session.trustTracks = true;
-        state.colorByIdentity = true;
-        updateColorByToggle();
+        setColorByIdentity(state, true);
         drawAllOverlays(state.currentFrame);
+        update3DViewport(state.currentFrame);  // recolor 3D instances instantly
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(session, { cap: true });
         setStatus('Propagate Tracks → IDs: ' + res.identities + ' identities from tracks (' +
@@ -549,13 +962,33 @@ export function setupMenus() {
             return;
         }
         drawAllOverlays(state.currentFrame);
+        update3DViewport(state.currentFrame);  // recolor 3D instances instantly
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session, { cap: true });
-        setStatus('Propagate IDs → Tracks: ' + res.tracks + ' tracks from identities (' +
-            res.instances + ' instances updated)', 'success');
+        if (res.lazyErrorRows > 0) {
+            // Surfaced, not silently eaten: some rows in the persistent
+            // columnar store failed to remap (see console for exactly which)
+            // and were left with their OLD track index — those will show as
+            // trackless in the exported .slp once session.tracks is replaced
+            // with the shorter identity-derived list.
+            setStatus('Propagate IDs → Tracks: ' + res.tracks + ' tracks, but ' + res.lazyErrorRows +
+                ' row(s) failed to remap — export will be INCOMPLETE. See console for details.', 'error');
+        } else if (res.ambiguousRawKeys > 0) {
+            // Two different identities genuinely share one raw (frame, camera,
+            // trackIdx) and neither the grouping nor the store can say which row
+            // is which, so those rows stay trackless (luc3d #203). Reported rather
+            // than left as an unexplained gap near the start of the video.
+            setStatus('Propagate IDs → Tracks: ' + res.tracks + ' tracks from identities (' +
+                res.instances + ' instances updated), but ' + res.ambiguousRawKeys +
+                ' (frame, camera, track) key(s) are shared by two identities and stayed trackless. ' +
+                'See console.', 'warning');
+        } else {
+            setStatus('Propagate IDs → Tracks: ' + res.tracks + ' tracks from identities (' +
+                res.instances + ' instances updated)', 'success');
+        }
     });
 
-    // Color by Tracks / ID toolbar toggle
+    // Color by Tracks / Identity toolbar toggle
     var colorByTracksBtn = document.getElementById('colorByTracks');
     var colorByIdBtn = document.getElementById('colorById');
 
@@ -565,51 +998,275 @@ export function setupMenus() {
     }
     updateColorByToggle();
 
-    colorByTracksBtn.addEventListener('click', function () {
-        state.colorByIdentity = false;
+    // Every change of the setting — these buttons, or the tracker switching to
+    // ID after Track All (#242) via ui/color-by.js — lands here.
+    onColorByChange(function () {
         updateColorByToggle();
         drawAllOverlays(state.currentFrame);
         update3DViewport(state.currentFrame);  // recolor 3D instances instantly
+        // Track colors change palette with the mode (getTrackColor), so the
+        // timeline's track rows and the Visibility tab's track swatches too.
+        if (timeline) timeline.recolorTracks();
+        populateTimelineVisibility(state.session);
+    });
+
+    colorByTracksBtn.addEventListener('click', function () {
+        setColorByIdentity(state, false);
         setStatus('Coloring by Track', 'success');
     });
 
     colorByIdBtn.addEventListener('click', function () {
-        state.colorByIdentity = true;
-        updateColorByToggle();
-        drawAllOverlays(state.currentFrame);
-        update3DViewport(state.currentFrame);  // recolor 3D instances instantly
+        setColorByIdentity(state, true);
         setStatus('Coloring by Identity', 'success');
     });
 
-    // Node Trails presets (Tracks menu) — issue #102. A single active length;
-    // the checkmark tracks state.trailLength, and picking one repaints.
-    var trailPresets = [
-        { id: 'menuTrailsOff', len: 0 },
-        { id: 'menuTrails10', len: 10 },
-        { id: 'menuTrails50', len: 50 },
-        { id: 'menuTrails100', len: 100 },
-        { id: 'menuTrails250', len: 250 },
-        { id: 'menuTrails500', len: 500 },
-    ];
+    // Node Trails presets — issue #102. A single active length, picked from
+    // the Tracks ▸ Node Trails submenu or the toolbar's Trails button; both are
+    // built from TRAIL_PRESETS (ui/trail-presets.js) plus a "Custom…" item, and
+    // go through pickTrailSeconds, so their checkmarks and the button's tooltip
+    // always show state.trailSeconds. Track All also turns trails on when it
+    // finishes (pose/tracker.js): it goes through the same `setTrailSeconds`
+    // (ui/trail-presets.js), whose change handler, registered below, is what
+    // syncs the menus and redraws. A length is a span of TIME: its frame
+    // count, state.trailLength, is derived from state.fps, and the labels
+    // re-read it each time a menu opens — the rate changes when a video loads
+    // or the FPS pill is edited, and nothing here is told.
+    // The toolbar's menu opens on HOVER (pure CSS, like the Triangulate split
+    // buttons), so the only wiring it needs is its items. That is also why a
+    // custom length is typed into a dialog rather than into the menu: a field
+    // in a hover menu closes under the user the moment the pointer drifts.
+    // Both menus also carry the trail's SHADE (TRAIL_SHADES, ui/overlays.js), a
+    // second choice below the lengths: how much darker or lighter than its
+    // track a trail is drawn, so the skeleton on the current frame stands out
+    // from the history behind it. Unlike the length it is remembered in
+    // localStorage — display taste, like the Visibility panel's appearance
+    // prefs, so it never reaches the .slp.
+    var trailsBtn = document.getElementById('tbTrails');
+    var trailsDropdown = document.getElementById('trailsDropdown');
+    var trailsMenu = document.getElementById('trailsMenu');
+    var trailsParent = document.getElementById('menuTrailsParent');
+    var trailsSubmenu = document.getElementById('menuTrailsSubmenu');
+    var trailItems = [];    // { preset, el } for both menus; preset null = Custom…
+    var shadeItems = [];    // { shade, el } for both menus
+    var TRAIL_SHADE_STORAGE_KEY = 'nodeTrailShade';
+    try {
+        var storedShade = localStorage.getItem(TRAIL_SHADE_STORAGE_KEY);
+        if (trailShadeFor(storedShade)) state.trailShade = storedShade;
+    } catch (e) { /* storage unavailable: keep the default */ }
     function updateTrailChecks() {
-        trailPresets.forEach(function (p) {
-            var el = document.getElementById(p.id);
-            var chk = el && el.querySelector('.trail-check');
-            if (chk) chk.textContent = (state.trailLength === p.len) ? '✓' : '';
+        // A length no preset matches is custom — typed, or set in frames
+        // (state.trailLength = n).
+        var custom = state.trailSeconds > 0 && !trailPresetFor(state.trailSeconds);
+        trailItems.forEach(function (it) {
+            var on = it.preset ? state.trailSeconds === it.preset.seconds : custom;
+            it.el.querySelector('.trail-check').textContent = on ? '✓' : '';
+            it.el.querySelector('.trail-label').textContent = it.preset
+                ? trailLabel(it.preset.seconds, state.fps)
+                : (custom ? 'Custom: ' + trailLabel(state.trailSeconds, state.fps) + '…' : 'Custom…');
+            it.el.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+        shadeItems.forEach(function (it) {
+            var on = state.trailShade === it.shade.key;
+            it.el.querySelector('.trail-check').textContent = on ? '✓' : '';
+            it.el.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+        // The label is a bare "Trails ▾" to save toolbar width; the current
+        // length rides in the tooltip instead. While a trail is on the button
+        // wears the toolbar's `.active` blue (like 3D / Panel / Identity), so
+        // "trails are on" reads without hovering it.
+        if (trailsBtn) {
+            trailsBtn.title = 'Node trails: ' +
+                (state.trailSeconds > 0 ? trailLabel(state.trailSeconds, state.fps) : 'off');
+            trailsBtn.classList.toggle('active', state.trailSeconds > 0);
+        }
+    }
+    onTrailSecondsChange(function () {
+        updateTrailChecks();
+        drawAllOverlays(state.currentFrame);
+    });
+    function pickTrailSeconds(seconds) {
+        setTrailSeconds(state, seconds);
+        setStatus(seconds > 0 ? ('Node trails: ' + trailLabel(seconds, state.fps)) : 'Node trails off', 'success');
+    }
+    function setTrailShade(key) {
+        state.trailShade = key;
+        try { localStorage.setItem(TRAIL_SHADE_STORAGE_KEY, key); } catch (e) { /* not remembered */ }
+        updateTrailChecks();
+        drawAllOverlays(state.currentFrame);
+        setStatus('Node trail shade: ' + trailShadeFor(key).name +
+            (state.trailSeconds > 0 ? '' : ' (trails are off)'), 'success');
+    }
+    // A titled radio group: "Length" or "Shade". The heading is a label, not
+    // an item — the group's aria-label carries it for assistive tech.
+    function addTrailGroup(menu, heading, ariaLabel) {
+        var h = document.createElement('div');
+        h.className = 'trail-menu-heading';
+        h.setAttribute('aria-hidden', 'true');
+        h.textContent = heading;
+        menu.appendChild(h);
+        var group = document.createElement('div');
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', ariaLabel);
+        menu.appendChild(group);
+        return group;
+    }
+    // `itemTag`: the toolbar's items are <button>s like the rest of its menus, so
+    // Tab reaches them and Enter and Space pick them without also reaching the
+    // shortcuts (ui/keyboard-target.js). The menu bar's stay <div>s, like every
+    // other item there: nothing opens those menus by keyboard.
+    function addTrailItems(menu, itemTag, className, idPrefix, onPick) {
+        if (!menu) return;
+        var lengths = addTrailGroup(menu, 'Length', 'Trail length');
+        TRAIL_PRESETS.concat([null]).forEach(function (p) {
+            var item = document.createElement(itemTag);
+            item.className = className;
+            if (idPrefix) item.id = idPrefix + (p ? p.key : 'Custom');
+            item.setAttribute('role', 'menuitemradio');
+            if (p) item.setAttribute('data-trail-sec', String(p.seconds));
+            else item.setAttribute('data-trail-custom', '');
+            item.innerHTML = '<span><span class="trail-check"></span><span class="trail-label"></span></span>';
+            item.addEventListener('click', function () {
+                onPick();
+                if (p) pickTrailSeconds(p.seconds);
+                else showCustomTrailModal();
+            });
+            lengths.appendChild(item);
+            trailItems.push({ preset: p, el: item });
+        });
+        var sep = document.createElement('div');
+        sep.className = 'menu-separator';
+        sep.setAttribute('role', 'separator');
+        menu.appendChild(sep);
+        // Each shade shows a sample: a stretch of track color (the skeleton on
+        // the current frame) running into the trail drawn in that shade, from
+        // its newest segment to its oldest — the contrast this choice is about.
+        var sample = TRACK_COLORS[0];
+        var shades = addTrailGroup(menu, 'Shade', 'Trail shade');
+        TRAIL_SHADES.forEach(function (shade) {
+            var item = document.createElement(itemTag);
+            item.className = className;
+            if (idPrefix) item.id = idPrefix + 'Shade' + shade.key.charAt(0).toUpperCase() + shade.key.slice(1);
+            item.setAttribute('role', 'menuitemradio');
+            item.setAttribute('data-trail-shade', shade.key);
+            item.innerHTML = '<span><span class="trail-check"></span><span class="trail-label"></span></span>' +
+                '<span class="trail-shade-swatch" aria-hidden="true"></span>';
+            item.querySelector('.trail-label').textContent = shade.name;
+            item.querySelector('.trail-shade-swatch').style.background =
+                'linear-gradient(to right, ' + sample + ' 30%, ' + trailColor(sample, shade.key, 0) +
+                ' 30%, ' + trailColor(sample, shade.key, 1) + ')';
+            item.addEventListener('click', function () {
+                onPick();
+                setTrailShade(shade.key);
+            });
+            shades.appendChild(item);
+            shadeItems.push({ shade: shade, el: item });
         });
     }
-    updateTrailChecks();
-    trailPresets.forEach(function (p) {
-        var el = document.getElementById(p.id);
+    addTrailItems(trailsMenu, 'button', 'tri-dropdown-item', '', function () {});
+    addTrailItems(trailsSubmenu, 'div', 'menu-dropdown-item', 'menuTrails', closeMenus);
+    // Opening either menu (or hovering the button, whose tooltip names the
+    // frame count) re-reads state.fps.
+    [trailsDropdown, trailsParent].forEach(function (el) {
         if (!el) return;
-        el.addEventListener('click', function () {
-            state.trailLength = p.len;
-            updateTrailChecks();
-            closeMenus();
-            drawAllOverlays(state.currentFrame);
-            setStatus(p.len > 0 ? ('Node trails: ' + p.len + ' frames') : 'Node trails off', 'success');
-        });
+        el.addEventListener('mouseenter', updateTrailChecks);
+        el.addEventListener('focusin', updateTrailChecks);
     });
+    updateTrailChecks();
+
+    // Custom… — a length typed in SECONDS or in FRAMES. The two fields are the
+    // same length at the current rate: typing in either fills the other, and
+    // the field typed in last is the one applied. Either way it is stored in
+    // seconds, so a custom length follows the frame rate exactly like a preset
+    // (a length typed in frames is stored as frames / fps, exactly, so it draws
+    // the frames typed). Enter applies, Esc cancels.
+    function showCustomTrailModal() {
+        if (document.getElementById('trailCustomModal')) return;
+        // Keyboard focus comes back to the item that opened the dialog, or the
+        // next Tab would start over at the top of the page. A pointer's was released.
+        var opener = keyboardFocus();
+        var rate = trailRate(state.fps);
+        var overlay = document.createElement('div');
+        overlay.className = 'multi-frame-modal-overlay';
+        overlay.id = 'trailCustomModal';
+        var modal = document.createElement('div');
+        modal.className = 'multi-frame-modal trail-custom-modal';
+        modal.innerHTML =
+            '<h3>Custom Node Trail</h3>' +
+            '<div class="trail-custom-fields">' +
+            '<label class="trail-custom-field">Seconds' +
+            '<input type="text" inputmode="decimal" autocomplete="off" id="trailCustomSeconds"></label>' +
+            '<label class="trail-custom-field">Frames' +
+            '<input type="text" inputmode="numeric" autocomplete="off" id="trailCustomFrames"></label>' +
+            '</div>' +
+            '<p class="trail-custom-note" id="trailCustomNote"></p>' +
+            '<div class="modal-error" id="trailCustomError"></div>' +
+            '<div class="modal-actions">' +
+            '<button id="trailCustomCancel">Cancel</button>' +
+            '<button class="primary" id="trailCustomApply">Apply</button>' +
+            '</div>';
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+
+        var secInput = modal.querySelector('#trailCustomSeconds');
+        var frameInput = modal.querySelector('#trailCustomFrames');
+        var noteEl = modal.querySelector('#trailCustomNote');
+        var errorEl = modal.querySelector('#trailCustomError');
+        var applyBtn = modal.querySelector('#trailCustomApply');
+        var fpsText = (Math.round(rate * 100) / 100) + ' fps';
+        // The length Apply would set, or null. It opens on the CURRENT length,
+        // stored exactly: a length set from frames re-applies as itself, not as
+        // its 3-decimal display.
+        var seconds = state.trailSeconds > 0 ? state.trailSeconds : 1;
+        var error = '';
+        secInput.value = formatTrailSeconds(seconds);
+        frameInput.value = String(trailFrames(seconds, state.fps));
+
+        // `from` is the field just typed in. The OTHER field is rewritten, and
+        // only from a valid entry — an invalid one blanks it rather than
+        // leaving a stale equivalent beside it.
+        function refresh(from) {
+            if (from === 'seconds') {
+                seconds = parseTrailSeconds(secInput.value);
+                error = seconds == null ? 'Enter a number of seconds above 0.' : '';
+                frameInput.value = seconds == null ? '' : String(trailFrames(seconds, state.fps));
+            } else if (from === 'frames') {
+                var frames = parseTrailFrames(frameInput.value);
+                seconds = frames == null ? null : trailSecondsForFrames(frames, state.fps);
+                error = frames == null ? 'Enter a whole number of frames, 1 or more.' : '';
+                secInput.value = seconds == null ? '' : formatTrailSeconds(seconds);
+            }
+            // An emptied field disables Apply without scolding.
+            var typed = from === 'frames' ? frameInput : secInput;
+            errorEl.textContent = typed.value.trim() === '' ? '' : error;
+            applyBtn.disabled = seconds == null;
+            noteEl.textContent = 'At ' + fpsText + '.' +
+                (seconds != null && seconds * rate > MAX_TRAIL_FRAMES + 0.5
+                    ? ' A trail draws at most ' + MAX_TRAIL_FRAMES.toLocaleString('en-US') + ' frames.' : '');
+        }
+        function close() {
+            document.removeEventListener('keydown', onKey, true);
+            returnFocusTo(opener);
+            overlay.remove();
+        }
+        function apply() {
+            if (seconds == null) return;
+            var sec = seconds;
+            close();
+            pickTrailSeconds(sec);
+        }
+        function onKey(e) {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+            else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); apply(); }
+        }
+        secInput.addEventListener('input', function () { refresh('seconds'); });
+        frameInput.addEventListener('input', function () { refresh('frames'); });
+        document.addEventListener('keydown', onKey, true);
+        modal.querySelector('#trailCustomCancel').addEventListener('click', close);
+        applyBtn.addEventListener('click', apply);
+        refresh();
+        secInput.focus();
+        secInput.select();
+    }
 
     // ============================================
     // Tracks Menu Handlers
@@ -653,7 +1310,7 @@ export function setupMenus() {
 
         var count = swapTracks(a, b, frameStart, frameEnd);
         setStatus('Swapped ' + state.session.tracks[a] + ' ↔ ' + state.session.tracks[b] +
-            ' (' + count + ' instances, frames ' + (frameStart + 1) + '–' + (frameEnd + 1) + ')', 'success');
+            ' (' + count.toLocaleString('en-US') + ' instances, frames ' + (frameStart + 1).toLocaleString('en-US') + '–' + (frameEnd + 1).toLocaleString('en-US') + ')', 'success');
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session);
@@ -715,6 +1372,7 @@ export function setupMenus() {
 
         // 1. Parse all env files, collecting instances per frame per camera
         var envSkeleton = null;
+        var envRefusal = null;
         var envFrames = new Map();
         var totalInstances = 0;
 
@@ -741,8 +1399,16 @@ export function setupMenus() {
                     }
                 } catch (err) {
                     console.error('[set-env] Failed to parse', files[fi].name, err);
+                    if (isNewerSlpFormatError(err)) envRefusal = err;
                 }
             }
+        }
+
+        // Not triangulated from whichever cameras' files happened to be readable.
+        if (envRefusal) {
+            hideLoading();
+            setStatus(envRefusal.message, 'error');
+            return;
         }
 
         if (totalInstances === 0) {
@@ -787,9 +1453,15 @@ export function setupMenus() {
             }
             var groupCams = cameras.filter(function (c) { return bucketCamNames.indexOf(c.name) >= 0; });
             if (groupCams.length < 2) continue;
-            var result = triangulateAndReproject(group, groupCams);
+            // Brand-new group (built from the environment file's instances), so
+            // there is no prior method to preserve — take the user's Settings
+            // choice rather than hardcoding DLT. This 3D is displayed in the
+            // viewport, and "displayed == exported" has to start at the solve.
+            var result = triangulateAndReproject(group, groupCams,
+                { method: resolveTriangulationMethod(group) });
             group.points3d = result.points3d;
-            if (group.points3d && group.points3d.some(function (p) { return p != null; })) {
+            group.triangulationMethod = result.method;
+            if (someValidPoint3d(group.points3d)) {
                 envGroups.push(group);
             }
         }
@@ -848,6 +1520,44 @@ export function setupMenus() {
         toggleInfoPanel();
     });
 
+    // View ▸ Native Resolution (1:1). The tick is refreshed each time the menu
+    // opens rather than pushed on every zoom: whether it is on is derived from
+    // the views (a wheel zoom that snaps to 1:1 turns it on, one that leaves
+    // turns it off), so asking at open time cannot go stale.
+    document.getElementById('menuNativeResolution').addEventListener('click', function () {
+        closeMenus();
+        if (videoController) videoController.toggleNativeResolution();
+    });
+    var viewMenuEl = document.querySelector('.menu-item[data-menu="view"]');
+    if (viewMenuEl) {
+        viewMenuEl.addEventListener('click', function () {
+            var check = document.querySelector('#menuNativeResolution .trail-check');
+            if (check) check.textContent = (videoController && videoController.nativeResolutionActive()) ? '✓' : '';
+            var cageCheck = document.querySelector('#menuAlignToCage .trail-check');
+            if (cageCheck) cageCheck.textContent = alignToCageEnabled() ? '✓' : '';
+        });
+    }
+
+    // View ▸ Align 3D View to Cage: stand the 3D view on the session's campy
+    // cage floor (ui/view-frame-3d.js). Browser-local; on by default.
+    document.getElementById('menuAlignToCage').addEventListener('click', function () {
+        closeMenus();
+        var on = !alignToCageEnabled();
+        setAlignToCage(on);
+        if (viewport3d) {
+            viewport3d.setViewFrame(activeViewFrame());
+            viewport3d.fitToScene();
+        }
+        var hasCage = !!(state.session && state.session.campyCage);
+        var msg = on
+            ? (hasCage ? '3D view stands on the cage floor' : 'Align 3D View to Cage is on: this session has no cage, so the 3D view keeps the calibration\'s frame')
+            : '3D view shows the calibration\'s own frame';
+        // A Set Origin frame wins over both (Viewport3D.shownFrame).
+        if (originState.frame) msg = (on ? 'Align 3D View to Cage is on' : 'Align 3D View to Cage is off')
+            + ': the origin you set stays in front until you reset it';
+        setStatus(msg, 'info');
+    });
+
     document.getElementById('menuResetView').addEventListener('click', function () {
         closeMenus();
         if (viewport3d) viewport3d.resetCamera();
@@ -856,6 +1566,16 @@ export function setupMenus() {
     document.getElementById('menuFitScene').addEventListener('click', function () {
         closeMenus();
         if (viewport3d) viewport3d.fitToScene();
+    });
+
+    document.getElementById('menuDefinePlanes').addEventListener('click', function () {
+        closeMenus();
+        togglePlaneMode();
+    });
+
+    document.getElementById('menuAlignViews').addEventListener('click', function () {
+        closeMenus();
+        showAlignViewsModal();
     });
 
     document.getElementById('menuNewProject').addEventListener('click', function () {
@@ -873,6 +1593,11 @@ export function setupMenus() {
         saveAs();
     });
 
+    document.getElementById('menuSaveCompact').addEventListener('click', function () {
+        closeMenus();
+        saveCompactCopy();
+    });
+
     document.getElementById('menuLoadProject').addEventListener('click', async function () {
         closeMenus();
         if (window.showOpenFilePicker) {
@@ -888,17 +1613,25 @@ export function setupMenus() {
                 });
                 if (handles.length === 0) { setStatus('No file selected', 'warning'); return; }
                 var file = await handles[0].getFile();
-                if (file.name.endsWith('.slp')) {
-                    state.slpFileHandle = handles[0];
-                }
-                handleLoadProject(file);
+                // The loader adopts the handle (File ▸ Save's target) only once it
+                // replaces the open project: a cancelled load keeps the old one.
+                // Awaited, so the embedded-images check below sees the new project.
+                await handleLoadProject(file, saveTargetHandle(handles[0], file));
             } catch (e) {
                 if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                 handleLoadProject();
             }
+            // Never a file with images no session holds: a save leaves them out, so it would
+            // destroy them. The next Save asks where to save instead.
+            if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;
         } else {
             handleLoadProject();
         }
+    });
+
+    document.getElementById('menuOpenDemo').addEventListener('click', function () {
+        closeMenus();
+        loadDemoProject();
     });
 
     document.getElementById('menuSessionFolderWizard').addEventListener('click', function () {
@@ -946,9 +1679,8 @@ export function setupMenus() {
                         }]
                     });
                     if (handles.length === 0) { setStatus('No file selected', 'warning'); return; }
-                    state.slpFileHandle = handles[0];
                     var file = await handles[0].getFile();
-                    handleLoadSlpFile(file);
+                    await handleLoadSlpFile(file, saveTargetHandle(handles[0], file));   // awaited: see menuLoadProject
                 } catch (e) {
                     if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                     // Fallback to input picker
@@ -956,6 +1688,7 @@ export function setupMenus() {
                     if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     handleLoadSlpFile(slpFiles[0]);
                 }
+                if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;   // see menuLoadProject
             } else {
                 var slpFiles = await pickFiles({ accept: '.slp,.h5' });
                 if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
@@ -976,52 +1709,12 @@ export function setupMenus() {
 
     document.getElementById('menuHotkeys').addEventListener('click', showHotkeysHelp);
 
-    function showHotkeysHelp() {
-        // Generated from the same catalog (ACTION_CATALOG via getActions) that
-        // drives Settings ▸ Keyboard Shortcuts, so this list stays in sync with
-        // the Settings page and any user rebindings.
-        function esc(s) {
-            return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        }
-
-        var overlay = document.createElement('div');
-        overlay.className = 'multi-frame-modal-overlay';
-        var modal = document.createElement('div');
-        modal.className = 'multi-frame-modal';
-        modal.style.maxWidth = '550px';
-
-        var rows = '';
-        var lastCategory = null;
-        getActions().forEach(function (a) {
-            if (a.category !== lastCategory) {
-                if (rows) rows += '<tr><td colspan="2" style="height:8px;"></td></tr>';
-                lastCategory = a.category;
-                rows += '<tr><td><b>' + esc(a.category) + '</b></td><td></td></tr>';
-            }
-            rows += '<tr><td><code>' + esc(formatBinding(a.binding)) + '</code></td><td>' + esc(a.label) + '</td></tr>';
-        });
-
-        modal.innerHTML =
-            '<h3>Keyboard Shortcuts</h3>' +
-            '<div style="max-height:60vh;overflow-y:auto;">' +
-            '<table class="data-table" style="font-size:12px;">' +
-            '<thead><tr><th>Key</th><th>Action</th></tr></thead>' +
-            '<tbody>' + rows + '</tbody></table></div>' +
-            '<div class="modal-actions"><button id="hotkeysClose" class="primary">Close</button></div>';
-        overlay.appendChild(modal);
-        document.body.appendChild(overlay);
-
-        function teardown() {
-            document.removeEventListener('keydown', onKey, true);
-            overlay.remove();
-        }
-        function onKey(ev) {
-            if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); teardown(); }
-        }
-        document.addEventListener('keydown', onKey, true);
-        document.getElementById('hotkeysClose').addEventListener('click', teardown);
-        overlay.addEventListener('click', function (ev) { if (ev.target === overlay) teardown(); });
-    }
+    // Calibrate menu: calibrat3 (browser-based multi-camera ChArUco calibration)
+    // is a separate static app, not a panel inside luc3d, so we link out to it.
+    document.getElementById('menuCalibrateNewTab').addEventListener('click', function () {
+        closeMenus();
+        window.open('https://talmolab.github.io/calibrat3/', '_blank', 'noopener');
+    });
 
     document.getElementById('menuSaveSkeleton').addEventListener('click', function () {
         closeMenus();
@@ -1030,7 +1723,12 @@ export function setupMenus() {
 
     document.getElementById('menuExportLabels').addEventListener('click', function () {
         closeMenus();
-        exportLabels();
+        // `exportLabels` became async when it started streaming through a windowed
+        // sweep (luc3d #195) — catch here so a failure surfaces instead of becoming
+        // an unhandled rejection.
+        Promise.resolve(exportLabels()).catch(function (e) {
+            console.error('[menuExportLabels] export failed:', e);
+        });
     });
 
     // Deprecated: "Export 2D SLP (All Views)" was removed from the File menu.
@@ -1054,6 +1752,12 @@ export function setupMenus() {
         closeMenus();
         if (!state.sessions || state.sessions.length === 0) { setStatus('No sessions to export', 'error'); return; }
         showSlpExportByCamModal();
+    });
+
+    document.getElementById('menuExportOverlayVideo').addEventListener('click', function () {
+        closeMenus();
+        if (!state.session) { setStatus('No session to export', 'error'); return; }
+        showOverlayExportModal();
     });
 
     document.getElementById('menuExportVideo3d').addEventListener('click', function () {
@@ -1236,10 +1940,11 @@ function copySelectedInstance() {
     var skel = state.session.skeleton;
     var pointsByName = {};
     for (var i = 0; i < skel.nodes.length; i++) {
-        var p = inst.points[i];
+        // hasPoint/getX/getY instead of getPoint: the boxed row would be
+        // thrown away immediately (the clipboard entry gets its own array).
         pointsByName[skel.nodes[i]] = {
-            point: p ? [p[0], p[1]] : null,
-            occluded: !!(inst.occluded && inst.occluded[i])
+            point: inst.hasPoint(i) ? [inst.getX(i), inst.getY(i)] : null,
+            occluded: inst.isOccluded(i)
         };
     }
     setInstanceClipboard({
@@ -1248,7 +1953,7 @@ function copySelectedInstance() {
         sourceView: viewName,
         sourceFrame: state.currentFrame
     });
-    setStatus('UserInstance copied in Video ' + viewName + ' Frame ' + (state.currentFrame + 1), 'success');
+    setStatus('UserInstance copied in Video ' + viewName + ' Frame ' + (state.currentFrame + 1).toLocaleString('en-US'), 'success');
 }
 
 // Paste the clipboard instance into the focused video at the current frame,
@@ -1279,10 +1984,19 @@ function pasteInstance() {
     // Reuse the smart-add path: targets lastInteractedView at the current frame,
     // creates a 'user' instance, fires onUserInstanceCreated, and redraws.
     interactionManager._addNewInstance(points);
-    setStatus('UserInstance pasted in Video ' + targetView + ' Frame ' + (state.currentFrame + 1), 'success');
+    setStatus('UserInstance pasted in Video ' + targetView + ' Frame ' + (state.currentFrame + 1).toLocaleString('en-US'), 'success');
 }
 
 export function setupUI() {
+    // Hand focus back to the document after a POINTER activates a checkbox,
+    // radio or button, so the key it shares with a shortcut goes to the
+    // shortcut. Clicking the User checkbox used to leave it focused, which made
+    // spacebar toggle it instead of playing the video and — because every
+    // keydown guard read `tagName === 'INPUT'` — killed every other shortcut
+    // too (issue #163). Keyboard focus is left alone: Tab to the checkbox and
+    // Space still toggles it.
+    installFocusRelease(document);
+
     // Transport controls
     document.getElementById('btnFirst').addEventListener('click', function () { if (!hasRealVideo()) stopNoVideoPlayback(); navigateToFrame(0); });
     document.getElementById('btnPrev').addEventListener('click', function () { if (!hasRealVideo()) stopNoVideoPlayback(); navigateToFrame(state.currentFrame - 1); });
@@ -1292,7 +2006,7 @@ export function setupUI() {
         // Pre-load frames before starting playback for lazy sessions
         if (state.session && state.session.lazyLoader) {
             showLoading('Loading frames...');
-            batchLoadLazyFrames(state.currentFrame, 5000).then(function () {
+            batchLoadLazyFrames(state.currentFrame, LAZY_PLAYBACK_AHEAD).then(function () {
                 hideLoading();
                 if (videoController) videoController.startPlayback();
             }).catch(function(e) { hideLoading(); });
@@ -1313,16 +2027,62 @@ export function setupUI() {
         var isDragging = false;
         var seekbar = document.getElementById('seekbar');
 
-        var getFrameFromEvent = function (e) {
-            var rect = seekbar.getBoundingClientRect();
-            var fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        // [0,1] along the bar -> 0-based frame. Shared with the hover tooltip
+        // so it names exactly the frame a click there would seek to.
+        var frameAtFraction = function (fraction) {
             return Math.round(fraction * (state.totalFrames - 1));
         };
+        // A possible-ID-switch tick under the cursor (ui/seekbar-markers.js) wins: a click or
+        // drag there lands on that exact frame, and the tooltip names it.
+        var getFrameFromEvent = function (e) {
+            var rect = seekbar.getBoundingClientRect();
+            var frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            var m = seekbarMarkerAt(frac, rect.width);
+            return m ? m.frame : frameAtFraction(frac);
+        };
+        installSeekbarMarkers(document.getElementById('seekbarMarks'), state.totalFrames);
+        // The time ruler under the bar (ui/seekbar-ticks.js).
+        installSeekbarTicks(document.getElementById('seekbarRuler'), {
+            getTotalFrames: function () { return state.totalFrames; },
+            getFps: function () { return state.fps; },
+        });
+
+        // Hover tooltip with the frame (and timestamp) under the cursor (#142).
+        installSeekbarTooltip(seekbar, {
+            frameAtFraction: frameAtFraction,
+            getTotalFrames: function () { return state.totalFrames; },
+            getFps: function () { return state.fps; },
+            markerAt: function (frac, widthPx) {
+                var m = seekbarMarkerAt(frac, widthPx);
+                return m ? { frame: m.frame, text: describeSwitchMarker(m) } : null;
+            },
+            hoverLine: document.getElementById('seekbarHoverLine'),
+            // The selected view at that frame: the solo view, else the active
+            // pane's (.video-selected), else the first — not lastInteractedView,
+            // which follows the pointer across whichever views it passed on its
+            // way down to the bar.
+            preview: installSeekbarPreview(seekbar, {
+                getView: function () {
+                    if (state.viewMode === 'single' && state.views[state.singleViewIndex]) return state.views[state.singleViewIndex];
+                    return getActiveView() || state.views[0] || null;
+                },
+            }),
+        });
 
         var _seekThrottle = { lastRender: 0, timer: null, pendingFrame: null };
 
+        // A click or drag on the bar leaves the video playing or paused, as it
+        // was. A scrub always stops playback (the play loop and the scrub must
+        // not fight over the frame), so a press that began while playing plays
+        // on from the new position on release. `resumePending` counts too: a
+        // second click before the first one's resume has started is still a
+        // click on a playing video.
+        var resumeOnRelease = false;
+
         seekbar.addEventListener('mousedown', function (e) {
             isDragging = true;
+            resumeOnRelease = state.isPlaying || !!(videoController && videoController.resumePending);
+            if (!hasRealVideo() && state.isPlaying) stopNoVideoPlayback();
             var frame = getFrameFromEvent(e);
             updateSeekbarVisual(frame);
             _seekThrottle.lastRender = performance.now();
@@ -1361,6 +2121,16 @@ export function setupUI() {
                     videoController.scrubToFrame(_seekThrottle.pendingFrame);
                     _seekThrottle.pendingFrame = null;
                 }
+                if (resumeOnRelease) {
+                    resumeOnRelease = false;
+                    if (!hasRealVideo()) startNoVideoPlayback();
+                    else if (videoController) videoController.resumeAfterScrub(function (frame) {
+                        // A lazy project hydrates the frames ahead first, as Play does.
+                        if (state.session && state.session.lazyLoader) {
+                            return batchLoadLazyFrames(frame, LAZY_PLAYBACK_AHEAD);
+                        }
+                    });
+                }
             }
         });
     })();
@@ -1369,7 +2139,7 @@ export function setupUI() {
     // Enter key dismisses any visible dismiss button
     document.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter') return;
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+        if (shouldIgnoreShortcut(e)) return;
         var btn = document.querySelector('button[data-dismiss]:not([style*="display:none"])');
         if (btn && btn.offsetParent !== null) {
             e.preventDefault();
@@ -1378,11 +2148,11 @@ export function setupUI() {
     });
 
     // --- Video Rotation (Shift + R + Arrow chord) ---
-    var _rotState = { active: false, direction: 0, lastTime: 0, rafId: 0 };
+    var _rotState = { active: false, direction: 0, lastTime: 0, rafId: 0, view: null, drawnDeg: null };
     var _rKeyDown = false; // tracks the `R` modifier for the rotation chord
 
     document.addEventListener('keydown', function (e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+        if (shouldIgnoreShortcut(e)) return;
         if (e.code === 'KeyR') _rKeyDown = true;
     });
     document.addEventListener('keyup', function (e) {
@@ -1402,22 +2172,47 @@ export function setupUI() {
         return null;
     }
 
+    /**
+     * Redraw the overlays if this gesture has crossed into a new whole degree.
+     * `_rotState.drawnDeg` is what the labels on screen were last drawn for;
+     * null means "nothing drawn yet this gesture", so the first call always
+     * paints.
+     */
+    function redrawForRotationDegree(view) {
+        var deg = Math.round(view.rotation || 0);
+        if (_rotState.drawnDeg === deg) return;
+        _rotState.drawnDeg = deg;
+        drawAllOverlays(state.currentFrame);
+    }
+
     function rotationLoop(now) {
         if (!_rotState.active) return;
         var view = getActiveView();
         if (!view) { _rotState.active = false; return; }
         var dt = (now - _rotState.lastTime) / 1000;
         var degrees = 60 * dt * _rotState.direction;
+        // `view.rotation` keeps the FRACTIONAL value so the animation stays
+        // smooth; the session store takes the rounded degree (see
+        // `clampRotationSetting`). Persisted on keyup, not per frame — see the
+        // handler below.
         view.rotation = clampRotation((view.rotation || 0) + degrees);
         _rotState.lastTime = now;
-        // Only update the CSS transform — don't redraw overlays during animation
+        // The CSS transform is the cheap part and gets every frame, so the video
+        // stays smooth. The overlays cost a full redraw, so they are spent only
+        // when the WHOLE DEGREE changes — which is the granularity labels are
+        // drawn at (`Math.round(view.rotation)` in ui/rendering.js), so a skipped
+        // redraw could not have changed a label's angle anyway. Before issue
+        // #162 this loop redrew nothing at all and waited for keyup; it has to
+        // repaint now, or the labels would spin with the video for the whole
+        // gesture and only snap upright when the key came up.
         if (videoController) videoController.applyZoom(view);
         syncRotationUI(view);
+        redrawForRotationDegree(view);
         _rotState.rafId = requestAnimationFrame(rotationLoop);
     }
 
     document.addEventListener('keydown', function (e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+        if (shouldIgnoreShortcut(e)) return;
         if (e.shiftKey && _rKeyDown && !e.ctrlKey && !e.metaKey && !e.altKey &&
             (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
             e.preventDefault();
@@ -1428,9 +2223,14 @@ export function setupUI() {
                 view.rotation = clampRotation((view.rotation || 0) + dir);
                 if (videoController) videoController.applyZoom(view);
                 syncRotationUI(view);
+                _rotState.drawnDeg = null;   // new gesture: force the first paint
+                redrawForRotationDegree(view);
                 _rotState.active = true;
                 _rotState.direction = dir;
                 _rotState.lastTime = performance.now();
+                // Remember which view this gesture is rotating so keyup persists
+                // the right one even if the active pane changed meanwhile.
+                _rotState.view = view;
                 _rotState.rafId = requestAnimationFrame(rotationLoop);
             }
             return;
@@ -1441,13 +2241,41 @@ export function setupUI() {
         if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Shift' || e.code === 'KeyR') && _rotState.active) {
             _rotState.active = false;
             if (_rotState.rafId) { cancelAnimationFrame(_rotState.rafId); _rotState.rafId = 0; }
-            // Redraw overlays once at the final rotation angle
+            // Commit the gesture's final angle to the session ONCE, here, rather
+            // than on every animation frame — rotation is project state saved
+            // into the .slp, and a 60 Hz markDirty() would be pure churn.
+            var rotated = _rotState.view;
+            _rotState.view = null;
+            if (rotated) {
+                var finalDeg = setSessionRotation(state.session, rotated.name, rotated.rotation);
+                // Snap the view off the fractional animation value onto the
+                // integer the session actually stored, so what renders after the
+                // gesture is exactly what a reopen will render.
+                rotated.rotation = finalDeg;
+                if (videoController) videoController.applyZoom(rotated);
+                syncRotationUI(rotated);
+                markDirty();
+            }
+            // Redraw overlays once at the final rotation angle. Unconditional,
+            // not via `redrawForRotationDegree`: keyup SNAPS `view.rotation`
+            // off its fractional animation value onto the integer the session
+            // stored, and that integer is usually the one already drawn — but
+            // the frame may have advanced, or the snap may have moved the angle
+            // by up to half a degree, so this is the one paint that must not be
+            // skipped.
+            _rotState.drawnDeg = null;
             drawAllOverlays(state.currentFrame);
         }
     });
 
     document.addEventListener('keydown', function (e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+        if (shouldIgnoreShortcut(e)) return;
+        // Shift+R+Arrow is the rotation chord — don't also step frames. Checked
+        // BEFORE the video-less branch below, not just inside the real-video
+        // one: this guard used to sit after that branch's `return`, so on a
+        // project with no decoder (skeleton + imported 3D points) every arrow
+        // press of the chord both rotated the view AND advanced the frame.
+        if (e.shiftKey && _rKeyDown) return;
         if (!hasRealVideo()) {
             // Video-less project (skeleton + imported 3D points): support frame
             // stepping + play/pause over the points3d duration even though
@@ -1457,42 +2285,55 @@ export function setupUI() {
                 case 'ArrowLeft': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(state.currentFrame - 1); break;
                 case 'Home': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(0); break;
                 case 'End': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(state.totalFrames - 1); break;
-                case ' ': e.preventDefault(); toggleNoVideoPlayback(); break;
+                case ' ': e.preventDefault(); if (!e.repeat) toggleNoVideoPlayback(); break;
             }
             return;
         }
-        // Shift+R+Arrow is the rotation chord — don't also step frames.
-        if (e.shiftKey && _rKeyDown) return;
+
+        // Shift+0: View ▸ Native Resolution (1:1) on / off — the `0` that
+        // resets zoom, shifted. Matched by physical key: Shift+0 is ')' on a
+        // US layout and something else elsewhere.
+        if (e.code === 'Digit0' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            videoController.toggleNativeResolution();
+            return;
+        }
 
         switch (e.key) {
             case 'ArrowRight':
                 if (e.shiftKey) return; // Shift+Arrow is unbound
                 e.preventDefault();
                 if (e.altKey) { seekToLabeledFrame(1); }
-                else { videoController.seekToFrame(state.currentFrame + 1); }
+                else { videoController.scrubToFrame(state.currentFrame + 1); }
                 break;
             case 'ArrowLeft':
                 if (e.shiftKey) return; // Shift+Arrow is unbound
                 e.preventDefault();
                 if (e.altKey) { seekToLabeledFrame(-1); }
-                else { videoController.seekToFrame(state.currentFrame - 1); }
+                else { videoController.scrubToFrame(state.currentFrame - 1); }
                 break;
             case ' ':
                 e.preventDefault();
+                // One press, one toggle. A key held past the system's repeat
+                // delay sends repeated keydowns, and each used to toggle again,
+                // so a slightly long press started Play and stopped it at once.
+                // A remote desktop (sway's repeat starts at 125 ms there) made
+                // an ordinary tap long enough.
+                if (e.repeat) break;
                 if (state.isPlaying) { videoController.pausePlayback(); }
                 else if (state.session && state.session.lazyLoader) {
-                    batchLoadLazyFrames(state.currentFrame, 5000).then(function () {
+                    batchLoadLazyFrames(state.currentFrame, LAZY_PLAYBACK_AHEAD).then(function () {
                         if (videoController) videoController.startPlayback();
                     });
                 } else { videoController.togglePlayback(); }
                 break;
             case 'Home':
                 e.preventDefault();
-                videoController.seekToFrame(0);
+                videoController.scrubToFrame(0);
                 break;
             case 'End':
                 e.preventDefault();
-                videoController.seekToFrame(state.totalFrames - 1);
+                videoController.scrubToFrame(state.totalFrames - 1);
                 break;
             case '+':
             case '=':
@@ -1517,16 +2358,18 @@ export function setupUI() {
 
     // --- Identity & Track hotkeys ---
     document.addEventListener('keydown', function (e) {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (shouldIgnoreShortcut(e)) return;
 
-        // Identity assignment: 1-9 (no modifier) — works on groups AND unlinked
-        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+        // Identity assignment: Alt+1-9 (Option on a Mac) — works on groups AND
+        // unlinked. By key code: Option+digit types another character on a
+        // Mac. The bare digits pick a pose (selectPose1-9, as in SLEAP).
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code >= 'Digit1' && e.code <= 'Digit9') {
             if (!state.session || !interactionManager) return;
             var selectedGroup = interactionManager.selectedInstanceGroup;
             var selectedUl = interactionManager.selectedUnlinked;
             if (!selectedGroup && !selectedUl) return; // Nothing selected
             e.preventDefault();
-            var identityNum = parseInt(e.key) - 1;
+            var identityNum = parseInt(e.code.replace('Digit', '')) - 1;
             while (state.session.identities.length <= identityNum) {
                 state.session.addIdentity('id_' + state.session.identities.length);
             }
@@ -1579,7 +2422,10 @@ export function setupUI() {
     setHandler('togglePredicted', function () { toggleVisCheckbox('visPredicted'); });
     setHandler('toggleReproj', function () { toggleVisCheckbox('visReprojections'); });
     setHandler('toggleErrors', function () { toggleVisCheckbox('visErrors'); });
-    setHandler('cycleViewMode', function () { toggleViewMode(); showViewIndicator(); });
+    setHandler('toggleOutlines', function () { toggleVisCheckbox('visOutlines'); });
+    setHandler('flagOutline', function () { flagOutlineUnderPointer(); });
+    setHandler('outlineBrush', function () { toggleOutlineBrush(); });
+    setHandler('singleViewMode', function () { enterSingleViewMode(); showViewIndicator(); });
     setHandler('gridMode', function () { setGridMode(); showViewIndicator(); });
     // Triangulate uses the Settings default method (DLT/BA).
     setHandler('triangulate', function () { triangulateCurrentFrame(getDefaultTriangulationMethod()); });
@@ -1613,11 +2459,72 @@ export function setupUI() {
     setHandler('qcRun', function () { runQCCurrentFrame(); });
     setHandler('qcNextIssue', function () { qcNext(); });
     setHandler('qcPrevIssue', function () { qcPrev(); });
+    // Same call the View ▸ Define Planes menu item makes, so entering and
+    // leaving the mode is one code path however it is triggered — `exitPlaneMode`
+    // has unwinding to do (Set Origin Mode, the angle dialog, the toolbar lock)
+    // and a second entry point would be a second place to forget it.
+    setHandler('definePlanes', function () { togglePlaneMode(); });
+
+    // Picking a pose by keyboard, as in SLEAP 1.6.5 (ui/pose-pick.js): 1-9
+    // select the Nth pose drawn in the view, ` the next one. The view is the
+    // one under the pointer, else the solo view, else the active pane.
+    function poseKeyView() {
+        if (!interactionManager) return null;
+        var names = state.views.map(function (v) { return v.name; });
+        var lv = interactionManager.lastInteractedView;
+        if (interactionManager.lastCursorPos && lv && names.indexOf(lv) >= 0) return lv;
+        if (state.viewMode === 'single' && state.views[state.singleViewIndex]) return state.views[state.singleViewIndex].name;
+        var av = getActiveView();
+        if (av) return av.name;
+        if (lv && names.indexOf(lv) >= 0) return lv;
+        return names.length ? names[0] : null;
+    }
+    // Edit Group mode takes clicks on poses as membership edits, not as
+    // selections, so the keys pick nothing there.
+    function poseKeysBlocked() {
+        if (!interactionManager || !interactionManager.editGroupMode) return false;
+        setStatus('Finish editing the group first (Enter), or cancel it (Esc)', 'info');
+        return true;
+    }
+    function afterPosePick(entry, view, what) {
+        if (!entry) {
+            setStatus('No ' + what + ' in ' + view, 'info');
+            return;
+        }
+        drawAllOverlays(state.currentFrame);
+        updateInfoPanel();
+    }
+    for (var _pk = 1; _pk <= 9; _pk++) {
+        (function (n) {
+            setHandler('selectPose' + n, function () {
+                var view = poseKeyView();
+                if (!view || !state.session || poseKeysBlocked()) return;
+                afterPosePick(interactionManager.selectPoseByNumber(view, n), view, 'pose ' + n);
+            });
+        })(_pk);
+    }
+    setHandler('selectNextPose', function () {
+        var view = poseKeyView();
+        if (!view || !state.session || poseKeysBlocked()) return;
+        afterPosePick(interactionManager.selectNextPose(view), view, 'pose');
+    });
 
     // Single dispatcher for catalog-driven shortcuts. Runs before the structural
     // handlers below; if a catalog action matches it consumes the event.
     document.addEventListener('keydown', function (e) {
         if (dispatchEvent(e)) e.preventDefault();
+    });
+
+    // Single-view ("solo") mode: up / down step through the view strip's order,
+    // wrapping at both ends. Deliberately NOT catalog-dispatched — that
+    // dispatcher preventDefault()s every binding it matches, which would swallow
+    // the arrow keys app-wide including in grid mode, where they are unbound.
+    document.addEventListener('keydown', function (e) {
+        if (shouldIgnoreShortcut(e)) return;
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        if (state.viewMode !== 'single') return;
+        if (e.key === 'ArrowUp') { e.preventDefault(); cycleSingleView(-1); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); cycleSingleView(1); }
     });
 
     // --- New keyboard shortcuts (Prompt 36) ---
@@ -1637,14 +2544,14 @@ export function setupUI() {
         // timeline handler (`ui/timeline-controller.js`).
 
         // --- Plain key shortcuts (skip when typing in inputs or any modifier held) ---
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+        if (shouldIgnoreShortcut(e)) return;
         if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
 
         switch (e.key) {
             case 'Enter': {
                 // Click the visible Continue/Group button in any active modal/toast
                 var continueBtn = null;
-                ['mfContinue', 'tfContinue', 'autoAssignContinue', 'manualAssignGroup'].forEach(function (id) {
+                ['tfContinue', 'manualAssignGroup'].forEach(function (id) {
                     if (continueBtn) return;
                     var btn = document.getElementById(id);
                     if (btn && btn.offsetParent !== null) continueBtn = btn;
@@ -1655,15 +2562,18 @@ export function setupUI() {
                 }
                 break;
             }
-            case '?':
-                showHotkeysHelp();
-                e.preventDefault();
-                break;
+            // NO `case '?'` here. This switch is behind
+            // `if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;`, and
+            // `?` is Shift+/ on a US layout — so the case could never run, and on a
+            // layout where `?` is unshifted it would have opened a SECOND copy on
+            // top of the catalog dispatcher's. `showHotkeys` is dispatched from
+            // ACTION_CATALOG (see `setHandler('showHotkeys', ...)` above), which is
+            // also what makes it rebindable.
 
             case 'Escape': {
                 // Click the visible Cancel button in any active modal/toast
                 var cancelBtn = null;
-                ['mfCancel', 'tfCancel', 'autoAssignCancel', 'manualAssignCancel'].forEach(function (id) {
+                ['tfCancel', 'manualAssignCancel'].forEach(function (id) {
                     if (cancelBtn) return;
                     var btn = document.getElementById(id);
                     if (btn && btn.offsetParent !== null) cancelBtn = btn;
@@ -1749,9 +2659,41 @@ export function setupUI() {
     setupVisSlider('visReprojBrightness', 'visReprojBrightnessVal', 'pct');
     setupVisSlider('visReprojLabelSize', 'visReprojLabelSizeVal');
     setupVisSlider('visReprojLabelAlpha', 'visReprojLabelAlphaVal', 'float');
+    setupVisSlider('visSymmetryEdgeWeight', 'visSymmetryEdgeWeightVal');
 
-    // Checkbox toggles
-    ['visLegend', 'visUser', 'visPredicted', 'visReprojections', 'visErrors'].forEach(function(id) {
+    // Symmetry edges come from the node names, so a skeleton without left/right
+    // names draws nothing: say so, or the toggle looks broken.
+    var symmetryToggle = document.getElementById('visSymmetryEdges');
+    if (symmetryToggle) {
+        symmetryToggle.addEventListener('change', function() {
+            drawAllOverlays(state.currentFrame);
+            if (!symmetryToggle.checked || !state.session || !state.session.skeleton) return;
+            var nPairs = symmetryEdgesFor(state.session.skeleton).length;
+            setStatus(nPairs > 0
+                ? 'Symmetry edges: ' + nPairs.toLocaleString('en-US') + (nPairs === 1 ? ' pair' : ' pairs')
+                : 'Symmetry edges: no left/right node pairs to add in this skeleton',
+                nPairs > 0 ? 'info' : 'warning');
+        });
+    }
+    setupVisSlider('visOutlineFill', 'visOutlineFillVal', 'pct');
+    // Animal outlines: what is painted only, plus the Outlines tab's on/off line.
+    var visOutlinesEl = document.getElementById('visOutlines');
+    if (visOutlinesEl) visOutlinesEl.addEventListener('change', function () {
+        drawAllOverlays(state.currentFrame);
+        refreshOutlinePanel();
+    });
+
+    // The drag magnifier: turning it off hides one still showing.
+    var visDragMagnifierEl = document.getElementById('visDragMagnifier');
+    if (visDragMagnifierEl) visDragMagnifierEl.addEventListener('change', function () {
+        if (!visDragMagnifierEl.checked) hideDragMagnifiers();
+    });
+
+    // Checkbox toggles. `visUnlinkedBadge` only changes what is PAINTED — it
+    // cannot hide the instance a selection points at, so the deselect sweep below
+    // is a no-op for it; it rides along purely for the redraw.
+    ['visLegend', 'visUser', 'visPredicted', 'visReprojections', 'visErrors',
+     'visUnlinkedBadge'].forEach(function(id) {
         var el = document.getElementById(id);
         if (el) {
             el.addEventListener('change', function() {
@@ -1777,6 +2719,25 @@ export function setupUI() {
         }
     });
 
+    // The `Planes` section: the annotated planes and their nodes, in 2D and in
+    // 3D. Wired apart from the block above because they need BOTH repaints —
+    // `drawAllOverlays` for the 2D overlays and `syncPlanes3D` for the 3D
+    // scene, which is rebuilt rather than redrawn — and because no selection
+    // can point at a plane, so the deselect sweep above has nothing to do here
+    // (`interactionManager.selectedPlane` is a Defining-Plane-Mode selection,
+    // and in that mode all four toggles are overridden on anyway).
+    var planeVisCheckIds = Object.keys(PLANE_VIS_IDS).map(function(k) {
+        return PLANE_VIS_IDS[k];
+    });
+    planeVisCheckIds.forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', function() {
+            drawAllOverlays(state.currentFrame);
+            syncPlanes3D();
+        });
+    });
+
     // Line style buttons
     document.querySelectorAll('.line-style-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
@@ -1784,10 +2745,6 @@ export function setupUI() {
             container.querySelectorAll('.line-style-btn').forEach(function(b) { b.classList.remove('active'); });
             btn.classList.add('active');
             container.setAttribute('data-value', btn.getAttribute('data-style'));
-            // Brightness slider only enabled when reprojections use track color
-            if (container.id === 'visReprojNodeColor') {
-                updateReprojBrightnessEnabled();
-            }
             // 3D node style: rebuild the 3D skeleton with the new node geometry.
             if (container.id === 'vis3dNodeStyle') {
                 if (viewport3d) {
@@ -1801,21 +2758,18 @@ export function setupUI() {
         });
     });
 
-    function updateReprojBrightnessEnabled() {
-        var nodeColor = document.getElementById('visReprojNodeColor').getAttribute('data-value') || 'white';
-        var slider = document.getElementById('visReprojBrightness');
-        var val = document.getElementById('visReprojBrightnessVal');
-        if (slider) {
-            var enabled = nodeColor === 'track';
-            slider.disabled = !enabled;
-            slider.style.opacity = enabled ? '1' : '0.35';
-            if (val) val.style.opacity = enabled ? '1' : '0.35';
-        }
-    }
-    updateReprojBrightnessEnabled();
-
     // --- Visibility settings cache (localStorage) ---
     var VIS_CACHE_KEY = 'visibilitySettings';
+    // Bumped when a default changes, so a value a browser cached under the OLD
+    // default is not mistaken for a deliberate choice. Every control is saved on
+    // any panel edit, so without this a changed default would never reach a
+    // browser that had touched the panel. On restore, a blob older than a
+    // version drops each key still holding that version's OLD default.
+    var VIS_CACHE_VERSION = 3;
+    var VIS_CACHE_OLD_DEFAULTS = [
+        { v: 2, values: { visReprojBrightness: '100' } },
+        { v: 3, values: { visReprojNodeSize: '16', visPredNodeSize: '20', visReprojLineStyle: 'dashed' } },
+    ];
     var visSliderIds = [
         'visUserNodeSize', 'visUserEdgeWeight', 'visUserEdgeTrans',
         'visUserLabelSize', 'visUserLabelAlpha',
@@ -1823,11 +2777,14 @@ export function setupUI() {
         'visReprojNodeSize', 'visReprojEdgeWeight', 'visReprojEdgeTrans',
         'visReprojBrightness', 'visReprojLabelSize', 'visReprojLabelAlpha',
         'vis3dLabelSize', 'vis3dSphereSize', 'vis3dPyramidLength',
-        'vis3dNodeSize', 'vis3dEdgeWeight',
+        'vis3dNodeSize', 'vis3dEdgeWeight', 'vis3dBrightness',
+        'visSymmetryEdgeWeight',
+        'visOutlineFill',
     ];
     var visCheckIds = ['visLegend', 'visUser', 'visPredicted', 'visReprojections', 'visErrors',
+        'visUnlinkedBadge', 'visSymmetryEdges', 'visOutlines', 'visDragMagnifier',
         'vis3dLabelShow', 'vis3dSphereShow', 'vis3dPyramidShow',
-        'vis3dNodeShow', 'vis3dEdgeShow'];
+        'vis3dNodeShow', 'vis3dEdgeShow'].concat(planeVisCheckIds);
     var visStyleIds = [
         'visUserPreLineStyle', 'visUserPostLineStyle',
         'visPredPreLineStyle', 'visPredPostLineStyle',
@@ -1849,6 +2806,7 @@ export function setupUI() {
             var el = document.getElementById(id);
             if (el) data[id] = el.getAttribute('data-value');
         });
+        data._v = VIS_CACHE_VERSION;
         localStorage.setItem(VIS_CACHE_KEY, JSON.stringify(data));
     }
 
@@ -1856,6 +2814,12 @@ export function setupUI() {
         var raw = localStorage.getItem(VIS_CACHE_KEY);
         if (!raw) return;
         try { var data = JSON.parse(raw); } catch(e) { return; }
+        VIS_CACHE_OLD_DEFAULTS.forEach(function(m) {
+            if (data._v >= m.v) return;
+            Object.keys(m.values).forEach(function(id) {
+                if (String(data[id]) === m.values[id]) delete data[id];
+            });
+        });
         visSliderIds.forEach(function(id) {
             if (data[id] == null) return;
             var el = document.getElementById(id);
@@ -1885,7 +2849,6 @@ export function setupUI() {
                 b.classList.toggle('active', b.getAttribute('data-style') === data[id]);
             });
         });
-        updateReprojBrightnessEnabled();
     }
 
     restoreVisSettings();
@@ -1900,6 +2863,8 @@ export function setupUI() {
         var skelSizeIds = {
             'vis3dNodeSize': { prop: 'skeletonNodeSize', parse: parseFloat },
             'vis3dEdgeWeight': { prop: 'skeletonEdgeWeight', parse: parseFloat },
+            // Entered as a percentage; the viewport takes a 0..1 factor.
+            'vis3dBrightness': { prop: 'skeletonBrightness', parse: parseFloat, scale: 0.01 },
         };
         var showIds = {
             'vis3dLabelShow': { prop: 'showCameraLabels' },
@@ -1968,6 +2933,7 @@ export function setupUI() {
             if (!el) return;
             el.addEventListener('input', function() {
                 var val = parseVal(el, skelSizeIds[id].parse);
+                if (skelSizeIds[id].scale) val = Math.min(1, val * skelSizeIds[id].scale);
                 if (viewport3d) viewport3d[skelSizeIds[id].prop] = val;
                 rebuildSkel();
                 saveVisSettings();
@@ -2097,48 +3063,292 @@ export function setupUI() {
         startEditGroup(selectedGroup);
     });
     // Triangulate / Triangulate All are split buttons: hovering reveals a menu
-    // with DLT (Fast) and BA (Slow & Accurate) (shown purely via CSS :hover) for
+    // with DLT and Ref (shown purely via CSS :hover) for
     // picking a method explicitly, while *clicking the button itself* runs the
     // Settings default method. Choosing a menu item runs that specific method.
     // Implicit triangulation (the keyboard shortcut and the Edit menu) also uses
     // the Settings default method.
-    function wireTriDropdown(dropdownId, buttonId, onPick) {
-        var dropdown = document.getElementById(dropdownId);
-        if (!dropdown) return;
+    // Temporal Smoothing (luc3d #134) — the post-triangulation pass behind the
+    // toolbar button of that name, next to Triangulate All. `currentFrameOnly`
+    // is its "This frame" item (`smoothFrame`): it reads only the frames within
+    // the filter windows of the current one and writes that frame alone, with
+    // the same values an All frames run would give it. `toggle` is the menu's
+    // Remove smoothing / Restore smoothing: Remove puts back the 3D from before
+    // smoothing on every frame and keeps the smoothed values
+    // (`removeSmoothing`); Restore copies them back with no recompute, unless
+    // the settings or the 3D changed since, when it smooths again with the
+    // current settings in the removed run's scope (`restoreSmoothing`).
+    //
+    // Touches only `points3d` on the already-resident `session.instanceGroups`
+    // — no 2D hydration, no lazy sweep (the adaptive method reads the members'
+    // 2D for its covariances: resident, or straight from a lazy store). On the
+    // main thread; All frames runs in steps (`smoothSessionAsync`) with the
+    // shared progress card.
+    var smoothingRunning = false;
+    async function runTemporalSmoothing(currentFrameOnly, toggle) {
+        var session = state.session;
+        if (!session) { setStatus('No session loaded'); return; }
+        if (smoothingRunning) return;
 
-        var button = document.getElementById(buttonId);
-        if (button) {
-            button.addEventListener('click', function (e) {
-                e.stopPropagation();
-                onPick(getDefaultTriangulationMethod());
-            });
+        var params = getSmoothingParams();
+        var cfg = resolveSmoothingParams(params);
+        // Frames a this-frame style run smooths (null = all frames), and the
+        // frames whose info-panel results the write can leave stale.
+        var frameList = currentFrameOnly ? [state.currentFrame] : null;
+        var writeFrames = currentFrameOnly ? new Set([state.currentFrame]) : null;
+        var resmooth = false;
+        var stats, summary;
+        if (toggle && hasSmoothed3d(session)) {
+            // Remove: keep what it takes off, with the settings as they are
+            // now, so Restore can tell whether they changed.
+            var run = smoothingRunOf(session);
+            stats = removeSmoothing(session, { scope: run ? run.scope : 'all', config: cfg });
+            summary = 'Removed temporal smoothing from ' + stats.frames.toLocaleString('en-US') + ' pose' +
+                (stats.frames === 1 ? '' : 's');
+        } else if (toggle) {
+            var back = restoreSmoothing(session, params);
+            if (!back.restored && !back.stale) {
+                setStatus('Nothing is smoothed');
+                syncSmoothingButton();
+                return;
+            }
+            if (back.restored) {
+                writeFrames = new Set(back.smoothedFrames);
+                summary = 'Restored temporal smoothing on ' + back.frames.toLocaleString('en-US') + ' pose' +
+                    (back.frames === 1 ? '' : 's');
+            } else {
+                // The settings or the 3D changed since Remove: smooth again,
+                // with the current settings, where the removed run did.
+                resmooth = true;
+                if (back.scope === 'frame') {
+                    frameList = back.smoothedFrames;
+                    writeFrames = new Set(frameList);
+                }
+            }
+        }
+        if (summary) {
+            // Remove / Restore done above.
+        } else if (!cfg.enabled) {
+            // Both kernels off: put back the 3D from before any smoothing (each
+            // run filters that, so this is the "window 0" result). With nothing
+            // smoothed there is nothing to do, so point at the settings.
+            stats = unsmoothSession(session, { writeFrames: writeFrames });
+            if (stats.frames === 0) {
+                setStatus(cfg.method === SMOOTH_METHOD_ADAPTIVE
+                    ? 'Temporal smoothing is off — set a longest half-window above 0 in Settings ▸ Temporal Smoothing'
+                    : 'Temporal smoothing is off — set a median or Gaussian window in Settings ▸ Temporal Smoothing');
+                showSettingsModal('smoothing');
+                syncSmoothingButton();
+                return;
+            }
+            summary = 'Removed temporal smoothing from ' + stats.frames.toLocaleString('en-US') + ' pose' +
+                (stats.frames === 1 ? '' : 's');
+        } else {
+            var described = describeSmoothingConfig(cfg);
+            // Each run filters the 3D from before ANY smoothing
+            // (`unsmoothedPoints3d`), so it replaces the last run, never stacks.
+            // All frames shows the progress card at once and paints it before
+            // the pass holds the thread. This frame reads a few dozen frames
+            // (well under a millisecond), so it shows no card.
+            if (frameList) {
+                stats = { frames: 0, tracks: 0, points: 0, windowSum: 0, fallbackPoints: 0 };
+                frameList.forEach(function (fi) {
+                    var r = smoothFrame(session, params, fi);
+                    stats.frames += r.frames;
+                    stats.tracks = Math.max(stats.tracks, r.tracks);
+                    if (r.points) {
+                        stats.points += r.points;
+                        stats.windowSum += r.meanWindow * r.points;
+                        stats.fallbackPoints += r.fallbackPoints;
+                    }
+                });
+                if (stats.points) stats.meanWindow = stats.windowSum / stats.points;
+            } else {
+                var title = { title: 'Temporal Smoothing', unit: 'poses', detail: described };
+                smoothingRunning = true;
+                try {
+                    showLoadingProgress('Smoothing', 0, 1, title);
+                    await yieldToPaint();
+                    var pacer = createProgressPacer();
+                    stats = await smoothSessionAsync(session, params, {
+                        onProgress: async function (done, total) {
+                            if (!pacer.due()) return;
+                            showLoadingProgress('Smoothing', Math.round(done), total, title);
+                            await pacer.yield();
+                        },
+                    });
+                } finally {
+                    smoothingRunning = false;
+                    hideLoading();
+                }
+            }
+            if (stats.frames === 0) {
+                setStatus(currentFrameOnly
+                    ? 'Temporal smoothing: nothing to smooth on this frame'
+                    : 'Temporal smoothing: no triangulated tracks to smooth');
+                syncSmoothingButton();
+                return;
+            }
+            noteSmoothingScope(session, frameList ? 'frame' : 'all', cfg);
+            // `frames` counts groups written: one pose per animal per frame.
+            // The adaptive method also says how long its windows came out, and
+            // how many points had too few views and took their node's sigma.
+            var windowNote = '';
+            if (cfg.method === SMOOTH_METHOD_ADAPTIVE && stats.points) {
+                windowNote = '; mean window ' + stats.meanWindow.toFixed(1) + ' frames' +
+                    (stats.fallbackPoints
+                        ? ', ' + stats.fallbackPoints.toLocaleString('en-US') + ' of ' + stats.points.toLocaleString('en-US') +
+                          ' points weighed by their node\'s spread (under 2 views)'
+                        : '');
+            }
+            summary = 'Smoothed ' + stats.frames.toLocaleString('en-US') + ' pose' + (stats.frames === 1 ? '' : 's') +
+                ' across ' + stats.tracks.toLocaleString('en-US') + ' track' + (stats.tracks === 1 ? '' : 's') +
+                ' (' + described + windowNote + ')' +
+                (resmooth ? ' — recomputed, since the settings or 3D changed after Remove smoothing' : '');
         }
 
-        dropdown.querySelectorAll('.tri-dropdown-item').forEach(function (item) {
+        // The info panel's per-frame results still hold the pre-smoothing 3D
+        // and errors of every group the pass wrote (its reprojections are now
+        // null), and the reprojection fill APPENDS a fresh entry for each, so
+        // drop the stale ones or the panel would average both. A this-frame
+        // run (or a Restore) wrote only its frames, so only those can be stale.
+        var staleFrames = writeFrames ? Array.from(writeFrames) : Array.from(state.triangulationResults.keys());
+        staleFrames.forEach(function (fi) {
+            var results = state.triangulationResults.get(fi);
+            if (!results) return;
+            var kept = results.filter(function (r) { return !r.group || !!r.group.reprojections; });
+            if (kept.length === 0) state.triangulationResults.delete(fi);
+            else if (kept.length !== results.length) state.triangulationResults.set(fi, kept);
+        });
+
+        markDirty();
+        drawAllOverlays(state.currentFrame);
+        // With no frame it would hand the 3D view frame `undefined`'s groups
+        // (none) and blank the skeletons until the next frame change.
+        update3DViewport(state.currentFrame);
+        updateInfoPanel();
+        syncSmoothingButton();
+        setStatus(summary);
+    }
+
+    // Track ▾, Triangulate ▾ and Smooth ▾ share one shape
+    // (index.html): a click on the button runs ALL frames; the hover menu has
+    // This frame / All frames (Track: Frame range…), the action's quick
+    // settings, and Settings…. The All frames item forwards to the button, so
+    // the two can never differ (and a disabled button disables both). The other
+    // items call `handlers[data-scope]`; a scope with no handler is wired
+    // elsewhere — Track's button and This frame are pose/tracker.js's.
+    function wireActionMenu(dropdownId, handlers) {
+        var dropdown = document.getElementById(dropdownId);
+        if (!dropdown) return;
+        var button = dropdown.querySelector(':scope > .toolbar-btn');
+        if (button && handlers.all) {
+            button.addEventListener('click', function (e) {
+                e.stopPropagation();
+                handlers.all();
+            });
+        }
+        dropdown.querySelectorAll('button.tri-dropdown-item[data-scope]').forEach(function (item) {
+            var scope = item.getAttribute('data-scope');
             item.addEventListener('click', function (e) {
                 e.stopPropagation();
-                onPick(item.getAttribute('data-method') === 'ba' ? 'ba' : 'dlt');
+                if (scope === 'all') { if (button) button.click(); return; }
+                if (handlers[scope]) handlers[scope]();
             });
         });
     }
 
-    // Triangulate current frame with the chosen (or default) method.
-    wireTriDropdown('triangulateDropdown', 'tbTriangulate', function (method) {
-        triangulateCurrentFrame(method);
+    // The Triangulate button's tooltip says which method it runs (#138); its
+    // label stays a bare "Triangulate" to save toolbar width, and the menu's
+    // Method radios show and set the method. All follow Settings ▸ Default
+    // Triangulation, the one setting behind them (and behind `t`).
+    function updateTriangulateButtonLabels() {
+        var method = getDefaultTriangulationMethod();
+        var long = method === 'ba' ? 'Ref (slower; helps when one view is clearly wrong)' : 'DLT (fast)';
+        var btn = document.getElementById('tbTriangulateAll');
+        if (btn) {
+            btn.title = 'Triangulate all frames with instance groups, with ' + long + '. ' +
+                'Hover for this frame, the method and the settings.';
+        }
+        var frameItem = document.getElementById('tbTriangulate');
+        if (frameItem) frameItem.title = 'Triangulate the current frame (t), with ' + long;
+        document.querySelectorAll('#triangulateDropdown input[name="tbTriMethod"]').forEach(function (r) {
+            r.checked = r.value === method;
+        });
+    }
+    updateTriangulateButtonLabels();
+    onDefaultTriangulationMethodChange(updateTriangulateButtonLabels);
+    document.querySelectorAll('#triangulateDropdown input[name="tbTriMethod"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+            if (r.checked) setDefaultTriangulationMethod(r.value);
+        });
     });
 
-    // Triangulate all frames. DLT keeps the existing "group by identity first"
-    // behavior (grouping always uses DLT); BA triangulates every group with
-    // bundle adjustment (auto-grouping from identities as needed).
-    wireTriDropdown('triangulateAllDropdown', 'tbTriangulateAll', function (method) {
-        if (method === 'ba') {
-            triangulateAllFrames('ba');
-        } else if (state.session && state.session.identities.length > 0) {
-            groupByIdentityAndTriangulateAll();
-        } else {
-            triangulateAllFrames('dlt');
-        }
+    // All frames: DLT keeps the existing "group by identity first" behavior; BA
+    // triangulates every group with bundle adjustment (auto-grouping from
+    // identities as needed). The DLT branch passes its method EXPLICITLY:
+    // `groupByIdentityAndTriangulateAll` is GOVERNED by the method it is given
+    // (or the default when given none).
+    wireActionMenu('triangulateDropdown', {
+        all: function () {
+            // pose/triangulate-all-core.js `triangulateAllRoute` (the CLI reads it too).
+            var route = triangulateAllRoute(getDefaultTriangulationMethod(), state.session);
+            if (route === 'ba') {
+                triangulateAllFrames('ba');
+            } else if (route === 'identity') {
+                groupByIdentityAndTriangulateAll('dlt');
+            } else {
+                triangulateAllFrames('dlt');
+            }
+        },
+        frame: function () { triangulateCurrentFrame(getDefaultTriangulationMethod()); },
+        settings: function () { showSettingsModal('triangulation'); },
     });
+
+    // The Smooth menu's Method radios show and set Settings ▸ Temporal
+    // Smoothing's Method (`smoothingMethod`), the one setting behind them, and
+    // follow its Apply.
+    function wireSmoothMethodRadios() {
+        var radios = document.querySelectorAll('#smoothingDropdown input[name="tbSmoothMethod"]');
+        function sync() {
+            var m = getSmoothingParams().smoothingMethod === 1 ? '1' : '0';
+            radios.forEach(function (r) { r.checked = r.value === m; });
+        }
+        radios.forEach(function (r) {
+            r.addEventListener('change', function () {
+                if (!r.checked) return;
+                setSmoothingParams(Object.assign(getSmoothingParams(), { smoothingMethod: Number(r.value) }));
+            });
+        });
+        sync();
+        onSmoothingParamsChange(sync);
+    }
+    wireSmoothMethodRadios();
+
+    // Temporal Smoothing; its blue state is `syncSmoothingButton`
+    // (ui/smoothing-button.js).
+    wireActionMenu('smoothingDropdown', {
+        all: function () { runTemporalSmoothing(false); },
+        frame: function () { runTemporalSmoothing(true); },
+        toggle: function () { runTemporalSmoothing(false, true); },
+        settings: function () { showSettingsModal('smoothing'); },
+    });
+
+    // Track: the button (Track All) and This frame are wired in pose/tracker.js.
+    wireActionMenu('trackDropdown', {
+        // `navigateToFrame` is injected rather than imported by the modal: it
+        // lives in initialization.js, which imports THIS module, which imports
+        // the modal — so importing it there would close the loop. Parks the
+        // viewer on the last frame the run actually tracked.
+        range: function () { showTrackRangeModal({ onTracked: navigateToFrame }); },
+        settings: function () { showSettingsModal('wizard'); },
+    });
+
+    wireAnimalCountField();
+    wireTailMarkField();
+    wireReprojThresholdField();
+    wireSkeletonCheckField();
+    wireToolbarMenuKeys();
 
     // Context menu for instance groups
     document.getElementById('ctxUnlinkGroup').addEventListener('click', function () {
@@ -2155,6 +3365,10 @@ export function setupUI() {
             if (interactionManager && interactionManager.selectedInstanceGroup === group) {
                 interactionManager.clearSelection();
             }
+            // The store rows first, exactly as the Delete key does — on a lazy
+            // project removing the group from memory alone is undone by the next
+            // re-hydration or save (see `_deleteSelected`, ui/interaction.js).
+            deleteTargetsFromStore(state.session, groupMemberTargets(state.currentFrame, group));
             state.session.removeInstanceGroup(state.currentFrame, group);
             markDirty();
             setStatus('Deleted group', 'success');
@@ -2178,7 +3392,7 @@ export function setupUI() {
     });
 
     // Frame counter and FPS
-    document.getElementById('totalFrames').textContent = state.totalFrames;
+    refreshReadoutTotals();
     document.getElementById('fpsDisplay').textContent = state.fps.toFixed(1) + ' fps';
 
     window.addEventListener('beforeunload', function(e) {
@@ -2194,34 +3408,27 @@ export function setupUI() {
 // UI Updates
 // ============================================
 
-// Throttle window (ms) for the 3D viewport update during playback.
-let _last3DUpdate = 0;
-const VIEWPORT3D_PLAYBACK_MS = 100;
-
 export function updateSeekbar(frameIdx) {
     if (frameIdx === undefined) frameIdx = state.currentFrame;
-    updateSeekbarVisual(frameIdx);
-    document.getElementById('currentFrame').textContent = frameIdx + 1;
+    updateSeekbarVisual(frameIdx);   // also writes the frame/time readout
 
-    // Update the 3D viewport on frame change. `update3DViewport` rebuilds the
-    // Three.js skeleton scene and renders it — a major per-frame cost that ran
-    // on EVERY playback frame. During playback it's throttled to ~10 Hz (same
-    // rationale as the info-panel/timeline throttle in rendering.js); the 2D
-    // video + skeleton overlays still update every frame, and the 3D view isn't
-    // legible per-frame at playback speed anyway. Paused (seek/step) it runs
-    // every call; VideoController.stopPlayback fires a final unthrottled update.
-    var now3d = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (!state.isPlaying || (now3d - _last3DUpdate) >= VIEWPORT3D_PLAYBACK_MS) {
-        _last3DUpdate = now3d;
-        update3DViewport(frameIdx);
-    }
+    // Update the 3D viewport on EVERY frame, playback included, so the 3D
+    // skeleton moves as smoothly as the video and its 2D overlays. This used to
+    // be throttled to ~10 Hz during playback because `updateSkeleton` rebuilt
+    // the whole Three.js scene (new materials + a new cylinder geometry per
+    // edge) each call; it now moves pooled meshes in place (p95 0.1 ms), so the
+    // throttle — which made the 3D view jump 6–7 frames at a time — is gone.
+    update3DViewport(frameIdx);
 }
 
 export function updateSeekbarVisual(frameIdx) {
     const pct = state.totalFrames > 1 ? (frameIdx / (state.totalFrames - 1)) * 100 : 0;
     document.getElementById('seekbarProgress').style.width = pct + '%';
     document.getElementById('seekbarThumb').style.left = pct + '%';
-    document.getElementById('currentFrame').textContent = frameIdx + 1;
+    showReadoutFrame(frameIdx);
+    setSeekbarMarkerFrames(state.totalFrames);       // no-op unless the frame count changed
+    refreshSeekbarTicks();                           // no-op unless the frame count or FPS changed
+    updateIdSwitchProgress(frameIdx);                // the ID Switches tab's selected-row bar (no-op without one)
 }
 
 export function onPlaybackStateChange(isPlaying) {
@@ -2232,13 +3439,19 @@ export function onPlaybackStateChange(isPlaying) {
     // Lazy H5: batch-load frames during playback
     if (state.session && state.session.lazyLoader) {
         if (isPlaying) {
-            // Background batch loader — loads 500 frames at a time ahead of playback
+            // Background batch loader: keeps LAZY_PLAYBACK_AHEAD frames hydrated
+            // ahead of the playhead, and lets the eviction drop what playback
+            // left behind (pose/lazy-residency.js) — without it every played
+            // frame stayed resident and the heap grew for as long as the video
+            // played. The lookahead was 5000 frames; eviction protects exactly
+            // this window, so the two must stay in step.
             (async function lazyPlaybackLoader() {
                 var session = state.session;
                 if (!session || !session.lazyLoader) return;
                 while (state.isPlaying && state.session === session) {
                     var cur = state.currentFrame;
-                    var loaded = await batchLoadLazyFrames(cur, 5000);
+                    var loaded = await batchLoadLazyFrames(cur, LAZY_PLAYBACK_AHEAD);
+                    evictLazyFrames(cur);
                     if (loaded === 0) {
                         // All nearby frames loaded, wait before checking again
                         await new Promise(function(r) { setTimeout(r, 100); });
@@ -2254,74 +3467,139 @@ export function onPlaybackStateChange(isPlaying) {
     }
 }
 
+/**
+ * Show/hide the info panel.
+ *
+ * The freed (or reclaimed) width goes to the VIDEO GRID and nothing else:
+ * `.video-grid-section` is the only `flex: 1` child of `.main-content`, so
+ * collapsing `#infoPanelWrapper` hands it the space automatically and the 3D
+ * viewport keeps the width the user gave it. The two panels' sizes are
+ * independent — toggling one never resizes the other.
+ *
+ * This used to hand the width to the 3D viewport explicitly, via
+ * `viewport3dEl.style.width = offsetWidth + infoPanelWidth`, plus a temporary
+ * `flex` lock on the video grid to stop it absorbing the space. Two bugs came
+ * out of that. The visible one: with the 3D viewport COLLAPSED its
+ * `offsetWidth` is 0, and an inline width beats the `.collapsed { width: 0 }`
+ * rule — so hiding the info panel re-opened the hidden 3D viewport at ~300px
+ * in the space the panel had just vacated. The subtler one: writing a pixel
+ * width to a `width`-transitioned element on one side while the flex lock let
+ * go on the other made the 3D viewport jitter on every info-panel toggle.
+ */
 export function toggleInfoPanel() {
     var wrapper = document.getElementById('infoPanelWrapper');
-    var viewport3dEl = document.getElementById('viewport3dContainer');
-    var infoPanel = document.getElementById('infoPanel');
-    var videoGridSection = document.querySelector('.video-grid-section');
+    var panel = document.getElementById('infoPanel');
     var isCollapsing = !wrapper.classList.contains('collapsed');
 
     if (isCollapsing) {
-        // Record info panel width before collapsing
-        var infoPanelWidth = infoPanel.offsetWidth + 1; // +1 for border
+        // Park any dragged-in width (splitHandle2 writes inline width AND
+        // min-width onto #infoPanel) so the `.collapsed .info-panel { width: 0 }`
+        // rule can win — an inline width outranks it, which would leave a
+        // "hidden" panel still holding its column. Same reason
+        // `toggle3DViewport` parks `_savedWidth`.
+        panel._savedWidth = panel.style.width || '';
+        panel._savedMinWidth = panel.style.minWidth || '';
+        panel.style.width = '';
+        panel.style.minWidth = '';
         wrapper.classList.add('collapsed');
-        // Expand viewport3d to absorb the freed space
-        var currentVpWidth = viewport3dEl.offsetWidth;
-        viewport3dEl.style.width = (currentVpWidth + infoPanelWidth) + 'px';
     } else {
-        // Lock video-grid-section at current width to prevent flex shrinkage
-        var gridWidth = videoGridSection.offsetWidth;
-        videoGridSection.style.flex = '0 0 ' + gridWidth + 'px';
-
-        // Read the target info panel width from CSS before expanding
-        var infoPanelTarget = parseInt(getComputedStyle(document.documentElement)
-            .getPropertyValue('--info-panel-width')) || 300;
-        infoPanelTarget += 1; // +1 for border
-
-        // Shrink viewport3d immediately (before transition starts)
-        var currentVpWidth = viewport3dEl.offsetWidth;
-        viewport3dEl.style.width = Math.max(150, currentVpWidth - infoPanelTarget) + 'px';
-
         wrapper.classList.remove('collapsed');
-        // Unlock video grid after the CSS transition completes (250ms)
-        setTimeout(function () {
-            videoGridSection.style.flex = '';
-        }, 300);
+        if (panel._savedWidth) panel.style.width = panel._savedWidth;
+        if (panel._savedMinWidth) panel.style.minWidth = panel._savedMinWidth;
     }
 
     updateInfoPanelToggleBtn();
-    if (viewport3d) {
-        setTimeout(function () { viewport3d.resize(); }, 350);
-    }
+    if (!isCollapsing) refreshInfoPanelAfterShow();
+}
+
+/**
+ * Rebuild the info panel after it becomes visible again, but only if a
+ * refresh was actually skipped while it was hidden (`updateInfoPanel` /
+ * `updateFrameInfo` mark it stale). Every populate function is a stateless
+ * full rebuild from current `state`, so one call catches up on any number of
+ * skipped ones — and skipping the call when nothing went stale avoids a
+ * pointless full-session walk in `populateVideosTable`.
+ */
+export function refreshInfoPanelAfterShow() {
+    if (!consumeInfoPanelStale()) return;
+    updateInfoPanel();
+}
+
+// The two toolbar panel toggles (issue #151) carry short FIXED labels, "3D"
+// and "Panel", and are highlighted (`.active`) while their panel is shown —
+// the same kind of toggle as the Sessions button at the toolbar's left edge.
+// The tooltip says what a click will do. They used to swap "Hide 3D View" /
+// "Show 3D View" and "Hide Panel" / "Show Panel", which cost ~95px of toolbar
+// width and needed each button pinned to its wider label so the swap did not
+// shove its neighbour sideways; a fixed label cannot resize.
+function syncPanelToggleBtn(btn, collapsed, what, key) {
+    btn.classList.toggle('active', !collapsed);
+    btn.setAttribute('aria-pressed', collapsed ? 'false' : 'true');
+    btn.title = (collapsed ? 'Show ' : 'Hide ') + what + ' (' + key + ')';
 }
 
 export function updateInfoPanelToggleBtn() {
     var wrapper = document.getElementById('infoPanelWrapper');
     var btn = document.getElementById('infoPanelToggleBtn');
-    if (btn) {
-        btn.textContent = wrapper.classList.contains('collapsed') ? 'Show Panel' : 'Hide Panel';
-    }
+    if (wrapper && btn) syncPanelToggleBtn(btn, wrapper.classList.contains('collapsed'), 'info panel', 'I');
 }
 
+/**
+ * Keep the toolbar's 3D-viewer toggle in sync with the panel's actual
+ * collapse state (issue #151).
+ *
+ * The button is only one of three ways to toggle the viewport — the `\`
+ * shortcut and View ▸ Toggle 3D Viewport are the others — so its state is
+ * driven off the DOM rather than off whoever did the toggling.
+ * `ui/layout-controls.js` also calls this from the `MutationObserver` that
+ * already watches the container's class, which covers the initial state and
+ * any collapse that happens without going through `toggle3DViewport`.
+ */
+export function update3DViewportToggleBtn() {
+    var container = document.getElementById('viewport3dContainer');
+    var btn = document.getElementById('viewport3dToggleBtn');
+    if (container && btn) syncPanelToggleBtn(btn, container.classList.contains('collapsed'), '3D viewer', '\\');
+}
+
+/**
+ * Show/hide the 3D viewport.
+ *
+ * The width goes to (and comes back from) the video grid — `.video-grid-section`
+ * is the only `flex: 1` child of `.main-content` — so the info panel keeps its
+ * own width either way.
+ *
+ * Hiding also STOPS the 3D work, which is the point of the toggle: the user
+ * hides the viewport either to reclaim screen space or to stop paying for 3D
+ * rendering. `Viewport3D.setVisible(false)` pauses the render loop and defers
+ * every scene rebuild; `update3DViewport` (pose/initialization.js) then skips
+ * the per-frame update entirely, and won't create a WebGL context for a
+ * collapsed panel. Re-showing replays the deferred work and re-syncs to the
+ * current frame — the viewport itself is kept alive (not disposed) so the
+ * user's orbit pose survives the round trip.
+ */
 export function toggle3DViewport() {
     const container = document.getElementById('viewport3dContainer');
     var isCollapsing = !container.classList.contains('collapsed');
     if (isCollapsing) {
-        // Save current width so we can restore it when expanding
-        container._savedWidth = container.style.width || '';
-        // Clear inline width so the CSS .collapsed { width: 0 } rule takes effect
-        container.style.width = '';
-        container.classList.add('collapsed');
+        collapseViewport3D(viewport3d);
     } else {
+        // Class off + width back FIRST: everything below reads the container's
+        // collapse state (via ui/panel-visibility.js) or its size.
         container.classList.remove('collapsed');
         // Restore the inline width that was set before collapsing
         if (container._savedWidth) {
             container.style.width = container._savedWidth;
         }
         if (viewport3d) {
+            viewport3d.setVisible(true);
             setTimeout(function () { viewport3d.resize(); }, 300);
         }
+        // Re-sync to the current frame — and auto-init the viewport if it was
+        // never created (or was released by a session load while collapsed).
+        update3DViewport(state.currentFrame);
     }
+
+    update3DViewportToggleBtn();
 }
 
 // Block 1 (Prompt 4): toggleTimeline / syncTimelineToggleButton /
@@ -2347,84 +3625,158 @@ export {
 
 var savedGridLayout = null; // cached dockview layout JSON from grid mode
 
-export function toggleViewMode() {
+/**
+ * Is the cached grid layout still a layout of THIS set of views?
+ *
+ * `savedGridLayout` is a snapshot taken when `v` was pressed, and the view list
+ * can change while solo: removing a video (`removeVideoFile`) or loading one,
+ * and switching sessions replaces the list wholesale. Restoring the snapshot
+ * then re-created a pane for a view that no longer exists — an empty pane
+ * wearing the removed camera's name, which is the state the user sees as "the
+ * video went blank" (luc3d #216). A view that was ADDED while solo is the same
+ * mistake in the other direction: `g` would restore a grid missing it.
+ *
+ * Validated HERE, at the point of use, rather than invalidated at each site
+ * that mutates `state.views` — a list of invalidation call sites is a list
+ * something can be left off, and this cache has exactly one reader. A layout
+ * that fails is dropped so `setGridMode` falls back to a fresh
+ * `addAllViewsAsGrid()`, which is the honest answer: the arrangement the user
+ * saved is not an arrangement of the views they now have.
+ *
+ * Reads `params.viewName` off the SERIALIZED panel records — the `params` every
+ * pane is added with, part of dockview's documented `toJSON` shape, not one of
+ * the private internals `ui/overlay-export-modal.js` depends on.
+ */
+function savedGridLayoutMatchesViews() {
+    if (!savedGridLayout || !savedGridLayout.panels) return false;
+    var saved = [];
+    for (var id in savedGridLayout.panels) {
+        var rec = savedGridLayout.panels[id];
+        var name = rec && rec.params && rec.params.viewName;
+        if (name && saved.indexOf(name) < 0) saved.push(name);
+    }
+    if (saved.length !== state.views.length) return false;
+    for (var i = 0; i < state.views.length; i++) {
+        if (saved.indexOf(state.views[i].name) < 0) return false;
+    }
+    return true;
+}
+
+/**
+ * Enter single-view ("solo") mode — the dock shows exactly ONE camera.
+ *
+ * Pressing the shortcut again while already solo is a deliberate NO-OP. It used
+ * to advance to the next camera, which made `v` both the mode switch and the
+ * cycler: you could never press it just to be sure you were solo without
+ * landing on a different view. Cycling now lives on the arrow keys
+ * (`cycleSingleView`) and on a single click in the view strip (`setSoloView`).
+ */
+export function enterSingleViewMode() {
     if (state.views.length === 0) return;
-    if (state.viewMode === 'grid') {
-        // Save grid layout before switching to single view
-        if (paneManager.api) {
-            savedGridLayout = paneManager.api.toJSON();
-        }
-        state.viewMode = 'single';
-        // Start at the last-interacted view
-        var startIdx = 0;
-        if (interactionManager && interactionManager.lastInteractedView) {
-            for (var i = 0; i < state.views.length; i++) {
-                if (state.views[i].name === interactionManager.lastInteractedView) {
-                    startIdx = i;
-                    break;
-                }
+    if (state.viewMode === 'single') return;
+    // Save grid layout before switching to single view
+    if (paneManager.api) {
+        savedGridLayout = paneManager.api.toJSON();
+    }
+    state.viewMode = 'single';
+    // Start at the last-interacted view
+    var startIdx = 0;
+    if (interactionManager && interactionManager.lastInteractedView) {
+        for (var i = 0; i < state.views.length; i++) {
+            if (state.views[i].name === interactionManager.lastInteractedView) {
+                startIdx = i;
+                break;
             }
         }
-        state.singleViewIndex = startIdx;
-    } else {
-        // Cycle to next camera
-        state.singleViewIndex = (state.singleViewIndex + 1) % state.views.length;
     }
+    state.singleViewIndex = startIdx;
     updateVideoGridDisplay();
 }
 
+/**
+ * Step the solo view by `direction` (-1 up / +1 down) through the view strip's
+ * order, wrapping at both ends. `state.views` IS that order — `populateViewStrip`
+ * renders the strip straight off it — so this matches what the user sees.
+ *
+ * Only meaningful in single-view mode: in grid mode the arrow keys stay unbound,
+ * so this is a no-op there rather than an implicit way into solo.
+ */
 export function cycleSingleView(direction) {
-    if (state.views.length === 0) return;
-    if (state.viewMode !== 'single') {
-        state.viewMode = 'single';
-        state.singleViewIndex = direction > 0 ? 0 : state.views.length - 1;
-    } else {
-        state.singleViewIndex = (state.singleViewIndex + direction + state.views.length) % state.views.length;
-    }
+    if (state.viewMode !== 'single' || state.views.length === 0) return;
+    var n = state.views.length;
+    var next = (state.singleViewIndex + direction + n) % n;
+    if (next === state.singleViewIndex) return; // only one view — nothing to cycle
+    state.singleViewIndex = next;
     updateVideoGridDisplay();
+    showViewIndicator();
+    scrollViewStripTo(state.views[next].name);
+}
+
+/**
+ * Show `viewName` as the solo view, replacing whichever view is solo'd now.
+ * Returns false (changing nothing) when we are not in single-view mode or the
+ * name is not a loaded view, which is how the view strip's click handler knows
+ * to fall back to its normal "focus that pane" behaviour.
+ */
+export function setSoloView(viewName) {
+    if (state.viewMode !== 'single') return false;
+    for (var i = 0; i < state.views.length; i++) {
+        if (state.views[i].name !== viewName) continue;
+        if (i !== state.singleViewIndex) {
+            state.singleViewIndex = i;
+            updateVideoGridDisplay();
+        } else {
+            // Already solo'd — re-focus it, so clicking the current view in the
+            // strip still restores the selection after the focus moved elsewhere.
+            activatePanelForView(viewName);
+        }
+        showViewIndicator();
+        return true;
+    }
+    return false;
 }
 
 export function setGridMode() {
+    // Already in grid mode: do NOTHING. The restore below is a full
+    // `clearAll()` + `fromJSON()`, which tears down and rebuilds every pane —
+    // so repeating the shortcut used to move the selection to whichever panel
+    // dockview activated on the way back, for no visible reason. The `v`
+    // counterpart is a no-op when already solo for the same reason.
+    if (state.viewMode === 'grid') return;
+    // Whichever view was solo'd keeps the selection highlight once the grid is
+    // back, so `v` … `g` returns you to the pane you were just working in
+    // instead of to whatever panel dockview happens to activate on restore.
+    var soloName = state.views[state.singleViewIndex]
+        ? state.views[state.singleViewIndex].name
+        : null;
     state.viewMode = 'grid';
+    // A snapshot of a view list that no longer exists is worse than no
+    // snapshot: `fromJSON` would rebuild a pane for every view it names,
+    // including ones that have since been removed.
+    if (savedGridLayout && !savedGridLayoutMatchesViews()) savedGridLayout = null;
     if (savedGridLayout && paneManager.api) {
-        // Restore saved grid layout
-        var savedZoom = {};
-        for (var zi = 0; zi < state.views.length; zi++) {
-            var zv = state.views[zi];
-            if (zv.zoom) {
-                savedZoom[zv.name] = { scale: zv.zoom.scale, offsetX: zv.zoom.offsetX, offsetY: zv.zoom.offsetY };
-            }
-        }
+        // Restore saved grid layout. Each view's zoom rides through the rebuild
+        // on the view itself (`refreshPaneInteractions` keeps it and rescales
+        // its pan to the new cell).
         paneManager.clearAll();
         paneManager.api.fromJSON(savedGridLayout);
+        // `fromJSON` builds panels behind `addVideoPanel`'s back, so the docked
+        // bookkeeping that method maintains is stale until we re-derive it.
+        paneManager.syncDockedViews();
         var emptyMsg = document.getElementById('videoDockEmpty');
         if (emptyMsg) emptyMsg.classList.add('hidden');
         refreshPaneInteractions();
-        // Restore zoom state
-        for (var ri = 0; ri < state.views.length; ri++) {
-            var rv = state.views[ri];
-            if (savedZoom[rv.name] && rv.zoom) {
-                rv.zoom.scale = savedZoom[rv.name].scale;
-                rv.zoom.offsetX = savedZoom[rv.name].offsetX;
-                rv.zoom.offsetY = savedZoom[rv.name].offsetY;
-                if (videoController) videoController.applyZoom(rv);
-            }
-        }
     } else {
         updateVideoGridDisplay();
     }
+    if (soloName) activatePanelForView(soloName);
 }
 
 export function updateVideoGridDisplay() {
     if (state.views.length === 0) return;
-    // Preserve zoom state across panel recreation
-    var savedZoom = {};
-    for (var zi = 0; zi < state.views.length; zi++) {
-        var zv = state.views[zi];
-        if (zv.zoom) {
-            savedZoom[zv.name] = { scale: zv.zoom.scale, offsetX: zv.zoom.offsetX, offsetY: zv.zoom.offsetY };
-        }
-    }
+    // No zoom save/restore around the rebuild: the zoom lives on the view, and
+    // `refreshPaneInteractions` keeps it and rescales its pan to the new cell.
+    // Writing saved offsets back afterwards would undo that rescale.
     if (state.viewMode === 'single') {
         // Show only the selected view
         var targetView = state.views[state.singleViewIndex];
@@ -2439,22 +3791,19 @@ export function updateVideoGridDisplay() {
         paneManager.addAllViewsAsGrid();
         refreshPaneInteractions();
     }
-    // Restore zoom state
-    for (var ri = 0; ri < state.views.length; ri++) {
-        var rv = state.views[ri];
-        if (savedZoom[rv.name] && rv.zoom) {
-            rv.zoom.scale = savedZoom[rv.name].scale;
-            rv.zoom.offsetX = savedZoom[rv.name].offsetX;
-            rv.zoom.offsetY = savedZoom[rv.name].offsetY;
-            if (videoController) videoController.applyZoom(rv);
-        }
-    }
 }
 
 export function showViewIndicator() {
     var existing = document.getElementById('viewModeIndicator');
     if (existing) existing.remove();
-    if (state.viewMode !== 'single' || state.views.length === 0) return;
+    var dockEl = document.getElementById('videoDock');
+    if (state.viewMode !== 'single' || state.views.length === 0) {
+        // The class drives the per-pane legend's top offset (styles.css) —
+        // clear it whenever the chip goes away, or the legend would sit one
+        // slot low in grid mode forever.
+        if (dockEl) dockEl.classList.remove('has-view-indicator');
+        return;
+    }
 
     var indicator = document.createElement('div');
     indicator.id = 'viewModeIndicator';
@@ -2462,10 +3811,13 @@ export function showViewIndicator() {
     indicator.textContent = state.views[state.singleViewIndex].name +
         ' (' + (state.singleViewIndex + 1) + '/' + state.views.length + ')';
 
-    var dockEl = document.getElementById('videoDock');
     if (dockEl) {
         dockEl.style.position = 'relative';
         dockEl.appendChild(indicator);
+        // In single-view mode the sole pane fills the dock, so this chip lands
+        // exactly where a pane's legend wants to be. Tell the legend to step
+        // down instead of hiding under it.
+        dockEl.classList.add('has-view-indicator');
     }
 }
 
@@ -2517,8 +3869,8 @@ export function seekToLabeledFrame(direction) {
         // frames at once.
         if (timeline) timeline.setCurrentFrame(target);
         updateSeekbarVisual(target);
-        videoController.seekToFrame(target);
-        setStatus('Frame ' + (target + 1), 'info');
+        videoController.scrubToFrame(target);
+        setStatus('Frame ' + (target + 1).toLocaleString('en-US'), 'info');
     }
 }
 
@@ -2550,16 +3902,17 @@ export function seekToLabeledFrame(direction) {
         input.select();
 
         function commit() {
-            var raw = input.value.trim();
+            // The readout shows "1,234", so accept it typed back that way.
+            var raw = input.value.trim().replace(/[,\s]/g, '');
             var num = parseInt(raw, 10);
             if (!isNaN(num) && num >= 1 && num <= state.totalFrames) {
                 if (videoController) videoController.seekToFrame(num - 1);
             }
-            frameEl.textContent = state.currentFrame + 1;
+            showReadoutFrame(state.currentFrame);
         }
 
         function cancel() {
-            frameEl.textContent = state.currentFrame + 1;
+            showReadoutFrame(state.currentFrame);
         }
 
         input.addEventListener('keydown', function (ev) {
@@ -2605,6 +3958,8 @@ export function seekToLabeledFrame(direction) {
                 }
             }
             fpsEl.textContent = (state.fps || 30).toFixed(1) + ' fps';
+            refreshReadoutTotals();   // the times are frame / fps
+            if (state.trailSeconds > 0) drawAllOverlays(state.currentFrame);   // trail frames are seconds × fps
         }
 
         function cancel() {
@@ -2674,7 +4029,8 @@ state.speedMultiplier = 1.0;
 
         var presets = document.createElement('div');
         presets.className = 'speed-presets';
-        [1.0, 1.25, 1.5, 2.0, 3.0].forEach(function (val) {
+        // 0.25x / 0.5x for stepping through fast motion (#138).
+        [0.25, 0.5, 1.0, 1.25, 1.5, 2.0, 3.0].forEach(function (val) {
             var btn = document.createElement('button');
             btn.textContent = val.toFixed(val % 1 === 0 ? 1 : 2);
             if (Math.abs(state.speedMultiplier - val) < 0.01) btn.classList.add('active');

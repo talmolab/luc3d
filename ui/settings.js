@@ -17,6 +17,8 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
+import { shouldIgnoreShortcut } from './keyboard-target.js';
+
 const STORAGE_KEY = 'lucid.settings.v1';
 
 const DEFAULTS = {
@@ -38,7 +40,7 @@ const DEFAULT_CAMERA_WEIGHT = 1;
 // Catalog of every shortcut. `binding` is a "+"-joined accelerator string for
 // dispatched entries (modifier tokens: Mod = Ctrl-or-Cmd, Ctrl, Cmd/Meta, Shift,
 // Alt/Option/Opt; last token is the key), or a free-form display string for
-// fixed reference entries (e.g. "← / →", "1 – 9").
+// fixed reference entries (e.g. "← / →", "Alt+1 – 9").
 const ACTION_CATALOG = [
     // --- File ---
     { id: 'save', label: 'Save project', category: 'File', binding: 'Mod+S', editable: false, dispatched: false },
@@ -69,25 +71,58 @@ const ACTION_CATALOG = [
     { id: 'qcRun', label: 'Run QC (current frame)', category: 'Editing', binding: 'q', editable: true, dispatched: true },
     { id: 'qcNextIssue', label: 'Next QC-flagged frame', category: 'Navigation', binding: 'Shift+q', editable: true, dispatched: true },
     { id: 'qcPrevIssue', label: 'Previous QC-flagged frame', category: 'Navigation', binding: 'Opt+q', editable: true, dispatched: true },
+    // Mouse gestures, listed so they are discoverable. They have no key to
+    // rebind, so they are reference-only (`editable`/`dispatched` false) and
+    // their handlers live in `ui/interaction.js`.
+    { id: 'moveInstance', label: 'Move whole instance (drag a node)', category: 'Editing', binding: 'Alt+Drag', editable: false, dispatched: false },
+    { id: 'rotateInstance', label: 'Rotate instance about the node under the cursor', category: 'Editing', binding: 'Alt+Wheel', editable: false, dispatched: false },
+    // As in SLEAP 1.6.5 (ui/pose-copy.js): Ctrl+click, Cmd+click on a Mac,
+    // where Ctrl+click is the right-click that hides / shows a node.
+    { id: 'copyPose', label: 'Copy the pose under the cursor (drag to place it)', category: 'Editing', binding: 'Mod+Click', editable: false, dispatched: false },
+
+    // --- Selection (as in SLEAP 1.6.5; ui/pose-pick.js) ---
+    // In the view under the pointer, else the active one: N picks the Nth pose
+    // drawn there (grouped poses first, then ungrouped), ` the next one,
+    // wrapping from the last to the first.
+    { id: 'selectPose1', label: 'Select pose 1 in the view', category: 'Selection', binding: '1', editable: true, dispatched: true },
+    { id: 'selectPose2', label: 'Select pose 2 in the view', category: 'Selection', binding: '2', editable: true, dispatched: true },
+    { id: 'selectPose3', label: 'Select pose 3 in the view', category: 'Selection', binding: '3', editable: true, dispatched: true },
+    { id: 'selectPose4', label: 'Select pose 4 in the view', category: 'Selection', binding: '4', editable: true, dispatched: true },
+    { id: 'selectPose5', label: 'Select pose 5 in the view', category: 'Selection', binding: '5', editable: true, dispatched: true },
+    { id: 'selectPose6', label: 'Select pose 6 in the view', category: 'Selection', binding: '6', editable: true, dispatched: true },
+    { id: 'selectPose7', label: 'Select pose 7 in the view', category: 'Selection', binding: '7', editable: true, dispatched: true },
+    { id: 'selectPose8', label: 'Select pose 8 in the view', category: 'Selection', binding: '8', editable: true, dispatched: true },
+    { id: 'selectPose9', label: 'Select pose 9 in the view', category: 'Selection', binding: '9', editable: true, dispatched: true },
+    { id: 'selectNextPose', label: 'Select the next pose in the view', category: 'Selection', binding: '`', editable: true, dispatched: true },
 
     // --- Identity & Tracks (select a group first) ---
-    { id: 'assignIdentity', label: 'Assign identity 1–9 to selection', category: 'Identity & Tracks', binding: '1 – 9', editable: false, dispatched: false },
+    // luc3d #172: an identity switch SWAPS the two identities from the current
+    // frame to the end of the timeline, in every view — keep this label honest.
+    // Alt (Option on a Mac), because the bare digits pick poses as in SLEAP.
+    { id: 'assignIdentity', label: 'Assign identity 1–9 (swaps to end of timeline; Alt is Option on a Mac)', category: 'Identity & Tracks', binding: 'Alt+1 – 9', editable: false, dispatched: false },
     { id: 'assignTrack', label: 'Assign track 1–9 (propagates)', category: 'Identity & Tracks', binding: 'Shift+1 – 9', editable: false, dispatched: false },
 
     // --- View ---
     { id: 'toggleInfoPanel', label: 'Toggle info panel', category: 'View', binding: 'i', editable: true, dispatched: true },
     { id: 'toggle3D', label: 'Toggle 3D viewport', category: 'View', binding: '\\', editable: true, dispatched: true },
     { id: 'toggleTimeline', label: 'Collapse / show timeline', category: 'View', binding: 'Mod+J', editable: false, dispatched: false },
-    { id: 'cycleViewMode', label: 'Cycle single-view mode', category: 'View', binding: 'v', editable: true, dispatched: true },
+    { id: 'singleViewMode', label: 'Single-view (solo) mode', category: 'View', binding: 'v', editable: true, dispatched: true },
+    { id: 'soloCycleView', label: 'Previous / next view (single-view mode)', category: 'View', binding: '↑ / ↓', editable: false, dispatched: false },
     { id: 'gridMode', label: 'Grid view', category: 'View', binding: 'g', editable: true, dispatched: true },
     { id: 'zoomIn', label: 'Zoom in videos', category: 'View', binding: '+ / =', editable: false, dispatched: false },
     { id: 'zoomOut', label: 'Zoom out videos', category: 'View', binding: '− / _', editable: false, dispatched: false },
     { id: 'zoomReset', label: 'Reset video zoom', category: 'View', binding: '0', editable: false, dispatched: false },
+    { id: 'zoomResetView', label: 'Reset the zoom of the view clicked (Alt is Option on a Mac)', category: 'View', binding: 'Alt+Double-click', editable: false, dispatched: false },
+    { id: 'nativeResolution', label: 'Native video resolution (1:1) on / off', category: 'View', binding: 'Shift+0', editable: false, dispatched: false },
     { id: 'rotateVideo', label: 'Rotate active video (hold)', category: 'View', binding: 'Shift+R + ← / →', editable: false, dispatched: false },
     { id: 'toggleUser', label: 'Toggle User keypoints', category: 'View', binding: 'u', editable: true, dispatched: true },
-    { id: 'togglePredicted', label: 'Toggle Predicted keypoints', category: 'View', binding: 'p', editable: true, dispatched: true },
+    { id: 'togglePredicted', label: 'Toggle Predictions', category: 'View', binding: 'p', editable: true, dispatched: true },
     { id: 'toggleReproj', label: 'Toggle Reprojections', category: 'View', binding: 'r', editable: true, dispatched: true },
     { id: 'toggleErrors', label: 'Toggle Errors', category: 'View', binding: 'e', editable: true, dispatched: true },
+    { id: 'toggleOutlines', label: 'Toggle Animal Outlines', category: 'View', binding: 'o', editable: true, dispatched: true },
+    { id: 'flagOutline', label: 'Flag the Outline Under the Pointer', category: 'View', binding: 'Shift+o', editable: true, dispatched: true },
+    { id: 'outlineBrush', label: 'Outline Brush (hold left to draw, right to erase)', category: 'View', binding: 'b', editable: true, dispatched: true },
+    { id: 'definePlanes', label: 'Toggle Defining Plane Mode', category: 'View', binding: 'Mod+Shift+P', editable: true, dispatched: true },
 
     // --- Help ---
     { id: 'showHotkeys', label: 'Show keyboard shortcuts help', category: 'Help', binding: '?', editable: true, dispatched: true },
@@ -101,22 +136,44 @@ const _handlers = new Map();
 
 let _settings = loadSettings();
 
+// The stored settings object (the localStorage JSON's shape), with every part
+// checked: anything missing or malformed falls back to its default.
+function settingsFromParsed(parsed) {
+    return {
+        triangulationMethod: parsed.triangulationMethod === 'ba' ? 'ba' : 'dlt',
+        keybindings: (parsed.keybindings && typeof parsed.keybindings === 'object') ? parsed.keybindings : {},
+        nodeWeights: (parsed.nodeWeights && typeof parsed.nodeWeights === 'object') ? parsed.nodeWeights : {},
+        cameraWeights: (parsed.cameraWeights && typeof parsed.cameraWeights === 'object') ? parsed.cameraWeights : {},
+        trackingThresholds: (parsed.trackingThresholds && typeof parsed.trackingThresholds === 'object') ? parsed.trackingThresholds : {},
+        smoothingParams: (parsed.smoothingParams && typeof parsed.smoothingParams === 'object') ? parsed.smoothingParams : {},
+    };
+}
+
 function loadSettings() {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            return {
-                triangulationMethod: parsed.triangulationMethod === 'ba' ? 'ba' : 'dlt',
-                keybindings: (parsed.keybindings && typeof parsed.keybindings === 'object') ? parsed.keybindings : {},
-                nodeWeights: (parsed.nodeWeights && typeof parsed.nodeWeights === 'object') ? parsed.nodeWeights : {},
-                cameraWeights: (parsed.cameraWeights && typeof parsed.cameraWeights === 'object') ? parsed.cameraWeights : {},
-                trackingThresholds: (parsed.trackingThresholds && typeof parsed.trackingThresholds === 'object') ? parsed.trackingThresholds : {},
-            };
-        }
+        if (raw) return settingsFromParsed(JSON.parse(raw));
     } catch (e) { /* corrupt/blocked storage — fall back to defaults */ }
-    return { triangulationMethod: DEFAULTS.triangulationMethod, keybindings: {}, nodeWeights: {}, cameraWeights: {}, trackingThresholds: {} };
+    return {
+        triangulationMethod: DEFAULTS.triangulationMethod, keybindings: {},
+        nodeWeights: {}, cameraWeights: {}, trackingThresholds: {}, smoothingParams: {},
+    };
 }
+
+/**
+ * Replace the settings in effect with `obj` — the same JSON the app keeps in
+ * localStorage (`triangulationMethod`, `nodeWeights`, `cameraWeights`,
+ * `trackingThresholds`, ...), read with the same checks — WITHOUT storing it.
+ * For the command-line LUCID (cli/track.mjs `--settings`), which has no
+ * storage; every getter below then answers from it, clamped as usual.
+ * @param {Object|null} obj  null = the defaults
+ */
+export function useSettingsSnapshot(obj) {
+    _settings = settingsFromParsed(obj && typeof obj === 'object' ? obj : {});
+}
+
+/** The key the app stores its settings under (the JSON `useSettingsSnapshot` reads). */
+export const SETTINGS_STORAGE_KEY = STORAGE_KEY;
 
 function persist() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(_settings)); } catch (e) { /* ignore */ }
@@ -128,9 +185,22 @@ export function getDefaultTriangulationMethod() {
     return _settings.triangulationMethod === 'ba' ? 'ba' : 'dlt';
 }
 
+// Listeners told when the default changes — the toolbar's Triangulate buttons
+// show it (#138). A listener that throws must not stop the others or the save.
+var _methodListeners = [];
+
+export function onDefaultTriangulationMethodChange(fn) {
+    if (typeof fn === 'function') _methodListeners.push(fn);
+}
+
 export function setDefaultTriangulationMethod(method) {
+    var prev = getDefaultTriangulationMethod();
     _settings.triangulationMethod = method === 'ba' ? 'ba' : 'dlt';
     persist();
+    if (_settings.triangulationMethod === prev) return;
+    for (var i = 0; i < _methodListeners.length; i++) {
+        try { _methodListeners[i](_settings.triangulationMethod); } catch (e) { /* ignore */ }
+    }
 }
 
 // --- Node weights ----------------------------------------------------------
@@ -162,7 +232,7 @@ export function getNodeWeights() {
 }
 
 // Resolve a parallel weight array for an ordered list of node names — the form
-// the tracker consumes (indexed to match Instance.points). Unknown/invalid
+// the tracker consumes (indexed to match the skeleton's nodes). Unknown/invalid
 // entries fall back to DEFAULT_NODE_WEIGHT. Returns null for a non-array input.
 export function getNodeWeightArray(nodeNames) {
     if (!Array.isArray(nodeNames)) return null;
@@ -182,6 +252,13 @@ export function setNodeWeights(map) {
     }
     _settings.nodeWeights = next;
     persist();
+}
+
+// Commit SOME nodes' weights (Track All's first-use dialog, Track Frame Range),
+// keeping every other stored override: weights are keyed by node name per
+// browser, so another skeleton's must survive an edit to this one's.
+export function updateNodeWeights(map) {
+    setNodeWeights(Object.assign(getNodeWeights(), map || {}));
 }
 
 // --- Camera tracking inclusion ---------------------------------------------
@@ -300,6 +377,11 @@ const TRACKING_THRESHOLDS = [
         min: 0, max: 1, step: 0.05,
         desc: 'Detection-pool filter: drop instances whose detection score is below this value (only applies when per-instance scores are available). 0 = off; the sleap-3d reference used 0.85.',
     },
+    {
+        id: 'filterMinMeanNodeScore', label: 'Min mean node score (filter)', default: 0,
+        min: 0, max: 1, step: 0.05,
+        desc: 'Detection-pool filter: drop predictions whose mean node score is below this value — the average of the model\'s per-node scores over every node of the skeleton, a missing node counting as 0 (sleap-nn\'s "mean node score"). Applies only to predictions that carry node scores. 0 = off.',
+    },
     // --- CrossViewTracker engine (pose/cross-view-tracker.js) ---
     {
         id: 'corr2dWeight', label: '2D correspondence weight', default: 1,
@@ -317,9 +399,9 @@ const TRACKING_THRESHOLDS = [
         desc: 'Normalizer for the 2D displacement term of the cross-view tracker (velocity_threshold, normalized image units). Bench value 10.',
     },
     {
-        id: 'distanceThreshold', label: 'Distance threshold (mm)', default: 50,
+        id: 'distanceThreshold', label: 'Distance threshold (mm)', default: 25,
         min: 0.1, max: 1000, step: 1,
-        desc: 'Normalizer for the 3D point-to-ray term of the cross-view tracker (distance_threshold, world units/mm). Bench value 50.',
+        desc: 'Normalizer for the 3D point-to-ray term of the cross-view tracker (distance_threshold, world units/mm). 25 = the validated stale-anchor-fix value (was 50); tightening it alongside `stale` measurably cuts sustained ID switches (figs/fig8-bench, 2026-08-14).',
     },
     {
         id: 'timePenalty', label: 'Time penalty', default: 0.1,
@@ -327,9 +409,84 @@ const TRACKING_THRESHOLDS = [
         desc: 'Exponential decay exp(-time_penalty·Δt) applied over frame gaps in the cross-view tracker (time_penalty). Bench value 0.1.',
     },
     {
-        id: 'reprojErrorThreshold', label: 'Reprojection error threshold (px)', default: 0,
+        id: 'stale', label: 'Stale detection eviction (frames)', default: 20,
         min: 0, max: 500, step: 1,
-        desc: 'Robust triangulation: after an initial 3D solve, drop any 2D node whose reprojection error in a view exceeds this many pixels, then re-triangulate that node from the remaining reliable views. A node left with fewer than 2 reliable views is dropped from 3D. 0 = disabled (use all views). Views excluded in the Camera Views panel never contribute to triangulation regardless.',
+        desc: 'The stale-anchor fix (pose/cross-view-tracker.js, 2026-08-14): evict a target\'s per-camera detection once it is older than this many frames, before that frame\'s matching runs, so a target cannot be re-triangulated from one fresh view fused with several ancient ones after an occlusion. 0 = off (reproduces the pre-fix, unbounded-staleness reference behavior). Validated default 20; measured to cut sustained ID switches roughly in half to 5x on both benchmark corpora when paired with a lower distance threshold.',
+    },
+    {
+        id: 'matchGate', label: 'Reject negative matches (gate)', default: 0,
+        min: 0, max: 1, step: 1, kind: 'toggle',     // an on/off switch in the wizard (stored as 1 / 0)
+        desc: 'The match gate (pose/cross-view-tracker.js, 2026-10-03). On: a tracked target only takes a detection it scores positively on (roughly, within the distance threshold of where it is), instead of being forced onto whatever is left. Stops a spare target and an extra detection (e.g. a reflection) from trading a correct match away. Targets lost for longer than the stale window still re-acquire ungated. Off (the default): the pre-gate forced assignment — on proofread benchmarks the gate helped SLAP but gave about 6x the ID switches on Mouse-Dyad-10M and 10x on s-DANNCE (#285).',
+    },
+    {
+        id: 'maxPenalty', label: 'Cap a far node\'s 3D penalty (x 3D weight)', default: 0,
+        min: 0, max: 100, step: 0.5,
+        desc: 'A node\'s 3D matching penalty is never below this many times the 3D correspondence weight, so a node the 2D model put in the wrong place (it triangulates far from the animal, often metres away) counts the same however far off it is, instead of deciding the match alone. 4 = flat beyond 5 x the distance threshold (125 mm at 25). 0 = off (no cap). Opt-in: on 22 proofread SLAP sessions it and the reprojection check below together halved the lasting ID switches, but on the 5-mouse recording they added some (ported from olinesn/campy#85).',
+    },
+    {
+        id: 'matchReproj', label: 'Match against views that agree (px)', default: 0,
+        min: 0, max: 500, step: 1,
+        desc: 'Each animal\'s 3D that the next frame is matched against keeps only the nodes whose views agree within this many pixels: a node over it loses its worst view (down to 2), then is dropped. The 3D written to the groups is unchanged. 20 = the value tried with the cap above. 0 = off. Makes Track All about 60% slower.',
+    },
+    {
+        id: 'autoSwitchCheck', label: 'Check ID switches after tracking (body size)', default: 1,
+        min: 0, max: 1, step: 1, kind: 'toggle',     // an on/off switch in the wizard (stored as 1 / 0)
+        desc: 'After Track All or Track Frame Range, flag contacts after which each animal\'s body size matches the other\'s before better than its own (Tracks ▸ Check ID Switches; pose/id-switch-check.js). Checks every tracked frame in the session (needs at least 60 s of tracking). Results are marked on the seekbar and listed in the ID Switches tab, which opens only when a possible switch is found.',
+    },
+    {
+        id: 'autoImageSwitchCheck', label: 'Check ID switches after tracking (image detection)', default: 0,
+        min: 0, max: 1, step: 1, kind: 'toggle',     // an on/off switch in the wizard (stored as 1 / 0)
+        desc: 'After Track All or Track Frame Range, also check close encounters by APPEARANCE: crops of each animal in every camera are embedded with an image model on the GPU (Tracks ▸ Check ID Switches (Images)). Catches animals of similar size that look different (e.g. coat colour), which the size check cannot. Slow — minutes for a long recording — and needs the videos loaded; the model (~43 MB) downloads on first use. Without a GPU (WebGPU) it still runs, on the CPU: about 15x slower, so a long recording can take hours.',
+    },
+    {
+        // A new id, not 'imageCheckThreshold': the score's scale changed (2026-10-09, -4..+4 instead of summed
+        // log-probabilities), and an old saved -25 would otherwise be clamped to -4 and flag almost nothing.
+        id: 'imageChangeThreshold', label: 'Image check: flag threshold', default: -1.2,
+        min: -4, max: 0, step: 0.1,
+        desc: 'A contact is a possible switch when its score falls below this. The score compares how each animal looks just before and just after the contact: about +2 means each still looks like itself, about -2 that they look like each other, near 0 that they cannot be told apart there. Closer to 0 catches more but flags more clean contacts: over 24 proofread or tail-marked recordings (4 h 30 min), -1.2 caught 22 label changes with no false mark; -1 caught the same 22 with 2; -0.8 with 3. On 193 held-out single-camera recordings, -1.2 caught 31 with none.',
+    },
+    {
+        id: 'imageCheckHz', label: 'Image check: crops per second', default: 2,
+        min: 0.5, max: 15, step: 0.5,
+        desc: 'How many frames per second the image ID-switch check crops and embeds, per animal and camera. Higher catches more but takes proportionally longer (2 = ~10 min for 30 min of 5 animals x 8 cameras, 3 views each, on an M-series Mac).',
+    },
+    {
+        id: 'imageCheckBackgroundHz', label: 'Image check: crops per second away from contacts', default: 0.1,
+        min: 0, max: 15, step: 0.05,
+        desc: 'The image check embeds every sample its scoring reads — up to 10 s either side of each contact, at the crops-per-second rate — and elsewhere only this many per second, placed where the video is cheapest to decode; it learns what tells the animals apart from both. Lower is faster. On 24 test recordings 0.1 flagged exactly the contacts that embedding everything flags. At or above the crops-per-second rate every sample is embedded (as before).',
+    },
+    {
+        id: 'imageCheckMaxViews', label: 'Image check: views per animal', default: 3,
+        min: 0, max: 16, step: 1,
+        desc: 'Embed only each animal\'s N views where it appears largest (0 = every view it is visible in). The model is the slow part, so time scales with this: 3 views ran 2.5x faster than all 8 with the same accuracy; 2 starts to cost accuracy.',
+    },
+    {
+        // A whole percentage (1-100). New ids, as each time the scale changed (the unreleased
+        // imageCheckMaxGpu/Cpu were 10-100, then imageCheckGpuTime/CpuCores 0.10-1.00), so a value saved on
+        // an earlier scale is never read on this one — a stored 0.5 would otherwise become 1%.
+        // 100 (uncapped) by default: on real data (M5 MacBook Pro, 2026-10-30) the uncapped check, GPU or CPU,
+        // dropped no frame of a 1080p60 YouTube video playing beside it — see MODULES.md ui/image-embedder.js.
+        id: 'imageCheckGpuTimePct', label: 'Image check: GPU time (%)', default: 100,
+        min: 1, max: 100, step: 1,
+        desc: 'The share of time the image check may use the GPU (or WebNN device); the rest is left for other apps.',
+        tip: 'Fraction of GPU time to run image check, idling the remaining time.',
+    },
+    {
+        // a new id again: the unreleased imageCheckCpuCoresPct capped the thread count, not the time
+        id: 'imageCheckCpuTimePct', label: 'Image check: CPU time (%)', default: 100,
+        min: 1, max: 100, step: 1,
+        desc: 'The share of time each of the image check\'s CPU threads may run; the rest is left for other apps.',
+        tip: 'Fraction of CPU time to run image check, idling the remaining time.',
+    },
+    {
+        id: 'imageCheckWebNN', label: 'Image check: try WebNN (experimental)', default: 0,
+        min: 0, max: 1, step: 1, kind: 'toggle',     // an on/off switch in the wizard (stored as 1 / 0)
+        desc: 'Also try the browser\'s WebNN API, which on Windows can use NVIDIA tensor cores (Chrome: enable chrome://flags/#web-machine-learning-neural-network). The first frames are embedded both ways; WebNN is kept only if it is faster and its embeddings match the calibrated WebGPU model. "About these flags" in the ID Switches tab says which was used. On macOS (Chrome 154) it measured ~10x slower, CPU only, so the trial keeps WebGPU there.',
+    },
+    {
+        id: 'reprojErrorThreshold', label: 'Reprojection error threshold (px)', default: 0,
+        min: 0, max: 640, step: 1,
+        desc: 'Robust triangulation: after the 3D solve, if a node\'s reprojection error in any view (the distance on that view\'s 2D image between the prediction and the reprojection) is over this many pixels, the view that misses by most is dropped for that node and the node is re-triangulated from the rest; this repeats while more than 2 views are left. A node whose last 2 views still miss by more gets no 3D point. 100 to 15 px is the recommended range: lower can drop good views too. 0 = disabled (use all views). Views excluded in the Camera Views panel never contribute to triangulation regardless. Settings ▸ Triangulation Wizard draws it.',
     },
 ];
 
@@ -342,10 +499,24 @@ TRACKING_THRESHOLDS.forEach(function (t) { _thrById.set(t.id, t); });
 // and are intentionally hidden from the UI; they still resolve to their defaults
 // for the benchmark harness.
 const WIZARD_THRESHOLD_IDS = new Set([
-    'filterMinVisibleNodes', 'filterMinInstanceScore',
+    'filterMinVisibleNodes', 'filterMinInstanceScore', 'filterMinMeanNodeScore',
     'corr2dWeight', 'corr3dWeight', 'velocityThreshold', 'distanceThreshold', 'timePenalty',
+    'stale', 'matchGate', 'maxPenalty', 'matchReproj',
+    'autoSwitchCheck', 'autoImageSwitchCheck', 'imageChangeThreshold', 'imageCheckHz', 'imageCheckBackgroundHz', 'imageCheckMaxViews',
+    'imageCheckGpuTimePct', 'imageCheckCpuTimePct', 'imageCheckWebNN',
     'reprojErrorThreshold',
 ]);
+
+/**
+ * The Tracking Wizard settings shown in its own "ID Switches" section rather than
+ * under Tracking Thresholds, in this order: the two after-tracking checks, then the
+ * image check's options. They configure the checks run AFTER tracking, not the
+ * tracker's matching.
+ */
+export const ID_SWITCH_SETTING_IDS = [
+    'autoSwitchCheck', 'autoImageSwitchCheck', 'imageChangeThreshold', 'imageCheckHz', 'imageCheckBackgroundHz',
+    'imageCheckMaxViews', 'imageCheckGpuTimePct', 'imageCheckCpuTimePct', 'imageCheckWebNN',
+];
 
 // Clamp a value to a threshold's [min, max] range, or null if not a number.
 function clampThreshold(def, v) {
@@ -365,7 +536,8 @@ export function getTrackingThresholdDefs() {
         return {
             id: t.id, label: t.label, default: t.default,
             value: getTrackingThreshold(t.id),
-            min: t.min, max: t.max, step: t.step, desc: t.desc,
+            min: t.min, max: t.max, step: t.step, desc: t.desc, kind: t.kind || 'number',
+            tip: t.tip || '',
         };
     });
 }
@@ -387,6 +559,128 @@ export function getTrackingThresholds() {
     return out;
 }
 
+// --- Temporal Smoothing (luc3d #134) ---------------------------------------
+//
+// Hyperparameters for `pose/temporal-smoothing.js`, surfaced in Settings ▸
+// Temporal Smoothing. Deliberately a SEPARATE catalog from TRACKING_THRESHOLDS
+// rather than more entries in it: these are post-triangulation filter
+// parameters, not cross-view tracker knobs, and the Tracking Wizard's
+// "Tracking Thresholds" section renders every threshold the catalog exposes.
+//
+// Note the `smooth*` prefix rather than `filter*`. `filter` is already taken in
+// this file for DETECTION filtering (`filterMinVisibleNodes`,
+// `filterMinInstanceScore`), so a `filter*` smoothing parameter would read as
+// one of those.
+//
+// Both kernels default to 0 = off, matching `reprojErrorThreshold`: shipping
+// this must not change the 3D of any existing project until someone asks for it.
+//
+// `method` says which method a parameter belongs to ('windows' | 'adaptive');
+// the panel shows only the chosen method's. `smoothingMethod` is a choice stored
+// as a number (0 = median + Gaussian, 1 = adaptive; `resolveSmoothingParams`),
+// one or the other. The default is Adaptive, which smooths on the first click
+// with nothing to set, also for someone whose median or Gaussian window is
+// stored (those stay, for when Median + Gaussian is picked). A new id, not the
+// PR previews' `smoothMethod`: a choice saved there (an Apply while those
+// previews kept stored windows on the windows method) is never read.
+export const SMOOTH_METHOD_CHOICES = [
+    { value: 1, label: 'Adaptive' },
+    { value: 0, label: 'Median + Gaussian' },
+];
+export const SMOOTHING_PARAMS = [
+    {
+        id: 'smoothingMethod', label: 'Method', default: 1,
+        min: 0, max: 1, step: 1, kind: 'choice', options: SMOOTH_METHOD_CHOICES,
+        desc: 'One or the other runs, never both. Adaptive (3D adaptive temporal averaging, the default): each node\'s window, per frame, grows while its next 3D point lies within the gate of this one (judged by both points\' uncertainty, from their camera views) and is cut symmetric, then the points are averaged, the more certain ones counting more. Long windows on a still node, a frame or two in fast motion, and no window across a jump (an ID swap) or a gap. On 60 fps mice it never made the 3D worse and halved frame-to-frame jitter. Median + Gaussian: fixed windows you set, the same for every node and frame, a median first, then a Gaussian.',
+    },
+    {
+        id: 'smoothAtaK', label: 'Gate (standard deviations)', default: 3, method: 'adaptive',
+        min: 0.5, max: 10, step: 0.5,
+        desc: 'A frame joins the window while its 3D point is within this many standard deviations of the current frame\'s, under both points\' covariance (from each point\'s views and reprojection errors). Wider lets more frames in, smoothing still nodes more, but also averages across smaller jumps: at 1 mm of noise, 3 stops at swaps over about 4 mm. Pure noise fails the gate by chance 2.9% of the time at 3, 26% at 2.',
+    },
+    {
+        id: 'smoothAtaHmax', label: 'Longest half-window (frames)', default: 15, method: 'adaptive',
+        min: 0, max: 100, step: 1,
+        desc: 'A window reaches at most this many frames each way, so at most 2 x this + 1 frames are averaged (15: 31 frames, half a second at 60 fps). Only a still node gets that long. 0 = off.',
+    },
+    {
+        id: 'smoothMedianWindow', label: 'Median window (frames)', default: 0, method: 'windows',
+        min: 0, max: 101, step: 2,
+        desc: 'Stage 1, over time. Replaces each node\'s x, y and z with that node\'s median over this many frames, which removes one-frame spikes without averaging. Coerced to the next odd value so the window stays centered on the frame being written. 0 = off. Note that a median filter erases any feature narrower than about half the window, so keep it short for fast motion.',
+    },
+    {
+        id: 'smoothGaussianWindow', label: 'Gaussian window (frames)', default: 0, method: 'windows',
+        min: 0, max: 101, step: 2,
+        desc: 'Stage 2, over time, applied to the median\'s output. A weighted average of each node\'s x, y and z over this many frames, with sigma = (window-1)/6, so the window spans +/-3 sigma and the current frame counts most. Removes broadband jitter. 3 barely changes anything (each frame keeps about 98% of its own value); 5 is the smallest window that smooths. Coerced to the next odd value. 0 = off.',
+    },
+    {
+        id: 'smoothMaxGap', label: 'Max gap to smooth across (frames)', default: 5, method: 'windows',
+        min: 0, max: 1000, step: 1,
+        desc: 'An absence longer than this splits the trajectory into separate segments, and no window ever spans the break. This is what stops a filter from drawing a straight line through an occlusion or through the frames where the animal left. Shorter absences stay inside a segment as holes, which the filter skips over. Missing points are never filled in either case.',
+    },
+    {
+        id: 'smoothMinSegment', label: 'Minimum segment length (frames)', default: 5, method: 'windows',
+        min: 1, max: 1000, step: 1,
+        desc: 'A segment shorter than this is left untouched rather than smoothed from too few samples. The analogue of aniposelib\'s refusal to optimize below 20 finite 3D points.',
+    },
+];
+
+const _smoothById = new Map();
+SMOOTHING_PARAMS.forEach(function (p) { _smoothById.set(p.id, p); });
+
+// Catalog snapshot for the Temporal Smoothing panel, effective values resolved.
+export function getSmoothingParamDefs() {
+    return SMOOTHING_PARAMS.map(function (p) {
+        return {
+            id: p.id, label: p.label, default: p.default,
+            value: getSmoothingParam(p.id),
+            min: p.min, max: p.max, step: p.step, desc: p.desc,
+            kind: p.kind || 'number', options: p.options || null, method: p.method || null,
+        };
+    });
+}
+
+// Effective value for one smoothing parameter.
+export function getSmoothingParam(id) {
+    var def = _smoothById.get(id);
+    if (!def) return null;
+    var v = clampThreshold(def, _settings.smoothingParams[id]);
+    return v == null ? def.default : v;
+}
+
+// Effective values as an { id: value } map — the form `smoothSession` reads.
+export function getSmoothingParams() {
+    var out = {};
+    SMOOTHING_PARAMS.forEach(function (p) { out[p.id] = getSmoothingParam(p.id); });
+    return out;
+}
+
+// Commit an { id: value } override map (from the Temporal Smoothing panel's
+// Apply). Clamped to range; entries equal to the default are dropped.
+export function setSmoothingParams(map) {
+    var next = {};
+    if (map && typeof map === 'object') {
+        Object.keys(map).forEach(function (id) {
+            var def = _smoothById.get(id);
+            if (!def) return;
+            var v = clampThreshold(def, map[id]);
+            if (v != null && v !== def.default) next[id] = v;
+        });
+    }
+    _settings.smoothingParams = next;
+    persist();
+    for (var i = 0; i < _smoothingListeners.length; i++) {
+        try { _smoothingListeners[i](); } catch (e) { /* ignore */ }
+    }
+}
+
+// Called after every `setSmoothingParams` (the Smooth menu's Method follows
+// Settings ▸ Temporal Smoothing's Apply).
+const _smoothingListeners = [];
+export function onSmoothingParamsChange(fn) {
+    if (typeof fn === 'function') _smoothingListeners.push(fn);
+}
+
 // Commit an { id: value } override map (from the Tracking Wizard's Apply button).
 // Values are clamped to each threshold's range; entries equal to the default are
 // dropped so the stored set stays minimal.
@@ -402,6 +696,24 @@ export function setTrackingThresholds(map) {
     }
     _settings.trackingThresholds = next;
     persist();
+    for (var i = 0; i < _thresholdListeners.length; i++) {
+        try { _thresholdListeners[i](); } catch (e) { /* ignore */ }
+    }
+}
+
+// Told after every commit of the thresholds, so a control outside Settings can
+// show them (the Triangulate menu's Reprojection error field). A listener that
+// throws must not stop the others.
+var _thresholdListeners = [];
+
+export function onTrackingThresholdsChange(fn) {
+    if (typeof fn === 'function') _thresholdListeners.push(fn);
+}
+
+// Commit SOME thresholds (Track All's first-use dialog: the image check's
+// settings), keeping every other stored override.
+export function updateTrackingThresholds(map) {
+    setTrackingThresholds(Object.assign({}, _settings.trackingThresholds, map || {}));
 }
 
 // --- Keyboard catalog ------------------------------------------------------
@@ -534,8 +846,7 @@ function _now() {
 // action handled the event (single-chord bindings fire immediately).
 export function dispatchEvent(e) {
     if (!e) return false;
-    const t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return false;
+    if (shouldIgnoreShortcut(e)) return false;
     if (isModifierKey(e.key)) return false; // wait for the real key in a chord
 
     const now = _now();
@@ -600,7 +911,7 @@ function isAppleDevice() {
 // Prettify a binding string for display: render the platform-appropriate
 // modifier for the `Mod` token (Cmd on Apple devices, Ctrl elsewhere), uppercase
 // a bare single letter, and join multi-key sequences with a space. Free-form
-// reference strings (e.g. "← / →", "1 – 9") pass through unchanged because the
+// reference strings (e.g. "← / →", "Alt+1 – 9") pass through unchanged because the
 // per-token formatting is idempotent on them.
 export function formatBinding(str) {
     if (!str) return '';

@@ -6,7 +6,10 @@
 // CSS based on cursor delta.
 
 import { viewport3d, timeline } from './app-state.js';
-import { syncTimelineToggleButton, updateInfoPanelToggleBtn, toggleInfoPanel } from './ui-wiring.js';
+import {
+    syncTimelineToggleButton, updateInfoPanelToggleBtn, toggleInfoPanel,
+    update3DViewportToggleBtn, toggle3DViewport,
+} from './ui-wiring.js';
 
 
 // ============================================
@@ -123,6 +126,7 @@ export function setupSplitHandles() {
         handle1.classList.toggle('hidden', vpCollapsed);
         handle2.classList.toggle('hidden', wrapperCollapsed);
         updateInfoPanelToggleBtn();
+        update3DViewportToggleBtn();
     }
 
     var observer = new MutationObserver(updateHandleVisibility);
@@ -130,6 +134,7 @@ export function setupSplitHandles() {
     observer.observe(infoPanelWrapper, { attributes: true, attributeFilter: ['class'] });
     updateHandleVisibility();
 
-    // Wire up the toggle button
+    // Wire up the toggle buttons
     document.getElementById('infoPanelToggleBtn').addEventListener('click', toggleInfoPanel);
+    document.getElementById('viewport3dToggleBtn').addEventListener('click', toggle3DViewport);
 }

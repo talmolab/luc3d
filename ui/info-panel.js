@@ -1,5 +1,5 @@
 // ui/info-panel.js — info-panel tables (videos, cameras, skeleton, sessions, frame info)
-// Pass 3d-2 extraction. Holds the panel-tab switching, every "populate" call
+// Pass 3d-2 extraction. Holds every "populate" call
 // for the right-hand info panel, the skeleton editor wiring, and the per-frame
 // instance-group / unlinked-instance tables (updateFrameInfo).
 
@@ -7,9 +7,18 @@ import {
     Skeleton, Camera, Session,
 } from '../pose/pose-data.js';
 import { getInstanceGroupsForFrame } from '../pose/triangulation.js';
-import { REPROJECTION_COLOR, getTrackColor } from './overlays.js';
+import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js';
 import { drawAllOverlays, updateFrameCounters } from './rendering.js';
 import { isInteractiveClickTarget } from './interaction.js';
+import { persistSectionState } from './section-state.js';
+import { renderRecordingInfo } from './recording-info.js';
+import { buildLazySelect } from './lazy-select.js';
+import { confirmSkeletonEdit, isSkeletonEditWarningSuppressed,
+         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js';
+import { refreshIdSwitchPanel } from './id-switch-modal.js';
+import { refreshOutlinePanel } from './outline-flags-panel.js';
+import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js';
+import { createVideoTableCounter } from './video-table-counts.js';
 import { state, timeline, interactionManager, rememberSkeleton, buildRememberedSkeleton,
          setProjectSkeleton, getProjectSkeleton } from './app-state.js';
 import { setStatus, markDirty } from '../import-export/save-load.js';
@@ -17,7 +26,7 @@ import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-
 import {
     handleLoadVideos, handleLoadCalibration, autoAssignVideosToCameras,
     createViewForVideoFile, rebuildVideoController, fitCanvasesToCells,
-    loadSingleSessionFromCache,
+    loadSingleSessionFromCache, removeVideoFile,
 } from '../loading/session-loader.js';
 
 // Circular import — these are still defined in app.js for now. They will be
@@ -27,7 +36,11 @@ import {
 // Pass 3e-1: unlinkGroup + showGroupContextMenu moved to ui-wiring.js.
 import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js';
 // Pass 3f: swapAssignTrack + propagateIdentityForward moved to identity-assignment.js.
-import { swapAssignTrack, propagateIdentityForward } from './identity-assignment.js';
+// luc3d #172: every manual identity switch routes through applyIdentitySwitch,
+// which subsumes this file's former direct propagateIdentityForward calls.
+import {
+    swapAssignTrack, applyIdentitySwitch, describeIdentitySwitch,
+} from './identity-assignment.js';
 // Pass 3h: populateSessionsPanel / populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import {
     populateSessionsPanel, populateViewStrip, populateSessionStrip,
@@ -43,7 +56,7 @@ import {
 } from './timeline-visibility.js';
 
 // ============================================
-// Inline name entry for "+ New Track" / "+ New ID"
+// Inline name entry for "+ New Track" / "+ New Identity"
 // ============================================
 
 // Replace a track/identity <select> with an inline text box so the user can
@@ -79,136 +92,6 @@ function startInlineNameEntry(selectEl, defaultName, onCommit) {
     input.addEventListener('blur', function () { finish(false); });
     input.addEventListener('click', function (e) { e.stopPropagation(); });
     input.addEventListener('mousedown', function (e) { e.stopPropagation(); });
-}
-
-// ============================================
-// Panel tab switching
-// ============================================
-
-export function setupPanelTabs() {
-    const tabBar = document.querySelector('.panel-tabs');
-    if (!tabBar) return;
-    // The real tab buttons (Instances, Visibility, Videos, …). The overflow
-    // "More" control is appended after these and excluded from the list.
-    const tabs = Array.from(tabBar.querySelectorAll('.panel-tab'));
-
-    // --- Build the "More ▾" overflow dropdown (once) -------------------
-    // Tabs that don't fit the panel's current width are demoted into this
-    // dropdown. As the panel widens, layoutPanelTabs() promotes them back
-    // into the bar one at a time — but only when the full name fits, never
-    // truncated. See styles.css `.panel-tab-more*`.
-    const moreWrap = document.createElement('div');
-    moreWrap.className = 'panel-tab-more';
-    const moreBtn = document.createElement('button');
-    moreBtn.type = 'button';
-    moreBtn.className = 'panel-tab panel-tab-more-btn';
-    moreBtn.innerHTML = 'More <span class="more-caret">▾</span>';
-    const moreMenu = document.createElement('div');
-    moreMenu.className = 'panel-tab-more-menu';
-    moreWrap.appendChild(moreBtn);
-    moreWrap.appendChild(moreMenu);
-    tabBar.appendChild(moreWrap);
-
-    moreBtn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        moreWrap.classList.toggle('open');
-    });
-    // Click anywhere else (or Esc) closes the dropdown.
-    document.addEventListener('click', function () {
-        moreWrap.classList.remove('open');
-    });
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape') moreWrap.classList.remove('open');
-    });
-
-    // --- Tab selection -------------------------------------------------
-    function selectTab(tabId) {
-        tabs.forEach(function (t) { t.classList.remove('active'); });
-        document.querySelectorAll('.panel-tab-content').forEach(function (c) {
-            c.classList.remove('active');
-        });
-        const btn = tabs.find(function (t) { return t.getAttribute('data-tab') === tabId; });
-        if (btn) btn.classList.add('active');
-        const target = document.getElementById(tabId);
-        if (target) target.classList.add('active');
-        // Re-run layout so the active-state highlight on "More" stays correct.
-        layoutPanelTabs();
-    }
-
-    tabs.forEach(function (tab) {
-        tab.addEventListener('click', function () {
-            selectTab(tab.getAttribute('data-tab'));
-        });
-    });
-
-    // --- Responsive overflow -------------------------------------------
-    function buildMoreMenu(overflow) {
-        moreMenu.innerHTML = '';
-        overflow.forEach(function (t) {
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'panel-tab-more-item';
-            item.textContent = t.textContent;
-            if (t.classList.contains('active')) item.classList.add('active');
-            item.addEventListener('click', function (e) {
-                e.stopPropagation();
-                moreWrap.classList.remove('open');
-                selectTab(t.getAttribute('data-tab'));
-            });
-            moreMenu.appendChild(item);
-        });
-    }
-
-    function layoutPanelTabs() {
-        // Reveal every tab so we can measure its natural (full-name) width.
-        tabs.forEach(function (t) { t.style.display = ''; });
-        moreWrap.style.display = 'none';
-
-        const barWidth = tabBar.clientWidth;
-        if (barWidth === 0) return; // panel hidden/collapsed — nothing to do
-        const widths = tabs.map(function (t) { return t.offsetWidth; });
-        const total = widths.reduce(function (a, b) { return a + b; }, 0);
-
-        // Everything fits — no dropdown needed.
-        if (total <= barWidth) {
-            moreWrap.classList.remove('open');
-            moreBtn.classList.remove('active');
-            return;
-        }
-
-        // Otherwise reserve room for the "More" button and greedily keep the
-        // leading tabs whose full names fit.
-        moreWrap.style.display = '';
-        const budget = barWidth - moreWrap.offsetWidth;
-        let used = 0;
-        const overflow = [];
-        tabs.forEach(function (t, i) {
-            if (used + widths[i] <= budget) {
-                used += widths[i];
-                t.style.display = '';
-            } else {
-                t.style.display = 'none';
-                overflow.push(t);
-            }
-        });
-        // Always keep at least the first tab in the bar.
-        if (overflow.length === tabs.length && tabs.length) {
-            tabs[0].style.display = '';
-            overflow.shift();
-        }
-
-        buildMoreMenu(overflow);
-        moreBtn.classList.toggle(
-            'active',
-            overflow.some(function (t) { return t.classList.contains('active'); })
-        );
-    }
-
-    // Recompute whenever the panel (and thus the tab bar) is resized.
-    if (typeof ResizeObserver !== 'undefined') {
-        new ResizeObserver(function () { layoutPanelTabs(); }).observe(tabBar);
-    }
-    layoutPanelTabs();
 }
 
 // ============================================
@@ -271,6 +154,29 @@ function buildVisToggleRow(entry, onChange, opts) {
     return row;
 }
 
+/** What the Visibility tab's Timeline lists were last built from (`populateTimelineVisibility`). */
+var _timelineVisBuilt = { session: undefined, key: null };
+
+/**
+ * Everything a row shows or acts on, for all three lists: name, on/off and
+ * swatch colour. Equal keys (for the same session) build identical rows.
+ * Exported for tests.
+ */
+export function timelineVisibilityKey(camList, trackList, idList) {
+    var parts = [];
+    function add(list) {
+        for (var i = 0; i < list.length; i++) {
+            var e = list[i];
+            parts.push(e.name, e.visible ? '1' : '0', e.color || '');
+        }
+        parts.push('');
+    }
+    add(camList);
+    add(trackList);
+    add(idList);
+    return JSON.stringify(parts);
+}
+
 /**
  * Populate the Visibility-tab Timeline section's three toggle lists:
  *   - Views  (one row per camera)
@@ -291,15 +197,38 @@ export function populateTimelineVisibility(session) {
     var hostIds = document.getElementById('visTimelineIdentities');
     if (!hostCams || !hostTracks || !hostIds) return;
 
+    var camList = session ? getCameraVisibilityList(session) : [];
+    var trackList = session ? getTrackVisibilityList(session) : [];
+    var idList = session ? getIdentityVisibilityList(session) : [];
+    var i;
+    for (i = 0; i < trackList.length; i++) {
+        // `getTrackVisibilityList` returns names in the same order as
+        // `session.tracks`, so the list index is the trackIdx that
+        // `getTrackColor` uses for its palette lookup. Mirrors what the
+        // timeline canvas itself paints next to each track row — the No ID
+        // track's gray, and the palette of the current Tracks / Identity
+        // coloring — and matches the swatch behavior already in place for
+        // identities.
+        trackList[i].color = (session.isNoIdTrack && session.isNoIdTrack(i))
+            ? NULL_ID_COLOR : getTrackColor(i, state.colorByIdentity);
+    }
+
+    // Most calls change nothing (every `updateInfoPanel` makes one): on an
+    // 8-camera project with 863 tracks the rebuild was ~6 ms each, twice at
+    // the end of a Track All. Rows that would come out the same are kept.
+    var key = timelineVisibilityKey(camList, trackList, idList);
+    if (_timelineVisBuilt.session === session && _timelineVisBuilt.key === key &&
+        hostCams.childElementCount === camList.length &&
+        hostTracks.childElementCount === trackList.length &&
+        hostIds.childElementCount === idList.length) return;
+    _timelineVisBuilt.session = session;
+    _timelineVisBuilt.key = key;
+
     hostCams.innerHTML = '';
     hostTracks.innerHTML = '';
     hostIds.innerHTML = '';
 
     if (!session) return;
-
-    var camList = getCameraVisibilityList(session);
-    var trackList = getTrackVisibilityList(session);
-    var idList = getIdentityVisibilityList(session);
 
     function refreshAfterChange() {
         if (timeline && typeof timeline.refreshTracks === 'function') {
@@ -314,9 +243,13 @@ export function populateTimelineVisibility(session) {
             catch (e) { /* non-fatal */ }
         }
         populateTimelineVisibility(session);
+        // The hidden sets are saved into the .slp
+        // (`metadata.lucid.hiddenCameras` / `hiddenTracks` / `hiddenIdentities`),
+        // so toggling one leaves the project unsaved — same rule as the
+        // brightness / contrast / rotation tables.
+        markDirty();
     }
 
-    var i;
     for (i = 0; i < camList.length; i++) {
         hostCams.appendChild(buildVisToggleRow(camList[i], function (name) {
             toggleCameraVisibility(session, name);
@@ -324,12 +257,6 @@ export function populateTimelineVisibility(session) {
         }));
     }
     for (i = 0; i < trackList.length; i++) {
-        // `getTrackVisibilityList` returns names in the same order as
-        // `session.tracks`, so the list index is the trackIdx that
-        // `getTrackColor` uses for its palette lookup. Mirrors what the
-        // timeline canvas itself paints next to each track row, and
-        // matches the swatch behavior already in place for identities.
-        trackList[i].color = getTrackColor(i);
         hostTracks.appendChild(buildVisToggleRow(trackList[i], function (name) {
             toggleTrackVisibility(session, name);
             refreshAfterChange();
@@ -347,10 +274,85 @@ export function populateTimelineVisibility(session) {
 // Videos table
 // ============================================
 
+// The Videos table row the user last clicked, held by IDENTITY rather than by
+// row index: `Load Videos` and `Remove Video` both rebuild the table, and an
+// index into the OLD table names a different video in the new one.
+var selectedVideoFile = null;
+
+/**
+ * Wire the Videos tab's two buttons, ONCE, at startup.
+ *
+ * They used to be wired inside `updateInfoPanel`, which returns early when
+ * there is no session — so on a freshly-opened app, which is exactly when you
+ * reach for `Load Videos`, the button carried no handler at all and clicking it
+ * did nothing (luc3d #216; `File ▸ Load Videos…` was wired at setup and so kept
+ * working, which is how the two came to disagree). The same early return fires
+ * while the info panel is collapsed. Nothing here reads `state`, so there is no
+ * reason for it to live in a per-session rebuild.
+ */
+export function setupVideosTab() {
+    const btnLoad = document.getElementById('btnLoadVideos');
+    const btnRemove = document.getElementById('btnRemoveVideo');
+    if (!btnLoad || !btnRemove) return;
+
+    btnLoad.addEventListener('click', function () { handleLoadVideos(); });
+
+    // The counts skipped while the Videos section was folded or closed are
+    // made when it opens (the rail toggles `.active` on the pane).
+    const pane = document.getElementById('tabVideos');
+    if (pane && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(function () {
+            if (videoCountsStale && isVideosSectionShown()) populateVideosTable();
+        }).observe(pane, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    btnRemove.addEventListener('click', function () {
+        if (!selectedVideoFile) return;
+        var name = selectedVideoFile.assignedCamera || selectedVideoFile.name;
+        if (!removeVideoFile(selectedVideoFile)) {
+            setStatus('Could not remove video: ' + name, 'error');
+            return;
+        }
+        // `removeVideoFile` repaints the panel, which clears the selection.
+        setStatus('Removed video: ' + name, 'success');
+    });
+}
+
+// True while the table's Labeled / Groups / Score cells were left empty
+// because the Videos section was not on screen (`populateVideosTable`).
+let videoCountsStale = false;
+const NO_VIDEO_COUNTS = { labeled: 0, groups: 0, scoreSum: 0, scoreCount: 0 };
+/** Bumped by every rebuild: a count still running for an older table stops. */
+let videoCountJob = 0;
+/** Milliseconds of counting per task (`countVideosInSlices`). */
+const VIDEO_COUNT_SLICE_MS = 12;
+
+/**
+ * Is the Videos section's body on screen: the info panel shown and the pane
+ * expanded in the rail's stack (`.active`, ui/panel-rail.js)? A pane outside
+ * any rail section (no `.panel-section`) counts as shown.
+ */
+function isVideosSectionShown() {
+    if (!isInfoPanelVisible()) return false;
+    const pane = document.getElementById('tabVideos');
+    if (!pane) return true;
+    return !pane.closest('.panel-section') || pane.classList.contains('active');
+}
+
 export function populateVideosTable() {
     const tbody = document.querySelector('#videosTable tbody');
     const empty = document.getElementById('videosEmpty');
     tbody.textContent = '';
+
+    // A rebuild drops the selection: the detail block and the Remove button
+    // describe a row that no longer exists, and after a removal the row is
+    // genuinely gone. Cleared here rather than in the two callers so no future
+    // caller can forget it.
+    selectedVideoFile = null;
+    const btnRemove = document.getElementById('btnRemoveVideo');
+    if (btnRemove) btnRemove.disabled = true;
+    const detail = document.getElementById('videoDetail');
+    if (detail) detail.textContent = 'Click a video row above';
 
     // Use videoFiles if available, otherwise fall back to views
     const videoList = state.videoFiles.length > 0 ? state.videoFiles : state.views.map(function (v) {
@@ -369,11 +371,22 @@ export function populateVideosTable() {
     document.getElementById('videosTable').style.display = '';
     empty.style.display = 'none';
 
+    // The per-camera counts read every frame and every group member (~0.5 M
+    // groups on an 8-camera, 108,000-frame project), so they are made only
+    // while the section is on screen; otherwise their cells stay empty and
+    // the section's opening fills them (`setupVideosTab`). One pass for all
+    // the rows, not one per video, run in slices (`countVideosInSlices`).
+    const showCounts = isVideosSectionShown();
+    videoCountsStale = !showCounts;
+    const job = ++videoCountJob;
+    const countCells = [];
+
     videoList.forEach(function (vf, i) {
         const tr = document.createElement('tr');
         tr.addEventListener('click', function () {
             tbody.querySelectorAll('tr').forEach(function (r) { r.classList.remove('selected'); });
             tr.classList.add('selected');
+            selectedVideoFile = vf;
             document.getElementById('btnRemoveVideo').disabled = false;
             showVideoFileDetail(vf);
         });
@@ -398,42 +411,22 @@ export function populateVideosTable() {
         tdSize.className = 'mono';
         tdSize.textContent = vf.videoWidth + 'x' + vf.videoHeight;
 
-        // Labeled frames count - search using camera name (assignedCamera or name)
-        var camName = vf.assignedCamera || vf.name;
-        let labelCount = 0;
-        let groupCount = 0;
-        let scoreSum = 0;
-        let scoreCount = 0;
-        if (state.session) {
-            for (const [frameIdx, fg] of state.session.frameGroups) {
-                const instances = fg.getInstances(camName);
-                const unlinked = fg.getUnlinkedInstances(camName);
-                if (instances.length > 0 || unlinked.length > 0) labelCount++;
-                for (let j = 0; j < instances.length; j++) {
-                    if (instances[j].score > 0) {
-                        scoreSum += instances[j].score;
-                        scoreCount++;
-                    }
-                }
-            }
-            for (const [frameIdx, groups] of state.session.instanceGroups) {
-                for (const g of groups) {
-                    if (g.getInstance(camName)) groupCount++;
-                }
-            }
-        }
-
+        // Counts by camera name (assignedCamera or name), filled in by
+        // `countVideosInSlices`: '…' while it counts, empty while the section
+        // is not on screen.
+        const pending = showCounts ? '\u2026' : '';
         const tdLabeled = document.createElement('td');
         tdLabeled.className = 'mono';
-        tdLabeled.textContent = labelCount;
+        tdLabeled.textContent = pending;
 
         const tdGroups = document.createElement('td');
         tdGroups.className = 'mono';
-        tdGroups.textContent = groupCount;
+        tdGroups.textContent = pending;
 
         const tdScore = document.createElement('td');
         tdScore.className = 'mono';
-        tdScore.textContent = scoreCount > 0 ? (scoreSum / scoreCount).toFixed(2) : '-';
+        tdScore.textContent = pending;
+        countCells.push({ camName: vf.assignedCamera || vf.name, tdLabeled, tdGroups, tdScore });
 
         tr.appendChild(tdName);
         tr.appendChild(tdPath);
@@ -444,6 +437,31 @@ export function populateVideosTable() {
         tr.appendChild(tdScore);
         tbody.appendChild(tr);
     });
+
+    if (showCounts) countVideosInSlices(job, state.session, countCells);
+}
+
+/**
+ * Count for the Videos table in tasks of `VIDEO_COUNT_SLICE_MS`: the first
+ * slice runs now (a small project is done in it), the rest each in a task of
+ * its own, so a big project's count (~165 ms on the 8-camera, 539,852-group
+ * one) never holds the page in one piece. Stops when a newer rebuild started
+ * (`videoCountJob`) or the session changed; the cells keep '…' until the end.
+ */
+function countVideosInSlices(job, session, cells) {
+    const counter = createVideoTableCounter(session);
+    const slice = function () {
+        if (job !== videoCountJob || state.session !== session) return;
+        if (!counter.step(VIDEO_COUNT_SLICE_MS)) { setTimeout(slice, 0); return; }
+        const counts = counter.result();
+        for (const cell of cells) {
+            const c = counts.get(cell.camName) || NO_VIDEO_COUNTS;
+            cell.tdLabeled.textContent = c.labeled;
+            cell.tdGroups.textContent = c.groups;
+            cell.tdScore.textContent = c.scoreCount > 0 ? (c.scoreSum / c.scoreCount).toFixed(2) : '-';
+        }
+    };
+    slice();
 }
 
 export function showVideoFileDetail(vf) {
@@ -572,9 +590,33 @@ export function showCameraDetail(cam) {
 // Skeleton table
 // ============================================
 
+// Whether the Skeleton tab's Nodes / Edges sections are expanded. Browser-local
+// display taste, not project state, so it lives in localStorage alongside the
+// Visibility panel's global appearance prefs — never in the .slp. The wiring
+// itself is `ui/section-state.js`, shared with the Define Planes panel.
+const SKELETON_SECTIONS_KEY = 'skeletonSectionsOpen';
+
+function setSectionCount(id, n) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(n);
+}
+
 export function populateSkeletonTable() {
     if (!state.session) return;
     const sk = state.session.skeleton;
+
+    // Keep the summary badges accurate — a collapsed section still has to say
+    // how much it is hiding.
+    setSectionCount('skeletonNodesCount', sk.nodes.length);
+    setSectionCount('skeletonEdgesCount', sk.edges.length);
+
+    // The way back on after "Do not show again" in the edit confirmation. Shown
+    // only while the preference is set — the control that undoes a setting has
+    // to be findable, and the panel the setting governs is where it is looked
+    // for. Driven from here because this is the one refresh point after every
+    // skeleton mutation.
+    const warnNote = document.getElementById('skeletonWarnOffNote');
+    if (warnNote) warnNote.style.display = isSkeletonEditWarningSuppressed() ? '' : 'none';
 
     // Remember this skeleton for the current app session so newly loaded videos
     // inherit it (rememberSkeleton ignores empty skeletons, so viewing a blank
@@ -600,10 +642,21 @@ export function populateSkeletonTable() {
         nameInput.addEventListener('change', function () {
             const newName = nameInput.value.trim();
             if (!newName) { nameInput.value = sk.nodes[i]; return; }
-            sk.nodes[i] = newName;
-            setProjectSkeleton(sk); // one skeleton per project — keep all sessions on it
-            populateSkeletonTable();
-            drawAllOverlays(state.currentFrame);
+            if (newName === sk.nodes[i]) return;
+            // Confirm against what is already annotated. A rename moves no
+            // coordinates, but the node NAME is how every other tool — a
+            // trained model, an analysis script, a SLEAP project — identifies
+            // it, so it is still a skeleton edit and still goes through the
+            // dialog. Cancelling has to put the typed text back, or the field
+            // would keep showing a name the skeleton does not have.
+            confirmSkeletonEdit({ kind: 'rename-node', label: newName }, function (sessions) {
+                sk.nodes[i] = newName;
+                adoptEditedSkeleton(sk, sessions);
+                markDirty();
+                populateSkeletonTable();
+                drawAllOverlays(state.currentFrame);
+            });
+            nameInput.value = sk.nodes[i];
         });
         tdName.appendChild(nameInput);
 
@@ -614,13 +667,18 @@ export function populateSkeletonTable() {
         delBtn.style.cssText = 'padding:0 5px;font-size:14px;line-height:1;min-width:0;color:var(--error);';
         delBtn.title = 'Remove node';
         delBtn.addEventListener('click', function () {
-            sk.removeNode(i);
-            // One skeleton per project: unify + drop the node's point from every
-            // session's instances.
-            setProjectSkeleton(sk);
-            propagateNodeRemovedAllSessions(i);
-            populateSkeletonTable();
-            drawAllOverlays(state.currentFrame);
+            // The destructive one: this deletes the node's coordinates from
+            // every instance in every session, with no undo.
+            confirmSkeletonEdit({ kind: 'remove-node', label: sk.nodes[i] }, function (sessions) {
+                sk.removeNode(i);
+                // Drop the node's point from every instance of every session on
+                // THIS skeleton — the ones the confirmation counted.
+                adoptEditedSkeleton(sk, sessions);
+                propagateNodeRemovedFromSessions(i, sessions);
+                markDirty();
+                populateSkeletonTable();
+                drawAllOverlays(state.currentFrame);
+            });
         });
         tdDel.appendChild(delBtn);
 
@@ -647,10 +705,16 @@ export function populateSkeletonTable() {
         delBtn.style.cssText = 'padding:0 5px;font-size:14px;line-height:1;min-width:0;color:var(--error);';
         delBtn.title = 'Remove edge';
         delBtn.addEventListener('click', function () {
-            sk.removeEdge(edgeIdx);
-            setProjectSkeleton(sk); // one skeleton per project — keep all sessions on it
-            populateSkeletonTable();
-            drawAllOverlays(state.currentFrame);
+            // An edge moves no coordinates, but it IS part of the skeleton that
+            // gets exported and matched against, so it confirms like the rest.
+            var edgeLabel = sk.nodes[edge[0]] + ' – ' + sk.nodes[edge[1]];
+            confirmSkeletonEdit({ kind: 'remove-edge', label: edgeLabel }, function (sessions) {
+                sk.removeEdge(edgeIdx);
+                adoptEditedSkeleton(sk, sessions);
+                markDirty();
+                populateSkeletonTable();
+                drawAllOverlays(state.currentFrame);
+            });
         });
         tdDel.appendChild(delBtn);
 
@@ -743,13 +807,81 @@ function showOneSkeletonWarning(onConfirm) {
 
 // After the shared project skeleton gains/loses a node, keep every session's
 // per-session instance point-arrays in sync.
-function propagateNodeAddedAllSessions() {
-    var ss = state.sessions || [];
-    for (var i = 0; i < ss.length; i++) if (ss[i] && ss[i].propagateNodeAdded) ss[i].propagateNodeAdded();
+// `hidden: true` because this is the INTERACTIVE path: the user just added the
+// node and has to be able to reach it. An empty slot draws no marker and so can
+// never be clicked, which would make a node added to an annotated project
+// permanently unplaceable on every instance that already exists. See
+// `Session.propagateNodeAdded`.
+function propagateNodeAddedToSessions(sessions) {
+    var ss = sessions || [];
+    for (var i = 0; i < ss.length; i++) {
+        if (ss[i] && ss[i].propagateNodeAdded) ss[i].propagateNodeAdded({ hidden: true });
+    }
+    dropDerivedTriangulationResults();
 }
-function propagateNodeRemovedAllSessions(nodeIdx) {
-    var ss = state.sessions || [];
+function propagateNodeRemovedFromSessions(nodeIdx, sessions) {
+    var ss = sessions || [];
     for (var i = 0; i < ss.length; i++) if (ss[i] && ss[i].propagateNodeRemoved) ss[i].propagateNodeRemoved(nodeIdx);
+    dropDerivedTriangulationResults();
+}
+
+/**
+ * Point the sessions this edit APPLIES TO at the edited skeleton, and keep it
+ * as the project default for sessions created later.
+ *
+ * Deliberately not `setProjectSkeleton`, which re-points EVERY loaded session.
+ * The confirmation counts only the sessions already on this skeleton and names
+ * the rest separately (`#skeletonEditOtherSkeletons`), so re-pointing one of
+ * those here would discard the skeleton it was loaded with and leave its
+ * instances at a node count the new skeleton does not describe — a dialog
+ * describing one edit while a different one happens. A project really can hold
+ * two shapes: `promptImportSkeletonForAllSessions` lets the user Skip.
+ *
+ * `sessions` comes from `confirmSkeletonEdit`, which takes it BEFORE the
+ * caller mutates the skeleton — the only moment the question is answerable.
+ *
+ * @param {Skeleton} sk
+ * @param {Session[]} sessions
+ */
+function adoptEditedSkeleton(sk, sessions) {
+    rememberSkeleton(sk);
+    var ss = sessions || [];
+    for (var i = 0; i < ss.length; i++) if (ss[i]) ss[i].skeleton = sk;
+}
+
+/**
+ * Drop every frame's `triangulationResults` entry after a skeleton node edit.
+ *
+ * That map is a per-frame SNAPSHOT of the last solve — each group's `points3d`,
+ * `reprojections` and per-node `errors` — and a node edit has just re-shaped
+ * every one of those arrays, so each entry now describes a project at the
+ * previous node count. It is DROPPED rather than re-shaped, exactly as
+ * `ui/origin-rebase.js`'s `finishRebase` drops it after the 3D moves: the draw
+ * path re-derives a frame's entry when it is shown
+ * (`ui/rendering.js`'s `fillLazyReprojections`).
+ *
+ * Without this the stale entry SURVIVES and that fill CONCATENATES the fresh
+ * one onto it, so the frame holds two records of every group — one at the old
+ * node count, one at the new. The symptom is in the info panel's per-instance
+ * node breakdown, which renders one table per entry: on the real
+ * `slap_GT/10072022145420` session, four animals came out as EIGHT tables, each
+ * animal listed twice with the first copy stopping at the old node count.
+ *
+ * Both maps go, because a skeleton is project-wide: `state.triangulationResults`
+ * is the live one and each session keeps its own across pane switches
+ * (`ui/sessions-panes.js`).
+ *
+ * Only the node edits need this. Renaming a node and adding or removing an edge
+ * leave every point array exactly as it was, so nothing in the snapshot goes
+ * stale — a rename only changes the label the panel prints beside the same
+ * column.
+ */
+function dropDerivedTriangulationResults() {
+    if (state.triangulationResults) state.triangulationResults.clear();
+    var ss = state.sessions || [];
+    for (var i = 0; i < ss.length; i++) {
+        if (ss[i] && ss[i].triangulationResults) ss[i].triangulationResults.clear();
+    }
 }
 
 // After a MULTI-SESSION project loads, ask the user to import ONE skeleton file
@@ -812,6 +944,21 @@ export function promptImportSkeletonForAllSessions(onDone) {
 }
 
 export function setupSkeletonEditing() {
+    // Collapsible Nodes / Edges sections — restore last state, remember changes.
+    persistSectionState('skeletonNodesSection', SKELETON_SECTIONS_KEY);
+    persistSectionState('skeletonEdgesSection', SKELETON_SECTIONS_KEY);
+
+    // Undo "Do not show again". Wired at SETUP, like the Videos tab's two
+    // buttons and for the same reason: a handler assigned inside a per-session
+    // rebuild is missing exactly when there is no session yet.
+    const warnOnBtn = document.getElementById('btnSkeletonWarnOn');
+    if (warnOnBtn) warnOnBtn.addEventListener('click', function () {
+        setSkeletonEditWarningSuppressed(false);
+        const note = document.getElementById('skeletonWarnOffNote');
+        if (note) note.style.display = 'none';
+        setStatus('Skeleton edits will ask for confirmation again', 'success');
+    });
+
     // Add Node button
     document.getElementById('btnAddNode').addEventListener('click', function () {
         ensureSession();
@@ -823,14 +970,20 @@ export function setupSkeletonEditing() {
             setStatus('Node "' + name + '" already exists', 'warning');
             return;
         }
-        state.session.skeleton.addNode(name);
-        // One skeleton per project: unify the reference across all sessions and
-        // extend every session's instance point-arrays for the new node.
-        setProjectSkeleton(state.session.skeleton);
-        propagateNodeAddedAllSessions();
-        input.value = '';
-        populateSkeletonTable();
-        drawAllOverlays(state.currentFrame);
+        confirmSkeletonEdit({ kind: 'add-node', label: name }, function (sessions) {
+            state.session.skeleton.addNode(name);
+            // Extend the instance point-arrays of every session on THIS
+            // skeleton — the ones the confirmation counted. `hidden` places the
+            // node beside the animal and switches it off on hand-labelled
+            // instances, so the node the user just added is reachable instead
+            // of being an invisible empty slot.
+            adoptEditedSkeleton(state.session.skeleton, sessions);
+            propagateNodeAddedToSessions(sessions);
+            markDirty();
+            input.value = '';
+            populateSkeletonTable();
+            drawAllOverlays(state.currentFrame);
+        });
     });
 
     // Allow Enter key in the node name input
@@ -847,13 +1000,28 @@ export function setupSkeletonEditing() {
         const src = parseInt(document.getElementById('edgeSrcSelect').value, 10);
         const dst = parseInt(document.getElementById('edgeDstSelect').value, 10);
         if (isNaN(src) || isNaN(dst)) return;
-        if (!state.session.skeleton.addEdge(src, dst)) {
+        var sk = state.session.skeleton;
+        // Validate BEFORE confirming: a duplicate or self-edge is a no-op, and
+        // asking the user to approve something that then does nothing would
+        // make the dialog read as noise.
+        if (src === dst || sk.nodes[src] == null || sk.nodes[dst] == null ||
+            sk.edges.some(function (e) {
+                return (e[0] === src && e[1] === dst) || (e[0] === dst && e[1] === src);
+            })) {
             setStatus('Cannot add edge: duplicate or same node', 'warning');
             return;
         }
-        setProjectSkeleton(state.session.skeleton); // one skeleton per project
-        populateSkeletonTable();
-        drawAllOverlays(state.currentFrame);
+        var edgeLabel = sk.nodes[src] + ' – ' + sk.nodes[dst];
+        confirmSkeletonEdit({ kind: 'add-edge', label: edgeLabel }, function (sessions) {
+            if (!sk.addEdge(src, dst)) {
+                setStatus('Cannot add edge: duplicate or same node', 'warning');
+                return;
+            }
+            adoptEditedSkeleton(sk, sessions);
+            markDirty();
+            populateSkeletonTable();
+            drawAllOverlays(state.currentFrame);
+        });
     });
 
     // Save Skeleton button
@@ -929,6 +1097,28 @@ export function exportSkeletonJSON(skeleton) {
 // ============================================
 
 export function updateInfoPanel() {
+    // Collapsed panel: skip the whole rebuild. This is not a cheap refresh —
+    // `populateVideosTable` walks every frame and group member (while the
+    // Videos section is open),
+    // and `updateFrameInfo` below rebuilds the instance/reprojection tables
+    // with a fresh <select> per row. All of it is a stateless full rebuild
+    // from `state`, so one call from `refreshInfoPanelAfterShow` (ui-wiring)
+    // catches up completely no matter how many were skipped.
+    if (!isInfoPanelVisible()) {
+        markInfoPanelStale();
+        if (!state.session) return;
+        // `populateSkeletonTable`'s one non-DOM side effect still has to
+        // happen: `buildRememberedSkeleton()` feeds `ensureSession()`, so a
+        // skeleton loaded while the panel is hidden must not go unremembered
+        // and leave the next new session with a stale one.
+        if (state.session.skeleton) rememberSkeleton(state.session.skeleton);
+        // And the status bar, which is outside the panel and always visible —
+        // `updateFrameInfo` gates itself down to exactly that when hidden.
+        updateFrameInfo(state.currentFrame, getInstanceGroupsForFrame(state.currentFrame));
+        return;
+    }
+
+    renderRecordingInfo(state.session);
     if (!state.session) {
         document.getElementById('infoCameras').textContent = '-';
         document.getElementById('infoSkeleton').textContent = '-';
@@ -954,36 +1144,10 @@ export function updateInfoPanel() {
     // Block 2 (Prompt 4): refresh the per-session Timeline visibility
     // toggle lists in the Visibility tab.
     populateTimelineVisibility(state.session);
-
-    // Wire Videos tab buttons
-    document.getElementById('btnAddVideos').onclick = function () { handleLoadVideos(); };
-    document.getElementById('btnRemoveVideo').onclick = function () {
-        // Get selected row
-        const selected = document.querySelector('#videosTable tbody tr.selected');
-        if (!selected) return;
-        const idx = Array.from(selected.parentNode.children).indexOf(selected);
-        var videoList = state.videoFiles.length > 0 ? state.videoFiles : state.views;
-        if (idx >= 0 && idx < videoList.length) {
-            var removed = videoList[idx];
-            videoList.splice(idx, 1);
-            // Also remove the view if it exists
-            if (removed.assignedCamera || removed.name) {
-                var viewName = removed.assignedCamera || removed.name;
-                var viewIdx = -1;
-                for (var vi = 0; vi < state.views.length; vi++) {
-                    if (state.views[vi].name === viewName) { viewIdx = vi; break; }
-                }
-                if (viewIdx >= 0) {
-                    var viewEl = state.views[viewIdx].canvas.closest('.video-cell');
-                    if (viewEl) viewEl.remove();
-                    state.views.splice(viewIdx, 1);
-                }
-            }
-            populateVideosTable();
-            populateSessionAssignTable();
-            document.getElementById('btnRemoveVideo').disabled = true;
-        }
-    };
+    // The ID Switches tab (and its timeline markers) for this session.
+    refreshIdSwitchPanel(state.session);
+    // The Outlines panel (cameras' empty arenas, flags on bad outlines).
+    refreshOutlinePanel();
 
     // Wire Session tab buttons
     document.getElementById('btnAutoAssign').onclick = function () {
@@ -1154,12 +1318,23 @@ export function populateUnassignedVideos(sessionVideos) {
     }
 }
 
-export function updateFrameInfo(frameIdx, instanceGroups) {
-    // Reprojection error display
+/**
+ * Aggregate a frame's stored reprojection errors into the two headline
+ * averages: the distorted-space mean and the undistorted-space mean.
+ *
+ * Split out of `updateFrameInfo` because the STATUS BAR needs the distorted
+ * mean even when the info panel is collapsed — arithmetic over numbers already
+ * in `state.triangulationResults`, cheap next to the DOM rebuilds it feeds.
+ * (The extraction also dropped a `maxError` local the old inline version
+ * computed and never read.)
+ *
+ * @param {number} frameIdx
+ * @returns {{meanError: number|null, meanErrorUndist: number|null}}
+ */
+function aggregateReprojectionError(frameIdx) {
     const results = state.triangulationResults.get(frameIdx);
     let meanError = null;
     let meanErrorUndist = null;
-    let maxError = 0;
 
     if (results) {
         let totalErr = 0;
@@ -1172,7 +1347,6 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                     for (const err of r.errors[camName]) {
                         if (err != null) {
                             totalErr += err;
-                            if (err > maxError) maxError = err;
                             totalCount++;
                         }
                     }
@@ -1194,6 +1368,93 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
         if (totalCount > 0) meanError = totalErr / totalCount;
         if (totalCountUndist > 0) meanErrorUndist = totalErrUndist / totalCountUndist;
     }
+
+    return { meanError, meanErrorUndist };
+}
+
+/**
+ * The bottom status bar's two frame-dependent readouts. Lives OUTSIDE
+ * `#infoPanel` and is always on screen, so this runs whether or not the panel
+ * is collapsed.
+ *
+ * The project-wide counters (`updateFrameCounters`) are skipped during
+ * playback: they walk every RESIDENT frame group to recount labeled /
+ * triangulated frames — every frame of an eager project, ~8–9 ms at 36,000
+ * frames (a lazy project adds a cached baseline for the rest) — yet don't
+ * depend on the frame being shown, so recomputing them on the ~10 Hz playback
+ * updates only blocked the video-frame callback long enough to drop frames
+ * (measured with tests/e2e/_bench-playback.mjs). `VideoController.stopPlayback`
+ * redraws with `isPlaying` false, so they are refreshed the moment playback
+ * stops.
+ *
+ * @param {number|null} meanError
+ */
+function updateStatusBarForFrame(meanError) {
+    document.getElementById('statusError').textContent = 'Error: ' +
+        (meanError != null ? meanError.toFixed(2) + ' px' : '-');
+    if (!state.isPlaying) updateFrameCounters();
+}
+
+/**
+ * The Track `<select>` of one instance row: "(none)"/"—", every session track,
+ * "(+) New Track". Built LAZILY (`ui/lazy-select.js`) — until the user presses
+ * or focuses it, it holds only the head, the current track and the tail.
+ * `updateFrameInfo` rebuilds one per row on every update, and an eager build
+ * made that O(rows × tracks): ~35,000 `<option>`s per update on an un-tracked
+ * prediction project with 863 tracks, which capped playback at ~5 fps.
+ *
+ * @param {number} trackIdx - the row's track, or -1 for a trackless row.
+ * @param {string} noneLabel - "(none)" (groups) or "—" (unlinked rows).
+ * @param {number} maxWidth - px.
+ * @returns {HTMLSelectElement}
+ */
+// Width of the track and identity dropdowns in BOTH instance tables (Grouped
+// and Ungrouped). They are STACKED in one "Track / Identity" column, so a row
+// is two lines tall but each table fits a 300 px info panel (the panel's
+// default width) — side by side, Grouped was ~390 px and Ungrouped ~324 px,
+// and the Instances tab scrolled sideways. One width for all four dropdowns so
+// they line up. Covered by tests/e2e/info-panel-instance-tables.mjs.
+const STACKED_SELECT_PX = 80;
+
+function buildTrackSelect(trackIdx, noneLabel, maxWidth) {
+    const session = state.session;
+    const tracks = session.tracks || [];
+    return buildLazySelect({
+        cssText: 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;max-width:' + maxWidth + 'px;',
+        head: ['-1', noneLabel],
+        tail: ['__new__', '(+) New Track'],
+        value: trackIdx,
+        label: trackIdx >= 0 && trackIdx < tracks.length ? tracks[trackIdx] : undefined,
+        entries: function () {
+            return (session.tracks || []).map(function (name, i) { return [i, name]; });
+        },
+    });
+}
+
+export function updateFrameInfo(frameIdx, instanceGroups) {
+    // Reprojection error display
+    const { meanError, meanErrorUndist } = aggregateReprojectionError(frameIdx);
+
+    // Collapsed panel: stop here, having done the status bar. Everything below
+    // builds DOM inside `#infoPanel` — the per-instance × per-node × per-camera
+    // error breakdown and both instance tables, each with a fresh <select> per
+    // row — and `drawAllOverlays` calls this on every frame (throttled to 10 Hz
+    // during playback), so it is the most expensive DOM work in the app.
+    //
+    // The reprojection SOLVE is deliberately NOT gated: it stays in
+    // `drawAllOverlays`, because the canvas overlays, the 3D viewport and the
+    // .slp export all read the same numbers, and it fires only once per group.
+    // Only the panel's consumption of them is skippable.
+    if (!isInfoPanelVisible()) {
+        markInfoPanelStale();
+        updateStatusBarForFrame(meanError);
+        return;
+    }
+
+    // The raw per-group results, still needed below for the method label, the
+    // per-camera rows and the per-instance breakdown (the aggregate above only
+    // carries the three summary numbers).
+    const results = state.triangulationResults.get(frameIdx);
 
     // Renders a "<value> px" (colour-coded) headline value into an element, or
     // "-" when there is no value.
@@ -1222,7 +1483,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
             : '';
     }
 
-    // Triangulation method label ('DLT' or 'Bundle Adjustment'). Prefer the
+    // Triangulation method label ('DLT' or 'Refined'). Prefer the
     // per-result method; fall back to the group's recorded method.
     const errorMethodEl = document.getElementById('errorMethod');
     if (errorMethodEl) {
@@ -1241,7 +1502,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
             }
         }
         if (method) {
-            errorMethodEl.textContent = method === 'ba' ? 'Bundle Adjustment' : 'DLT';
+            errorMethodEl.textContent = method === 'ba' ? 'Refined' : 'DLT';
             errorMethodEl.style.display = '';
         } else {
             errorMethodEl.style.display = 'none';
@@ -1277,98 +1538,229 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
         }
     }
 
-    // ---- Per-node per-camera error breakdown table ----
+    // ---- Per-instance per-node per-camera error breakdown (issue #135) ----
+    // The headline mean + per-camera rows above are the frame SUMMARY (averaged
+    // across every triangulated instance). Here we drill down to ONE breakdown
+    // table PER instance, each labelled by its track/identity, so a large error
+    // can be traced to a specific animal + node + view instead of being hidden
+    // in a cross-track average.
+    //
+    // Render only results whose group is still one of THIS frame's live groups.
+    // `state.triangulationResults` is derived state that outlives the groups it
+    // describes: "Triangulate All" routes to `groupByIdentityAndTriangulateAll`
+    // (whenever identities exist), which DELETES and rebuilds each frame's
+    // `instanceGroups` but — unlike every other bulk path, which either `set()`s
+    // per frame or `clear()`s wholesale — never prunes the results map, and
+    // `ui/rendering.js`'s lazy fill then CONCATENATES its freshly-computed
+    // entries onto whatever was already stored. A frame the user had already
+    // triangulated therefore ends up holding results for both the deleted
+    // groups and their replacements, which rendered as TWO tables per animal
+    // (measured: 4 tables for 2 animals, 2 referencing deleted groups). This is
+    // display-side only, on purpose — the triangulation paths are verified
+    // against the real project and are deliberately left untouched.
+    //
+    // Entries with no `group` at all are kept (they render via the `Instance N`
+    // fallback), and the filter is skipped entirely when the caller passed no
+    // group list, so neither case can blank a panel that used to populate.
     var breakdownDiv = document.getElementById('errorBreakdownTable');
     breakdownDiv.textContent = '';
-    if (results && results.length > 0 && state.session && state.session.skeleton) {
+    var liveResults = results;
+    if (results && instanceGroups && instanceGroups.length > 0) {
+        var liveGroups = new Set(instanceGroups);
+        liveResults = results.filter(function (r) { return !r.group || liveGroups.has(r.group); });
+    }
+    if (liveResults && liveResults.length > 0 && state.session && state.session.skeleton) {
         var nodeNames = state.session.skeleton.nodes;
         var cameras = state.session.cameras;
-        var camNames = cameras.map(function(c) { return c.name; });
+        var camNames = cameras.map(function (c) { return c.name; });
+        var colorClass = function (v) {
+            return v < 2 ? 'var(--success-color)' : v < 5 ? 'var(--warning-color)' : 'var(--error-color)';
+        };
 
-        // Accumulate errors: nodeErrors[nodeIdx][camName] = {sum, count}
-        var nodeErrors = [];
-        for (var ni = 0; ni < nodeNames.length; ni++) {
-            nodeErrors[ni] = {};
-            for (var ci = 0; ci < camNames.length; ci++) {
-                nodeErrors[ni][camNames[ci]] = { sum: 0, count: 0 };
+        // Build one per-node × per-camera table for a single result. Kept
+        // sum/count based so a rare multi-observation node still averages
+        // correctly, but for one instance each cell is normally one value.
+        var buildBreakdownTable = function (r) {
+            var nodeErrors = [];
+            for (var ni = 0; ni < nodeNames.length; ni++) {
+                nodeErrors[ni] = {};
+                for (var ci = 0; ci < camNames.length; ci++) {
+                    nodeErrors[ni][camNames[ci]] = { sum: 0, count: 0 };
+                }
             }
-        }
-        for (var ri = 0; ri < results.length; ri++) {
-            var r = results[ri];
-            if (!r.errors) continue;
-            for (var ci = 0; ci < camNames.length; ci++) {
-                var camErrs = r.errors[camNames[ci]];
-                if (!camErrs) continue;
-                for (var ni = 0; ni < Math.min(camErrs.length, nodeNames.length); ni++) {
-                    if (camErrs[ni] != null) {
-                        nodeErrors[ni][camNames[ci]].sum += camErrs[ni];
-                        nodeErrors[ni][camNames[ci]].count++;
+            if (r.errors) {
+                for (var ci = 0; ci < camNames.length; ci++) {
+                    var camErrs = r.errors[camNames[ci]];
+                    if (!camErrs) continue;
+                    for (var ni = 0; ni < Math.min(camErrs.length, nodeNames.length); ni++) {
+                        if (camErrs[ni] != null) {
+                            nodeErrors[ni][camNames[ci]].sum += camErrs[ni];
+                            nodeErrors[ni][camNames[ci]].count++;
+                        }
                     }
                 }
             }
-        }
 
-        // Build table
-        var tbl = document.createElement('table');
-        tbl.style.cssText = 'font-size:10px;border-collapse:collapse;width:100%;';
-        var thead = document.createElement('thead');
-        var hrow = document.createElement('tr');
-        var th0 = document.createElement('th');
-        th0.textContent = 'Node';
-        th0.style.cssText = 'text-align:left;padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);';
-        hrow.appendChild(th0);
-        for (var ci = 0; ci < camNames.length; ci++) {
-            var th = document.createElement('th');
-            th.textContent = camNames[ci];
-            th.style.cssText = 'text-align:right;padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);';
-            hrow.appendChild(th);
-        }
-        var thAvg = document.createElement('th');
-        thAvg.textContent = 'Avg';
-        thAvg.style.cssText = 'text-align:right;padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);font-weight:700;';
-        hrow.appendChild(thAvg);
-        thead.appendChild(hrow);
-        tbl.appendChild(thead);
-
-        var tbody = document.createElement('tbody');
-        for (var ni = 0; ni < nodeNames.length; ni++) {
-            var row = document.createElement('tr');
-            var tdName = document.createElement('td');
-            tdName.textContent = nodeNames[ni];
-            tdName.style.cssText = 'padding:1px 4px;white-space:nowrap;color:var(--text-secondary);';
-            row.appendChild(tdName);
-            var rowSum = 0, rowCount = 0;
+            var tbl = document.createElement('table');
+            tbl.style.cssText = 'font-size:10px;border-collapse:collapse;width:100%;';
+            var thead = document.createElement('thead');
+            var hrow = document.createElement('tr');
+            var th0 = document.createElement('th');
+            th0.textContent = 'Node';
+            th0.style.cssText = 'text-align:left;padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);';
+            hrow.appendChild(th0);
             for (var ci = 0; ci < camNames.length; ci++) {
-                var td = document.createElement('td');
-                td.style.cssText = 'text-align:right;padding:1px 4px;font-family:monospace;';
-                var entry = nodeErrors[ni][camNames[ci]];
-                if (entry.count > 0) {
-                    var avg = entry.sum / entry.count;
-                    td.textContent = avg.toFixed(1);
-                    td.style.color = avg < 2 ? 'var(--success-color)' : avg < 5 ? 'var(--warning-color)' : 'var(--error-color)';
-                    rowSum += entry.sum;
-                    rowCount += entry.count;
-                } else {
-                    td.textContent = '-';
-                    td.style.color = 'var(--text-muted)';
+                var th = document.createElement('th');
+                th.textContent = camNames[ci];
+                th.style.cssText = 'text-align:right;padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);';
+                hrow.appendChild(th);
+            }
+            var thAvg = document.createElement('th');
+            thAvg.textContent = 'Avg';
+            thAvg.style.cssText = 'text-align:right;padding:2px 4px;border-bottom:1px solid var(--border-color);color:var(--text-muted);font-weight:700;';
+            hrow.appendChild(thAvg);
+            thead.appendChild(hrow);
+            tbl.appendChild(thead);
+
+            var tbody = document.createElement('tbody');
+            for (var ni = 0; ni < nodeNames.length; ni++) {
+                var row = document.createElement('tr');
+                var tdName = document.createElement('td');
+                tdName.textContent = nodeNames[ni];
+                tdName.style.cssText = 'padding:1px 4px;white-space:nowrap;color:var(--text-secondary);';
+                row.appendChild(tdName);
+                var rowSum = 0, rowCount = 0;
+                for (var ci = 0; ci < camNames.length; ci++) {
+                    var td = document.createElement('td');
+                    td.style.cssText = 'text-align:right;padding:1px 4px;font-family:monospace;';
+                    var entry = nodeErrors[ni][camNames[ci]];
+                    if (entry.count > 0) {
+                        var avg = entry.sum / entry.count;
+                        td.textContent = avg.toFixed(1);
+                        td.style.color = colorClass(avg);
+                        rowSum += entry.sum;
+                        rowCount += entry.count;
+                    } else {
+                        td.textContent = '-';
+                        td.style.color = 'var(--text-muted)';
+                    }
+                    row.appendChild(td);
                 }
-                row.appendChild(td);
+                var tdAvg = document.createElement('td');
+                tdAvg.style.cssText = 'text-align:right;padding:1px 4px;font-family:monospace;font-weight:700;';
+                if (rowCount > 0) {
+                    var rowAvg = rowSum / rowCount;
+                    tdAvg.textContent = rowAvg.toFixed(1);
+                    tdAvg.style.color = colorClass(rowAvg);
+                } else {
+                    tdAvg.textContent = '-';
+                    tdAvg.style.color = 'var(--text-muted)';
+                }
+                row.appendChild(tdAvg);
+                tbody.appendChild(row);
             }
-            var tdAvg = document.createElement('td');
-            tdAvg.style.cssText = 'text-align:right;padding:1px 4px;font-family:monospace;font-weight:700;';
-            if (rowCount > 0) {
-                var rowAvg = rowSum / rowCount;
-                tdAvg.textContent = rowAvg.toFixed(1);
-                tdAvg.style.color = rowAvg < 2 ? 'var(--success-color)' : rowAvg < 5 ? 'var(--warning-color)' : 'var(--error-color)';
-            } else {
-                tdAvg.textContent = '-';
-                tdAvg.style.color = 'var(--text-muted)';
+            tbl.appendChild(tbody);
+            return tbl;
+        };
+
+        // Resolve a label + dot color for the instance behind a result. Both
+        // MUST agree with what the rest of the app shows for the same group,
+        // so this deliberately reuses the canonical resolvers rather than
+        // reading `group.identityId` / `getTrackColor` directly:
+        //   * Track: the first member instance that actually CARRIES a track,
+        //     scanning every camera — not just `instances`' first entry, which
+        //     may be a trackless view while its siblings are tracked (the scan
+        //     `getGroupColor` and the identity dropdown below both use).
+        //   * Identity: the PER-FRAME identity for that live (camera, track)
+        //     first. `group.identityId` is only refreshed on the frame where an
+        //     identity is (re)assigned, so it goes stale on every other frame
+        //     once a swap fix propagates forward — reading it first labelled
+        //     these tables with the pre-fix animal (issue #155). Mirrors the
+        //     Linked Instance Groups identity `<select>`'s pre-select exactly.
+        //   * Color: `getGroupColor`, so the dot matches the 2D views and the
+        //     3D viewport — it honors Color-by-Identity mode (`state.color
+        //     ByIdentity`) and carries the #168 wildcard-identity and #183
+        //     frame-0 raw-trackIdx-collision guards, which a bare
+        //     `getTrackColor(trackIdx)` bypasses (painting two different
+        //     animals the same color on exactly the frames those fixes cover).
+        var describeResult = function (r, idx) {
+            var group = r && r.group;
+            var trackCam = null, trackIdx = null;
+            if (group && group.instances) {
+                for (var [dCam, dInst] of group.instances) {
+                    if (dInst && dInst.trackIdx != null && dInst.trackIdx >= 0) {
+                        trackCam = dCam; trackIdx = dInst.trackIdx; break;
+                    }
+                }
             }
-            row.appendChild(tdAvg);
-            tbody.appendChild(row);
+            // The synthetic "No ID" track is not an animal name — leave it to
+            // the identity part (and to getGroupColor's NULL_ID_COLOR).
+            var trackName = null;
+            if (trackIdx != null &&
+                !(state.session.isNoIdTrack && state.session.isNoIdTrack(trackIdx))) {
+                trackName = state.session.tracks[trackIdx] || ('track ' + trackIdx);
+            }
+            var identityId = null;
+            if (group) {
+                if (trackIdx != null && state.session.getIdentityIdForTrack) {
+                    identityId = state.session.getIdentityIdForTrack(trackCam, trackIdx, frameIdx);
+                }
+                if (identityId == null && group.identityId != null && group.identityId >= 0) {
+                    identityId = group.identityId;
+                }
+            }
+            var identity = (identityId != null && state.session.getIdentity)
+                ? state.session.getIdentity(identityId) : null;
+            var parts = [];
+            if (identity) parts.push(identity.name);
+            if (trackName) parts.push(trackName);
+            return {
+                text: parts.length ? parts.join(' · ') : ('Instance ' + (idx + 1)),
+                color: group
+                    ? getGroupColor(group, state.session, state.colorByIdentity, frameIdx, null)
+                    : 'var(--text-muted)',
+                result: r,
+            };
+        };
+
+        // Order by label for a stable reading order across frames. Labels are
+        // resolved ONCE (up front, against each result's ORIGINAL index, so the
+        // "Instance N" fallback numbering doesn't shuffle with the sort) and the
+        // original index breaks ties — without it, several trackless groups all
+        // compare equal and their order varies frame to frame.
+        var described = liveResults.map(function (r, idx) { return describeResult(r, idx); });
+        var order = described.map(function (_, idx) { return idx; }).sort(function (a, b) {
+            var cmp = described[a].text.localeCompare(described[b].text);
+            return cmp !== 0 ? cmp : a - b;
+        });
+
+        for (var oi = 0; oi < order.length; oi++) {
+            var lbl = described[order[oi]];
+            var res = lbl.result;
+            var block = document.createElement('div');
+            block.style.cssText = 'margin-top:' + (oi === 0 ? '0' : '8px') + ';';
+
+            // Instance header: color dot + label + this instance's mean error.
+            var hdr = document.createElement('div');
+            hdr.style.cssText = 'display:flex;align-items:center;gap:5px;margin-bottom:2px;font-size:10px;';
+            var dot = document.createElement('span');
+            dot.className = 'track-indicator';
+            dot.style.cssText = 'background-color:' + lbl.color + ';flex:0 0 auto;';
+            hdr.appendChild(dot);
+            var name = document.createElement('span');
+            name.textContent = lbl.text;
+            name.style.cssText = 'color:var(--text-secondary);font-weight:600;';
+            hdr.appendChild(name);
+            if (res.meanError != null) {
+                var me = document.createElement('span');
+                me.textContent = res.meanError.toFixed(1) + ' px';
+                me.style.cssText = 'margin-left:auto;font-family:monospace;color:' + colorClass(res.meanError) + ';';
+                hdr.appendChild(me);
+            }
+            block.appendChild(hdr);
+            block.appendChild(buildBreakdownTable(res));
+            breakdownDiv.appendChild(block);
         }
-        tbl.appendChild(tbody);
-        breakdownDiv.appendChild(tbl);
     }
 
     // ---- Linked Instance Groups table ----
@@ -1405,34 +1797,17 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
 
             // Track column (with color dot)
             const tdTrack = document.createElement('td');
-            // Track dropdown
-            var trackSelect = document.createElement('select');
-            trackSelect.style.cssText = 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;max-width:90px;';
-            // "(none)" — a trackless group. Must exist so a group with no track
-            // shows as trackless instead of silently snapping to the first track.
-            var noneTrackOpt = document.createElement('option');
-            noneTrackOpt.value = '-1';
-            noneTrackOpt.textContent = '(none)';
-            trackSelect.appendChild(noneTrackOpt);
-            for (var tsi = 0; tsi < (state.session.tracks || []).length; tsi++) {
-                var tOpt = document.createElement('option');
-                tOpt.value = tsi;
-                tOpt.textContent = state.session.tracks[tsi];
-                trackSelect.appendChild(tOpt);
-            }
-            var newTrackOpt = document.createElement('option');
-            newTrackOpt.value = '__new__';
-            newTrackOpt.textContent = '(+) New Track';
-            trackSelect.appendChild(newTrackOpt);
-            // Source the current track from the first instance's trackIdx, NOT
-            // group.identityId. A trackless group (trackIdx == null — e.g. one
-            // formed by grouping trackless instances) shows "(none)"; it must
-            // NOT default to the first track (index 0).
+            // Track dropdown. Source the current track from the first
+            // instance's trackIdx, NOT group.identityId. A trackless group
+            // (trackIdx == null — e.g. one formed by grouping trackless
+            // instances) shows "(none)"; it must NOT default to the first
+            // track (index 0), which is why "(none)" must exist at all.
             var firstGroupInst = group.instances.values().next().value;
             var groupDisplayTrackIdx = (firstGroupInst && firstGroupInst.trackIdx != null && firstGroupInst.trackIdx >= 0)
                 ? firstGroupInst.trackIdx
                 : -1;
-            trackSelect.value = String(groupDisplayTrackIdx);
+            var trackSelect = buildTrackSelect(groupDisplayTrackIdx, '(none)', STACKED_SELECT_PX);
+            trackSelect.style.width = STACKED_SELECT_PX + 'px';
             (function (g, sel, curTrack) {
                 function applyTrack(newTrack) {
                     if (newTrack < 0) {
@@ -1494,10 +1869,11 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                 tdTrack.appendChild(dirtyDot);
             }
 
-            // Identity column (separate td)
-            const tdIdentity = document.createElement('td');
+            // Identity dropdown: stacked UNDER the track dropdown in the same
+            // "Track / Identity" cell (see STACKED_SELECT_PX).
             const idSelect = document.createElement('select');
-            idSelect.style.cssText = 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;max-width:90px;';
+            idSelect.style.cssText = 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;' +
+                'display:block;margin-top:3px;width:' + STACKED_SELECT_PX + 'px;max-width:' + STACKED_SELECT_PX + 'px;';
             const optNone = document.createElement('option');
             optNone.value = '-1';
             optNone.textContent = '(none)';
@@ -1513,24 +1889,47 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
             }
             var newIdOpt = document.createElement('option');
             newIdOpt.value = '__new__';
-            newIdOpt.textContent = '(+) New ID';
+            newIdOpt.textContent = '(+) New Identity';
             idSelect.appendChild(newIdOpt);
-            idSelect.value = String(group.identityId != null ? group.identityId : -1);
+            // Show the per-frame identity for the group's LIVE trackIdx, not the
+            // stale per-group field: group.identityId is only refreshed on the
+            // frame where the dropdown fired, so it lies on every other frame
+            // after a swap fix propagates forward (issue #155). Mirrors the
+            // UNLINKED row's per-frame pre-select below. Fall back to
+            // group.identityId when there is no per-frame entry yet (e.g. a
+            // freshly grouped group before any identity assignment).
+            var grpIdCam = null, grpIdTrack = null;
+            for (var [gidCn, gidInst] of group.instances) {
+                if (gidInst && gidInst.trackIdx != null) { grpIdCam = gidCn; grpIdTrack = gidInst.trackIdx; break; }
+            }
+            var grpPerFrameId = grpIdTrack != null
+                ? state.session.getIdentityIdForTrack(grpIdCam, grpIdTrack, state.currentFrame)
+                : null;
+            idSelect.value = String(
+                grpPerFrameId != null ? grpPerFrameId
+                    : (group.identityId != null && group.identityId >= 0 ? group.identityId : -1)
+            );
             (function (g, sel) {
                 function applyIdentity(newIdentityId) {
-                    state.session.assignIdentityToGroup(g, newIdentityId);
-                    // Propagate forward for all cameras in the group.
-                    // Use assignTrackToIdentity (swap-aware) for the global
-                    // map so two distinct trackIdx values can't both end up
-                    // mapped to newIdentityId on the same camera.
+                    markDirty();
+                    // A manual identity switch EXCHANGES the two identities from
+                    // this frame to the end of the timeline, in every view
+                    // (luc3d #172) — see `applyIdentitySwitch`. Forward-only, so
+                    // already-correct earlier frames are untouched (issue #155).
+                    // Trackless members are included on purpose — see the
+                    // propagate fallback in `applyIdentitySwitch`.
+                    var pairs = [];
                     for (var [cn, inst] of g.instances) {
-                        state.session.assignTrackToIdentity(inst.trackIdx, newIdentityId, cn);
-                        propagateIdentityForward(inst.trackIdx, newIdentityId, cn);
+                        if (inst) pairs.push([cn, inst.trackIdx]);
                     }
+                    var res = applyIdentitySwitch(state.session, state.currentFrame, pairs, g, newIdentityId);
+                    var idObj = state.session.getIdentity(newIdentityId);
+                    setStatus(describeIdentitySwitch(state.session, res,
+                        idObj ? idObj.name : (newIdentityId >= 0 ? String(newIdentityId) : '(none)')), 'success');
                     drawAllOverlays(state.currentFrame);
                     updateInfoPanel();
                     // `cap: true` (not `keepSize`): assigning an identity — a new
-                    // one from "(+) New ID" in particular — can add an occupied
+                    // one from "(+) New Identity" in particular — can add an occupied
                     // row in the ID/Both timeline modes; `keepSize` would collapse
                     // the row area (the identity mirror of issue #137).
                     if (timeline) timeline.refreshTracks(state.session, { cap: true });
@@ -1552,7 +1951,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                 sel.addEventListener('mousedown', function (e) { e.stopPropagation(); });
                 sel.addEventListener('mouseup', function (e) { e.stopPropagation(); });
             })(group, idSelect);
-            tdIdentity.appendChild(idSelect);
+            tdTrack.appendChild(idSelect);
 
             // Views column
             const tdViews = document.createElement('td');
@@ -1602,7 +2001,6 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
             unlinkBtn.style.cssText = 'background:none;border:none;color:var(--text-secondary);cursor:pointer;font-size:14px;padding:2px 4px;line-height:1;';
 
             tr.appendChild(tdTrack);
-            tr.appendChild(tdIdentity);
             tr.appendChild(tdViews);
             tr.appendChild(tdType);
             tr.appendChild(tdError);
@@ -1651,6 +2049,10 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                     rtr.classList.add('selected');
                 }
 
+                // The badge leads the row, in the Track / Identity column: the
+                // group's name is on the row just above, and the Type column is
+                // then only as wide as "Pred*" — which is what lets the table fit
+                // a 300 px panel. The name stays in the tooltip.
                 const rtdTrack = document.createElement('td');
                 const rdot = document.createElement('span');
                 rdot.className = 'track-indicator';
@@ -1658,18 +2060,19 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                 rdot.style.marginRight = '4px';
                 rtdTrack.appendChild(rdot);
                 var reprojTrackName = (group.identityId >= 0 && state.session.tracks[group.identityId]) || ('Group ' + i);
-                rtdTrack.appendChild(document.createTextNode(reprojTrackName));
+                rtdTrack.title = 'Reprojection of ' + reprojTrackName;
 
                 const rtdViews = document.createElement('td');
                 rtdViews.className = 'mono';
                 rtdViews.textContent = group.reprojectedInstances.size + '/' + state.session.cameras.length;
                 rtdViews.title = Array.from(group.reprojectedInstances.keys()).join(', ');
 
-                const rtdType = document.createElement('td');
                 const rbadge = document.createElement('span');
                 rbadge.className = 'badge badge-reproj';
-                rbadge.textContent = 'Reproj';
-                rtdType.appendChild(rbadge);
+                rbadge.textContent = 'Reprojection';
+                rtdTrack.appendChild(rbadge);
+
+                const rtdType = document.createElement('td');
 
                 const rtdError = document.createElement('td');
                 rtdError.className = 'mono reproj-error-col';
@@ -1754,7 +2157,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
             var headerTr = document.createElement('tr');
             headerTr.className = 'unlinked-camera-header';
             var headerTd = document.createElement('td');
-            headerTd.colSpan = 3;
+            headerTd.colSpan = 4;   // the whole row
             headerTd.textContent = cam.name;
             headerTd.style.cssText = 'font-weight:bold;color:var(--text-primary);font-size:11px;padding:4px 6px 2px;';
             headerTr.appendChild(headerTd);
@@ -1774,30 +2177,15 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                     }
                 }
 
-                // Track column with dropdown. Includes a "—" (None)
-                // option so trackless user instances (trackIdx == null,
+                // Track dropdown. Includes a "(none)" option — the same label
+                // the Grouped table uses — so trackless user instances (trackIdx == null,
                 // e.g., reprojections imported from a 2D SLP with
                 // track=null) are displayed distinctly from a real
                 // track-0 instance instead of silently falling back
                 // to the first track.
                 const tdTrackUl = document.createElement('td');
-                var trackSelect = document.createElement('select');
-                trackSelect.style.cssText = 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;max-width:80px;';
-                var noneTrackOpt = document.createElement('option');
-                noneTrackOpt.value = '-1';
-                noneTrackOpt.textContent = '—';
-                trackSelect.appendChild(noneTrackOpt);
-                for (var ti = 0; ti < (state.session.tracks || []).length; ti++) {
-                    var tOpt = document.createElement('option');
-                    tOpt.value = ti;
-                    tOpt.textContent = state.session.tracks[ti];
-                    trackSelect.appendChild(tOpt);
-                }
-                var newTrackOptUl = document.createElement('option');
-                newTrackOptUl.value = '__new__';
-                newTrackOptUl.textContent = '(+) New Track';
-                trackSelect.appendChild(newTrackOptUl);
-                trackSelect.value = ul.instance.trackIdx != null ? String(ul.instance.trackIdx) : '-1';
+                var trackSelect = buildTrackSelect(ul.instance.trackIdx != null ? ul.instance.trackIdx : -1, '(none)', STACKED_SELECT_PX);
+                trackSelect.style.width = STACKED_SELECT_PX + 'px';
                 (function (ulObj, inst, sel, camNameForUl) {
                     function applyTrack(newTrack) {
                         var propagated = swapAssignTrack(state.currentFrame, camNameForUl, inst, newTrack, state.session);
@@ -1826,7 +2214,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                             // User explicitly chose "None" — leave trackless.
                             if (inst.trackIdx == null) return;
                             inst.trackIdx = null;
-                            setStatus('Track → — on ' + camNameForUl, 'success');
+                            setStatus('Track → (none) on ' + camNameForUl, 'success');
                             drawAllOverlays(state.currentFrame);
                             updateInfoPanel();
                             if (timeline) timeline.refreshTracks(state.session, { keepSize: true });
@@ -1841,13 +2229,14 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                 })(ul, ul.instance, trackSelect, cam.name);
                 tdTrackUl.appendChild(trackSelect);
 
-                // Identity column for unlinked instances
-                const tdIdUl = document.createElement('td');
+                // Identity dropdown, stacked under the track dropdown in the same
+                // "Track / Identity" cell (see STACKED_SELECT_PX).
                 var idSelectUl = document.createElement('select');
-                idSelectUl.style.cssText = 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;max-width:70px;';
+                idSelectUl.style.cssText = 'font-size:10px;background:var(--bg-tertiary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:3px;padding:0 2px;' +
+                    'display:block;margin-top:3px;width:' + STACKED_SELECT_PX + 'px;max-width:' + STACKED_SELECT_PX + 'px;';
                 var optNoneUl = document.createElement('option');
                 optNoneUl.value = '-1';
-                optNoneUl.textContent = '—';
+                optNoneUl.textContent = '(none)';
                 idSelectUl.appendChild(optNoneUl);
                 for (var idi = 0; idi < (state.session.identities || []).length; idi++) {
                     var idOpt = document.createElement('option');
@@ -1857,19 +2246,35 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                 }
                 var newIdOptUl = document.createElement('option');
                 newIdOptUl.value = '__new__';
-                newIdOptUl.textContent = '(+) New ID';
+                newIdOptUl.textContent = '(+) New Identity';
                 idSelectUl.appendChild(newIdOptUl);
-                // Pre-select based on the per-frame identity for this track.
-                var currentIdForTrack = state.session.getIdentityIdForTrack(cam.name, ul.instance.trackIdx, state.currentFrame);
+                // Pre-select from the canonical unlinked-identity resolver:
+                // the per-frame entry for a tracked instance, the retained
+                // instance-level identity for a trackless one (luc3d #201).
+                var currentIdForTrack = state.session.getIdentityIdForUnlinkedInstance(cam.name, ul.instance, state.currentFrame);
                 idSelectUl.value = currentIdForTrack != null ? currentIdForTrack : '-1';
                 (function (inst, sel, camNameForId) {
                     function applyIdentity(newIdVal) {
                         if (newIdVal >= 0) {
-                            state.session.assignTrackToIdentity(inst.trackIdx, newIdVal, camNameForId);
+                            // Forward-only and swap-aware (issue #155),
+                            // whole-timeline (luc3d #172), but scoped to THIS
+                            // CAMERA (luc3d #201). This row is one view's
+                            // detached detection, and correcting a single view is
+                            // the reason to ungroup at all: ungroup, fix the view
+                            // that's wrong, regroup. A GROUP's switch stays
+                            // all-views — see `applyIdentitySwitch`.
                             markDirty();
-                            propagateIdentityForward(inst.trackIdx, newIdVal, camNameForId);
+                            var resUl = applyIdentitySwitch(state.session, state.currentFrame,
+                                [[camNameForId, inst.trackIdx]], null, newIdVal,
+                                camNameForId, inst);
+                            var idObjUl = state.session.getIdentity(newIdVal);
+                            setStatus(describeIdentitySwitch(state.session, resUl,
+                                idObjUl ? idObjUl.name : String(newIdVal)), 'success');
                         } else {
-                            state.session.clearTrackIdentity(inst.trackIdx, camNameForId);
+                            // "(none)": a trackless row's identity lives on the
+                            // instance (luc3d #201); a tracked row's in the map.
+                            if (inst.trackIdx == null) inst.identityId = null;
+                            else state.session.clearTrackIdentity(inst.trackIdx, camNameForId);
                             markDirty();
                         }
                         drawAllOverlays(state.currentFrame);
@@ -1896,7 +2301,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                     sel.addEventListener('mousedown', function (ev) { ev.stopPropagation(); });
                     sel.addEventListener('mouseup', function (ev) { ev.stopPropagation(); });
                 })(ul.instance, idSelectUl, cam.name);
-                tdIdUl.appendChild(idSelectUl);
+                tdTrackUl.appendChild(idSelectUl);
 
                 const tdType = document.createElement('td');
                 var instType = ul.instance.type || 'user';
@@ -1907,15 +2312,14 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
 
                 const tdPoints = document.createElement('td');
                 tdPoints.className = 'mono';
-                const validPts = ul.instance.points.filter(function (p) { return p !== null; }).length;
-                tdPoints.textContent = validPts + '/' + ul.instance.points.length;
+                const validPts = ul.instance.countPoints();
+                tdPoints.textContent = validPts + '/' + ul.instance.numNodes;
 
                 const tdScore = document.createElement('td');
                 tdScore.className = 'mono';
                 tdScore.textContent = ul.instance.score != null ? ul.instance.score.toFixed(2) : '-';
 
                 tr.appendChild(tdTrackUl);
-                tr.appendChild(tdIdUl);
                 tr.appendChild(tdType);
                 tr.appendChild(tdPoints);
                 tr.appendChild(tdScore);
@@ -1953,11 +2357,8 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
         ulEmpty.style.display = '';
     }
 
-    // Status bar
-    document.getElementById('statusError').textContent = 'Error: ' +
-        (meanError != null ? meanError.toFixed(2) + ' px' : '-');
-
-    updateFrameCounters();
+    // Status bar (also done on the collapsed-panel early-return above)
+    updateStatusBarForFrame(meanError);
 }
 
 export function updateTriangulationBadge(type, text) {
