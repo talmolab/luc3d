@@ -43,25 +43,25 @@
  * `window.lucidDesktop` (src-tauri/js/lucid-desktop.js), looked up inside
  * `setupInferencePanel` and never on the web; it imports no desktop code.
  */
-import { state } from './app-state.js?v=34a9191559ab';
-import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=34a9191559ab';
-import { railIconSvg } from './panel-rail-icons.js?v=34a9191559ab';
-import { setInfoTip } from './info-tip.js?v=34a9191559ab';
-import { noteProgress, resetProgress } from './progress-delta.js?v=34a9191559ab';
+import { state } from './app-state.js?v=643c204104bf';
+import { registerPanelRailPanel, showPanelTab } from './panel-rail.js?v=643c204104bf';
+import { railIconSvg } from './panel-rail-icons.js?v=643c204104bf';
+import { setInfoTip } from './info-tip.js?v=643c204104bf';
+import { noteProgress, resetProgress } from './progress-delta.js?v=643c204104bf';
 import {
     defaultInferenceConfig, INFERENCE_DEFAULTS, targetFrames, sampleFrames, pickInferenceSubcommand,
     parseProgressLine, formatDuration, formatEta, framesToSpec,
-} from './inference-args.js?v=34a9191559ab';
-import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=34a9191559ab';
-import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=34a9191559ab';
-import { mergeViewPredictions } from './inference-merge.js?v=34a9191559ab';
-import { createRemoteInference } from './connect/remote-inference.js?v=34a9191559ab';
-import { createBackendPicker } from './connect/backend-picker.js?v=34a9191559ab';
-import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=34a9191559ab';
-import { openModelsModal } from './inference-models-modal.js?v=34a9191559ab';
-import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=34a9191559ab';
-import { isPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove } from '../pose/pending-queue.js?v=34a9191559ab';
-import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js?v=34a9191559ab';
+} from './inference-args.js?v=643c204104bf';
+import { planInferenceJobs, runJobQueue, joinPath, viewInferenceBlocker } from './inference-jobs.js?v=643c204104bf';
+import { matchViewVideos, isVideoName } from './inference-video-paths.js?v=643c204104bf';
+import { mergeViewPredictions } from './inference-merge.js?v=643c204104bf';
+import { createRemoteInference } from './connect/remote-inference.js?v=643c204104bf';
+import { createBackendPicker } from './connect/backend-picker.js?v=643c204104bf';
+import { createAssignment, addModel, assignViews, perViewModelPaths, viewsOfModel, modelLabel, pruneViews } from './inference-model-assignment.js?v=643c204104bf';
+import { openModelsModal } from './inference-models-modal.js?v=643c204104bf';
+import { openLogDialog as openLiveLogDialog } from './log-dialog.js?v=643c204104bf';
+import { isPending, canMoveBlock, dropTargets, moveBlock, stepTarget, canRemove } from '../pose/pending-queue.js?v=643c204104bf';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag, isQueueDragging } from './pending-queue.js?v=643c204104bf';
 
 export const INFERENCE_TAB_ID = 'tabInference';
 

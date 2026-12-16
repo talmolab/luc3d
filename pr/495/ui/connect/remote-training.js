@@ -19,11 +19,11 @@
  *    pending head can be removed or another model moved ahead), each job with the `run` the store's
  *    split of the whole spec would give it; a pending head is never on the worker yet.
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=34a9191559ab';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=34a9191559ab';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=34a9191559ab';
-import { VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, sessionRootOf } from '../../pose/connect/remote-inference-plan.js?v=34a9191559ab';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=34a9191559ab';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=643c204104bf';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=643c204104bf';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=643c204104bf';
+import { VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, sessionRootOf } from '../../pose/connect/remote-inference-plan.js?v=643c204104bf';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=643c204104bf';
 
 function S() { return useConnectStore.getState(); }
 

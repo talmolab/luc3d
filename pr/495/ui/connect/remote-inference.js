@@ -18,26 +18,26 @@
  *    queue's order), so its handle is shown disabled. A removed view leaves the job list (the log says so)
  *    and is never fetched (it never completes).
  */
-import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=34a9191559ab';
-import { shallowEqual } from '../../pose/connect/mini-store.js?v=34a9191559ab';
-import { createJobStream } from '../../pose/connect/job-stream.js?v=34a9191559ab';
-import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=34a9191559ab';
-import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=34a9191559ab';
-import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=34a9191559ab';
+import { useConnectStore, pathRulesFor } from '../../pose/connect/store.js?v=643c204104bf';
+import { shallowEqual } from '../../pose/connect/mini-store.js?v=643c204104bf';
+import { createJobStream } from '../../pose/connect/job-stream.js?v=643c204104bf';
+import { lucidProjectTag } from '../../pose/connect/project-tag.js?v=643c204104bf';
+import { defaultOutputDir } from '../../pose/connect/remote-output-dir.js?v=643c204104bf';
+import { formatRunTimestamp, formatDuration } from '../../pose/connect/timestamp.js?v=643c204104bf';
 import {
     VIDEO_EXTENSIONS, resolveViewVideos, describeViewStatus, inferLocateRule, planRemoteRun, pendingFetches,
     lastProgress, lastErrorLine, sessionRootOf, unresolvedViews, progressFromLine,
-} from '../../pose/connect/remote-inference-plan.js?v=34a9191559ab';
-import { openRemoteFileBrowser } from './remote-file-browser.js?v=34a9191559ab';
-import { state } from '../app-state.js?v=34a9191559ab';
-import { mergeViewPredictions } from '../inference-merge.js?v=34a9191559ab';
-import { railIconSvg } from '../panel-rail-icons.js?v=34a9191559ab';
-import { noteProgress, resetProgress } from '../progress-delta.js?v=34a9191559ab';
-import { formatEta } from '../inference-args.js?v=34a9191559ab';
-import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=34a9191559ab';
-import { el, button, icon as baseIcon } from './dom.js?v=34a9191559ab';
-import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=34a9191559ab';
-import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag } from '../pending-queue.js?v=34a9191559ab';
+} from '../../pose/connect/remote-inference-plan.js?v=643c204104bf';
+import { openRemoteFileBrowser } from './remote-file-browser.js?v=643c204104bf';
+import { state } from '../app-state.js?v=643c204104bf';
+import { mergeViewPredictions } from '../inference-merge.js?v=643c204104bf';
+import { railIconSvg } from '../panel-rail-icons.js?v=643c204104bf';
+import { noteProgress, resetProgress } from '../progress-delta.js?v=643c204104bf';
+import { formatEta } from '../inference-args.js?v=643c204104bf';
+import { showLoading, showLoadingProgress, hideLoading } from '../loading-overlay.js?v=643c204104bf';
+import { el, button, icon as baseIcon } from './dom.js?v=643c204104bf';
+import { createAssignment, modelOfView, perViewModelPaths } from '../inference-model-assignment.js?v=643c204104bf';
+import { queueGrip, queueRemoveButton, confirmQueueRemoval, enableQueueDrag } from '../pending-queue.js?v=643c204104bf';
 
 function icon(name, cls) { return baseIcon(name, cls, 'inf-icon'); }
 function basename(p) { return String(p).split(/[\\/]/).pop(); }

@@ -366,7 +366,7 @@ async function settle(page, what) {
     let done = false;
     for (let i = 0; i < 600 && !done; i++) {
         const s = await page.evaluate(() => {
-            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
+            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
             if (b) { b.click(); return { done: false }; }
             return { done: window.__done, prompt: !!document.getElementById('videoSelectOverlay') };
         });

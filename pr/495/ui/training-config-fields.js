@@ -16,7 +16,7 @@
  * panel's Data section (the dialog shows the same values).
  */
 
-import { hyperparamsFromConfig, ROTATION_OPTIONS, MAX_EPOCHS_HINT, BATCH_SIZE_HINT, ROTATION_HINT, SCALE_HINT } from './training-args.js?v=34a9191559ab';
+import { hyperparamsFromConfig, ROTATION_OPTIONS, MAX_EPOCHS_HINT, BATCH_SIZE_HINT, ROTATION_HINT, SCALE_HINT } from './training-args.js?v=643c204104bf';
 
 function obj(v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : null; }
 

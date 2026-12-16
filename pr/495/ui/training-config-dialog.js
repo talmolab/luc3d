@@ -18,11 +18,11 @@
  * Vanilla DOM card: Esc / Done / scrim close, Tab trapped, `data-shortcut-modal`. One scroller (the
  * content column).
  */
-import { CONFIG_FIELDS, SECTIONS, searchFields, coerce } from './training-config-fields.js?v=34a9191559ab';
-import { trapModal } from './connect/layers.js?v=34a9191559ab';
-import { el, button, createPanelForm } from './panel-form.js?v=34a9191559ab';
-import { askConfirm } from './ask.js?v=34a9191559ab';
-import { TRAINING_MODES } from './training-args.js?v=34a9191559ab';
+import { CONFIG_FIELDS, SECTIONS, searchFields, coerce } from './training-config-fields.js?v=643c204104bf';
+import { trapModal } from './connect/layers.js?v=643c204104bf';
+import { el, button, createPanelForm } from './panel-form.js?v=643c204104bf';
+import { askConfirm } from './ask.js?v=643c204104bf';
+import { TRAINING_MODES } from './training-args.js?v=643c204104bf';
 
 let open = null;
 

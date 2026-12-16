@@ -10,11 +10,11 @@
  *
  * `ids` keeps each modal's element ids (`stage`, `toggle`, `foot`) for its tests.
  */
-import { state, viewport3d } from './app-state.js?v=34a9191559ab';
-import { Viewport3D } from './viewport3d.js?v=34a9191559ab';
-import { viewport3DDisplayOptions } from './viewport3d-options.js?v=34a9191559ab';
-import { getTrackColor, getGroupColor } from './overlays.js?v=34a9191559ab';
-import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=34a9191559ab';
+import { state, viewport3d } from './app-state.js?v=643c204104bf';
+import { Viewport3D } from './viewport3d.js?v=643c204104bf';
+import { viewport3DDisplayOptions } from './viewport3d-options.js?v=643c204104bf';
+import { getTrackColor, getGroupColor } from './overlays.js?v=643c204104bf';
+import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=643c204104bf';
 
 function el(tag, cls, text) {
     const n = document.createElement(tag);

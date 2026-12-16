@@ -24,10 +24,10 @@
  * sleap-nn reads points with `invisible_as_nan=True` (sleap-io `Instance.numpy`), so they are
  * masked, not trained on.
  */
-import { _buildSioPoints, cameraExportVideo, exportTrackSource } from './file-io.js?v=34a9191559ab';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=34a9191559ab';
-import { lazyRowInstance } from '../pose/lazy-residency.js?v=34a9191559ab';
-import { momentKey, splitMoments, interpolationProblem } from '../pose/training-data.js?v=34a9191559ab';
+import { _buildSioPoints, cameraExportVideo, exportTrackSource } from './file-io.js?v=643c204104bf';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=643c204104bf';
+import { lazyRowInstance } from '../pose/lazy-residency.js?v=643c204104bf';
+import { momentKey, splitMoments, interpolationProblem } from '../pose/training-data.js?v=643c204104bf';
 
 function nodeNames(skeleton) {
     return ((skeleton && skeleton.nodes) || []).map(function (n) { return typeof n === 'string' ? n : (n && n.name) || ''; });

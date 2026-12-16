@@ -8,8 +8,8 @@
  * for now). A form is created per panel with its `isBusy` (disables every control while a run is
  * going) and `refresh`.
  */
-import { setInfoTip } from './info-tip.js?v=34a9191559ab';
-import { railIconSvg } from './panel-rail-icons.js?v=34a9191559ab';
+import { setInfoTip } from './info-tip.js?v=643c204104bf';
+import { railIconSvg } from './panel-rail-icons.js?v=643c204104bf';
 
 const INFO_SVG = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" ' +
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/>' +

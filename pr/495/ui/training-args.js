@@ -15,7 +15,7 @@
  * owns (run name, W&B off, no baked-in skeleton or data paths): the worker (remote) and Rust
  * (local) then set the paths and ports.
  */
-import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=34a9191559ab';
+import { BASELINE_PROFILES } from '../lib/sleap-app-profiles/profiles.js?v=643c204104bf';
 
 /** sleap-app `MODEL_TYPE_OPTIONS`; LUCID disables the box types (no box labels). */
 export const MODEL_TYPE_OPTIONS = Object.freeze([
