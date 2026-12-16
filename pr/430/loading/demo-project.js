@@ -13,12 +13,12 @@
 // so this works from every deployed channel. It does NOT work offline (the
 // files are not in the offline bundle); it then fails with a status message.
 
-import { state } from '../ui/app-state.js?v=aab5a984c1d9';
-import { handleLoadSessionFolderPerCamera } from './session-loader.js?v=aab5a984c1d9';
-import { newProject, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=aab5a984c1d9';
-import { showLoadingProgress } from '../ui/loading-overlay.js?v=aab5a984c1d9';
-import { setPageProject } from '../ui/page-title.js?v=aab5a984c1d9';
-import { askConfirm } from '../ui/ask.js?v=aab5a984c1d9';
+import { state } from '../ui/app-state.js?v=84456a0ad5e8';
+import { handleLoadSessionFolderPerCamera } from './session-loader.js?v=84456a0ad5e8';
+import { newProject, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=84456a0ad5e8';
+import { showLoadingProgress } from '../ui/loading-overlay.js?v=84456a0ad5e8';
+import { setPageProject } from '../ui/page-title.js?v=84456a0ad5e8';
+import { askConfirm } from '../ui/ask.js?v=84456a0ad5e8';
 
 /** The Hugging Face commit of talmolab/slap-2m the demo is read from. */
 export const DEMO_REVISION = '683b01330e775cb9a7e4bf5080f2284e9e189509';

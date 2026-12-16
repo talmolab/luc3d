@@ -17,7 +17,7 @@
  * `<input webkitdirectory>`, and Save opens where the browser chooses.
  */
 
-import { canReadDirectoryHandles } from '../ui/browser-hints.js?v=aab5a984c1d9';
+import { canReadDirectoryHandles } from '../ui/browser-hints.js?v=84456a0ad5e8';
 
 /** The folder loaders' own picker memory: the next recording is usually beside the last one. */
 export var RECORDING_FOLDER_PICKER_ID = 'lucid-recording-folder';

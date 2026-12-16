@@ -359,7 +359,7 @@ try {
         const s0 = AS.state.session;
         s0._views = AS.state.views;                       // what switchSession stores per session
         AS.state.sessions.push(new pd.Session(s0.cameras, s0.skeleton, ['track_0'], 'S2'));
-        sp.removeSession(1);                              // active stays 0 -> rebuilds its grid
+        await sp.removeSession(1);                            // active stays 0 -> rebuilds its grid
         await new Promise(r => setTimeout(r, 120));
     });
     s = await snap();

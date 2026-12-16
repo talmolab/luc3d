@@ -19,8 +19,8 @@
  *    (`pose/pending-queue.js` `dropTargets`); a drop calls `o.onDrop(key, before)`. Esc cancels a drag.
  *    `isQueueDragging()` lets a panel hold off rebuilding its rows mid-drag.
  */
-import { askConfirmInApp } from './ask.js?v=aab5a984c1d9';
-import { railIconSvg } from './panel-rail-icons.js?v=aab5a984c1d9';
+import { askConfirmInApp } from './ask.js?v=84456a0ad5e8';
+import { railIconSvg } from './panel-rail-icons.js?v=84456a0ad5e8';
 
 /** Pointer travel before a press on a handle becomes a drag. */
 const DRAG_THRESHOLD_PX = 4;

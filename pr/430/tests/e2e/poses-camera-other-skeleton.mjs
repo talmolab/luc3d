@@ -425,7 +425,7 @@ async function addSlp(page, fixture) {
     let done = false;
     for (let i = 0; i < 6000 && !done; i++) {
         const s = await page.evaluate(() => {
-            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
+            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
             if (b) { b.click(); return { done: false }; }
             return { done: window.__done, prompt: !!document.getElementById('videoSelectOverlay') };
         });
@@ -466,7 +466,7 @@ async function openProject(route, bytes) {
     let done = false;
     for (let i = 0; i < 400 && !done; i++) {
         const s = await page.evaluate(() => {
-            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
+            const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && x.id !== 'loadingCancel' && /^(Skip|Later|Cancel|Not now)$/i.test((x.textContent || '').trim()));
             if (b) { b.click(); return { done: false }; }
             return { done: window.__done, prompt: !!document.getElementById('videoSelectOverlay') };
         });

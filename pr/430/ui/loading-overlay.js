@@ -39,10 +39,10 @@
 // "Cancelling…" until the card hides; the operation stops at its own next
 // checkpoint. A card without it looks exactly as before.
 
-import { noteProgress } from './progress-delta.js?v=aab5a984c1d9';
-import { MODAL_LAYER_SELECTOR } from './keyboard-target.js?v=aab5a984c1d9';
-import { createLoadMeter, createBusyClock, createLoadGraph, formatCpuLoad, setLoadLine, cpuCores } from './load-graph.js?v=aab5a984c1d9';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=aab5a984c1d9';
+import { noteProgress } from './progress-delta.js?v=84456a0ad5e8';
+import { MODAL_LAYER_SELECTOR } from './keyboard-target.js?v=84456a0ad5e8';
+import { createLoadMeter, createBusyClock, createLoadGraph, formatCpuLoad, setLoadLine, cpuCores } from './load-graph.js?v=84456a0ad5e8';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=84456a0ad5e8';
 
 /** Default pacer interval. Each yield waits for one paint (~one display frame),
  *  so this bounds the overhead at roughly frame-time / interval (a few %). The
