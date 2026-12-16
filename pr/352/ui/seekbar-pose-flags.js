@@ -20,7 +20,7 @@
 // update and overlay redraw; it redraws only when the session's check, the
 // frame count or the bar's size changed, so it costs a few comparisons.
 
-import { flaggedFrames, flaggedFrameClasses, describeFlagsAt } from '../pose/pose-check-session.js?v=5e82f69a53aa';
+import { flaggedFrames, flaggedFrameClasses, describeFlagsAt } from '../pose/pose-check-session.js?v=2dc7bfd3a094';
 
 export var MIN_TICK_CSS_PX = 2;
 export var POSE_FLAG_SNAP_PX = 3;
