@@ -169,6 +169,8 @@ try {
         `arrow keys step frames while the checkbox holds focus (${beforeArrow.frame} -> ${s.frame})`);
     check(s.user === beforeArrow.user,
         `and the arrow does not disturb the checkbox (checked=${s.user})`);
+    const modalOpen = await page.evaluate(() => !!document.querySelector('.settings-overlay, .multi-frame-modal-overlay'));
+    check(!modalOpen, 'and no key on the way opened a dialog');
 
     // ---- 4. A real text field still swallows everything ---------------------
     // The per-camera rotation row lives in the Visibility tab, which has to be
