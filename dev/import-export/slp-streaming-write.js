@@ -60,17 +60,17 @@
  * them (`SioLazyLoader.posesNotShownAt`), each on its own skeleton.
  */
 
-import { _buildSioPoints } from './file-io.js?v=8c1ef04c49be';
-import { points3dNodeCount } from '../pose/pose-data.js?v=8c1ef04c49be';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=8c1ef04c49be';
-import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=8c1ef04c49be';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=8c1ef04c49be';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=8c1ef04c49be';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=8c1ef04c49be';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=8c1ef04c49be';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=8c1ef04c49be';
-import { writePlaneMetadata } from './plane-metadata.js?v=8c1ef04c49be';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=8c1ef04c49be';
+import { _buildSioPoints } from './file-io.js?v=c6a733cabc6b';
+import { points3dNodeCount } from '../pose/pose-data.js?v=c6a733cabc6b';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=c6a733cabc6b';
+import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=c6a733cabc6b';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=c6a733cabc6b';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=c6a733cabc6b';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c6a733cabc6b';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=c6a733cabc6b';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=c6a733cabc6b';
+import { writePlaneMetadata } from './plane-metadata.js?v=c6a733cabc6b';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=c6a733cabc6b';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;

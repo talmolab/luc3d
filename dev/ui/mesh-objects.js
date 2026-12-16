@@ -30,15 +30,15 @@
 // constraint that keeps 3D Mesh Objects from being able to break a workflow
 // that predates them.
 
-import { planeModel, refreshPlanePanel, syncPlanes3D } from './plane-definition.js?v=8c1ef04c49be';
-import { activeShownFrame, shownFrameWords } from './view-frame-3d.js?v=8c1ef04c49be';
-import { state } from './app-state.js?v=8c1ef04c49be';
-import { buildMeshObjectGeometry, connectivitySummary } from '../pose/mesh-object-geometry.js?v=8c1ef04c49be';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=8c1ef04c49be';
+import { planeModel, refreshPlanePanel, syncPlanes3D } from './plane-definition.js?v=c6a733cabc6b';
+import { activeShownFrame, shownFrameWords } from './view-frame-3d.js?v=c6a733cabc6b';
+import { state } from './app-state.js?v=c6a733cabc6b';
+import { buildMeshObjectGeometry, connectivitySummary } from '../pose/mesh-object-geometry.js?v=c6a733cabc6b';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=c6a733cabc6b';
 import {
     meshObjectToSTL, meshObjectToGLB, isExportable, meshFilenameStem,
-} from '../import-export/mesh-export.js?v=8c1ef04c49be';
-import { downloadBytes } from '../import-export/file-io.js?v=8c1ef04c49be';
+} from '../import-export/mesh-export.js?v=c6a733cabc6b';
+import { downloadBytes } from '../import-export/file-io.js?v=c6a733cabc6b';
 
 /**
  * Panel-local selection. Not persisted — which row is open is transient editor
