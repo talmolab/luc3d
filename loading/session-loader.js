@@ -74,7 +74,7 @@ import { parseCampyCage, adoptProvenanceCage, provenanceCageNote, moveCageWithCa
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
-    isVideoFileName,
+    isVideoFileName, bestCameraName,
 } from './video-file-pick.js';
 
 import {
@@ -556,20 +556,16 @@ export function autoAssignVideosToCameras() {
         }
         if (vf.assignedCamera) continue;
 
-        // Try substring match: video name contains camera name or vice versa
-        for (var j2 = 0; j2 < cameraNames.length; j2++) {
-            var camLower = cameraNames[j2].toLowerCase();
-            // Check if already assigned to another video
-            var alreadyUsed = state.videoFiles.some(function (other) {
-                return other !== vf && other.assignedCamera === cameraNames[j2];
-            });
-            if (alreadyUsed) continue;
-
-            if (lower.indexOf(camLower) >= 0 || camLower.indexOf(lower) >= 0) {
-                vf.assignedCamera = cameraNames[j2];
-                console.log('[auto-assign] Matched video "' + vf.name + '" to camera "' + cameraNames[j2] + '" (substring)');
-                break;
-            }
+        // Then the free camera the video's name names best (`backL-1` is backL's,
+        // not back's), else one whose name holds the video's
+        var freeCams = cameraNames.filter(function (cam) {
+            return !state.videoFiles.some(function (other) { return other !== vf && other.assignedCamera === cam; });
+        });
+        var subCam = bestCameraName(lower, freeCams)
+            || freeCams.find(function (cam) { return cam.toLowerCase().indexOf(lower) >= 0; });
+        if (subCam) {
+            vf.assignedCamera = subCam;
+            console.log('[auto-assign] Matched video "' + vf.name + '" to camera "' + subCam + '" (substring)');
         }
     }
 }
@@ -2550,13 +2546,10 @@ export async function handleLoadSessionFolderSingleSlp() {
                 if (videoIdxToCameraName[vi]) continue;
                 var vfn = slpData.videos[vi] ? (slpData.videos[vi].sourceFilename || slpData.videos[vi].filename || '') : '';
                 var vStem = vfn.replace(/\.[^.]+$/, '').split('/').pop().split('\\').pop().toLowerCase();
-                for (var ci = 0; ci < cameras.length; ci++) {
-                    if (camsWithVideo.has(cameras[ci].name)) continue;
-                    if (vStem.indexOf(cameras[ci].name.toLowerCase()) >= 0) {
-                        videoIdxToCameraName[vi] = cameras[ci].name;
-                        camsWithVideo.add(cameras[ci].name);
-                        break;
-                    }
+                var vCam = bestCameraName(vStem, cameras.map(function (c) { return c.name; }));
+                if (vCam && !camsWithVideo.has(vCam)) {
+                    videoIdxToCameraName[vi] = vCam;
+                    camsWithVideo.add(vCam);
                 }
             }
         }
@@ -2729,11 +2722,8 @@ export async function handleLoadSessionFolderSingleSlp() {
         // relative order, placed after the matched ones.
         if (cameras.length > 0 && campyVideoCam.size === 0) {
             var camOrderIndex = function (vf) {
-                var stem = vf.name.replace(/\.[^.]+$/, '').toLowerCase();
-                for (var ci = 0; ci < cameras.length; ci++) {
-                    if (stem.indexOf(cameras[ci].name.toLowerCase()) >= 0) return ci;
-                }
-                return cameras.length;
+                var cam = bestCameraName(vf.name.replace(/\.[^.]+$/, ''), _camNames);
+                return cam ? _camNames.indexOf(cam) : cameras.length;
             };
             videoFiles = videoFiles
                 .map(function (vf, i) { return { vf: vf, key: camOrderIndex(vf), i: i }; })
@@ -2747,12 +2737,10 @@ export async function handleLoadSessionFolderSingleSlp() {
             var vFile = videoFiles[vfi];
             var vStemName = vFile.name.replace(/\.[^.]+$/, '');
             // Match to a camera only if calibration provides cameras
-            var matchedCam = null;
             var campyCamName = campyVideoCam.get(vFile) || null;
-            for (var mci = 0; mci < cameras.length; mci++) {
-                if (campyCamName
-                    ? cameras[mci].name.toLowerCase() === campyCamName.toLowerCase()
-                    : vStemName.toLowerCase().indexOf(cameras[mci].name.toLowerCase()) >= 0) {
+            var matchedCam = campyCamName ? null : bestCameraName(vStemName, cameras.map(function (c) { return c.name; }));
+            for (var mci = 0; campyCamName && mci < cameras.length; mci++) {
+                if (cameras[mci].name.toLowerCase() === campyCamName.toLowerCase()) {
                     matchedCam = cameras[mci].name;
                     break;
                 }

@@ -15289,8 +15289,7 @@ this decision is pure and worth pinning in Node.
   never dropped.
 - `matchVideoToCamera(file, cameraNames, refBaseByCam)` — the camera a video
   belongs to, by parent directory, then the camera name as the whole stem, then
-  ANYWHERE in the stem (cameras named after videos can sit inside each other:
-  `clip10.mp4` is camera `clip10`, not `clip1`), then the filename the project
+  the camera the stem names best (`bestCameraName`), then the filename the project
   references for that camera. Case-insensitive;
   null when nothing matches. Used both to assign a camera and, in the same load,
   as the group key above — matching twice with two rules is how a video gets
@@ -15301,8 +15300,13 @@ this decision is pure and worth pinning in Node.
   name (campy's `<camera>/0.mp4`). Signals, strongest first: folder = camera
   name; folder + name = the referenced path's; stem = camera name; the
   referenced file name when only one picked video has it; camera name in the
-  stem; the referenced stem in only one video's stem. A `-calibration` stem
+  stem (stronger `cameraNameScore` first); the referenced stem in only one
+  video's stem. A `-calibration` stem
   loses a tie. A video with no signal is `unused` — never bound by elimination.
+- `cameraNameScore(text, cam)` / `bestCameraName(text, cameraNames)` — a camera
+  name in a stem: exact, then a whole word, then touching a letter or digit, then
+  inside a word, then the longer name, so `backL-1.mp4` is camera backL's, not
+  back's, in any camera order. Also the single-SLP folder loader's rule.
 - `isFolderPick(files)` (a relative path with a folder in it),
   `isVideoFileName(name)`, `FOLDER_VIDEO_EXTENSIONS`.
 

@@ -23,7 +23,7 @@
  */
 import {
     isCalibrationImagesVideo, hasCalibrationStem, preferNonCalibrationVideos,
-    matchVideoToCamera, assignFolderVideos, isFolderPick, isVideoFileName,
+    matchVideoToCamera, assignFolderVideos, isFolderPick, isVideoFileName, bestCameraName,
 } from '../loading/video-file-pick.js';
 
 let passed = 0, failed = 0;
@@ -213,6 +213,23 @@ console.log('\n3. A picked recording folder: one video per camera, extras left o
         'isFolderPick: a relative path with a folder in it');
     check(isVideoFileName('X.MOV') && !isVideoFileName('session.json') && !isVideoFileName('mp4'),
         'isVideoFileName');
+}
+
+// A camera whose name is inside another's (back, backL) keeps its own video,
+// whatever order the cameras are listed in. Before, back took backL's video and
+// the 8-camera cage loaded 4 views.
+{
+    const cage = ['back', 'backL', 'mid', 'midL', 'side', 'sideL', 'top', 'topL'];
+    const vid = (cam) => ({ name: cam + '-10072022145413-0000.mp4', webkitRelativePath: 'rec/' + cam + '-10072022145413-0000.mp4' });
+    for (const cams of [cage, cage.slice().reverse()]) {
+        check(cage.every((c) => matchVideoToCamera(vid(c), cams) === c && bestCameraName(c + '_1', cams) === c),
+            'each cage video matches its own camera (' + cams[0] + ' first)');
+        const r = assignFolderVideos(cage.map(vid), cams);
+        check(cage.every((c) => r.cameraOf.get(r.assigned.find((f) => f.name.startsWith(c + '-'))) === c) && r.assigned.length === 8,
+            'a folder of cage videos gives each camera its own (' + cams[0] + ' first)');
+    }
+    check(bestCameraName('cam12', ['cam1', 'cam12']) === 'cam12' && bestCameraName('xyz', cage) === null,
+        'the longer name wins; no name, no camera');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
