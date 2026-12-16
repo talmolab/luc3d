@@ -242,7 +242,7 @@ try {
     check(p.view === 'side' && p.frame === lastSide[1], 'Prev from the first row wraps to the last (side)', { view: p.view, frame: p.frame });
     check(order(p)[0] === 'side' && p.groups[0].open, 'the view it lands in is now current: its group comes first, open', p.groups);
     // A row click in another group.
-    await page.click('#suggCollapseAll');
+    if (p.groups.find(g => g.camera === 'top').open) await page.click('#suggTable tr.sugg-group[data-camera="top"]');
     await page.click('#suggTable tr.sugg-group[data-camera="top"]');
     p = await page.evaluate(() => window.__sg.panel());
     check(p.groups.find(g => g.camera === 'top').open, 'a group header opens its group');
@@ -254,9 +254,7 @@ try {
     await page.click('#suggTable tr.sugg-group[data-camera="top"]');
     p = await page.evaluate(() => window.__sg.panel());
     check(!p.groups.find(g => g.camera === 'top').open && !p.rows.some(r => r.camera === 'top'), 'a group header folds its group');
-    await page.click('#suggExpandAll');
-    p = await page.evaluate(() => window.__sg.panel());
-    check(p.groups.every(g => g.open) && p.rows.length === 30, 'Expand all opens every group', p.groups);
+    await page.click('#suggTable tr.sugg-group[data-camera="top"]');
 
     // ---- 6. edits ----
     console.log('\n-- 6. edits --');

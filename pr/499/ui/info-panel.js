@@ -5,46 +5,46 @@
 
 import {
     Skeleton, Camera, Session,
-} from '../pose/pose-data.js?v=e50298148ea8';
-import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=e50298148ea8';
-import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=e50298148ea8';
-import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=e50298148ea8';
-import { isInteractiveClickTarget } from './interaction.js?v=e50298148ea8';
-import { persistSectionState } from './section-state.js?v=e50298148ea8';
-import { renderRecordingInfo } from './recording-info.js?v=e50298148ea8';
-import { buildLazySelect } from './lazy-select.js?v=e50298148ea8';
+} from '../pose/pose-data.js?v=fba44619ce38';
+import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=fba44619ce38';
+import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=fba44619ce38';
+import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=fba44619ce38';
+import { isInteractiveClickTarget } from './interaction.js?v=fba44619ce38';
+import { persistSectionState } from './section-state.js?v=fba44619ce38';
+import { renderRecordingInfo } from './recording-info.js?v=fba44619ce38';
+import { buildLazySelect } from './lazy-select.js?v=fba44619ce38';
 import { confirmSkeletonEdit, isSkeletonEditWarningSuppressed,
-         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=e50298148ea8';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=e50298148ea8';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=e50298148ea8';
-import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=e50298148ea8';
-import { createVideoTableCounter } from './video-table-counts.js?v=e50298148ea8';
+         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=fba44619ce38';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=fba44619ce38';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=fba44619ce38';
+import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=fba44619ce38';
+import { createVideoTableCounter, compactCount } from './video-table-counts.js?v=fba44619ce38';
 import { state, timeline, interactionManager, rememberSkeleton, buildRememberedSkeleton,
-         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=e50298148ea8';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=e50298148ea8';
-import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=e50298148ea8';
+         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=fba44619ce38';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=fba44619ce38';
+import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=fba44619ce38';
 import {
     handleLoadVideos, handleLoadCalibration, autoAssignVideosToCameras,
     createViewForVideoFile, rebuildVideoController, fitCanvasesToCells,
     loadSingleSessionFromCache, removeVideoFile,
-} from '../loading/session-loader.js?v=e50298148ea8';
+} from '../loading/session-loader.js?v=fba44619ce38';
 
 // Circular import — these are still defined in app.js for now. They will be
 // retargeted as later passes land:
 // - swapAssignTrack, propagateIdentityForward, unlinkGroup, showGroupContextMenu
 //   → ui/identity-assignment.js (Pass 3f)
 // Pass 3e-1: unlinkGroup + showGroupContextMenu moved to ui-wiring.js.
-import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=e50298148ea8';
+import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=fba44619ce38';
 // Pass 3f: swapAssignTrack + propagateIdentityForward moved to identity-assignment.js.
 // luc3d #172: every manual identity switch routes through applyIdentitySwitch,
 // which subsumes this file's former direct propagateIdentityForward calls.
 import {
     swapAssignTrack, applyIdentitySwitch, describeIdentitySwitch,
-} from './identity-assignment.js?v=e50298148ea8';
+} from './identity-assignment.js?v=fba44619ce38';
 // Pass 3h: populateSessionsPanel / populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import {
     populateSessionsPanel, populateViewStrip, populateSessionStrip,
-} from './sessions-panes.js?v=e50298148ea8';
+} from './sessions-panes.js?v=fba44619ce38';
 // Block 2 (Prompt 4): per-session timeline visibility toggles.
 import {
     toggleCameraVisibility,
@@ -53,7 +53,7 @@ import {
     getCameraVisibilityList,
     getTrackVisibilityList,
     getIdentityVisibilityList,
-} from './timeline-visibility.js?v=e50298148ea8';
+} from './timeline-visibility.js?v=fba44619ce38';
 
 // ============================================
 // Inline name entry for "+ New Track" / "+ New Identity"
@@ -382,6 +382,8 @@ export function populateVideosTable() {
     const countCells = [];
 
     videoList.forEach(function (vf, i) {
+        // Five columns fit the 300px panel: path and resolution are in the
+        // detail (`showVideoFileDetail`), counts compact with exact titles.
         const tr = document.createElement('tr');
         tr.addEventListener('click', function () {
             tbody.querySelectorAll('tr').forEach(function (r) { r.classList.remove('selected'); });
@@ -391,25 +393,15 @@ export function populateVideosTable() {
             showVideoFileDetail(vf);
         });
 
-        // Name
         const tdName = document.createElement('td');
+        tdName.className = 'video-name';
         tdName.textContent = vf.name;
+        tdName.title = vf.videoPath ? vf.name + '\n' + vf.videoPath : vf.name;
 
-        // Path
-        const tdPath = document.createElement('td');
-        tdPath.textContent = vf.videoPath || '';
-        tdPath.style.cssText = 'font-size:10px;color:var(--text-muted);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-        tdPath.title = vf.videoPath || '';
-
-        // Frames
+        const nFrames = vf.frameCount || (vf.decoder ? vf.decoder.samples.length : 0);
         const tdFrames = document.createElement('td');
         tdFrames.className = 'mono';
-        tdFrames.textContent = vf.frameCount || (vf.decoder ? vf.decoder.samples.length : '-');
-
-        // Size
-        const tdSize = document.createElement('td');
-        tdSize.className = 'mono';
-        tdSize.textContent = vf.videoWidth + 'x' + vf.videoHeight;
+        setCountCell(tdFrames, nFrames || null);
 
         // Counts by camera name (assignedCamera or name), filled in by
         // `countVideosInSlices`: '…' while it counts, empty while the section
@@ -429,9 +421,7 @@ export function populateVideosTable() {
         countCells.push({ camName: vf.assignedCamera || vf.name, tdLabeled, tdGroups, tdScore });
 
         tr.appendChild(tdName);
-        tr.appendChild(tdPath);
         tr.appendChild(tdFrames);
-        tr.appendChild(tdSize);
         tr.appendChild(tdLabeled);
         tr.appendChild(tdGroups);
         tr.appendChild(tdScore);
@@ -439,6 +429,13 @@ export function populateVideosTable() {
     });
 
     if (showCounts) countVideosInSlices(job, state.session, countCells);
+}
+
+/** A Videos-table count cell: compact text, the exact count as its title. */
+function setCountCell(td, n) {
+    if (n === null || n === undefined) { td.textContent = '-'; td.title = ''; return; }
+    td.textContent = compactCount(n);
+    td.title = n.toLocaleString('en-US');
 }
 
 /**
@@ -456,8 +453,8 @@ function countVideosInSlices(job, session, cells) {
         const counts = counter.result();
         for (const cell of cells) {
             const c = counts.get(cell.camName) || NO_VIDEO_COUNTS;
-            cell.tdLabeled.textContent = c.labeled;
-            cell.tdGroups.textContent = c.groups;
+            setCountCell(cell.tdLabeled, c.labeled);
+            setCountCell(cell.tdGroups, c.groups);
             cell.tdScore.textContent = c.scoreCount > 0 ? (c.scoreSum / c.scoreCount).toFixed(2) : '-';
         }
     };
@@ -487,13 +484,15 @@ export function showVideoFileDetail(vf) {
 
     const rows = [
         ['Name', vf.name],
+        ['Path', vf.videoPath || '-'],
         ['Resolution', vf.videoWidth + ' x ' + vf.videoHeight + ' px'],
-        ['Frames', vf.frameCount || '-'],
+        ['Frames', vf.frameCount ? vf.frameCount.toLocaleString('en-US') : '-'],
         ['Assigned Camera', vf.assignedCamera || 'Unassigned'],
         ['Has View', state.views.some(function (v) { return v.name === camName; }) ? 'Yes' : 'No'],
-        ['Labeled frames', labeledFrames],
-        ['Instances', totalInstances + ' (user: ' + userCount + ', pred: ' + predictedCount + ')'],
-        ['Unlinked', unlinkedCount],
+        ['Labeled frames', labeledFrames.toLocaleString('en-US')],
+        ['Instances', totalInstances.toLocaleString('en-US') + ' (user: ' + userCount.toLocaleString('en-US')
+            + ', pred: ' + predictedCount.toLocaleString('en-US') + ')'],
+        ['Unlinked', unlinkedCount.toLocaleString('en-US')],
         ['Mean score', scoreN > 0 ? (scoreSum / scoreN).toFixed(3) : '-'],
     ];
     rows.forEach(function (row) {
@@ -506,6 +505,9 @@ export function showVideoFileDetail(vf) {
         value.className = 'value';
         value.style.fontSize = '11px';
         value.textContent = row[1];
+        // A path has no spaces to wrap at; break it anywhere so it stays
+        // inside the panel (`.video-path-value`).
+        if (row[0] === 'Path') { r.classList.add('video-path-row'); value.classList.add('video-path-value'); }
         r.appendChild(label);
         r.appendChild(value);
         div.appendChild(r);

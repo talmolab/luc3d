@@ -4092,25 +4092,6 @@ button.tri-dropdown-item > *,
   cursor: default;
 }
 
-.sugg-group-tools {
-  margin-bottom: 6px;
-}
-
-.sugg-group-tools .sugg-hint {
-  flex: 1;
-  min-width: 0;
-}
-
-.sugg-mini {
-  padding: 1px 6px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-  cursor: pointer;
-}
-
 .sugg-table {
   table-layout: fixed;
 }
@@ -4517,6 +4498,43 @@ button.tri-dropdown-item > *,
 #unlinkedTable tbody td {
   padding-left: 4px;
   padding-right: 4px;
+}
+
+/* The Videos table (ui/info-panel.js populateVideosTable) fits the 300px
+   panel in one row per video: the counts are compact (`108k`, exact in the
+   cell's title) and right-aligned, and Name takes the rest of the width
+   (`max-width: 0` + `width: 100%`, the table idiom), ellipsizing past it.
+   Path and resolution live in the selected-video detail, where a path breaks
+   anywhere. */
+#videosTable thead th,
+#videosTable tbody td {
+  padding-left: 3px;
+  padding-right: 3px;
+}
+#videosTable th.num,
+#videosTable td.mono {
+  text-align: right;
+}
+#videosTable thead th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+#videosTable td.video-name {
+  max-width: 0;
+  width: 100%;
+}
+#videosTable td.mono {
+  max-width: none;
+  overflow: visible;
+}
+#videoDetail .video-path-row {
+  gap: 10px;
+  align-items: baseline;
+}
+#videoDetail .video-path-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .data-table .mono {
