@@ -202,7 +202,7 @@ try {
         ['tbTrackAll', '#trackDropdown [data-scope="settings"]', 'trackDropdown', '#tbTriangulateAll'],
         ['tbTriangulateAll', '#triangulateDropdown input:checked', 'triangulateDropdown', '#tbSmooth'],
         ['tbGroupMenu', '#tbEditGroup', 'groupDropdown', '#tbTrackAll'],
-        ['tbSmooth', '#smoothingDropdown [data-scope="settings"]', 'smoothingDropdown', '#visUser'],
+        ['tbSmooth', '#smoothingDropdown [data-scope="settings"]', 'smoothingDropdown', '#tbQC'],   // the QC button follows Smooth
     ]) {
         await reset();
         await focusOn(start);
