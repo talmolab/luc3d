@@ -5,7 +5,10 @@
  * camera sees a mirror image in a surface's own rectangle. The cage numbers are
  * a real 8-camera mouse box's (calibration mm).
  */
-import { isCampyCageName, parseCampyCage, cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js';
+import { isCampyCageName, parseCampyCage, campyCageText, cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js';
+import { cageInOriginFrame, buildOriginFrame, applyOriginFrame } from '../pose/origin-frame.js';
+import { cameraPose, matVec, add } from '../pose/cage-file.js';
+import { readFileSync } from 'node:fs';
 
 let passed = 0, failed = 0;
 const check = (cond, msg) => { if (cond) { passed++; console.log('  ok   ' + msg); } else { failed++; console.log('  FAIL ' + msg); } };
@@ -56,6 +59,44 @@ console.log('\n3. Mirroring and seeing a reflection');
     check(reflectionVisible([200, 100, 1000], X, Xm, front) === true, 'from above the middle it crosses at 192: seen');
     check(reflectionVisible([200, -50, 100], X, Xm, front) === false, 'a camera outside that wall cannot see the reflection in it');
     check(reflectionVisible(cam, X, X, front) === false, 'a point not behind the plane is no mirror image');
+}
+
+console.log('\n4. Writing a cage back (Set as New Calibration writes the moved one)');
+{
+    const c = parseCampyCage(DP0713);
+    check(c.margin === 30, 'the margin is kept when the file has one');
+    check(parseCampyCage(Object.assign({}, DP0713, { margin: undefined })).margin === 30, 'and campy\'s default (30) when it has none');
+    const text = campyCageText(c);
+    const j = JSON.parse(text);
+    check(j.kind === 'campy cage' && j.version === 1 && j.units === DP0713.units && j.height === 317.5 && j.margin === 30,
+        'campy\'s format: kind, version, units, height, margin');
+    const back = parseCampyCage(text);
+    check(back && back.corners.every((p, i) => near(p, c.corners[i], 1e-15)) && near(back.up, c.up, 1e-15)
+        && back.height === c.height && back.margin === c.margin && back.units === c.units, 'it reads back as the same cage');
+    const bare = { corners: c.corners, up: c.up, height: 100, units: null };
+    const plain = parseCampyCage(campyCageText(bare));
+    check(plain && plain.units === null && !('units' in JSON.parse(campyCageText(bare))) && !('margin' in JSON.parse(campyCageText(bare))),
+        'no margin or units written when the cage has none');
+}
+
+console.log('\n5. A version 2 cage moved into a new frame and written back keeps its points, planes and cameras');
+{
+    const text = readFileSync(new URL('./fixtures/campy-cage-files/v2-clicked.cage.json', import.meta.url), 'utf8');
+    const c = parseCampyCage(text);
+    const f = buildOriginFrame(c.corners[0], [0.1, -0.2, 1]);
+    const m = cageInOriginFrame(c, f);
+    check(m.points.length === c.points.length && m.points.every((p, i) => !p.xyz || Math.hypot(...p.xyz.map((v, k) => v - applyOriginFrame(f, c.points[i].xyz)[k])) < 1e-3),
+        'its named points move with the corners (to the file\'s 0.001)');
+    const inCam = (cam, X) => { const p = cameraPose(cam); return add(matVec(p.R, X), p.t); };
+    check(m.cameras && m.cameras.length === c.cameras.length && m.cameras.every((cam, i) => m.corners.every((X, k) =>
+        Math.hypot(...inCam(cam, X).map((v, d) => v - inCam(c.cameras[i], c.corners[k])[d])) < 1e-3)),
+        'its stored cameras move too: every corner is where it was in every camera');
+    const j = JSON.parse(campyCageText(m));
+    check(j.version === 2 && j.points.length === c.points.length && j.planes.length === c.planes.length && j.cameras.length === c.cameras.length && !!j.clicks,
+        'written back as version 2, with points, planes, cameras and clicks');
+    const back = parseCampyCage(campyCageText(m));
+    check(back && back.corners.every((p, i) => Math.hypot(...p.map((v, k) => v - m.corners[i][k])) < 1e-9) && back.planes.length === c.planes.length,
+        'and it reads back as the same cage');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

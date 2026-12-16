@@ -38,7 +38,8 @@ export function setVideoController() {} export function setPaneManager() {}`,
 ${noop(['showLoading', 'hideLoading', 'markDirty'])}
 export async function quickSave() {}`,
     '/import-export/file-io.js': `export function exportCalibrationTOML(cams) { return cams.map(c => c.name).join('\\n'); }
-export function downloadTOML() { throw new Error('download not expected'); }`,
+export function downloadTOML() { throw new Error('download not expected'); }
+export function downloadText() { throw new Error('download not expected'); }`,
     '/ui/page-title.js': noop(['setPageProject']),
     '/pose/lazy-residency.js': `${noop(['releaseFrameMembers2d', 'dropGroupDerivedReprojections'])}
 export function hydrateFrameMembers2d() { return 0; }`,

@@ -42,7 +42,8 @@ export const viewport3d = {
 export function markDirty() {}
 export async function quickSave() {}`,
     '/import-export/file-io.js': `export function exportCalibrationTOML(cams) { return cams.map(c => c.name).join('\\n'); }
-export function downloadTOML() { throw new Error('download not expected'); }`,
+export function downloadTOML() { throw new Error('download not expected'); }
+export function downloadText() { throw new Error('download not expected'); }`,
     '/ui/origin-definition.js': `export const originState = { frame: null };
 export function renderOriginResult() {}`,
     '/ui/plane-definition.js': `export function planeModel() { return null; }

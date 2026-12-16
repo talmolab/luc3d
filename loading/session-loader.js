@@ -70,7 +70,7 @@ import {
     remapFrameIdentityTrackSlots, typedSessionGroups,
 } from '../import-export/file-edits.js';
 import { REBASED_CALIBRATION_NAME, pickCalibrationFile, calibrationReadNote } from './calibration-pick.js';
-import { cageFromFile, adoptProvenanceCage, provenanceCageNote } from '../pose/cage-mirrors.js';
+import { cageFromFile, adoptProvenanceCage, provenanceCageNote, moveCageWithCameras } from '../pose/cage-mirrors.js';
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
@@ -111,7 +111,7 @@ import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/lo
 // Circular import — these are still defined in app.js for now. See module
 // header note. They are only invoked inside function bodies, never at
 // module-init time, so live-binding lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform, noteOverlayZoomChange } from '../ui/rendering.js';
 import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js';
 import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js';
 import { folderCalibrationNote } from '../pose/calibration-compare.js';
@@ -139,11 +139,6 @@ import { readVisibilityMetadata } from '../import-export/visibility-metadata.js'
 import { readOutlineFlagsMetadata } from '../import-export/outline-flags-metadata.js';
 import { readSmoothingMetadata } from '../import-export/smoothing-metadata.js';
 import { readPlaneMetadata, resetPlaneState, planeMetadataConflict } from '../import-export/plane-metadata.js';
-
-// Module-private debounce timer for the zoom-redraw callback in
-// rebuildVideoController(). app.js's setupEmptyVideoController() has its own
-// _zoomRedrawTimer — they don't run concurrently, so separate timers are fine.
-var _zoomRedrawTimer = null;
 
 /**
  * Block 1 (Prompt 4): annotate the session with the list of cameras that
@@ -179,14 +174,24 @@ export async function handleLoadCalibration() {
         const cameras = calibResult.cameras;
 
         // If we have a session, replace its cameras; otherwise create a new session
+        var cageNote = '';
         if (state.session) {
+            var oldCameras = state.session.cameras;
             state.session.cameras = cameras;
-            // A campy cage is measured in the calibration it was made with; in
-            // another one its floor is somewhere else. Drop it rather than stand
-            // the 3D view (and the outlines' mirrors) on the wrong floor.
+            // A campy cage is measured in the calibration it was made with. It
+            // stays when the new cameras are the old ones (the same file again)
+            // or the old ones moved together (a re-based calibration), moved
+            // with them; otherwise its floor is somewhere else, so it goes rather
+            // than stand the 3D view (and the outlines' mirrors) on the wrong floor.
             if (state.session.campyCage) {
-                console.log('[campy] ' + state.session.name + ': cage dropped with the old calibration');
-                state.session.campyCage = null;
+                var movedCage = moveCageWithCameras(state.session.campyCage, oldCameras, cameras);
+                state.session.campyCage = movedCage.cage;
+                if (movedCage.cage) {
+                    console.log('[campy] ' + state.session.name + ': cage kept, moved with the cameras');
+                } else {
+                    console.log('[campy] ' + state.session.name + ': cage dropped with the old calibration (' + movedCage.reason + ')');
+                    cageNote = '; the campy cage no longer fits these cameras (' + movedCage.reason + '), so the 3D view is not on its floor';
+                }
             }
         } else {
             const skeleton = buildRememberedSkeleton() || new Skeleton('skeleton', [], []);
@@ -304,7 +309,7 @@ export async function handleLoadCalibration() {
             await checkCampyCalibration(state.session, calibResult.file);
             updateInfoPanel();
         }
-        var calStatus = withCampyWarnings('Loaded ' + cameras.length + ' cameras', 'success', calRec,
+        var calStatus = withCampyWarnings('Loaded ' + cameras.length + ' cameras' + cageNote, cageNote ? 'warning' : 'success', calRec,
             { status: false });
         setStatus(calStatus.message, calStatus.kind);
     } catch (err) {
@@ -1451,12 +1456,9 @@ export function rebuildVideoController() {
         isViewShown: isViewDocked,
         onPlaybackStateChange: onPlaybackStateChange,
         log: window.logMessage,
-        onZoomChange: function () {
-            clearTimeout(_zoomRedrawTimer);
-            _zoomRedrawTimer = setTimeout(function () {
-                drawAllOverlays(state.currentFrame);
-            }, 200);
-        },
+        // Redraws the views that zoomed before the next paint, so names keep
+        // their size through a wheel zoom (was a 200 ms debounce).
+        onZoomChange: noteOverlayZoomChange,
         onViewTransform: noteOverlayViewTransform,
     }));
 

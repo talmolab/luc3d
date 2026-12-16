@@ -46,6 +46,7 @@ node cli/track.mjs --slp project.slp --num-animals 3 --out tracked.slp
 | `--no-size-check` | don't run that check |
 | `--no-triangulate` | stop after Track All (no smoothing either) |
 | `--no-smooth` | don't run Temporal Smoothing after Triangulate All |
+| `--ids-to-tracks` | last, before the save: Tracks ▸ Propagate IDs → Tracks. Every pose's track becomes its animal's identity (one track per identity, named after it); a pose in no group with an identity is left with no track. Off by default: poses keep the tracks they came with |
 | `--settings <file.json>` | tracking, triangulation and smoothing settings (below); without it, the app's defaults |
 | `--quiet`, `--verbose` | only errors / also the app's own console output |
 

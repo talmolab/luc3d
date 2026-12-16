@@ -31,7 +31,8 @@
 // that predates them.
 
 import { planeModel, refreshPlanePanel, syncPlanes3D } from './plane-definition.js';
-import { originState } from './origin-definition.js';
+import { activeShownFrame, shownFrameWords } from './view-frame-3d.js';
+import { state } from './app-state.js';
 import { buildMeshObjectGeometry, connectivitySummary } from '../pose/mesh-object-geometry.js';
 import { setStatus, markDirty } from '../import-export/save-load.js';
 import {
@@ -62,11 +63,14 @@ export function getSelectedMeshObject() {
 }
 
 /**
- * Geometry for an object, in the frame the user established.
+ * Geometry for an object, in the frame the 3D view shows.
  *
- * The origin frame is applied when one is set, because that is the frame every
- * number the panel reports should be in — a volume quoted in a calibration
- * frame the user has replaced is a number they cannot check. Scale stays 1
+ * That is the user's origin when one is set, else the active session's campy
+ * cage floor (ui/view-frame-3d.js `shownFrameFor`), because that is the frame
+ * every number the panel reports should be in — a volume quoted in a
+ * calibration frame the user has replaced is a number they cannot check, and
+ * a calibration frame (camera 0's) can be upside down, which turns an open
+ * object's faces into the floor (`areaVectorZ`). Scale stays 1
  * here; units are an export-time concern and inventing one for the panel would
  * make the reported numbers disagree with the viewport.
  *
@@ -74,7 +78,7 @@ export function getSelectedMeshObject() {
  */
 export function meshObjectGeometry(obj) {
     return buildMeshObjectGeometry(obj, planeModel(), {
-        frame: originState.frame || null,
+        frame: activeShownFrame(),
         scale: 1,
     });
 }
@@ -206,8 +210,8 @@ function renderExportButtons(obj) {
 /**
  * Write the selected object out, in `format` ('stl' | 'glb').
  *
- * The geometry is the SAME one the panel reports on — origin frame applied,
- * scale 1 — so the file and the badge above it cannot describe different
+ * The geometry is the SAME one the panel reports on — the shown frame
+ * applied, scale 1 — so the file and the badge above it cannot describe different
  * shapes. Scale 1 means the calibration's own millimetres reach the file
  * unscaled; nothing here invents a unit the calibration never stated.
  * @private
@@ -229,7 +233,8 @@ function exportSelected(format) {
     var c = geometry.connectivity;
     setStatus('Exported "' + obj.name + '" as ' + filename + ' — ' +
         (geometry.triangles.length / 3) + ' triangles, ' + c.vertices + ' vertices' +
-        (format === 'glb' ? ' (Y-up, as glTF requires)' : ' (Z-up millimetres)'));
+        (format === 'glb' ? ' (Y-up, as glTF requires)' : ' (Z-up millimetres)') +
+        ', ' + shownFrameWords(state.session));
 }
 
 /**
