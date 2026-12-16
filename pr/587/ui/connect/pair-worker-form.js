@@ -10,8 +10,8 @@
  *  - `reset()` stands in for sleap-app's unmount (the panel calls it whenever the form is hidden);
  *  - Enter in either box pairs when Pair is enabled. iroh cases: `tests/e2e/connect-iroh.mjs`.
  */
-import { useConnectStore, planPairingForText } from '../../pose/connect/store.js?v=fa1c79870989';
-import { el, button, icon } from './dom.js?v=fa1c79870989';
+import { useConnectStore, planPairingForText } from '../../pose/connect/store.js?v=17d4a82dd52c';
+import { el, button, icon } from './dom.js?v=17d4a82dd52c';
 
 function codeTag(text) {
     return el('code', 'connect-code', text);

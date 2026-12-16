@@ -5,11 +5,11 @@
 // mousedown drag interaction (via setupDragHandle) and updates layout
 // CSS based on cursor delta.
 
-import { viewport3d, timeline } from './app-state.js?v=fa1c79870989';
+import { viewport3d, timeline } from './app-state.js?v=17d4a82dd52c';
 import {
     syncTimelineToggleButton, updateInfoPanelToggleBtn, toggleInfoPanel,
     update3DViewportToggleBtn, toggle3DViewport,
-} from './ui-wiring.js?v=fa1c79870989';
+} from './ui-wiring.js?v=17d4a82dd52c';
 
 
 // ============================================

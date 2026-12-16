@@ -3,7 +3,7 @@
  * MediaBunnyVideoBackend builds its frame index (`_frameTimes`) from
  * `EncodedPacketSink.packets(…, { metadataOnly: true })` (LUCID local patch
  * "luc3d frame-index", lib/sleap-io/chunk-X76PRJK6.js). Without that option the
- * walk reads every packet's BYTES — the whole file, 254 MB per HardFight camera —
+ * walk reads every packet's BYTES — the whole file, 254 MB per camera of an 8-camera recording —
  * only to collect timestamps.
  *
  * The patch is only safe if metadata-only iteration yields exactly the same
@@ -17,7 +17,7 @@
  * Inputs: a B-frame H.264 video generated here with ffmpeg (`-bf 3 -g 10`, so
  * decode order != presentation order — the case where an index bug would show),
  * skipped with a note if ffmpeg is absent; `DATASET=<folder>` adds every `.mp4`
- * under it (e.g. the 8 HardFight_1kModels cameras). Files go in through a file
+ * under it (e.g. the 8 cameras of a recording). Files go in through a file
  * input, so they need not live under the served root.
  *
  * Decode correctness on top of the index is covered by
@@ -25,8 +25,8 @@
  *
  * Run: node tests/e2e/mediabunny-frame-index-metadata-only.mjs
  */
-import { chromium } from 'playwright';
-import { spawn, spawnSync } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -34,7 +34,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8145);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
 
@@ -54,11 +55,8 @@ if (process.env.DATASET) {
 }
 if (videos.length === 0) { console.error('  ✗ no videos to test'); process.exit(1); }
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
-
 try {
-    const browser = await chromium.launch();
+    const browser = await launchBrowser();
     const page = await browser.newPage();
     page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
     await page.goto(`http://localhost:${PORT}/index.html`);

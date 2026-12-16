@@ -21,7 +21,7 @@
  * registered).
  */
 
-import { AUTH_UNTRUSTED, CLIENT_CLOSED, WorkerProtocolError } from "./errors.js?v=fa1c79870989";
+import { AUTH_UNTRUSTED, CLIENT_CLOSED, WorkerProtocolError } from "./errors.js?v=17d4a82dd52c";
 
 /**
  * `unpaired`: the worker refused this device (`auth.untrusted`) — it was
@@ -30,9 +30,9 @@ import { AUTH_UNTRUSTED, CLIENT_CLOSED, WorkerProtocolError } from "./errors.js?
  * @typedef {"connecting" | "connected" | "reconnecting" | "offline" | "stopped" | "unpaired"} LinkStatus
  */
 
-/** @typedef {import("./transport.js?v=fa1c79870989").TransportKind} TransportKind */
-/** @typedef {import("./client.js?v=fa1c79870989").WorkerClient} WorkerClient */
-/** @typedef {import("./client.js?v=fa1c79870989").CloseInfo} CloseInfo */
+/** @typedef {import("./transport.js?v=17d4a82dd52c").TransportKind} TransportKind */
+/** @typedef {import("./client.js?v=17d4a82dd52c").WorkerClient} WorkerClient */
+/** @typedef {import("./client.js?v=17d4a82dd52c").CloseInfo} CloseInfo */
 
 /**
  * @typedef {object} ManagedConnectionDeps

@@ -1,4 +1,4 @@
-import ModuleFactory from './hdf5_util.js?v=fa1c79870989';
+import ModuleFactory from './hdf5_util.js?v=17d4a82dd52c';
 export var Module; //: H5WasmModule = null;
 export var FS = null;
 const ready = ModuleFactory({ noInitialRun: true }).then(result => { Module = result; FS = Module.FS; return Module; });

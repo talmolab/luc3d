@@ -26,7 +26,7 @@
  * @typedef {{ text: string, className: string }} JobStatusChip
  * @typedef {{ title: string, message: string, confirmLabel: string, cancelLabel: string, destructive?: boolean }} ConfirmRequest
  */
-import { timeAgo, modelRunTimestamp } from "./timestamp.js?v=fa1c79870989";
+import { timeAgo, modelRunTimestamp } from "./timestamp.js?v=17d4a82dd52c";
 
 // ── WorkerJobs.tsx ──────────────────────────────────────────────────
 

@@ -43,7 +43,7 @@ eq(t.frame, '36,000', 'last frame');
 eq(t.time, '19:59.967', 'last frame starts one frame before the end');
 
 t = frameReadoutText(180209, 180210, 150);
-eq(t.time, '20:01.393', '150 fps (Mimica)');
+eq(t.time, '20:01.393', '150 fps');
 eq(t.duration, '20:01.400', '150 fps duration');
 
 t = frameReadoutText(400000, 540000, 120);

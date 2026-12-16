@@ -46,21 +46,25 @@ export function inferencePipelineFor(modelType) {
 /**
  * The models a finished run hands to inference: one entry per group whose every model trained and
  * reported its folder, with the group's views and the folders in the group's model order (Top-Down:
- * centroid, then centered instance). `incomplete` names the groups left out.
+ * centroid, then centered instance). `incomplete` names the groups left out; `removed` those of them
+ * the user took a model out of before it started (`removed: true` rows, `pose/pending-queue.js`: a
+ * Top-Down model needs both its models, so one removed head leaves the group out).
  *
- * @param {{groupId: string, status: string, modelDir: string|null}[]} rows the run's progress rows
+ * @param {{groupId: string, status: string, modelDir: string|null, removed?: boolean}[]} rows the run's progress rows
  * @param {{id: string, name: string, views: string[]}[]} groups the run's groups
  */
 export function trainedModels(rows, groups) {
     const models = [];
     const incomplete = [];
+    const removed = [];
     for (const g of groups || []) {
         const rs = (rows || []).filter(function (r) { return r.groupId === g.id; });
         const ok = rs.length > 0 && rs.every(function (r) { return r.status === 'completed' && !!r.modelDir; });
         if (ok) models.push({ groupId: g.id, name: g.name, views: g.views.slice(), paths: rs.map(function (r) { return r.modelDir; }) });
+        else if (rs.some(function (r) { return r.removed === true; })) removed.push(g.name);
         else incomplete.push(g.name);
     }
-    return { models: models, incomplete: incomplete };
+    return { models: models, incomplete: incomplete, removed: removed };
 }
 
 /**

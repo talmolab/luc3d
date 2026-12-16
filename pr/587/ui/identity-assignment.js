@@ -5,12 +5,12 @@
 // purgeTriangulationDataForGroup, the detach-reprojection helper every
 // grouping workflow needs after unlinking/removing a group.
 
-import { state, interactionManager, viewport3d, timeline } from './app-state.js?v=fa1c79870989';
-import { UnlinkedInstance } from '../pose/pose-data.js?v=fa1c79870989';
-import { getInstanceGroupsForFrame, updateTimelineForFrame } from '../pose/triangulation.js?v=fa1c79870989';
-import { drawAllOverlays } from './rendering.js?v=fa1c79870989';
-import { updateInfoPanel } from './info-panel.js?v=fa1c79870989';
-import { markDirty, setStatus } from '../import-export/save-load.js?v=fa1c79870989';
+import { state, interactionManager, viewport3d, timeline } from './app-state.js?v=17d4a82dd52c';
+import { UnlinkedInstance } from '../pose/pose-data.js?v=17d4a82dd52c';
+import { getInstanceGroupsForFrame, updateTimelineForFrame } from '../pose/triangulation.js?v=17d4a82dd52c';
+import { drawAllOverlays } from './rendering.js?v=17d4a82dd52c';
+import { updateInfoPanel } from './info-panel.js?v=17d4a82dd52c';
+import { markDirty, setStatus } from '../import-export/save-load.js?v=17d4a82dd52c';
 
 // ============================================
 // Track/Identity helpers (top-level so all code can access)
@@ -250,7 +250,7 @@ function resolveCurrentIdentityId(session, frameIdx, camTrackPairs, groupIdentit
  * timeline (luc3d #172).
  *
  * The single entry point for "the user picked a different ID for this
- * instance" — the 1-9 hotkeys, the Linked Instance Groups identity dropdown and
+ * instance" — the Alt+1-9 hotkeys, the Linked Instance Groups identity dropdown and
  * the unlinked-row identity dropdown all route here so they cannot drift.
  *
  * Two modes, chosen by whether there is an identity to swap AWAY from:

@@ -34,7 +34,7 @@
  * Registered at startup by `ui/connect/index.js`:
  * `registerIrohSocketFactory(createIrohSocketFactory(() => window.lucidDesktop.iroh))`.
  */
-import { decodeIrohDialUrl, encodeIrohDialUrl } from "./transport.js?v=fa1c79870989";
+import { decodeIrohDialUrl, encodeIrohDialUrl } from "./transport.js?v=17d4a82dd52c";
 
 export { encodeIrohDialUrl };
 

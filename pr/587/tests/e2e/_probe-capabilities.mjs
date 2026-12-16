@@ -21,7 +21,7 @@
  * Not a test. Usage:
  *     node tests/e2e/_probe-capabilities.mjs
  *   env: BROWSERS=chrome,safari,firefox  PORT=8140
- *        HARDFIGHT=<dir> MIMICA=<dir>    (per-camera session folders)
+ *        SET60=<dir> SET150=<dir>        (per-camera session folders: 60 fps HEVC, 150 fps H.264)
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -35,8 +35,11 @@ const repoRoot = path.resolve(__dirname, '..', '..');
 const PORT = Number(process.env.PORT || 8140);
 const BROWSERS = (process.env.BROWSERS || 'chrome,safari,firefox').split(',').map(s => s.trim()).filter(Boolean);
 const APPS = { chrome: 'Google Chrome', safari: 'Safari', firefox: 'Firefox', edge: 'Microsoft Edge', brave: 'Brave Browser' };
-const HARDFIGHT = process.env.HARDFIGHT || '/Users/soline/Documents/luc3d/LabMeetingPrep/Oline/20260605_133431-HardFight_1kModels';
-const MIMICA = process.env.MIMICA || '/Users/soline/Documents/luc3d/LabMeetingPrep/Mimica/20260709171244_labMeetingPrep';
+// The two benchmark datasets (per-camera session folders): SET60 = 8 cameras of
+// 60 fps HEVC (hev1), SET150 = 150 fps H.264. Unset = that set is left out.
+const SET60 = process.env.SET60 || '';
+const SET150 = process.env.SET150 || '';
+if (!SET60 || !SET150) console.error('SET60 / SET150 unset: those media sets are left out');
 const RUN = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const PAGE = process.env.PAGE || '_probe-capabilities.html';
 const VERIFY = PAGE.includes('verify');
@@ -67,26 +70,26 @@ function linkCameras(root, tag) {
     }
     return urls;
 }
-// HARDFIGHT_HVC1: the same HEVC re-tagged hev1 -> hvc1 (lossless remux;
+// SET60_HVC1: the same HEVC re-tagged hev1 -> hvc1 (lossless remux;
 // Safari only plays HEVC-in-MP4 tagged hvc1). Built under verify/ by:
 //   ffmpeg -t 60 -i in.mp4 -c copy -tag:v hvc1 out.mp4
-const HARDFIGHT_HVC1 = process.env.HARDFIGHT_HVC1 || path.join(repoRoot, 'verify', 'probe-remux', 'HardFight_hvc1');
+const SET60_HVC1 = process.env.SET60_HVC1 || path.join(repoRoot, 'verify', 'probe-remux', 'set60_hvc1');
 // ONLY_EXTRA=1 skips the original HEVC/H.264 sets (to test just the extras).
 const ONLY_EXTRA = process.env.ONLY_EXTRA === '1';
-const media = ONLY_EXTRA ? { hardfight: [], hardfightHvc1: [], mimica: [], fps: {} }
-    : { hardfight: linkCameras(HARDFIGHT, 'hardfight'), hardfightHvc1: linkCameras(HARDFIGHT_HVC1, 'hardfight-hvc1'),
-        mimica: linkCameras(MIMICA, 'mimica'), fps: { hardfight: 60, mimica: 150.1066 } };
+const media = ONLY_EXTRA ? { set60: [], set60Hvc1: [], set150: [], fps: {} }
+    : { set60: linkCameras(SET60, 'set60'), set60Hvc1: linkCameras(SET60_HVC1, 'set60-hvc1'),
+        set150: linkCameras(SET150, 'set150'), fps: { set60: 60, set150: 150.1066 } };
 // Extra per-camera sets, e.g. the datasets transcoded to AV1 (15 s each):
 //   ffmpeg -t 15 -i in.mp4 -an -c:v libsvtav1 -preset 8 -crf 30 -g <fps> out.mp4
 media.extra = [
-    { name: 'hardfight-av1', fps: 60, dir: path.join(repoRoot, 'verify', 'probe-remux', 'HardFight_av1') },
-    { name: 'mimica-av1', fps: 150.1066, dir: path.join(repoRoot, 'verify', 'probe-remux', 'Mimica_av1') },
+    { name: 'set60-av1', fps: 60, dir: path.join(repoRoot, 'verify', 'probe-remux', 'set60_av1') },
+    { name: 'set150-av1', fps: 150.1066, dir: path.join(repoRoot, 'verify', 'probe-remux', 'set150_av1') },
 ].map(x => ({ name: x.name, fps: x.fps, urls: linkCameras(x.dir, x.name) })).filter(x => x.urls.length);
 // Files for the decoder's unplayable-codec messages: a real hev1-tagged camera
 // recording, an AV1 clip, and an H.264 control (same origin).
 media.errorCases = {};
 {
-    const hf = linkCameras(HARDFIGHT, 'errcase-hev1').slice(0, 1);
+    const hf = linkCameras(SET60, 'errcase-hev1').slice(0, 1);
     if (hf.length) media.errorCases.hev1_real = hf[0].replace(/^http:\/\/[^/]+/, '');
     for (const [k, f] of [['av1_clip', 'av1-60.mp4'], ['h264_clip', 'h264-60.mp4']]) {
         if (fs.existsSync(path.join(repoRoot, 'verify', 'barcode', f))) media.errorCases[k] = '/verify/barcode/' + f;
@@ -149,7 +152,7 @@ const server = http.createServer((req, res) => {
     });
 });
 await new Promise(r => server.listen(PORT, r));
-console.log(`serving ${repoRoot} on http://localhost:${PORT}  (hardfight ${media.hardfight.length} cams, mimica ${media.mimica.length} cams)`);
+console.log(`serving ${repoRoot} on http://localhost:${PORT}  (set60 ${media.set60.length} cams, set150 ${media.set150.length} cams)`);
 
 // Verify page: per-camera symlinks to the barcode clips, all SAME-origin
 // (the page reads its canvases back; a cross-origin video would taint them).

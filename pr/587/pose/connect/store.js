@@ -20,23 +20,25 @@
  *  - Jobs may carry `{sessionId, camera, projectTag, mergeMode}` (one job per (session, camera)); absent when not given.
  *  - `fetchResultBlob(ref, options)` forwards `{fsFallback}` to `WorkerClient.fetchBlob`.
  *  - `submitJobsOn(workerId, spec, {run?, label?})`, `fetchResultBlobOn`, `markJobFetched` (unfetched tagged jobs survive `capTrackedJobs`).
+ *  - `submitJob(oneModelSpec, …, {run: {id}, runPart: {index, count}})` sends one model of a split train spec on its own,
+ *    with the `run` the split would give it (the Training panel's queue: pending heads can be removed or moved).
  *  - `watchTrackedJob` persists `lastSeq` at most every 2 s; a state change persists at once.
  *  - `planPairingForText` (non-throwing, for the form's status line); `readCodeInfo` re-exported from worker-ui-helpers.
  *  - The selection subscription is installed at creation, so a later `rehydrate()` writes the selection to sessionStorage.
  *  - Added `pairWithCode`, `agentInfo`, `configureConnect`, `installConnectStorageSync`, `__resetConnectState`.
  */
-import { createStore, persist } from "./mini-store.js?v=fa1c79870989";
-import { mergeShared, sameShared } from "./connect-sync.js?v=fa1c79870989";
-import { WorkerClient as DefaultWorkerClient } from "./client.js?v=fa1c79870989";
-import { getClientIdentity as defaultGetClientIdentity } from "./identity.js?v=fa1c79870989";
-import { defaultDeviceName, normalizeDeviceName } from "./device-name.js?v=fa1c79870989";
-import { parseJobTelemetry } from "./job-telemetry.js?v=fa1c79870989";
-import { ManagedConnection, isUnpairedError } from "./managed-connection.js?v=fa1c79870989";
-import { WorkerProtocolError, FS_NOT_FOUND, FS_FORBIDDEN, AUTH_UNTRUSTED, CLIENT_CLOSED } from "./errors.js?v=fa1c79870989";
-import { decodePairCode, isPairCode, PairCodeError } from "./pair-code.js?v=fa1c79870989";
-import { readCodeInfo } from "./worker-ui-helpers.js?v=fa1c79870989";
-import { NOT_A_CODE, planPairing } from "./pairing-plan.js?v=fa1c79870989";
-import { loadSavedMappings } from "./path-mappings.js?v=fa1c79870989";
+import { createStore, persist } from "./mini-store.js?v=17d4a82dd52c";
+import { mergeShared, sameShared } from "./connect-sync.js?v=17d4a82dd52c";
+import { WorkerClient as DefaultWorkerClient } from "./client.js?v=17d4a82dd52c";
+import { getClientIdentity as defaultGetClientIdentity } from "./identity.js?v=17d4a82dd52c";
+import { defaultDeviceName, normalizeDeviceName } from "./device-name.js?v=17d4a82dd52c";
+import { parseJobTelemetry } from "./job-telemetry.js?v=17d4a82dd52c";
+import { ManagedConnection, isUnpairedError } from "./managed-connection.js?v=17d4a82dd52c";
+import { WorkerProtocolError, FS_NOT_FOUND, FS_FORBIDDEN, AUTH_UNTRUSTED, CLIENT_CLOSED } from "./errors.js?v=17d4a82dd52c";
+import { decodePairCode, isPairCode, PairCodeError } from "./pair-code.js?v=17d4a82dd52c";
+import { readCodeInfo } from "./worker-ui-helpers.js?v=17d4a82dd52c";
+import { NOT_A_CODE, planPairing } from "./pairing-plan.js?v=17d4a82dd52c";
+import { loadSavedMappings } from "./path-mappings.js?v=17d4a82dd52c";
 import {
   getIrohSocketFactory,
   irohTransportAvailable,
@@ -45,7 +47,7 @@ import {
   toIrohDialTarget,
   encodeIrohDialUrl,
   transportLabel,
-} from "./transport.js?v=fa1c79870989";
+} from "./transport.js?v=17d4a82dd52c";
 import {
   TERMINAL_JOB_STATES,
   CONNECT_STORAGE_KEY,
@@ -70,7 +72,7 @@ import {
   toShared,
   readStoredShared,
   capShared,
-} from "./store-helpers.js?v=fa1c79870989";
+} from "./store-helpers.js?v=17d4a82dd52c";
 
 export {
   TERMINAL_JOB_STATES,
@@ -84,13 +86,13 @@ export {
   withYamlRunName,
 };
 
-/** @typedef {import("./client.js?v=fa1c79870989").WorkerClient} WorkerClient */
-/** @typedef {import("./client.js?v=fa1c79870989").WorkerEvent} WorkerEvent */
-/** @typedef {import("./transport.js?v=fa1c79870989").TransportKind} TransportKind */
-/** @typedef {import("./transport.js?v=fa1c79870989").IrohEndpointInfo} IrohEndpointInfo */
-/** @typedef {import("./path-mappings.js?v=fa1c79870989").PathMapping} PathMapping */
-/** @typedef {import("./connect-sync.js?v=fa1c79870989").SharedConnectState} SharedConnectState */
-/** @typedef {import("./store-helpers.js?v=fa1c79870989").ConnectionStatus} ConnectionStatus */
+/** @typedef {import("./client.js?v=17d4a82dd52c").WorkerClient} WorkerClient */
+/** @typedef {import("./client.js?v=17d4a82dd52c").WorkerEvent} WorkerEvent */
+/** @typedef {import("./transport.js?v=17d4a82dd52c").TransportKind} TransportKind */
+/** @typedef {import("./transport.js?v=17d4a82dd52c").IrohEndpointInfo} IrohEndpointInfo */
+/** @typedef {import("./path-mappings.js?v=17d4a82dd52c").PathMapping} PathMapping */
+/** @typedef {import("./connect-sync.js?v=17d4a82dd52c").SharedConnectState} SharedConnectState */
+/** @typedef {import("./store-helpers.js?v=17d4a82dd52c").ConnectionStatus} ConnectionStatus */
 
 /**
  * A worker this device has paired with — persisted, Syncthing/Plex-style.
@@ -146,6 +148,7 @@ export {
  * @property {(result: any) => void} [onModelComplete]
  * @property {(telemetry: any, jobIndex: number) => void} [onTelemetry]
  * @property {{ id: string, stage?: "inference" }} [run]
+ * @property {{ index: number, count: number }} [runPart] LUCID: this one-model spec's place in its run
  * @property {string} [sessionId] LUCID
  * @property {string} [camera] LUCID
  * @property {string} [projectTag] LUCID
@@ -490,7 +493,7 @@ function dropWorkerLocally(nodeId) {
 /**
  * `persist` storage: each save three-way merges into the stored copy, so a stale window can't undo
  * another's changes (#453); merged-in changes are applied here too.
- * @type {import("./mini-store.js?v=fa1c79870989").PersistStorage<SharedConnectState>}
+ * @type {import("./mini-store.js?v=17d4a82dd52c").PersistStorage<SharedConnectState>}
  */
 const sharedConnectStorage = {
   getItem: (name) => {
@@ -970,7 +973,7 @@ export { readCodeInfo };
 
 /**
  * The pairing form's live status line: `readCodeInfo` + `planPairing`; never throws (NOT_A_CODE).
- * @returns {Promise<import("./pairing-plan.js?v=fa1c79870989").PairingPlan>}
+ * @returns {Promise<import("./pairing-plan.js?v=17d4a82dd52c").PairingPlan>}
  */
 export async function planPairingForText(text, addrOverride) {
   try {
@@ -1568,10 +1571,14 @@ export const useConnectStore = createStore(
           return finalResult;
         }
 
+        // LUCID: `options.runPart` ({index, count}): this spec is ONE model of a split train spec, sent on its own
+        // (the Training panel sends a model's heads one at a time, so pending ones can be removed or moved); its
+        // job carries the `run` the split above would give it (with `options.run.id` shared by its siblings).
+        const part = options?.runPart;
         return submitSingleJob(
           _client,
           selectedWorkerId,
-          { ...spec, run: makeRun(0, 1) },
+          { ...spec, run: part ? makeRun(part.index, part.count) : makeRun(0, 1) },
           onProgress,
           set,
           options?.onTelemetry && ((t) => options.onTelemetry(t, 0)),

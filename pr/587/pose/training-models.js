@@ -7,9 +7,11 @@
  * DOM-free (Node tests: tests/test-training-models.mjs).
  *
  * A view is a camera NAME: it stands for that camera in every session (cam2 of session A and cam2 of
- * session B are one view), as Inference ▸ Assign models… maps models to views. A model made by
- * "One model, all views" (the default) is `auto`: it follows every view of the project, also views of
- * a session opened later, until its views are edited.
+ * session B are one view), as Inference ▸ Assign models… maps models to views. There is no model until the
+ * user adds one. A model made by "One model, all views" (sleap-app's training) is `auto`: it follows every
+ * view of the project, also views of a session opened later, until its views are edited. A copy of a model
+ * (`copyModel`, the modal's right-click Make copy) holds everything the original does, under "X copy" / "X copy N"
+ * (cut to `MODEL_NAME_MAX` characters, the name field's limit).
  *
  * After training, inference runs ONE model per view (`inferenceModelOf`): the one the user picked for that
  * view, else the model of that view with the fewest views (the most specific), the first in the list on a tie.
@@ -22,6 +24,9 @@
 export const MODEL_COLORS = Object.freeze(['#6fcf8f', '#f0a35e', '#5cc4ee', '#e284d6', '#e6d460', '#9b8cf2', '#f07f7f', '#7fe0c8']);
 
 export const ALL_VIEWS_NAME = 'All views';
+
+/** The longest model name: the modal's name field takes no more, and a copy's name is cut to fit (`copyModelName`). */
+export const MODEL_NAME_MAX = 60;
 
 function unique(list) {
     const out = [];
@@ -77,6 +82,65 @@ export function createModel(models, o) {
         views: unique(oo.views),
         auto: !!oo.auto,
     }, oo.extra || {});
+}
+
+/**
+ * The name of a copy of the model named `name`, the Finder's way: "X copy", else the first free "X copy N" (N = 2,
+ * 3, …). A copy of a copy ("X copy", "X copy 4") is named from "X" too. A name is taken when a model in `models`
+ * has it, ignoring case (run names come from model names: `uniqueRunParts`). A name that would pass
+ * `MODEL_NAME_MAX` keeps its whole suffix and loses the end of "X" (`fitCopyName`); a copy of such a copy is named
+ * from the whole "X" while a model still has it.
+ * @param {string} name
+ * @param {{name: string}[]} models every model, the original included
+ */
+export function copyModelName(name, models) {
+    const s = String(name == null ? '' : name).trim();
+    const names = (models || []).map(function (m) { return String(m && m.name != null ? m.name : '').trim(); });
+    const bare = s.replace(COPY_SUFFIX_RE, '');
+    let stem = bare || s || 'Model';
+    if (bare && bare !== s) {
+        // A copy whose "X" was cut to fit: its whole X is a longer name that cuts to it (a name that is not a copy
+        // itself first).
+        const suffix = s.slice(bare.length);
+        const wholes = names.filter(function (n) { return n !== s && n.length > bare.length && fitCopyName(n, suffix) === s; });
+        stem = wholes.find(function (n) { return !COPY_SUFFIX_RE.test(n); }) || wholes[0] || stem;
+    }
+    const taken = new Set(names.map(function (n) { return n.toLowerCase(); }));
+    const first = fitCopyName(stem, ' copy');
+    if (!taken.has(first.toLowerCase())) return first;
+    for (let n = 2; ; n++) {
+        const name = fitCopyName(stem, ' copy ' + n);
+        if (!taken.has(name.toLowerCase())) return name;
+    }
+}
+
+const COPY_SUFFIX_RE = / copy(?: \d+)?$/;
+
+/** `stem + suffix` in at most `MODEL_NAME_MAX` characters: the end of `stem` is cut (never half a surrogate pair, no
+ * trailing space left before the suffix). A cut stem is a prefix of the whole one, so a copy of a cut copy is named
+ * from the same "X". */
+function fitCopyName(stem, suffix) {
+    const room = MODEL_NAME_MAX - suffix.length;
+    if (stem.length <= room) return stem + suffix;
+    let cut = stem.slice(0, room);
+    if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+    return cut.trimEnd() + suffix;
+}
+
+/**
+ * A copy of `model` (not added to `models`): everything it holds (views, `auto`, its settings) deep-copied
+ * (`structuredClone`: editing one never changes the other), with the id `id`, the first free colour and a copy's
+ * name (`copyModelName`).
+ * @param {object} model a plain-data model
+ * @param {object[]} models the models it will join (the original included)
+ * @param {string} id a fresh id
+ */
+export function copyModel(model, models, id) {
+    const m = structuredClone(model);
+    m.id = id;
+    m.name = copyModelName(model.name, models);
+    m.color = freeColor(models);
+    return m;
 }
 
 /** The views a model trains on among `available` (an `auto` model: all of them). */
@@ -150,12 +214,14 @@ export function splitViews(kind, views) {
 
 /**
  * What stands in the way, among `available` views: views in no model (they train nothing) and models
- * with no view (they cannot train).
+ * with no view (they cannot train). With no model at all, no view counts as unused: the one thing to do
+ * then is to add a model, not to put every view somewhere.
  */
 export function modelProblems(models, available) {
     const all = unique(available);
+    const any = !!(models && models.length);
     return {
-        unused: all.filter(function (v) { return !modelsOfView(models, v, all).length; }),
+        unused: any ? all.filter(function (v) { return !modelsOfView(models, v, all).length; }) : [],
         empty: (models || []).filter(function (m) { return !modelViews(m, all).length; }),
     };
 }
