@@ -18,7 +18,7 @@
  *
  * A batch travels as a handful of typed arrays each way, never one object or
  * buffer per detection: serializing ~2,400 small arrays per 100-frame batch cost
- * ~1 s of a 7 s Track All across the two threads (HardFight, 8 cameras) — the
+ * ~1 s of a 7 s Track All across the two threads (a fight recording, 8 cameras) — the
  * worker run was 10% SLOWER than the inline one until this went.
  *
  * Messages in:
@@ -34,12 +34,15 @@
  * reads, in the tracker's target order: frame i has nT[i] targets — each one
  * holding a detection from >= 2 cameras THIS frame — target t has trackIds[t],
  * nMem[t] members as (camera index, slot) pairs in `mem`, in its `detsByCam`
- * order, and a copy of its 3D as the next p3len[t] values of `p3` (-1: none).
+ * order, and a copy of its MEMBERS' 3D (`membersPoints3d`, not the target's own
+ * `points3d`, which also fuses stale views) as the next p3len[t] values of `p3`
+ * (-1: none). The main thread rebuilds each target from its this-frame members
+ * only, so the stale views — and the chance to leave them out — end here.
  * live[i] is the tracker's target count after frame i (the run's `numTargets`).
  * All transferred. pose/tracker-pool.js decodes it.
  */
-import { Camera, Instance } from './pose-data.js?v=40f018c2470c';
-import { CrossViewTracker, Detection } from './cross-view-tracker.js?v=40f018c2470c';
+import { Camera, Instance } from './pose-data.js?v=707b559463ee';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=707b559463ee';
 
 let trk = null, cams = null, camIndex = null;
 
@@ -47,7 +50,7 @@ let trk = null, cams = null, camIndex = null;
 // arrives as V8's GENERIC arrays (boxed numbers), never the unboxed double
 // arrays the main thread built, and the tracker reads these matrices in its
 // innermost loops: unboxing them took the worker's tracking from 7.7 to 7.5 s
-// on HardFight (36,000 frames, 8 cameras). Same values, so same results.
+// on a fight recording (36,000 frames, 8 cameras). Same values, so same results.
 function unboxed(v) {
     if (!Array.isArray(v)) return v;
     const out = [];
@@ -106,10 +109,11 @@ function trackFrames(m) {
             nT[i]++;
             trackIds.push(t.trackId);
             nMem.push(k);
-            if (t.points3d) {                                    // a copy: the target's array lives on
-                const L = t.points3d.length;
+            const g3 = membersPoints3d(t, fi);                   // the group's 3D: members only
+            if (g3) {                                            // a copy: the target's array lives on
+                const L = g3.length;
                 p3 = grown(p3, p3used, L);
-                p3.set(t.points3d, p3used);
+                p3.set(g3, p3used);
                 p3used += L;
                 p3len.push(L);
             } else p3len.push(-1);

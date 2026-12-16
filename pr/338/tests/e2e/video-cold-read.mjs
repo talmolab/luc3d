@@ -13,7 +13,8 @@
  * parses, as 16 KiB pages). OnDemandVideoDecoder now reads the File
  * through `loading/cold-read-guard.js`: mediabunny via sleap-io.js's
  * `MediaBunnyVideoBackend.fromRangeSource`, and mp4box's index scan via
- * `readChunk`, both retrying failed reads and re-reading all-zero blocks.
+ * `readChunk`, both retrying failed reads and re-reading all-zero blocks (with the block
+ * on each side, for a run that starts or ends part-way into one).
  *
  * The faults are injected in the page, under the app: `Blob.prototype.slice`,
  * `arrayBuffer` and `stream` are wrapped so that reads of the file named
@@ -24,24 +25,21 @@
  * same clip read cleanly; the negative control is mediabunny's own BlobSource
  * (`fromBlob`, the old path) under the same faults.
  *
- * Run: node tests/e2e/video-cold-read.mjs   (spawns its own http.server; PORT=)
+ * Run: node tests/e2e/video-cold-read.mjs   (serves the app itself; PORT=)
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
+import { startServer, launchBrowser } from './lib/harness.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const PORT = Number(process.env.PORT || 8577);
+const server = await startServer(repoRoot);
+const PORT = server.port;
 let fails = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fails++; };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT)], { cwd: repoRoot, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 1200));
-
 try {
-    const browser = await chromium.launch();
+    const browser = await launchBrowser();
     const page = await browser.newPage();
     page.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
     const warnings = [];
@@ -96,7 +94,7 @@ try {
     });
 
     await page.goto(`http://localhost:${PORT}/index.html`);
-    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, { timeout: 30000 });
+    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 30000 });
 
     // Helpers live on window; each case is its own evaluate, raced against a
     // timeout: an unguarded mp4box scan handed a zeroed index LOOPS on the main
@@ -163,6 +161,9 @@ try {
             'a 4 KiB block of zeros in the frames': { holes: [[8192, 12288, 1]], fails: [] },
             'the first page zeroed (ftyp and the first frames)': { holes: [[0, 16384, 1]], fails: [] },
             'a 16 KiB page of zeros over the frames and the index': { holes: [[16384, 32768, 1]], fails: [] },
+            // a run that starts and ends part-way into a 4 KiB block: its ragged edges are not all zero
+            'a run of zeros with ragged edges in the frames': { holes: [[8192 - 700, 12288 + 900, 1]], fails: [] },
+            'a run of zeros over the index, ending part-way into a block': { holes: [[16384, 28672 + 400, 1]], fails: [] },
         };
         window.__vc = {
             labels: Object.keys(CASES),

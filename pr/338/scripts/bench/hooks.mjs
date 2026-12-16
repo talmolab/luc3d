@@ -27,6 +27,7 @@ const THRESHOLD_DEFAULTS = {
     track3dWeight: 1,
     filterMinVisibleNodes: 0,
     filterMinInstanceScore: 0,
+    filterMinMeanNodeScore: 0,
     corr2dWeight: 1,
     corr3dWeight: 6,
     velocityThreshold: 10,
@@ -34,11 +35,16 @@ const THRESHOLD_DEFAULTS = {
     timePenalty: 0.1,
     stale: 20,
     matchGate: 0,
+    maxPenalty: 0,
+    matchReproj: 0,
     autoSwitchCheck: 1,
     autoImageSwitchCheck: 0,
     imageChangeThreshold: -0.8,
     imageCheckHz: 2,
+    imageCheckBackgroundHz: 0.1,
     imageCheckMaxViews: 3,
+    imageCheckGpuTimePct: 100,
+    imageCheckCpuTimePct: 100,
     imageCheckWebNN: 0,
 };
 
@@ -117,6 +123,7 @@ export function setReprojErrorVisible() {}
 export function showReprojectionsOnly() { return false; }
 export const REPROJ_ONLY_NOTE = '';
 export function showPredictedOnly() { return false; }
+export function holdOverlayDraws(fn) { return fn(); }
 export const PREDICTED_ONLY_NOTE = '';
 `;
 

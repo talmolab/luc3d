@@ -28,9 +28,9 @@
 // Depends on: ui/track-summary.js, ui/id-switch-modal.js (openIdSwitchPanel,
 // refreshIdSwitchPanel, setTrackSummaryOpener, clickCheckFromSummary), ui/identity-gallery.js.
 
-import { planTrackSummary, summarizeTrackedIdentities, describeSwitchCheck } from './track-summary.js?v=40f018c2470c';
-import { openIdSwitchPanel, refreshIdSwitchPanel, setTrackSummaryOpener, clickCheckFromSummary } from './id-switch-modal.js?v=40f018c2470c';
-import { renderIdentityGallery } from './identity-gallery.js?v=40f018c2470c';
+import { planTrackSummary, summarizeTrackedIdentities, describeSwitchCheck } from './track-summary.js?v=707b559463ee';
+import { openIdSwitchPanel, refreshIdSwitchPanel, setTrackSummaryOpener, clickCheckFromSummary } from './id-switch-modal.js?v=707b559463ee';
+import { renderIdentityGallery } from './identity-gallery.js?v=707b559463ee';
 
 // The viewer's frame navigation, registered once by ui-wiring (as the ID Switches tab's is):
 // the tracker that opens this box cannot import pose/initialization.js.
@@ -53,7 +53,7 @@ var ACTIONS = {
         var next = document.getElementById('idSwitchNext');
         if (next && !next.disabled) next.click();
     },
-    triangulate: function () { clickById('tbTriangulateAll'); },
+    triangulationSettings: function () { clickById('tbTriangulateSettings'); },
     // These two come back here when the check ends, with its result in the box.
     imageCheck: function () { clickCheckFromSummary('menuCheckImageSwitches'); },
     sizeCheck: function () { clickCheckFromSummary('menuCheckSizeSwitches'); },
@@ -139,9 +139,15 @@ export function showTrackSummaryModal(summary, checks, opts) {
     // ---- what each identity looks like, and where it went (filled in after the box opens) ----
     var gallery = opts && opts.session ? renderIdentityGallery(modal, opts.session, {
         onPick: function (frame) { close(); if (_navigate) _navigate(frame); },
+        onEmpty: function () { modal.classList.remove('has-gallery'); },
     }) : null;
     if (gallery) modal.classList.add('has-gallery');
     plan.notes.forEach(function (t) { modal.appendChild(el('p', 'track-summary-note', t)); });
+    if (summary.tailMarks) {
+        var tailNote = el('p', 'track-summary-note', 'Identities: ' + summary.tailMarks + '.');
+        tailNote.id = 'trackSummaryTailMarks';
+        modal.appendChild(tailNote);
+    }
 
     // ---- the ID-switch checks ----------------------------------------------
     if (plan.checks.length) {

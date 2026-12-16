@@ -11,7 +11,7 @@
 //   - `planeState`   — mode flag, THE model (pool + planes + per-view 2D), and
 //                      which plane the editor is editing.
 //   - Mode enter/exit — shows the "Defining Plane Mode" banner and swaps the
-//                      info panel's tab bar for the Define Plane panel.
+//                      info panel's panes for the Define Plane panel (rail icons disabled).
 //   - The Define Plane panel — TWO sibling sections: the global Nodes pool,
 //                      and Planes (the roster, plus the editor for whichever
 //                      plane is selected: its name, its member nodes, its
@@ -122,9 +122,9 @@ import {
     planeEdgesLocal, planeEdgesPoolIndices, planeCentroid2d,
     points3dForPlane, writePoints3dForPlane, nodeErrorsForPlane,
     nodeFreezeState,
-} from '../pose/plane-data.js?v=40f018c2470c';
-import { PIN_STATES } from '../pose/plane-nodes.js?v=40f018c2470c';
-import { hasPoint3d, getPoint3d } from '../pose/pose-data.js?v=40f018c2470c';
+} from '../pose/plane-data.js?v=707b559463ee';
+import { PIN_STATES } from '../pose/plane-nodes.js?v=707b559463ee';
+import { hasPoint3d, getPoint3d } from '../pose/pose-data.js?v=707b559463ee';
 
 /**
  * The three pin states, as icons.
@@ -163,27 +163,23 @@ export const ICON_PIN = (function () {
     };
 }());
 
-/** The Pin column's explanation button. @private */
-export const ICON_INFO =
-    '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" ' +
-    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
-    'aria-hidden="true"><circle cx="12" cy="12" r="9"/>' +
-    '<path d="M12 11.2v5"/>' +
-    '<circle cx="12" cy="7.6" r="1.1" fill="currentColor" stroke="none"/></svg>';
+/** The Pin column's explanation button: now defined in ui/info-tip.js (import-free, so the Track
+ *  dialogs can use it too) and re-exported here for the plane modules that import it from the hub. */
+export { ICON_INFO };
 
-import { state, interactionManager, viewport3d } from './app-state.js?v=40f018c2470c';
-import { makeVideoToCanvasTransform } from './overlays.js?v=40f018c2470c';
-import { persistSectionStates } from './section-state.js?v=40f018c2470c';
-import { setInfoTip } from './info-tip.js?v=40f018c2470c';
-import { showPlaneDialog } from './plane-dialog.js?v=40f018c2470c';
+import { state, interactionManager, viewport3d } from './app-state.js?v=707b559463ee';
+import { makeVideoToCanvasTransform } from './overlays.js?v=707b559463ee';
+import { persistSectionStates } from './section-state.js?v=707b559463ee';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=707b559463ee';
+import { showPlaneDialog } from './plane-dialog.js?v=707b559463ee';
 // The Visibility panel's `Planes` toggles. Read by `syncPlanes3D` here and by
 // the 2D overlay, which is what keeps the two representations agreeing about
 // what "planes are off" means.
-import { planeVisibility } from './plane-visibility.js?v=40f018c2470c';
+import { planeVisibility } from './plane-visibility.js?v=707b559463ee';
 // Imported as well as re-exported below: `export { x } from` makes the name
 // importable FROM here but does not bind it in this module's own scope, and
 // `enterPlaneMode` / `exitPlaneMode` call this one directly.
-import { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=40f018c2470c';
+import { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=707b559463ee';
 // Section 1 of the panel, the Nodes pool. Imported (not merely re-exported)
 // because
 // `refreshPlanePanel` and the setup wiring call these directly.
@@ -192,7 +188,7 @@ import {
     // Shared with the 3D corner drag below, which reports where a
     // plane-locked node was pulled back to.
     planeLockWhere,
-} from './plane-nodes-panel.js?v=40f018c2470c';
+} from './plane-nodes-panel.js?v=707b559463ee';
 // The ROSTER half of section 2 — the Planes table and the actions that run on
 // the selected plane. Imported, not merely re-exported: the panel refresh below
 // calls these directly.
@@ -201,39 +197,40 @@ import {
     // The three action-button glyphs: the one-time wiring below sets their
     // innerHTML, so the hub needs the strings as well as the renderers.
     ICON_TRIANGULATE, ICON_MESH, ICON_FIT,
-} from './plane-list-panel.js?v=40f018c2470c';
+} from './plane-list-panel.js?v=707b559463ee';
 // The EDITOR half of section 2, below the roster in the same <details>.
-import { renderEditor } from './plane-editor-panel.js?v=40f018c2470c';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=40f018c2470c';
+import { renderEditor } from './plane-editor-panel.js?v=707b559463ee';
+import { setPanelRailLocked } from './panel-rail.js?v=707b559463ee';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=707b559463ee';
 // The 3D Mesh Objects table lives in its own module and is purely additive —
 // this import and the two calls below are the whole of its coupling to the
 // plane panel. Circular (it imports `planeModel`/`refreshPlanePanel` from
 // here), and safe for the same reason the cycles above are: call-time use.
 import {
     setupMeshObjects, refreshMeshObjectsPanel, getSelectedMeshObject,
-} from './mesh-objects.js?v=40f018c2470c';
+} from './mesh-objects.js?v=707b559463ee';
 // Circular (rendering.js imports `drawPlaneOverlays` from here, and
 // triangulation.js imports rendering.js). Safe because every use below is
 // inside a function body, so the binding is resolved at call time rather than
 // at module evaluation.
-import { drawAllOverlays } from './rendering.js?v=40f018c2470c';
+import { drawAllOverlays } from './rendering.js?v=707b559463ee';
 import {
     triangulatePoints, reprojectPointCamera, cameraDepth,
     fitPlaneToPoints3d, projectPoints3dOntoPlane,
     fitPlaneConstrained, projectPoints3dOntoPlaneConstrained,
     mergeFrozenPoints3d, summarizePlaneTriangulation, planesInvalidatedByFit,
-} from '../pose/triangulation.js?v=40f018c2470c';
+} from '../pose/triangulation.js?v=707b559463ee';
 // Circular (origin-definition imports `planeState` / `syncPlanes3D` back).
 // Same rule as the rendering.js cycle above: call-time use only.
 import {
     enterOriginMode, exitOriginMode, isOriginModeActive, attachOriginCallbacks,
     setupOriginDefinition, renderOriginResult, fittedPlanes,
-} from './origin-definition.js?v=40f018c2470c';
+} from './origin-definition.js?v=707b559463ee';
 // Circular (plane-angle.js imports `planeModel` / `refreshPlanePanel` /
 // `showPlaneDialog` back). Same rule as the cycles above: call-time use only.
 import {
     setupPlaneAngle, renderAngleButton, isAngleModalOpen, closeAngleModal,
-} from './plane-angle.js?v=40f018c2470c';
+} from './plane-angle.js?v=707b559463ee';
 
 // Re-exported so callers (and tests) can reach the model through the feature
 // module without knowing it was split out.
@@ -245,51 +242,10 @@ export {
 // Private drag MIME. See the module note above — must NOT be `text/plain`.
 export const PLANE_DRAG_MIME = 'application/x-lucid-plane-skeleton';
 
-export const planeState = {
-    /** @type {boolean} True while Defining Plane Mode is active. */
-    active: false,
-    /**
-     * @type {PlaneModel} The whole plane annotation state: the global node
-     * pool, the planes, and the per-view 2D. Project-scoped (app-session
-     * memory) except the 2D, which is re-attached per session by
-     * `planeModel()`.
-     */
-    model: new PlaneModel(),
-    /** @type {number|null} `PlaneSkeleton.id` the editor is editing. */
-    selectedPlaneId: null,
-    /**
-     * @type {number} Node radius in canvas px, SHARED by every plane. One
-     * value rather than per-plane: these are reference geometry you size
-     * once for legibility against your video, not per-plane styling.
-     */
-    nodeSize: 5,
-    /** @type {number} Edge stroke width in canvas px, shared by every plane. */
-    edgeWidth: 2,
-    /**
-     * @type {number} Plane-corner sphere size in the 3D scene, shared by every
-     * plane. Separate from `nodeSize` (canvas px) because the two live in
-     * unrelated units, and separate from the viewport's `skeletonNodeSize` so
-     * sizing plane corners for legibility never resizes pose nodes.
-     */
-    nodeSize3d: 4,
-    /**
-     * @type {number|null} The pool node id the panel has SELECTED, ringed in
-     * the 3D view. Transient — a way to find one corner among nine, cleared by
-     * the next click anywhere else, so it is neither saved nor remembered.
-     * Separate from `expandedNodes`: opening a node's coordinates is a request
-     * to READ something, selecting it is a request to be SHOWN where it is.
-     */
-    selectedNodeId: null,
-    /** @type {Set<number>} Plane ids whose placement list is expanded. */
-    expanded: new Set(),
-    /**
-     * @type {Set<number>} Pool node ids whose coordinate panel is open. Not
-     * persisted — which rows you left open is a property of looking at the
-     * panel, not of the project, and restoring nine open nodes on load would
-     * hand back the clutter the collapsed list exists to remove.
-     */
-    expandedNodes: new Set(),
-};
+// The plane state object lives in ./plane-state.js (DOM-free, so
+// import-export/plane-metadata.js reads it without the page); re-exported here.
+import { planeState } from './plane-state.js?v=707b559463ee';
+export { planeState };
 
 /**
  * The plane model, with its 2D bound to the ACTIVE session.
@@ -1308,7 +1264,7 @@ function reportFit(plane, res) {
 // Moved to `ui/plane-dialog.js` — it touches no plane state, and four
 // modules share it. Re-exported here so every existing importer and every
 // test that reaches it through this path is unaffected.
-export { showPlaneDialog } from './plane-dialog.js?v=40f018c2470c';
+export { showPlaneDialog } from './plane-dialog.js?v=707b559463ee';
 
 // ============================================
 // Pushing planes into the 3D viewport
@@ -1660,7 +1616,7 @@ export function isPlaneModeActive() {
 
 // Moved to `ui/plane-toolbar-lock.js`. Re-exported so `ui/rendering.js`
 // and the tests keep reaching it through this module's path.
-export { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=40f018c2470c';
+export { applyPlaneModeToolbarLock } from './plane-toolbar-lock.js?v=707b559463ee';
 
 export function enterPlaneMode() {
     if (planeState.active) return;
@@ -1725,16 +1681,16 @@ export function togglePlaneMode() {
 }
 
 /**
- * Swap the info panel between its normal tabbed content and the Define Plane
- * panel. The tab bar's own layout code (`setupPanelTabs`) is untouched — we
- * only toggle visibility, so restoring is exact.
+ * Swap the info panel between its stack of panel sections and the Define
+ * Plane panel. Only visibility is toggled (and the rail's panel icons
+ * disabled), so leaving restores the open/folded sections, and the scroll,
+ * exactly.
  */
 function setPanelPlaneMode(on) {
-    var tabBar = document.querySelector('.panel-tabs');
-    if (tabBar) tabBar.style.display = on ? 'none' : '';
-    document.querySelectorAll('.panel-tab-content').forEach(function (el) {
-        // Only the ACTIVE tab is normally visible; `.active` still governs
-        // that, so we just force-hide all of them while the mode is on.
+    setPanelRailLocked(on);
+    document.querySelectorAll('.panel-section').forEach(function (el) {
+        // Which sections are open/folded is still the rail's (`.open` /
+        // `.folded`); we just force-hide all of them while the mode is on.
         el.style.display = on ? 'none' : '';
     });
     var panel = document.getElementById('planePanel');
@@ -2132,7 +2088,7 @@ function onPlaneChanged(inst, movedIndices, opts) {
 
 // Moved to `ui/plane-overlays.js`. Re-exported so `ui/rendering.js` and
 // the tests keep reaching it through this module's path.
-export { drawPlaneOverlays } from './plane-overlays.js?v=40f018c2470c';
+export { drawPlaneOverlays } from './plane-overlays.js?v=707b559463ee';
 
 // ============================================
 // Wiring
