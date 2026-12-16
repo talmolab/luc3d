@@ -195,12 +195,16 @@ function embeddedFrameToOpenOn(frameIndices, decoders) {
  * @param {File} slpFile
  * @param {?FileSystemFileHandle} [fileHandle]  its handle, File ▸ Save's target
  *   from then on; without one Save asks where to write.
- * @returns {Promise<false|undefined>} `false` when the file did not open and the
+ * @param {{slpData?: object}} [opts]  `slpData`: already parsed (`parseSlpForImport`'s shape), so the file is
+ *   not read again; Connect's "Open as new project" passes a run's predictions combined into one session
+ *   (`pose/connect/open-predictions-plan.js`). `slpFile` then only names the load and, for embedded frames,
+ *   is the file they are read from.
+ * @returns {Promise<boolean>} `true` once opened; `false` when the file did not open and the
  *   project is as it was (cancelled, refused as too new or for a group across
  *   skeletons, unreadable), so a caller holding a save handle for this file knows
  *   not to keep it.
  */
-export async function handleLoadSlpFile(slpFile, fileHandle) {
+export async function handleLoadSlpFile(slpFile, fileHandle, opts) {
     try {
         // Warn + reset if 3D points were imported into a skeleton-only project.
         if (!(await ensureNo3dImportBlockingLoad())) {
@@ -218,7 +222,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         // as fallback) — both yield the identical slpData shape.
         var slpData;
         try {
-            slpData = await parseSlpForImport(slpFile, function (msg) {
+            slpData = (opts && opts.slpData) ? opts.slpData : await parseSlpForImport(slpFile, function (msg) {
                 showLoading(msg);
             });
         } catch (parseErr) {
