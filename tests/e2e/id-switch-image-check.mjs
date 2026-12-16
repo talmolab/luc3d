@@ -25,6 +25,10 @@
  *     switch — it used to be "skipped — needs WebGPU". (The real CPU embedder:
  *     tests/e2e/image-check-cpu.mjs.)
  *  5. The menu item exists, and the after-tracking image check defaults to OFF.
+ *  6. Embeddings that arrive at once (as from the cache) make the dialog wait for few paints
+ *     (it used to wait for one every 5th frame, starting no frames meanwhile), the page still
+ *     painting; the fit runs on workers, one per camera (pose/image-fit-pool.js), with scores
+ *     bit-identical to the fit in the page and to the fallback after a broken worker.
  *
  * Run: node tests/e2e/id-switch-image-check.mjs
  */
@@ -352,6 +356,54 @@ try {
     const cpuRow = R.find(r => Math.abs(r.frame - fx.swapFrame) <= 60);
     check(noGpu.ok && /^Assigned 3 identities · ID-switch check \(images\): 1 possible switch/.test(noGpu.status) && !!cpuRow,
           `…and runs to the end and finds the switch at ${cpuRow && cpuRow.frame} (switch ${fx.swapFrame}) — "${noGpu.status}"`);
+
+    // ---- 6. (a) the progress dialog waits for a paint only when the page has gone PAINT_GAP_MS without
+    //         one: embeddings that arrive at once (as from the cache) used to wait for a paint every 5th frame,
+    //         and the loop started no frames while it waited. Paint waits = requestAnimationFrame calls other
+    //         than the dialog's own paint watch (`paintWatchTick`), during the run.
+    //     (b) the fit runs on workers, one per camera (pose/image-fit-pool.js): the same scores, bit for
+    //         bit, as in the page (LUCID_IMAGE_FIT_WORKERS = 0) and as after a worker that fails to load.
+    const six = await page.evaluate(async () => {
+        const M = await import('/ui/id-switch-modal.js');
+        // (a build without the pool still runs (a): the fit counts then read 0)
+        const P = await import('/pose/image-fit-pool.js').catch(() => ({ imageFitRuns: { worker: 0, inPage: 0, fellBack: 0 } }));
+        await window.__buildSwap([1, 1, 1]);
+        const raf = window.requestAnimationFrame;
+        const run = async (label) => {
+            let waits = 0, maxGap = 0, last = performance.now(), on = true;
+            window.requestAnimationFrame = function (cb) { if (on && cb.name !== 'paintWatchTick') waits++; return raf.call(window, cb); };
+            const beat = () => { const t = performance.now(); maxGap = Math.max(maxGap, t - last); last = t; if (on) raf.call(window, beat); };
+            raf.call(window, beat);
+            const before = Object.assign({}, P.imageFitRuns), t0 = performance.now();
+            const res = await M.runIdSwitchChecks({ image: true, inject: { createEmbedder: window.__fakeEmbedder(0) } });
+            on = false; window.requestAnimationFrame = raf;
+            const r = res.image || {};
+            return { label, ms: performance.now() - t0, waits, maxGap, frames: r.samples ? r.samples.embedded : 0, ok: !!r.ok,
+                     scores: (r.encounters || []).map(e => e.score), flags: (r.flags || []).length,
+                     worker: P.imageFitRuns.worker - before.worker, inPage: P.imageFitRuns.inPage - before.inPage, fellBack: P.imageFitRuns.fellBack - before.fellBack };
+        };
+        const onWorkers = await run('workers');
+        window.LUCID_IMAGE_FIT_WORKERS = 0;
+        const inPage = await run('in the page');
+        delete window.LUCID_IMAGE_FIT_WORKERS;
+        const NW = window.Worker;
+        window.Worker = function (url, o) { return String(url).includes('image-fit-worker') ? new NW(URL.createObjectURL(new Blob(['throw new Error("broken on purpose")'], { type: 'text/javascript' })), o) : new NW(url, o); };
+        window.Worker.prototype = NW.prototype;
+        const broken = await run('broken worker');
+        window.Worker = NW;
+        return { onWorkers, inPage, broken };
+    });
+    const same = (a, b) => a.scores.length > 0 && a.scores.length === b.scores.length && a.scores.every((v, i) => Object.is(v, b.scores[i]));
+    const w6 = six.onWorkers;
+    console.log(`    instant embeddings: ${w6.frames} frames in ${w6.ms.toFixed(0)} ms, ${w6.waits} paint waits, longest gap between paints ${w6.maxGap.toFixed(0)} ms`);
+    check(w6.ok && w6.frames >= 100 && w6.waits <= w6.frames / 20,
+          `embeddings arriving at once: ${w6.waits} paint waits for ${w6.frames} frames (it was one per 5 frames: ${Math.ceil(w6.frames / 5)})`);
+    check(w6.maxGap < 1000, `…and the page kept painting (longest gap ${w6.maxGap.toFixed(0)} ms)`);
+    check(w6.worker === 4 && w6.inPage === 0 && w6.fellBack === 0, `the fit ran on workers, one per camera (${w6.worker} on workers, ${w6.inPage} in the page)`);
+    check(six.inPage.ok && six.inPage.inPage === 4 && six.inPage.worker === 0 && same(w6, six.inPage),
+          `LUCID_IMAGE_FIT_WORKERS = 0 fits in the page, and every score is bit-identical to the workers' (${w6.scores.length} contacts, ${w6.flags} flags)`);
+    check(six.broken.ok && six.broken.fellBack === 4 && same(w6, six.broken),
+          `a fit worker that fails to load: its cameras are fitted in the page (${six.broken.fellBack}), the same scores`);
 
     // ---- 5. menu + default
     const ui = await page.evaluate(async () => ({ menu: !!document.getElementById('menuCheckImageSwitches'),

@@ -1974,6 +1974,56 @@ abort), `tests/test-id-switch-check.mjs` (a structured-cloned grid scores the sa
 
 ---
 
+### pose/image-fit-worker.js
+
+**Purpose.** Fits one camera's identity metric for the image ID-switch check off
+the main thread (module worker, spawned by `pose/image-fit-pool.js`): runs
+`fitFeatureView` on the numbers it is sent — the same code the page runs without
+a worker, so the same `{U, Q}`, bit for bit. Messages: out `{type: 'ready'}` once
+loaded; in `{type: 'fit', i, view: {rows, X, D, weights}, K, every, unitRows,
+stretchOf, o}`; out `{type: 'fitted', i, U (transferred), Q, ms}` or
+`{type: 'error', i, message}`.
+
+**Imports from project modules.** `./id-switch-check.js` (`fitFeatureView`).
+
+**Imported by.** None (spawned by `pose/image-fit-pool.js`).
+
+**Tests.** `tests/e2e/id-switch-image-check.mjs` §6.
+
+---
+
+### pose/image-fit-pool.js
+
+**Purpose.** The image ID-switch check's per-camera fit on workers, one camera
+each, in parallel: `fitViewsOffThread(views, ctx, onFitted)` is
+`checkImageSwitches`' `fitViews`. The fit (centring, PCA, the identity metric,
+the projection) ran one camera after another on the main thread: 3.8 s on an
+8-camera 3-mouse recording (Apple M2 Pro), 23-24 s on a 5-mouse one (a Windows VM on
+an Intel Arc Pro B50), in frames of up to 0.9 s and 6.6 s the page could not paint
+through; on workers 1.0-1.1 s and 5.9-6.9 s.
+Workers: one per camera, at most `hardwareConcurrency - 1` and 8
+(`imageFitWorkerCount`; `window.LUCID_IMAGE_FIT_WORKERS` = n forces n, 0 = none,
+the kill switch and the tests' in-page side, which resolves null so the check fits
+them itself). Views are COPIED (structured clone), so the page still holds them:
+a worker that fails to load, does not say `ready` within `IMAGE_FIT_READY_MS`
+(10 s) or fails while fitting has its camera fitted in the page (`fellBack`). An
+abort (`o.signal`) terminates the workers and rejects with AbortError. Same code
+on the same numbers: the same scores, bit for bit.
+
+**Key exports.** `fitViewsOffThread`, `imageFitWorkerCount(nViews)`,
+`IMAGE_FIT_READY_MS`, `imageFitRuns` (`{worker, inPage, fellBack}`, for tests).
+
+**Imports from project modules.** `./id-switch-check.js` (`fitFeatureView`,
+`sizeScoreOptions`).
+
+**Imported by.** `ui/id-switch-modal.js` (`runImage`).
+
+**Tests.** `tests/e2e/id-switch-image-check.mjs` §6 (workers = in the page =
+after a broken worker, score for score), `tests/test-id-switch-check.mjs` (a
+structured-cloned view fits the same).
+
+---
+
 ### pose/tracker-pool.js
 
 **Purpose.** The main-thread side of Track All's tracker worker
@@ -4297,7 +4347,15 @@ took the size check from ~1.3 s to ~0.6 s on the 8-camera, 108,000-frame project
 (same encounters and flags, scores within 3e-14). `scoreContacts` projects each
 view's rows into ONE flat buffer (`metric.projectInto`) and builds a row's `[{c, u}]`
 entries (views of that buffer) only when the scoring reads it, answering presence
-from a byte per row: ~0.5 s, the fitting task 392 → 297 ms, bit-identical. Which image
+from a byte per row: ~0.5 s, the fitting task 392 → 297 ms, bit-identical.
+A view's fit is `fitFeatureView({rows, X, D, weights}, K, every, unitRows,
+stretchOf, o)` → `{U, Q}` (centre with the samples' weights, unit rows, the metric
+from at most `o.maxTrainRows` rows of whole samples, every row projected): pure
+numbers, so `o.fitViews(views, ctx, onFitted)`, when given, fits the views
+elsewhere — the app's workers, one per camera (`pose/image-fit-pool.js`) — and
+resolves to each view's `{U, Q}`, or to null to have them fitted here one at a
+time; `flatFeatures(vecs)` gives a view's n x D Float64Array. Same code on the
+same numbers: the same scores, bit for bit (test "the per-camera fit off the page"). Which image
 samples to embed — `contactReads(grid, has, o, every)` (the samples the scoring
 asks about, given which have features), `planImageSamples(grid, o, every, st)`,
 `MAX_PLAN_ROUNDS` (4), `MAX_BACKGROUND_GAP_SECONDS` (10); `KEYFRAME_GAP_TOLERANCE` (1.1);
@@ -10893,7 +10951,15 @@ usual — refusing would be wrong for a user who opted in; `fmtDuration`
 therefore reaches hours.
 
 Runs under its own cancellable progress dialog (Cancel / Esc -> "cancelled", no
-markers added): model download (first use), "Cropping and embedding N views:
+markers added). While it embeds, the check reports every frame and the dialog
+changes its text at most every `PROGRESS_TEXT_MS` (100 ms), and waits for a paint
+only when the page has not painted for `PAINT_GAP_MS` (50 ms; a frame callback
+loop, `paintWatchTick`, keeps the time). It used to wait for one every 5th frame,
+and the embedding loop starts no frame while it waits: a run from the cache spent
+nearly all its embedding in those waits (1.5 s on an Apple M2 Pro, 12.1 s on a
+Windows VM on an Intel Arc Pro B50; now 0.02 and 0.07-0.08 s). A run that embeds is
+model-bound and barely changes. The fit stage still waits for a paint per camera.
+Stages: model download (first use), "Cropping and embedding N views:
 frame i of n — about X min left", then "Learning what tells the animals apart
 (camera i of n)", with the overall percentage under the bar (embedding is its
 first 90%) and the ID Switches rows' playhead line (`.id-switch-phead`) at the
@@ -10903,10 +10969,12 @@ and a graph of both loads to their right (`hardware(cpu, gpu)` /
 - **The CPU line** (`formatEmbedCpu`): the share of ALL
   `navigator.hardwareConcurrency` cores the check kept busy over the last 5 s —
   `createLoadMeter` over (`cpuBusyMs()` + the fit's main-thread time) / cores.
-  The fit is timed HERE: it runs synchronously between `progress('fit', …)`
-  calls, so the time from the end of one callback's `yieldToPaint` to the start
-  of the next is fitting (`fitMs`; the first camera's interval is the wait for
-  the last embeddings and is not counted). `cpuBusyMs()` counts compute only
+  The fit runs on workers, one per camera (`fitViews: fitViewsOffThread`,
+  `pose/image-fit-pool.js`), each reporting its compute time, which is added to
+  `fitMs` as each camera is done. Without workers it runs here, synchronously
+  between `progress('fit', …)` calls, and is timed HERE: the time from the end of
+  one callback's `yieldToPaint` to the start of the next is fitting (the first
+  camera's interval is the wait for the last embeddings and is not counted). `cpuBusyMs()` counts compute only
   (no waits on the decoder, the GPU or the crop workers' read token), so on a
   GPU machine the line follows the OS's CPU reading for Chrome; video decoding
   is not in it, and its tooltip says so. Where the browser has the Compute
@@ -11031,6 +11099,7 @@ scores here and its `onProgress: yieldToPaint` lets the page paint between the t
 halves. On the 8-camera, 108,000-frame project no task of the check passes ~50 ms),
 `ui/settings.js` (`getTrackingThreshold`), `pose/id-switch-check.js`,
 `pose/size-check-pool.js` (`scoreSizeGridOffThread`),
+`pose/image-fit-pool.js` (`fitViewsOffThread`),
 `ui/image-embedder.js` (`createImageEmbedder`, `IMAGE_MODEL_MB`, `formatEmbedTiming`,
 `formatEmbedDevice`, `formatEmbedCpu`, `inputTensorToPixels`, `INPUT`, `setActiveImageModel`),
 `ui/image-model-dialog.js` (`resolveSessionImageModel`, `imageModelLineHtml`,
@@ -11624,6 +11693,7 @@ against `cutCrop` itself within 0.04 px, at any rotation);
 `summarizeKeyframePlans(plans)`; WebNN: `hasWebNN()`, `loadWebNNModel(onStatus)`,
 `chooseBackend(trial)`, `WEBNN_BATCH`, `WEBNN_TRIAL_FRAMES`; crop helpers
 `cropGeometry` (also `pts`: every keypoint, for the overlay — cutCrop ignores it), `cutCrop`,
+`cropInsideFrame(g, w, h)` (whether every pixel cutCrop reads lies inside the frame; the crop worker cuts such crops from its copy),
 `convexHull`, `writeInputTensor`, `skeletonIndex(nodes)` (also `n`, the node count),
 `frameCropGeometry(session, frame, items, cams, atFrames, sk)` -> `geo[view][item]`; constants
 `TRANSFORMERS_URL`, `IMAGE_MODEL_ID`, `IMAGE_MODEL_REVISION` (the built-in model's pinned commit),
@@ -11783,25 +11853,39 @@ bit-identical (asserted).
 **Messages.** IN `{id, image: VideoFrame|ImageBitmap (transferred), crops:
 [{g: cropGeometry, others: [hull]}], input}` — one camera view of one frame, `input`
 the active model's input side (default `BUILTIN_INPUT`); OUT `{id,
-tensors: [Float32Array(3 x input x input)], cpuMs}` (transferred, one per crop, in order) or
+tensors: [Float32Array(3 x input x input)], cpuMs, copied}` (transferred, one per crop, in order) or
 `{id, error, cpuMs}`. The worker owns the image and closes it. `cpuMs` is the job's
-compute (`createSyncTimer`: the cut under the token and the input writes), never its
+compute (`createSyncTimer`: the frame's read and copy, the cuts and the input writes), never its
 wait in the queue or for the token; the pool adds it to the CPU load's busy clock.
 
-**Read token.** Cutting is serialised across the pool; turning crops into model inputs
-is not. A job posts `{want: id}`, waits for the pool's `{grant: true}`, cuts all its
-crops, closes the frame and posts `{release: id}`. The pool (`createCropPool`) grants
-one worker at a time. Why: Chrome on an M2 Pro sometimes gave a worker ANOTHER
-picture's pixels when two workers drew hardware-decoded VideoFrames at once — whole
-frames, about one camera-frame per run of SLAP 145420 (11,345 crops), at a different
-place every run; never with one worker, never on the main thread, and more often
-the faster frames arrive (2026-10-28; in 4 of 9 runs with the faster decoding, 1 of 9
-before it). With the token, 8 + 4 runs gave the old code's crops bit for bit, at
-~315 crops/s (above the model's ~132 crops/s at the 224-px input, ~243 at 168). Cutting from a 1:1 canvas copy of the frame
-outside the token is NOT a substitute: the frame's border is drawn differently (hard
-vs anti-aliased edge), and for a software-made VideoFrame every pixel can differ.
+**Read token.** Reading a frame is serialised across the pool; cutting most crops and
+turning them into model inputs is not. A job posts `{want: id}`, waits for the pool's
+`{grant: true}`, reads the frame, closes it and posts `{release: id}`. The pool
+(`createCropPool`) grants one worker at a time. Why: Chrome on an M2 Pro sometimes gave a
+worker ANOTHER picture's pixels when two workers drew hardware-decoded VideoFrames at
+once — whole frames, about one camera-frame per run of SLAP 145420 (11,345 crops), at a
+different place every run; never with one worker, never on the main thread, and more
+often the faster frames arrive (2026-10-28; in 4 of 9 runs with the faster decoding, 1
+of 9 before it). With the token, 8 + 4 runs gave the old code's crops bit for bit.
 
-**Imports from project modules.** `ui/image-embedder.js` (`cutCrop`,
+**One copy per frame.** Under the token the worker draws the frame ONCE, 1:1, into its
+own full-size canvas (`copyFrame`, one per frame size, kept for the pool's life), and
+cuts from the frame itself only the crops reaching past its border
+(`cropInsideFrame`, ui/image-embedder.js); the crops inside it are cut from the copy
+after the token is handed back, in parallel. Each `cutCrop` from a hardware frame read
+the whole frame back, so the token was held once per crop: CD1 (8 cameras, 1280x1024
+HEVC, M2 Pro) one copy 3.4 ms vs 2.3 ms per crop; on an Intel Arc Pro B50 (Windows) the
+token was held 100% of a 5-mouse run, the check's limit. Pixels: from a copy, a crop
+reaching past the border differs along the frame's edge (hard vs anti-aliased edge, up
+to 128 grey levels) and for a software-made VideoFrame every pixel can differ, so the
+copy is trusted per KIND of frame (class, pixel format, size) only after its first
+`COPY_CHECK_JOBS` (3) jobs cut every inside crop both ways and matched; one mismatch and
+that kind is cut from the frame only, as before. The frame's pixels are what is kept
+while checking. A job with fewer than `COPY_MIN_CROPS` (2) inside crops makes no copy:
+one copy costs about 1.5 crops cut from the frame (M2 Pro 3.4 vs 2.3 ms, Arc 11.7 vs 7.5). Inside crops from a hardware frame matched on an M2 Pro (117 of 117);
+the reply's `copied` counts the crops that came from the copy.
+
+**Imports from project modules.** `ui/image-embedder.js` (`cutCrop`, `cropInsideFrame`,
 `writeInputTensor`, `CROP`, `BUILTIN_INPUT`; that module's static imports —
 `ui/app-state.js`, `pose/id-switch-check.js`, `pose/lazy-residency.js`,
 `ui/load-graph.js` — must stay worker-safe, which is why it imports
