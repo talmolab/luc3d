@@ -11325,6 +11325,7 @@ against `cutCrop` itself within 0.04 px, at any rotation);
 `summarizeKeyframePlans(plans)`; WebNN: `hasWebNN()`, `loadWebNNModel(onStatus)`,
 `chooseBackend(trial)`, `WEBNN_BATCH`, `WEBNN_TRIAL_FRAMES`; crop helpers
 `cropGeometry` (also `pts`: every keypoint, for the overlay — cutCrop ignores it), `cutCrop`,
+`cropInsideFrame(g, w, h)` (whether every pixel cutCrop reads lies inside the frame; the crop worker cuts such crops from its copy),
 `convexHull`, `writeInputTensor`, `skeletonIndex(nodes)` (also `n`, the node count),
 `frameCropGeometry(session, frame, items, cams, atFrames, sk)` -> `geo[view][item]`; constants
 `TRANSFORMERS_URL`, `IMAGE_MODEL_ID`, `IMAGE_MODEL_REVISION` (the built-in model's pinned commit),
@@ -11484,25 +11485,39 @@ bit-identical (asserted).
 **Messages.** IN `{id, image: VideoFrame|ImageBitmap (transferred), crops:
 [{g: cropGeometry, others: [hull]}], input}` — one camera view of one frame, `input`
 the active model's input side (default `BUILTIN_INPUT`); OUT `{id,
-tensors: [Float32Array(3 x input x input)], cpuMs}` (transferred, one per crop, in order) or
+tensors: [Float32Array(3 x input x input)], cpuMs, copied}` (transferred, one per crop, in order) or
 `{id, error, cpuMs}`. The worker owns the image and closes it. `cpuMs` is the job's
-compute (`createSyncTimer`: the cut under the token and the input writes), never its
+compute (`createSyncTimer`: the frame's read and copy, the cuts and the input writes), never its
 wait in the queue or for the token; the pool adds it to the CPU load's busy clock.
 
-**Read token.** Cutting is serialised across the pool; turning crops into model inputs
-is not. A job posts `{want: id}`, waits for the pool's `{grant: true}`, cuts all its
-crops, closes the frame and posts `{release: id}`. The pool (`createCropPool`) grants
-one worker at a time. Why: Chrome on an M2 Pro sometimes gave a worker ANOTHER
-picture's pixels when two workers drew hardware-decoded VideoFrames at once — whole
-frames, about one camera-frame per run of SLAP 145420 (11,345 crops), at a different
-place every run; never with one worker, never on the main thread, and more often
-the faster frames arrive (2026-10-28; in 4 of 9 runs with the faster decoding, 1 of 9
-before it). With the token, 8 + 4 runs gave the old code's crops bit for bit, at
-~315 crops/s (above the model's ~132 crops/s at the 224-px input, ~243 at 168). Cutting from a 1:1 canvas copy of the frame
-outside the token is NOT a substitute: the frame's border is drawn differently (hard
-vs anti-aliased edge), and for a software-made VideoFrame every pixel can differ.
+**Read token.** Reading a frame is serialised across the pool; cutting most crops and
+turning them into model inputs is not. A job posts `{want: id}`, waits for the pool's
+`{grant: true}`, reads the frame, closes it and posts `{release: id}`. The pool
+(`createCropPool`) grants one worker at a time. Why: Chrome on an M2 Pro sometimes gave a
+worker ANOTHER picture's pixels when two workers drew hardware-decoded VideoFrames at
+once — whole frames, about one camera-frame per run of SLAP 145420 (11,345 crops), at a
+different place every run; never with one worker, never on the main thread, and more
+often the faster frames arrive (2026-10-28; in 4 of 9 runs with the faster decoding, 1
+of 9 before it). With the token, 8 + 4 runs gave the old code's crops bit for bit.
 
-**Imports from project modules.** `ui/image-embedder.js` (`cutCrop`,
+**One copy per frame.** Under the token the worker draws the frame ONCE, 1:1, into its
+own full-size canvas (`copyFrame`, one per frame size, kept for the pool's life), and
+cuts from the frame itself only the crops reaching past its border
+(`cropInsideFrame`, ui/image-embedder.js); the crops inside it are cut from the copy
+after the token is handed back, in parallel. Each `cutCrop` from a hardware frame read
+the whole frame back, so the token was held once per crop: CD1 (8 cameras, 1280x1024
+HEVC, M2 Pro) one copy 3.4 ms vs 2.3 ms per crop; on an Intel Arc Pro B50 (Windows) the
+token was held 100% of a 5-mouse run, the check's limit. Pixels: from a copy, a crop
+reaching past the border differs along the frame's edge (hard vs anti-aliased edge, up
+to 128 grey levels) and for a software-made VideoFrame every pixel can differ, so the
+copy is trusted per KIND of frame (class, pixel format, size) only after its first
+`COPY_CHECK_JOBS` (3) jobs cut every inside crop both ways and matched; one mismatch and
+that kind is cut from the frame only, as before. The frame's pixels are what is kept
+while checking. A job with fewer than `COPY_MIN_CROPS` (2) inside crops makes no copy:
+one copy costs about 1.5 crops cut from the frame (M2 Pro 3.4 vs 2.3 ms, Arc 11.7 vs 7.5). Inside crops from a hardware frame matched on an M2 Pro (117 of 117);
+the reply's `copied` counts the crops that came from the copy.
+
+**Imports from project modules.** `ui/image-embedder.js` (`cutCrop`, `cropInsideFrame`,
 `writeInputTensor`, `CROP`, `BUILTIN_INPUT`; that module's static imports —
 `ui/app-state.js`, `pose/id-switch-check.js`, `pose/lazy-residency.js`,
 `ui/load-graph.js` — must stay worker-safe, which is why it imports
