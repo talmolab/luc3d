@@ -28,9 +28,9 @@
  * so the panel can drop what it worked out for that frame's rows.
  */
 
-import { state } from './app-state.js?v=5302f5959e1f';
-import { makeVideoToCanvasTransform } from './overlays.js?v=5302f5959e1f';
-import { spreadLabels } from '../import-export/model-check.js?v=5302f5959e1f';
+import { state } from './app-state.js?v=0e200fbec7ed';
+import { makeVideoToCanvasTransform } from './overlays.js?v=0e200fbec7ed';
+import { spreadLabels } from '../import-export/model-check.js?v=0e200fbec7ed';
 
 var _target = null;     // {session, camera, frame, label, locate: () => {target, nodes, others} | null, onLocated?}
 var _raf = 0;

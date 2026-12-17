@@ -5,9 +5,9 @@
  * This worker handles all HDF5 operations, keeping the main thread free for rendering.
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=5302f5959e1f';   // local vendored 0.10.3 ESM
-import { SLPPackageReader } from './slp-package-reader.js?v=5302f5959e1f';
-import { guardH5Status } from './h5-status-guard.js?v=5302f5959e1f';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=0e200fbec7ed';   // local vendored 0.10.3 ESM
+import { SLPPackageReader } from './slp-package-reader.js?v=0e200fbec7ed';
+import { guardH5Status } from './h5-status-guard.js?v=0e200fbec7ed';
 
 let h5wasmReady = false;
 let reader = null;
