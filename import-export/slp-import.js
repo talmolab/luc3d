@@ -11,6 +11,7 @@ import {
     getInstanceGroupsForFrame, ensureLazyFrameData,
 } from '../pose/triangulation.js';
 import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js';
+import { imageListOf, imageListNote } from './image-list-video.js';
 import { parseSlpViaSleapIO, parsePoints3dH5, pickFiles } from './file-io.js';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
@@ -32,6 +33,7 @@ import {
 import { setPageProject } from '../ui/page-title.js';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
+    cameraNameScore, bestCameraName,
 } from '../loading/video-file-pick.js';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
@@ -352,6 +354,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var openedSessions = [];
         // Picked videos that matched no camera, per session, for the status.
         var unboundVideoWarn = [];
+        // Cameras left without images because their video is a list of image files, per session.
+        var imageListWarn = [];
         for (var slpSessIdx = 0; slpSessIdx < numSlpSessions; slpSessIdx++) {
         showLoading('Building session ' + (slpSessIdx + 1) + '/' + numSlpSessions + '...');
         await new Promise(function (r) { setTimeout(r, 0); });
@@ -490,7 +494,15 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             // Prompt for session folder — with parent directory option for multi-session
             var videoFiles;
             var currentSessName = session.name || 'Session';
-            if (slpParentFilesMap && slpParentFilesMap.has(currentSessName)) {
+            // Every camera's video is a list of separate images (SLEAP's ImageVideo):
+            // the prompt keeps only video files, so no answer could give them their
+            // images. The final status says why there are none (image-list-video.js).
+            var allImageLists = cameras.length > 0 && cameras.every(function (c) {
+                return !!imageListOf(session.fileVideos && session.fileVideos.get(c.name));
+            });
+            if (allImageLists) {
+                videoFiles = null;
+            } else if (slpParentFilesMap && slpParentFilesMap.has(currentSessName)) {
                 // Already resolved from parent directory pick
                 videoFiles = slpParentFilesMap.get(currentSessName);
             } else if (slpParentFilesMap) {
@@ -568,6 +580,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
                     if (mParentDir && cameraNames.indexOf(mParentDir) >= 0) return mParentDir;
                     if (cameraNames.indexOf(mStem) >= 0) return mStem;
+                    var mBest = null;
+                    var mBestScore = 0;
                     for (var cmi in videoIdxToCameraName) {
                         var camN = videoIdxToCameraName[cmi];
                         var vMeta = slpData.videos[cmi];
@@ -575,9 +589,10 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                         var refPath = vMeta.sourceFilename || vMeta.filename || '';
                         if (refPath === '.') continue;
                         var refBase = refPath.replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase();
-                        if (mStem.toLowerCase() === refBase || mStem.toLowerCase().indexOf(refBase) >= 0) return camN;
+                        var mScore = cameraNameScore(mStem, refBase);
+                        if (mScore > mBestScore) { mBestScore = mScore; mBest = camN; }
                     }
-                    return null;
+                    return mBest;
                 };
 
                 // A picked folder holds more than this session's videos (the
@@ -792,6 +807,15 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 session.videoFileIndices.push(svfi);
             }
         }
+        // Cameras still without a video whose video is a list of image files: say why.
+        var listNote = imageListNote(session.fileVideos, cameras.map(function (c) { return c.name; })
+            .filter(function (cn) {
+                return !session.videoFileIndices.some(function (k) {
+                    var vfk = state.videoFiles[k];
+                    return (vfk.assignedCamera || vfk.name) === cn;
+                });
+            }));
+        if (listNote) imageListWarn.push({ session: session, text: listNote });
 
         } // end session loop
 
@@ -918,6 +942,11 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         });
         var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
         if (outsideNote) loadWarn.push(outsideNote);
+        // Cameras whose video is a list of separate images, which LUC3D does not show.
+        imageListWarn.forEach(function (u) {
+            if (state.sessions.indexOf(u.session) < 0) return;
+            loadWarn.push(state.sessions.length > 1 ? u.session.name + ': ' + u.text : u.text);
+        });
         // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
         state.sessions.forEach(function (cs) {
             var cageNote = provenanceCageNote(cs, state.sessions.length > 1);
@@ -1356,23 +1385,22 @@ export async function handleAddSlp() {
                             if (amvRefPath && amvRefPath !== '.') amvMatchedVideoPath = amvRefPath;
                         }
                         var amvStemLower = amvStem.toLowerCase();
+                        // The referenced video this one is named most like
+                        // (`backL-1.mp4` is backL-1's, not back-1's).
+                        var aBest = -1;
+                        var aBestScore = 0;
                         for (var arvi = 0; !amvCam && arvi < addSlpVideoRefs.length; arvi++) {
-                            var aRefName = addSlpVideoRefs[arvi];
-                            if (!aRefName) continue;
-                            var aRefStem = aRefName.replace(/\.[^.]+$/, '').toLowerCase();
-                            if (amvFile.name.toLowerCase() === aRefName.toLowerCase() ||
-                                amvStemLower === aRefStem ||
-                                amvStemLower.indexOf(aRefStem) >= 0 ||
-                                aRefStem.indexOf(amvStemLower) >= 0) {
-                                if (videoIdxToCameraName[arvi]) {
-                                    amvCam = videoIdxToCameraName[arvi];
-                                }
-                                var amvMeta = slpData.videos[arvi];
-                                if (amvMeta) {
-                                    var amvOrigPath = amvMeta.sourceFilename || amvMeta.filename || null;
-                                    if (amvOrigPath && amvOrigPath !== '.') amvMatchedVideoPath = amvOrigPath;
-                                }
-                                break;
+                            if (!addSlpVideoRefs[arvi]) continue;
+                            var aRefStem = addSlpVideoRefs[arvi].replace(/\.[^.]+$/, '').toLowerCase();
+                            var aScore = Math.max(cameraNameScore(amvStemLower, aRefStem), cameraNameScore(aRefStem, amvStemLower));
+                            if (aScore > aBestScore) { aBestScore = aScore; aBest = arvi; }
+                        }
+                        if (aBest >= 0) {
+                            if (videoIdxToCameraName[aBest]) amvCam = videoIdxToCameraName[aBest];
+                            var amvMeta = slpData.videos[aBest];
+                            if (amvMeta) {
+                                var amvOrigPath = amvMeta.sourceFilename || amvMeta.filename || null;
+                                if (amvOrigPath && amvOrigPath !== '.') amvMatchedVideoPath = amvOrigPath;
                             }
                         }
                         // Fallback: match by camera name (exact)
@@ -1384,18 +1412,15 @@ export async function handleAddSlp() {
                                 }
                             }
                         }
-                        // Fallback: substring match between video name and camera name
+                        // Fallback: the free camera the video's name names best,
+                        // else one whose name holds the video's
                         if (!amvCam) {
-                            for (var aci4 = 0; aci4 < cameras.length; aci4++) {
-                                var aci4Lower = cameras[aci4].name.toLowerCase();
-                                var aci4Used = state.videoFiles.some(function (o) { return o.assignedCamera === cameras[aci4].name; });
-                                if (aci4Used) continue;
-                                if (amvStemLower.indexOf(aci4Lower) >= 0 || aci4Lower.indexOf(amvStemLower) >= 0) {
-                                    amvCam = cameras[aci4].name;
-                                    console.log('[add-slp] Substring-matched video "' + amvStem + '" to camera "' + amvCam + '"');
-                                    break;
-                                }
-                            }
+                            var aFree = cameras.map(function (c) { return c.name; }).filter(function (n) {
+                                return !state.videoFiles.some(function (o) { return o.assignedCamera === n; });
+                            });
+                            amvCam = bestCameraName(amvStemLower, aFree)
+                                || aFree.find(function (n) { return n.toLowerCase().indexOf(amvStemLower) >= 0; }) || null;
+                            if (amvCam) console.log('[add-slp] Substring-matched video "' + amvStem + '" to camera "' + amvCam + '"');
                         }
                         // Fallback: assign to first newly-added camera that has no video yet
                         if (!amvCam) {

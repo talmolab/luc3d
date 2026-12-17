@@ -84,7 +84,7 @@ import { installSeekbarTicks, refreshSeekbarTicks } from './seekbar-ticks.js';
 import { triangulateCurrentFrame, triangulateAllFrames } from '../pose/triangulation.js';
 // User settings: default triangulation method + editable keyboard bindings.
 import { getDefaultTriangulationMethod, setDefaultTriangulationMethod, onDefaultTriangulationMethodChange, setHandler,
-         dispatchEvent, getActions, formatBinding, getSmoothingParams, setSmoothingParams,
+         dispatchEvent, matchesBinding, getActions, formatBinding, getSmoothingParams, setSmoothingParams,
          onSmoothingParamsChange } from './settings.js';
 // luc3d #134: post-triangulation temporal smoothing of the 3D tracks.
 import { smoothSessionAsync, smoothFrame, unsmoothSession, resolveSmoothingParams, hasSmoothed3d,
@@ -131,6 +131,8 @@ import {
     nameExists, countNulledByCamera, deleteTrackAt, deleteIdentityAt,
 } from './track-identity-ops.js';
 import { setSessionRotation } from './video-filters.js';
+import { stepSuggestionNav, selectSuggestionOnScreen } from './suggestions-panel.js';
+import { stepToSuggestedFrame } from './suggested-frame-nav.js';
 import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js';
 import { toggleOutlineBrush } from './outline-brush.js';
 import { hideDragMagnifiers } from './drag-magnifier.js';
@@ -2060,7 +2062,8 @@ export function setupUI() {
             var m = seekbarMarkerAt(frac, rect.width);
             return m ? m.frame : frameAtFraction(frac);
         };
-        installSeekbarMarkers(document.getElementById('seekbarMarks'), state.totalFrames);
+        installSeekbarMarkers(document.getElementById('seekbarMarks'), state.totalFrames,
+            document.getElementById('seekbarSuggestionMarks'));
         // The time ruler under the bar (ui/seekbar-ticks.js).
         installSeekbarTicks(document.getElementById('seekbarRuler'), {
             getTotalFrames: function () { return state.totalFrames; },
@@ -2299,7 +2302,9 @@ export function setupUI() {
         if (!hasRealVideo()) {
             // Video-less project (skeleton + imported 3D points): support frame
             // stepping + play/pause over the points3d duration even though
-            // there's no decoder.
+            // there's no decoder. The suggested-frame keys (Opt+Shift+← / →) are
+            // the catalog dispatcher's: not a frame step too.
+            if (matchesBinding('prevSuggestedFrame', e) || matchesBinding('nextSuggestedFrame', e)) return;
             switch (e.key) {
                 case 'ArrowRight': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(state.currentFrame + 1); break;
                 case 'ArrowLeft': e.preventDefault(); stopNoVideoPlayback(); navigateToFrame(state.currentFrame - 1); break;
@@ -2380,14 +2385,16 @@ export function setupUI() {
     document.addEventListener('keydown', function (e) {
         if (shouldIgnoreShortcut(e)) return;
 
-        // Identity assignment: 1-9 (no modifier) — works on groups AND unlinked
-        if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key >= '1' && e.key <= '9') {
+        // Identity assignment: Alt+1-9 (Option on a Mac) — works on groups AND
+        // unlinked. By key code: Option+digit types another character on a
+        // Mac. The bare digits pick a pose (selectPose1-9, as in SLEAP).
+        if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code >= 'Digit1' && e.code <= 'Digit9') {
             if (!state.session || !interactionManager) return;
             var selectedGroup = interactionManager.selectedInstanceGroup;
             var selectedUl = interactionManager.selectedUnlinked;
             if (!selectedGroup && !selectedUl) return; // Nothing selected
             e.preventDefault();
-            var identityNum = parseInt(e.key) - 1;
+            var identityNum = parseInt(e.code.replace('Digit', '')) - 1;
             while (state.session.identities.length <= identityNum) {
                 state.session.addIdentity('id_' + state.session.identities.length);
             }
@@ -2436,6 +2443,11 @@ export function setupUI() {
         var cb = document.getElementById(id);
         if (cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event('change', { bubbles: true })); }
     }
+    setHandler('nextSuggestion', function () { stepSuggestionNav(1); });
+    setHandler('prevSuggestion', function () { stepSuggestionNav(-1); });
+    // The suggested FRAMES, every view at once, in the list's order (ui/suggested-frame-nav.js).
+    setHandler('nextSuggestedFrame', function () { stepToSuggestedFrame(1, jumpToSuggestedFrame); });
+    setHandler('prevSuggestedFrame', function () { stepToSuggestedFrame(-1, jumpToSuggestedFrame); });
     setHandler('toggleUser', function () { toggleVisCheckbox('visUser'); });
     setHandler('togglePredicted', function () { toggleVisCheckbox('visPredicted'); });
     setHandler('toggleReproj', function () { toggleVisCheckbox('visReprojections'); });
@@ -2479,6 +2491,50 @@ export function setupUI() {
     setHandler('definePlanes', function () { togglePlaneMode(); });
     setHandler('modelCheckNext', function () { stepModelCheck(1); });
     setHandler('modelCheckPrev', function () { stepModelCheck(-1); });
+
+    // Picking a pose by keyboard, as in SLEAP 1.6.5 (ui/pose-pick.js): 1-9
+    // select the Nth pose drawn in the view, ` the next one. The view is the
+    // one under the pointer, else the solo view, else the active pane.
+    function poseKeyView() {
+        if (!interactionManager) return null;
+        var names = state.views.map(function (v) { return v.name; });
+        var lv = interactionManager.lastInteractedView;
+        if (interactionManager.lastCursorPos && lv && names.indexOf(lv) >= 0) return lv;
+        if (state.viewMode === 'single' && state.views[state.singleViewIndex]) return state.views[state.singleViewIndex].name;
+        var av = getActiveView();
+        if (av) return av.name;
+        if (lv && names.indexOf(lv) >= 0) return lv;
+        return names.length ? names[0] : null;
+    }
+    // Edit Group mode takes clicks on poses as membership edits, not as
+    // selections, so the keys pick nothing there.
+    function poseKeysBlocked() {
+        if (!interactionManager || !interactionManager.editGroupMode) return false;
+        setStatus('Finish editing the group first (Enter), or cancel it (Esc)', 'info');
+        return true;
+    }
+    function afterPosePick(entry, view, what) {
+        if (!entry) {
+            setStatus('No ' + what + ' in ' + view, 'info');
+            return;
+        }
+        drawAllOverlays(state.currentFrame);
+        updateInfoPanel();
+    }
+    for (var _pk = 1; _pk <= 9; _pk++) {
+        (function (n) {
+            setHandler('selectPose' + n, function () {
+                var view = poseKeyView();
+                if (!view || !state.session || poseKeysBlocked()) return;
+                afterPosePick(interactionManager.selectPoseByNumber(view, n), view, 'pose ' + n);
+            });
+        })(_pk);
+    }
+    setHandler('selectNextPose', function () {
+        var view = poseKeyView();
+        if (!view || !state.session || poseKeysBlocked()) return;
+        afterPosePick(interactionManager.selectNextPose(view), view, 'pose');
+    });
 
     // Single dispatcher for catalog-driven shortcuts. Runs before the structural
     // handlers below; if a catalog action matches it consumes the event.
@@ -3864,6 +3920,20 @@ export function seekToLabeledFrame(direction) {
         videoController.scrubToFrame(target);
         setStatus('Frame ' + (target + 1).toLocaleString('en-US'), 'info');
     }
+}
+
+// Previous / Next suggested frame lands on a frame far from this one: like the
+// labeled-frame jump, the timeline and seekbar move on the same keystroke; a
+// video-less project draws the frame statically. The Suggestions panel's Prev /
+// Next then go on from the focused view's row there.
+function jumpToSuggestedFrame(target) {
+    if (!hasRealVideo() || !videoController) navigateToFrame(target);
+    else {
+        if (timeline) timeline.setCurrentFrame(target);
+        updateSeekbarVisual(target);
+        videoController.scrubToFrame(target);
+    }
+    selectSuggestionOnScreen(target);
 }
 
 // ============================================

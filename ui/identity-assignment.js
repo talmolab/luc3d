@@ -250,7 +250,7 @@ function resolveCurrentIdentityId(session, frameIdx, camTrackPairs, groupIdentit
  * timeline (luc3d #172).
  *
  * The single entry point for "the user picked a different ID for this
- * instance" — the 1-9 hotkeys, the Linked Instance Groups identity dropdown and
+ * instance" — the Alt+1-9 hotkeys, the Linked Instance Groups identity dropdown and
  * the unlinked-row identity dropdown all route here so they cannot drift.
  *
  * Two modes, chosen by whether there is an identity to swap AWAY from:
