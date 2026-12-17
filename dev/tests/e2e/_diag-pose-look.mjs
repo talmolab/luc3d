@@ -16,8 +16,13 @@
  * pointer over the camera where the two are closest and press that key there
  * (e.g. `2`: pick the second pose by number, as in SLEAP 1.6.5; `Backquote`).
  *
+ * `--states`: the poses become the user's as a press on a prediction makes
+ * them (`Instance.becomeUser`: every node untouched, red names), then the
+ * selected animal's first half of nodes is touched (green) and one more is
+ * hidden (grey), as SLEAP 1.6.5 colours node names.
+ *
  * Run (under the rig lock):
- *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--press <key>] [--bench | --bench-only]
+ *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--press <key>] [--states] [--bench | --bench-only]
  *
  * It also prints, per camera, how far each name is from its node on screen
  * (the farthest three, and how many are past 16 CSS px), and how much names
@@ -37,6 +42,7 @@ const arg = (name, dflt) => {
 const outDir = path.resolve(arg('--out', 'pose-look'));
 const wantFrame = arg('--frame', null);
 const pressKey = arg('--press', null);
+const nodeStates = process.argv.includes('--states');
 const benchOnly = process.argv.includes('--bench-only');
 const bench = benchOnly || process.argv.includes('--bench');
 fs.mkdirSync(outDir, { recursive: true });
@@ -116,7 +122,7 @@ try {
     await page.goto(`http://localhost:${server.port}/index.html?demo`);
     await page.waitForFunction(() => window.__lucid && window.__lucid.state.session &&
         window.__lucid.state.views.length === 8, null, { timeout: 180000 });
-    const picked = await page.evaluate(async ([want, pressKey]) => {
+    const picked = await page.evaluate(async ([want, pressKey, nodeStates]) => {
         const L = window.__lucid, ses = L.state.session;
         // A view's poses in a frame: grouped members and ungrouped ones.
         const posesIn = (fg, view) => {
@@ -164,9 +170,21 @@ try {
         if (!list.length) { best.info += '; tracking made no group'; return best; }
         const fgb = ses.frameGroups.get(best.f);
         for (const v of L.state.views) {
-            for (const inst of posesIn(fgb, v.name)) inst.type = 'user';
+            for (const inst of posesIn(fgb, v.name)) {
+                if (nodeStates && inst.type === 'predicted') inst.becomeUser();
+                else inst.type = 'user';
+            }
         }
         const selected = list.find(g => g.getInstance && g.getInstance(best.view)) || list[0];
+        if (nodeStates) {
+            for (const [, inst] of selected.instances) {
+                if (!inst || inst.type !== 'user') continue;
+                const n = inst.numNodes;
+                for (let k = 0; k < Math.ceil(n / 2); k++) inst.setUntouched(k, false);
+                const hide = Math.min(n - 1, Math.ceil(n / 2) + 1);
+                if (inst.hasPoint(hide)) inst.toggleNulled(hide);
+            }
+        }
         // Labelled poses (their names) and reprojections on.
         for (const id of ['visUser', 'visReprojections']) {
             const vis = document.getElementById(id);
@@ -178,7 +196,7 @@ try {
             L.interactionManager.selectedReprojected = false;
         }
         return best;
-    }, [wantFrame, pressKey]);
+    }, [wantFrame, pressKey, nodeStates]);
     if (!picked || picked.f == null) throw new Error('no frame with a group and two poses in one camera: ' + (picked && picked.info));
     console.log(picked.info);
     console.log(`Frame ${picked.f}: the two animals are ${picked.d.toFixed(0)} px apart in ${picked.view}`);

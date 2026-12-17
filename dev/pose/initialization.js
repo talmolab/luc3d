@@ -10,46 +10,46 @@
 
 import { state, videoController, interactionManager, viewport3d, timeline, paneManager,
          setVideoController, setInteractionManager, setViewport3D, setTimeline,
-         hasRealVideo, isViewDocked, VIEW_NAMES } from '../ui/app-state.js?v=388354d57cc3';
-import { Instance, UnlinkedInstance, points3dNodeCount, getPoint3d, groupDisplayName } from './pose-data.js?v=388354d57cc3';
+         hasRealVideo, isViewDocked, VIEW_NAMES } from '../ui/app-state.js?v=640d06ee3143';
+import { Instance, UnlinkedInstance, points3dNodeCount, getPoint3d, groupDisplayName } from './pose-data.js?v=640d06ee3143';
 import {
     getInstanceGroupsForFrame, updateTimelineForFrame,
     reTriangulateGroup, sessionHasCalibration, getOrComputeReprojectedInstance,
-} from './triangulation.js?v=388354d57cc3';
-import { OnDemandVideoDecoder, VideoController } from '../loading/video.js?v=388354d57cc3';
-import { rebuildVideoController } from '../loading/session-loader.js?v=388354d57cc3';
-import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=388354d57cc3';
-import { resetPlaneState } from '../import-export/plane-metadata.js?v=388354d57cc3';
-import { createDemoSession } from '../demo-data.js?v=388354d57cc3';
-import { setupUI, setupMenus, updateSeekbar, onPlaybackStateChange, fitTimelineToData, toggleInfoPanel, setSoloView } from '../ui/ui-wiring.js?v=388354d57cc3';
-import { setupPanelRail } from '../ui/panel-rail.js?v=388354d57cc3';
-import { setupMemoryPanel } from '../ui/memory-panel.js?v=388354d57cc3';
-import { setupDemoEntry } from '../ui/demo-entry.js?v=388354d57cc3';
-import { installInfoTips } from '../ui/info-tip.js?v=388354d57cc3';
-import { installNodeTooltip } from '../ui/node-tooltip.js?v=388354d57cc3';
-import { activeViewFrame } from '../ui/view-frame-3d.js?v=388354d57cc3';
-import { installVideoReadStatus } from '../ui/video-read-status.js?v=388354d57cc3';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=388354d57cc3';
-import { installTimelineShortcuts, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=388354d57cc3';
-import { setupSkeletonEditing, setupVideosTab, updateInfoPanel } from '../ui/info-panel.js?v=388354d57cc3';
-import { setupRecordingInfo } from '../ui/recording-info.js?v=388354d57cc3';
+} from './triangulation.js?v=640d06ee3143';
+import { OnDemandVideoDecoder, VideoController } from '../loading/video.js?v=640d06ee3143';
+import { rebuildVideoController } from '../loading/session-loader.js?v=640d06ee3143';
+import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=640d06ee3143';
+import { resetPlaneState } from '../import-export/plane-metadata.js?v=640d06ee3143';
+import { createDemoSession } from '../demo-data.js?v=640d06ee3143';
+import { setupUI, setupMenus, updateSeekbar, onPlaybackStateChange, fitTimelineToData, toggleInfoPanel, setSoloView } from '../ui/ui-wiring.js?v=640d06ee3143';
+import { setupPanelRail } from '../ui/panel-rail.js?v=640d06ee3143';
+import { setupMemoryPanel } from '../ui/memory-panel.js?v=640d06ee3143';
+import { setupDemoEntry } from '../ui/demo-entry.js?v=640d06ee3143';
+import { installInfoTips } from '../ui/info-tip.js?v=640d06ee3143';
+import { installNodeTooltip } from '../ui/node-tooltip.js?v=640d06ee3143';
+import { activeViewFrame } from '../ui/view-frame-3d.js?v=640d06ee3143';
+import { installVideoReadStatus } from '../ui/video-read-status.js?v=640d06ee3143';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=640d06ee3143';
+import { installTimelineShortcuts, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=640d06ee3143';
+import { setupSkeletonEditing, setupVideosTab, updateInfoPanel } from '../ui/info-panel.js?v=640d06ee3143';
+import { setupRecordingInfo } from '../ui/recording-info.js?v=640d06ee3143';
 import {
     setupPlaneDefinition, planeInteractionCallbacks, syncPlanes3D, refreshPlanePanel,
-} from '../ui/plane-definition.js?v=388354d57cc3';
-import { setupSplitHandles } from '../ui/layout-controls.js?v=388354d57cc3';
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform, noteOverlayZoomChange } from '../ui/rendering.js?v=388354d57cc3';
-import { populateViewStrip, populateSessionStrip, activatePanelForView } from '../ui/sessions-panes.js?v=388354d57cc3';
-import { setupSuggestionsPanel } from '../ui/suggestions-panel.js?v=388354d57cc3';
+} from '../ui/plane-definition.js?v=640d06ee3143';
+import { setupSplitHandles } from '../ui/layout-controls.js?v=640d06ee3143';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform, noteOverlayZoomChange } from '../ui/rendering.js?v=640d06ee3143';
+import { populateViewStrip, populateSessionStrip, activatePanelForView } from '../ui/sessions-panes.js?v=640d06ee3143';
+import { setupSuggestionsPanel } from '../ui/suggestions-panel.js?v=640d06ee3143';
 import {
     manualAssignState, getTotalUnlinkedCount, cleanupManualAssignment, startManualAssignment,
     editGroupState, cancelEditGroup, finishEditGroup, updateEditGroupToast,
     purgeTriangulationDataForGroup,
-} from '../ui/identity-assignment.js?v=388354d57cc3';
-import { getTrackColor, getGroupColor } from '../ui/overlays.js?v=388354d57cc3';
-import { Viewport3D } from '../ui/viewport3d.js?v=388354d57cc3';
-import { isViewport3DVisible, markViewport3DSkipped } from '../ui/panel-visibility.js?v=388354d57cc3';
-import { Timeline } from '../ui/timeline.js?v=388354d57cc3';
-import { InteractionManager } from '../ui/interaction.js?v=388354d57cc3';
+} from '../ui/identity-assignment.js?v=640d06ee3143';
+import { getTrackColor, getGroupColor } from '../ui/overlays.js?v=640d06ee3143';
+import { Viewport3D } from '../ui/viewport3d.js?v=640d06ee3143';
+import { isViewport3DVisible, markViewport3DSkipped } from '../ui/panel-visibility.js?v=640d06ee3143';
+import { Timeline } from '../ui/timeline.js?v=640d06ee3143';
+import { InteractionManager } from '../ui/interaction.js?v=640d06ee3143';
 
 // ============================================
 // Logging
@@ -553,6 +553,7 @@ export function setupInteraction() {
                 var srcTrackIdx = group.getInstance(viewName) ? group.getInstance(viewName).trackIdx : identityId;
                 var newInst = new Instance(clonedPoints, srcTrackIdx, 'user', 1.0);
                 newInst.modified = true;
+                newInst.markAllUntouched();    // copied from a reprojection: nothing touched yet
                 existingGroup.addInstance(viewName, newInst);
                 if (fg) fg.addInstance(viewName, newInst);
                 recordUserPoints(viewName, clonedPoints);
@@ -572,6 +573,7 @@ export function setupInteraction() {
                             inst.trackIdx, 'user', 1.0
                         );
                         userClone.modified = true;
+                        userClone.markAllUntouched();
                         recordUserPoints(camName, userClone.toPointsArray());
                         var ul = state.session.addUnlinkedInstance(frameIdx, camName, userClone);
                         unlinkedList.push(ul);
@@ -583,6 +585,7 @@ export function setupInteraction() {
                     var clickTrackIdx = reprojInst.trackIdx != null ? reprojInst.trackIdx : identityId;
                     var newInst = new Instance(clonedPoints, clickTrackIdx, 'user', 1.0);
                     newInst.modified = true;
+                    newInst.markAllUntouched();
                     recordUserPoints(viewName, clonedPoints);
                     var ul = state.session.addUnlinkedInstance(frameIdx, viewName, newInst);
                     unlinkedList.push(ul);
@@ -663,7 +666,7 @@ export function setupInteraction() {
                     return null;
                 }));
                 if (nulled.size > 0) inst.nulledNodes = nulled;
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
                 recordUserPoints(camName, inst.toPointsArray());
             }
@@ -814,7 +817,7 @@ export function setupInteraction() {
             var srcMixed = (hasUser && hasPred) ||
                 !!(editGroupState && editGroupState.wasMixed);
             if (srcMixed && inst.type === 'predicted') {
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
             }
 
