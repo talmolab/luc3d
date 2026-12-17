@@ -10,10 +10,13 @@
  * (`rebaseExtrinsics`), so the cage it reads back is the one that re-base
  * gives the cage in memory.
  *
+ * §6: the same move between two sets of LUC3D cameras (`moveCageWithCameras`),
+ * which File ▸ Load Calibration uses to keep a session's cage.
+ *
  * ESM, so `tests/run-mjs-tests.mjs` picks it up automatically.
  */
 
-import { cageFromProvenance, adoptProvenanceCage, provenanceCageNote, parseCampyCage, CAMPY_CAGE_PROVENANCE_KEY,
+import { cageFromProvenance, moveCageWithCameras, adoptProvenanceCage, provenanceCageNote, parseCampyCage, CAMPY_CAGE_PROVENANCE_KEY,
     CAGE_REBASE_MM, CAGE_REBASE_DEG } from '../pose/cage-mirrors.js';
 import { buildOriginFrame, rebaseExtrinsics, applyOriginFrame, mulMat3Vec3, rotationAboutAxis,
     rotationMatrixToAxisAngle } from '../pose/origin-frame.js';
@@ -184,6 +187,26 @@ console.log('\n5. Entries it cannot read: ignored, with a reason');
     }
     const placeholder = CAMS.map(c => ({ name: c.name }));
     check(cageFromProvenance(prov(entryOf(CAMS)), placeholder).cage === null, 'session cameras with no pose: ignored');
+}
+
+console.log('\n6. Camera to camera (File ▸ Load Calibration): moveCageWithCameras');
+{
+    const cage = parseCampyCage(CAGE);
+    const same = moveCageWithCameras(cage, CAMS, CAMS.map(c => new Camera(c.name, c.matrix, c.dist, c.rvec.slice(), c.tvec.slice(), c.size)));
+    check(same.cage && same.cage.corners.every((p, i) => near3(p, CAGE.corners[i], 1e-9)) && same.reason === null,
+        'the same cameras again: the cage as it was');
+    const frame = buildOriginFrame([120, -40, 90], [0.3, -0.8, 0.5], [1, 0.2, 0]);
+    const moved = moveCageWithCameras(cage, CAMS, moveAll(CAMS, frame));
+    check(moved.cage && moved.cage.corners.every((p, i) => near3(p, applyOriginFrame(frame, CAGE.corners[i]), 1e-6)),
+        'a re-based calibration: moved with the cameras');
+    const extra = moveCageWithCameras(cage, CAMS, CAMS.concat([lookAt('Camera3', [0, 600, 450])]));
+    check(!!extra.cage, 'a camera added: still kept (only the cage\'s own cameras count)');
+    const fewer = moveCageWithCameras(cage, CAMS, CAMS.slice(0, 2));
+    check(fewer.cage === null && /Camera2/.test(fewer.reason), 'a camera gone: dropped, naming it (' + fewer.reason + ')');
+    const apart = CAMS.map((c, i) => new Camera(c.name, c.matrix, c.dist, c.rvec.slice(), c.tvec.map((v, k) => v + (i === 1 && k === 0 ? 50 : 0)), c.size));
+    const got = moveCageWithCameras(cage, CAMS, apart);
+    check(got.cage === null && /moved apart/.test(got.reason), 'one camera 50 mm off: dropped (' + got.reason + ')');
+    check(moveCageWithCameras(null, CAMS, CAMS).cage === null, 'no cage: nothing');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -1066,6 +1066,85 @@ body {
   top: 68px;
 }
 
+/* The magnifier shown while a node is dragged (ui/drag-magnifier.js). Pane
+   chrome like the legend: a sibling of .canvas-wrapper, so it stays upright
+   and the same size at every view zoom. Above the zoom badge and legend
+   (z 8 / 7): it is only up during a drag and briefly after. Moves to the
+   top-left when the cursor comes near (`drag-magnifier-left`). */
+.video-cell .drag-magnifier {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 9;
+  width: 270px;   /* set from the pane's size: magnifierSide() */
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 4px;
+  background: #111111;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  user-select: none;
+  line-height: 0;
+  /* Clicks go through the picture to the video under it: the inset lingers
+     after a drag, and a node there must stay clickable. Only the − / + bar
+     takes the mouse. */
+  pointer-events: none;
+}
+
+.video-cell .drag-magnifier[hidden] {
+  display: none;
+}
+
+.video-cell .drag-magnifier.drag-magnifier-left {
+  right: auto;
+  left: 8px;
+}
+
+.video-cell .drag-magnifier-canvas {
+  display: block;
+  width: 270px;
+  height: 270px;
+}
+
+.video-cell .drag-magnifier-bar {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: rgba(0, 0, 0, 0.65);
+  border-radius: 3px;
+  line-height: 1;
+  pointer-events: auto;
+}
+
+.video-cell .drag-magnifier-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.video-cell .drag-magnifier-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.video-cell .drag-magnifier-zoom {
+  min-width: 28px;
+  text-align: center;
+  color: #ffffff;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .video-cell .view-legend-row {
   display: flex;
   align-items: center;
@@ -3303,6 +3382,14 @@ button.tri-dropdown-item > *,
 .seekbar-mark.is-follow { opacity: 0.7; height: 12px; }
 .seekbar-mark.is-repeat { opacity: 0.4; width: 2px; height: 10px; box-shadow: none; }
 .seekbar-mark.is-reviewed { opacity: 0.3; }
+/* Suggested frames (a .slp's suggestions; Opt+Shift+← / → steps through them,
+   ui/suggested-frame-nav.js): faint short ticks just above the track, under the
+   ID-switch marks. They never take the pointer. */
+.seekbar-suggestion-marks { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.seekbar-suggestion-mark {
+  position: absolute; top: 1px; width: 2px; height: 7px; border-radius: 1px;
+  transform: translateX(-50%); background: #c3a6ff; opacity: 0.7;
+}
 
 /* The frame a click would land on, while hovering the seekbar
    (ui/seekbar-tooltip.js): the ID Switches tab's playhead colours
@@ -3868,6 +3955,272 @@ button.tri-dropdown-item > *,
   top: var(--panel-section-header-height);
 }
 
+/* ---- Suggestions panel (ui/suggestions-panel.js) ----
+   sleap-app's Suggestions panel; the table is grouped by camera view. */
+#tabSuggestions [hidden] {
+  display: none;
+}
+
+.sugg-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sugg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sugg-label {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.sugg-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sugg-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.sugg-select,
+.sugg-num {
+  height: 26px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 0 6px;
+}
+
+.sugg-num {
+  width: 64px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sugg-toggle {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sugg-toggle.on {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.sugg-target {
+  align-items: flex-start;
+}
+
+.sugg-target > .sugg-label {
+  padding-top: 2px;
+}
+
+.sugg-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.sugg-radios label,
+.sugg-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.sugg-radios input,
+.sugg-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.sugg-cam {
+  color: var(--accent-hover);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sugg-btns .panel-btn {
+  min-width: 0;
+  padding: 4px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* sleap-app stacks its three-button rows when the panel is under 18rem
+   (`@[18rem]:flex-row`); the info panel is ~300px, so they stack there. */
+.sugg-controls,
+.sugg-foot {
+  container-type: inline-size;
+}
+
+@container (max-width: 288px) {
+  .sugg-btns {
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+.sugg-generate {
+  height: 30px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sugg-generate:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.sugg-generate:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sugg-table {
+  table-layout: fixed;
+}
+
+.sugg-table td.sugg-r,
+.sugg-table th.sugg-r {
+  text-align: right;
+}
+
+.sugg-table td.sugg-c,
+.sugg-table th.sugg-c {
+  text-align: center;
+}
+
+.sugg-table td.sugg-dim {
+  color: var(--text-muted);
+}
+
+.sugg-table tr.sugg-group td {
+  max-width: none;
+  padding: 5px 6px 4px;
+  background: var(--bg-tertiary);
+  border-top: 1px solid var(--border-color);
+}
+
+.sugg-table tr.sugg-group.sugg-current td {
+  background: var(--accent-dim);
+}
+
+.sugg-caret {
+  display: inline-block;
+  width: 12px;
+  color: var(--text-secondary);
+}
+
+.sugg-camname {
+  font-weight: 600;
+}
+
+.sugg-tag {
+  margin-left: 6px;
+  padding: 0 4px;
+  font-size: 9.5px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--accent-hover);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+}
+
+.sugg-group-count {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.sugg-bar {
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--bg-button);
+}
+
+.sugg-bar i {
+  display: block;
+  height: 100%;
+  background: var(--success-color);
+}
+
+.sugg-table tr.sugg-item td:first-child {
+  border-left: 2px solid transparent;
+}
+
+.sugg-table tr.sugg-here td:first-child {
+  border-left-color: var(--accent);
+}
+
+.sugg-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success-color);
+}
+
+.sugg-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sugg-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sugg-nav .sugg-nav-btn {
+  flex: none;
+  padding: 4px 10px;
+}
+
+.sugg-status {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- Memory panel (ui/memory-panel.js) ---- */
 /* Its rows are .session-info-row (display: flex), which would beat [hidden]. */
 #tabMemory [hidden] {
@@ -4161,6 +4514,43 @@ button.tri-dropdown-item > *,
 #unlinkedTable tbody td {
   padding-left: 4px;
   padding-right: 4px;
+}
+
+/* The Videos table (ui/info-panel.js populateVideosTable) fits the 300px
+   panel in one row per video: the counts are compact (`108k`, exact in the
+   cell's title) and right-aligned, and Name takes the rest of the width
+   (`max-width: 0` + `width: 100%`, the table idiom), ellipsizing past it.
+   Path and resolution live in the selected-video detail, where a path breaks
+   anywhere. */
+#videosTable thead th,
+#videosTable tbody td {
+  padding-left: 3px;
+  padding-right: 3px;
+}
+#videosTable th.num,
+#videosTable td.mono {
+  text-align: right;
+}
+#videosTable thead th {
+  text-transform: none;
+  letter-spacing: 0;
+}
+#videosTable td.video-name {
+  max-width: 0;
+  width: 100%;
+}
+#videosTable td.mono {
+  max-width: none;
+  overflow: visible;
+}
+#videoDetail .video-path-row {
+  gap: 10px;
+  align-items: baseline;
+}
+#videoDetail .video-path-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
 }
 
 .data-table .mono {

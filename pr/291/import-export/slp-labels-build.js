@@ -16,17 +16,18 @@
  *   import-export/{slp-provenance, detection-labels, outside-frames, kept-suggestions, unopened-sessions}.js,
  *   pose/pose-data.js
  */
-import { someValidPoint3d } from '../pose/pose-data.js?v=aef8ccdfc1a4';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=aef8ccdfc1a4';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=aef8ccdfc1a4';
-import { writePlaneMetadata } from './plane-metadata.js?v=aef8ccdfc1a4';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=aef8ccdfc1a4';
-import { buildSaveProvenance } from './slp-provenance.js?v=aef8ccdfc1a4';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=aef8ccdfc1a4';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=aef8ccdfc1a4';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=aef8ccdfc1a4';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=aef8ccdfc1a4';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=aef8ccdfc1a4';
+import { someValidPoint3d } from '../pose/pose-data.js?v=64dc18fb0d29';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=64dc18fb0d29';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=64dc18fb0d29';
+import { writePlaneMetadata } from './plane-metadata.js?v=64dc18fb0d29';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=64dc18fb0d29';
+import { buildSaveProvenance } from './slp-provenance.js?v=64dc18fb0d29';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=64dc18fb0d29';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=64dc18fb0d29';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=64dc18fb0d29';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=64dc18fb0d29';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=64dc18fb0d29';
+import { imageListOf, imageListSioVideo } from './image-list-video.js?v=64dc18fb0d29';
 
 /** Keypoints per pooled column chunk in `makePooledSioInstances`. */
 var SIO_POOL_CHUNK_POINTS = 65536;
@@ -229,7 +230,13 @@ export function buildSlpLabelsAllViews(session, views, videoFiles, placeOf) {
             fc = fc || Number(fileShape[0]) || Number(fileVideo.fileFrames) || 0;
             vh = vh || Number(fileShape[1]) || 0;
             vw = vw || Number(fileShape[2]) || 0;
-            if (!videoPath && typeof fileVideo.filename === 'string') videoPath = fileVideo.filename;
+            if (!videoPath && typeof fileVideo.filename === 'string' && !imageListOf(fileVideo)) videoPath = fileVideo.filename;
+        }
+        // A list of separate images (SLEAP's ImageVideo), which LUC3D does not open: the
+        // same list, so SLEAP still finds every image, not its first image as one video.
+        if (!videoPath && imageListOf(fileVideo)) {
+            sioVideos.push(imageListSioVideo(SIO, fileVideo, [fc, vh, vw, channels]));
+            return;
         }
         if (!videoPath) videoPath = cam.name + '.mp4';
         var video = new SIO.Video({

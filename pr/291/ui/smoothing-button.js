@@ -22,9 +22,9 @@
  * import-export/smoothing-metadata.js
  */
 
-import { state } from './app-state.js?v=aef8ccdfc1a4';
-import { hasSmoothed3d, hasRemovedSmoothing } from '../pose/temporal-smoothing.js?v=aef8ccdfc1a4';
-import { noteSmoothingRun, smoothingRunOf } from '../import-export/smoothing-metadata.js?v=aef8ccdfc1a4';
+import { state } from './app-state.js?v=64dc18fb0d29';
+import { hasSmoothed3d, hasRemovedSmoothing } from '../pose/temporal-smoothing.js?v=64dc18fb0d29';
+import { noteSmoothingRun, smoothingRunOf } from '../import-export/smoothing-metadata.js?v=64dc18fb0d29';
 
 /** Record the scope and settings a smoothing run just used (`runTemporalSmoothing`). */
 export function noteSmoothingScope(session, scope, config) {

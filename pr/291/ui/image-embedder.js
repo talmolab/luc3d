@@ -52,12 +52,12 @@
  * spawns ui/image-crop-worker.js and ui/image-model-worker.js.
  */
 
-import { state } from './app-state.js?v=aef8ccdfc1a4';
-import { planKeyframeSamples, KEYFRAME_GAP_TOLERANCE, findNode, isTailNode } from '../pose/id-switch-check.js?v=aef8ccdfc1a4';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=aef8ccdfc1a4';
-import { createLoadMeter, createBusyClock, formatCpuLoad, LOAD_WINDOW_MS } from './load-graph.js?v=aef8ccdfc1a4';
-import { EmbeddingCache, cropKeyHash, hullsReachingCrop } from '../pose/embedding-cache.js?v=aef8ccdfc1a4';
-import { installModelPackageFetch, withPackageCachePolicy, modelPackageTransfer, checkCachedPackageFiles } from './image-model-package.js?v=aef8ccdfc1a4';
+import { state } from './app-state.js?v=64dc18fb0d29';
+import { planKeyframeSamples, KEYFRAME_GAP_TOLERANCE, findNode, isTailNode } from '../pose/id-switch-check.js?v=64dc18fb0d29';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=64dc18fb0d29';
+import { createLoadMeter, createBusyClock, formatCpuLoad, LOAD_WINDOW_MS } from './load-graph.js?v=64dc18fb0d29';
+import { EmbeddingCache, cropKeyHash, hullsReachingCrop } from '../pose/embedding-cache.js?v=64dc18fb0d29';
+import { installModelPackageFetch, withPackageCachePolicy, modelPackageTransfer, checkCachedPackageFiles } from './image-model-package.js?v=64dc18fb0d29';
 
 // The load meter now lives in ui/load-graph.js (shared with the loading overlay); still exported from here.
 export { createLoadMeter };
@@ -338,7 +338,7 @@ export async function createCpuModelPool(count, onStatus, clock) {
                 try { slot.w.terminate(); } catch (e) { /* ignore */ }
                 reject(err);                                     // no-op once started
             };
-            try { slot.w = new Worker(new URL('./image-model-worker.js?v=aef8ccdfc1a4', import.meta.url), { type: 'module' }); }
+            try { slot.w = new Worker(new URL('./image-model-worker.js?v=64dc18fb0d29', import.meta.url), { type: 'module' }); }
             catch (e) { reject(e); return; }
             slot.w.onerror = function (e) {
                 if (e && e.preventDefault) e.preventDefault();
@@ -611,6 +611,19 @@ export function mapFrameInstances(session, frame, items, cams, atFrames, fn) {
     } finally {
         hydrated.forEach(function (f) { releaseFrameMembers2d(session, f); });
     }
+}
+
+/**
+ * Whether every source pixel `cutCrop` reads for crop `g` lies inside a w x h frame:
+ * the crop's rotated square mapped back to the frame (half-side CROP/2/scale),
+ * plus a margin for the resampling filter (4 px + 8 crop px, generous). The crop
+ * workers cut such a crop from a copy of the frame; one reaching past the border
+ * they cut from the frame itself (ui/image-crop-worker.js).
+ */
+export function cropInsideFrame(g, w, h) {
+    if (!g || !(g.scale > 0)) return false;
+    const r = (CROP / 2 / g.scale) * (Math.abs(Math.cos(g.angle)) + Math.abs(Math.sin(g.angle))) + 4 + 8 / g.scale;
+    return g.cx - r >= 0 && g.cy - r >= 0 && g.cx + r <= w && g.cy + r <= h;
 }
 
 /**
@@ -1301,7 +1314,7 @@ export function createCropPool(clock, maxCpuPct) {
     };
     try {
         for (let i = 0; i < n; i++) {
-            const w = { worker: new Worker(new URL('./image-crop-worker.js?v=aef8ccdfc1a4', import.meta.url), { type: 'module' }),
+            const w = { worker: new Worker(new URL('./image-crop-worker.js?v=64dc18fb0d29', import.meta.url), { type: 'module' }),
                         load: 0, idle: null, dead: false, from: 0 };
             w.worker.onmessage = function (e) {
                 if (e.data.want) { wanting.push(w); grantNext(); return; }

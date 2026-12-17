@@ -72,19 +72,40 @@
 // part-way.
 //
 // The handle is remembered for the page session, so the picker appears once.
+//
+// ## A campy cage goes with it
+//
+// A session with a campy cage (`session.campyCage`, read from
+// `<calibration>.cage.json`) has it moved with the cameras by the plan. The
+// folder loaders pair a calibration only with the cage of the same stem
+// (`pickCalibrationFile`), so the moved cage is written beside the new
+// calibration as `REBASED_CAGE_NAME`; without it a reopened folder loses its
+// cage (the 3D view tips off the floor, the outlines lose their mirrors). A
+// save picker hands back one file, so for such a session both files go in a
+// FOLDER: the one the session was opened from (`session._recordingFolder`,
+// which the folder loaders keep), after the browser's one "edit files"
+// prompt (`requestPermission`), so they land beside the calibration the
+// loader reads; without that folder, one the user picks (`showDirectoryPicker`,
+// opening there or at the project's file). Both are opened and written before
+// either is closed, so a failure leaves neither. A browser without a folder
+// picker downloads both, and the status says to put them beside each other.
+// The confirmation says which of these will happen (`cageWriteNote`). A
+// session without a cage gets the file picker, exactly as before.
 
-import { noteProgress } from './progress-delta.js?v=aef8ccdfc1a4';
-import { state, viewport3d } from './app-state.js?v=aef8ccdfc1a4';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=aef8ccdfc1a4';
-import { exportCalibrationTOML, downloadTOML } from '../import-export/file-io.js?v=aef8ccdfc1a4';
-import { REBASED_CALIBRATION_NAME } from '../loading/calibration-pick.js?v=aef8ccdfc1a4';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=aef8ccdfc1a4';
+import { noteProgress } from './progress-delta.js?v=64dc18fb0d29';
+import { state, viewport3d } from './app-state.js?v=64dc18fb0d29';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=64dc18fb0d29';
+import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=64dc18fb0d29';
+import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=64dc18fb0d29';
+import { projectFolderStart } from '../loading/folder-picker-start.js?v=64dc18fb0d29';
+import { campyCageText } from '../pose/cage-mirrors.js?v=64dc18fb0d29';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=64dc18fb0d29';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=aef8ccdfc1a4';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=aef8ccdfc1a4';
-import { drawAllOverlays } from './rendering.js?v=aef8ccdfc1a4';
-import { update3DViewport } from '../pose/initialization.js?v=aef8ccdfc1a4';
+import { originState, renderOriginResult } from './origin-definition.js?v=64dc18fb0d29';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=64dc18fb0d29';
+import { drawAllOverlays } from './rendering.js?v=64dc18fb0d29';
+import { update3DViewport } from '../pose/initialization.js?v=64dc18fb0d29';
 
 /**
  * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
@@ -96,9 +117,20 @@ import { update3DViewport } from '../pose/initialization.js?v=aef8ccdfc1a4';
  */
 var calibHandles = new WeakMap();
 
+/**
+ * @type {WeakMap<Object, FileSystemDirectoryHandle>} The folder each session's
+ * re-based calibration AND its cage go in, for a session with a campy cage.
+ * Same keying and lifetime as `calibHandles`.
+ */
+var calibFolders = new WeakMap();
+
+/** The folder picker's own memory, so it does not open where an export went. */
+var REBASE_FOLDER_PICKER_ID = 'lucid-rebased-calibration';
+
 /** Test seam: forget the remembered files. */
 export function resetCalibrationHandle() {
     calibHandles = new WeakMap();
+    calibFolders = new WeakMap();
 }
 
 // ============================================
@@ -425,7 +457,10 @@ export function showSetCalibrationModal() {
         'Your existing calibration.toml is NOT overwritten — the re-based one is exported ' +
         'as a new file, ' + REBASED_CALIBRATION_NAME + '. It takes precedence over ' +
         'calibration.toml when both are in the folder, so that is the calibration this ' +
-        'project will load from now on.';
+        'project will load from now on.' +
+        // The active session's cage goes beside it: say where, and what the
+        // browser will ask, before anything happens.
+        cageWriteNote(state.session);
     modal.appendChild(stale);
 
     // The multi-session note is selection-dependent too: its first clause is
@@ -555,6 +590,36 @@ export function showSetCalibrationModal() {
 // Step 2 — a NEW calibration file, never the old one
 // ============================================
 
+/** Can this browser write the cage beside the calibration, in a folder? */
+function canWriteSessionFolder(session) {
+    var rec = session && session._recordingFolder;
+    return !!((rec && typeof rec.requestPermission === 'function') || window.showDirectoryPicker);
+}
+
+/**
+ * The confirmation's sentence about the cage, or '' for a session without
+ * one: where it goes, that earlier re-based files there are replaced (a
+ * folder write has no "Replace?" prompt), and what the browser will ask.
+ * Chromium's folder prompts have Cancel as their default button
+ * (`ui/folder-confirm-tip.js`), and a cancel here moves nothing.
+ */
+export function cageWriteNote(session) {
+    if (!session || !session.campyCage) return '';
+    var both = REBASED_CALIBRATION_NAME + ' and ' + REBASED_CAGE_NAME;
+    var lead = ' Its campy cage, moved with the cameras, goes beside it as ' + REBASED_CAGE_NAME + '.';
+    var rec = session._recordingFolder;
+    if (rec && typeof rec.requestPermission === 'function') {
+        return lead + ' Both are written in the folder this session was opened from (' + rec.name +
+            '), replacing any ' + both + ' already there. The browser asks to let LUC3D edit ' +
+            'that folder; its default button is Cancel.';
+    }
+    if (window.showDirectoryPicker) {
+        return lead + ' You choose the session folder for both (the one holding its calibration); ' +
+            'any ' + both + ' already in it are replaced.';
+    }
+    return lead + ' This browser downloads both: put them in the session folder, beside its calibration.';
+}
+
 /**
  * Where to write it, asked for once per active session (`owner`).
  *
@@ -569,6 +634,33 @@ export function showSetCalibrationModal() {
  *   plain download), or null when the user declined.
  */
 async function acquireCalibrationTarget(owner) {
+    // A session with a cage needs a folder: the cage goes beside the
+    // calibration, and a save picker gives one file.
+    if (owner && owner.campyCage && canWriteSessionFolder(owner)) {
+        var folder = calibFolders.get(owner);
+        if (folder) return folder;
+        // The folder the session was opened from holds the calibration the
+        // loader reads, so that is where both belong: ask to edit it (one
+        // prompt, no picker). Declining is a cancel, like closing the picker.
+        var rec = owner._recordingFolder;
+        if (rec && typeof rec.requestPermission === 'function') {
+            var perm = await rec.requestPermission({ mode: 'readwrite' });
+            if (perm !== 'granted') return null;
+            calibFolders.set(owner, rec);
+            return rec;
+        }
+        try {
+            var opts = { id: REBASE_FOLDER_PICKER_ID, mode: 'readwrite' };
+            var start = rec || projectFolderStart();
+            if (start) opts.startIn = start;
+            folder = await window.showDirectoryPicker(opts);
+            calibFolders.set(owner, folder);
+            return folder;
+        } catch (e) {
+            if (e && e.name === 'AbortError') return null;
+            throw e;
+        }
+    }
     var known = owner ? calibHandles.get(owner) : null;
     if (known) return known;
     if (!window.showSaveFilePicker) return 'download';
@@ -598,6 +690,7 @@ async function acquireCalibrationTarget(owner) {
  * a download, or when its size cannot be read.
  */
 async function emptiedTargetNote(target) {
+    // A folder's files are made only when they are written (`writeInFolder`).
     if (!target || target === 'download' || typeof target.getFile !== 'function') return '';
     var size;
     try { size = (await target.getFile()).size; } catch (e) { return ''; }
@@ -605,6 +698,37 @@ async function emptiedTargetNote(target) {
     return '. ' + target.name + ' is now empty: the save picker creates or empties the file ' +
         'you choose, so whatever it held before is gone. Write it again with Set as New ' +
         'Calibration or Export New Calibration, or restore it from a backup';
+}
+
+/**
+ * Write `files` ([{name, text}]) into the folder `dir`, all or none: every
+ * file is opened and written before any is closed (`createWritable` writes a
+ * swap file, so a file keeps its old contents until its `close`), and on a
+ * failure every writable is aborted and a file this call created is removed,
+ * so no empty calibration is left for the folder loader to pick.
+ */
+async function writeInFolder(dir, files) {
+    var made = [], writables = [];
+    try {
+        var handles = [];
+        for (var i = 0; i < files.length; i++) {
+            var existed = true;
+            try { await dir.getFileHandle(files[i].name); } catch (e) { existed = false; }
+            handles.push(await dir.getFileHandle(files[i].name, { create: true }));
+            if (!existed) made.push(files[i].name);
+        }
+        for (var j = 0; j < handles.length; j++) writables.push(await handles[j].createWritable());
+        for (var k = 0; k < writables.length; k++) await writables[k].write(files[k].text);
+        for (var m = 0; m < writables.length; m++) await writables[m].close();
+    } catch (e) {
+        for (var a = 0; a < writables.length; a++) {
+            try { await writables[a].abort(); } catch (e2) { /* closed already, or gone */ }
+        }
+        for (var r = 0; r < made.length; r++) {
+            try { await dir.removeEntry(made[r]); } catch (e3) { /* nothing to remove */ }
+        }
+        throw e;
+    }
 }
 
 // ============================================
@@ -762,16 +886,39 @@ export async function runSetCalibration(sessions) {
         });
     }
     var toml = exportCalibrationTOML(rebasedCams);
+    // The active session's cage, moved into the new frame by the plan.
+    var cageText = null;
+    for (var cj = 0; cj < (plan.cages || []).length; cj++) {
+        if (plan.cages[cj].session === active) cageText = campyCageText(plan.cages[cj].next);
+    }
+    var isFolder = target && target !== 'download' && target.kind === 'directory';
     var wroteTo;
     try {
-        if (target === 'download') {
+        if (isFolder) {
+            var files = [{ name: REBASED_CALIBRATION_NAME, text: toml }];
+            if (cageText) files.push({ name: REBASED_CAGE_NAME, text: cageText });
+            await writeInFolder(target, files);
+            wroteTo = 'wrote ' + files.map(function (f) { return f.name; }).join(' and ') + ' in ' + target.name;
+        } else if (target === 'download') {
             downloadTOML(toml, REBASED_CALIBRATION_NAME);
             wroteTo = 'downloaded ' + REBASED_CALIBRATION_NAME;
+            if (cageText) {
+                downloadText(cageText, REBASED_CAGE_NAME, 'application/json');
+                wroteTo += ' and ' + REBASED_CAGE_NAME + ' (put both in the session folder, '
+                    + 'or the reopened folder has no cage)';
+            }
         } else {
             var writable = await target.createWritable();
             await writable.write(toml);
             await writable.close();
             wroteTo = 'wrote ' + target.name;
+            // A cage but no folder picker: this browser can't write a second
+            // file beside the first, so it is downloaded and the status says so.
+            if (cageText) {
+                downloadText(cageText, REBASED_CAGE_NAME, 'application/json');
+                wroteTo += ', downloaded ' + REBASED_CAGE_NAME + ' (this browser cannot write it '
+                    + 'beside the calibration: put it there, or the reopened folder has no cage)';
+            }
         }
     } catch (e) {
         ui.close();
@@ -783,6 +930,10 @@ export async function runSetCalibration(sessions) {
         var forgot = '';
         if (target !== 'download' && owner && calibHandles.get(owner) === target) {
             calibHandles.delete(owner);
+            forgot = '. The next Set as New Calibration asks where to write it';
+        }
+        if (isFolder && owner && calibFolders.get(owner) === target) {
+            calibFolders.delete(owner);
             forgot = '. The next Set as New Calibration asks where to write it';
         }
         setStatus('Could not write the calibration: ' + (e && e.message ? e.message : e) +

@@ -38,7 +38,8 @@ export function setVideoController() {} export function setPaneManager() {}`,
 ${noop(['showLoading', 'hideLoading', 'markDirty'])}
 export async function quickSave() {}`,
     '/import-export/file-io.js': `export function exportCalibrationTOML(cams) { return cams.map(c => c.name).join('\\n'); }
-export function downloadTOML() { throw new Error('download not expected'); }`,
+export function downloadTOML() { throw new Error('download not expected'); }
+export function downloadText() { throw new Error('download not expected'); }`,
     '/ui/page-title.js': noop(['setPageProject']),
     '/pose/lazy-residency.js': `${noop(['releaseFrameMembers2d', 'dropGroupDerivedReprojections'])}
 export function hydrateFrameMembers2d() { return 0; }`,
@@ -57,6 +58,7 @@ ${noop(['zoomRatioLabel', 'closeEmbeddedFrames'])}`,
     '/ui/info-panel.js': noop(['updateInfoPanel', 'populateTimelineVisibility']),
     '/ui/id-switch-modal.js': noop(['refreshIdSwitchPanel']),
     '/ui/outline-flags-panel.js': noop(['refreshOutlinePanel']),
+    '/ui/suggestions-panel.js': noop(['refreshSuggestionsPanel']),
     '/ui/toolbar-menu-keys.js': noop(['wireMenuReturn']),
     '/pose/initialization.js': noop(['setup3DViewport', 'update3DViewport']),
     '/ui/loading-progress-modal.js': `export function getLoadingProgressModal() { return null; }`,
