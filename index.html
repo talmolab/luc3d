@@ -604,6 +604,13 @@
                         <input type="range" id="visUserLabelAlpha" min="0" max="1" value="1" step="0.01">
                         <span class="vis-val" id="visUserLabelAlphaVal">1.00</span>
                     </div>
+                    <div class="vis-slider-row">
+                        <span title="While you drag a node, a zoomed view of the video under it in the view's corner, so the node does not hide what you are placing it on. Its − / + buttons change the zoom.">Magnifier while dragging</span>
+                        <label class="toggle-switch" style="margin-left:auto;">
+                            <input type="checkbox" id="visDragMagnifier" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
                     <div class="vis-line-style-row">
                         <span>Pre-ID Edge</span>
                         <div class="line-style-options" id="visUserPreLineStyle" data-value="solid">
@@ -905,12 +912,10 @@
                             <thead>
                                 <tr>
                                     <th>Name</th>
-                                    <th>Path</th>
-                                    <th>Frames</th>
-                                    <th>Size</th>
-                                    <th>Labeled</th>
-                                    <th>Groups</th>
-                                    <th>Score</th>
+                                    <th class="num">Frames</th>
+                                    <th class="num">Labeled</th>
+                                    <th class="num">Groups</th>
+                                    <th class="num">Score</th>
                                 </tr>
                             </thead>
                             <tbody></tbody>
@@ -936,6 +941,11 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- ==================== Suggestions Tab ====================
+                     Frames suggested for labelling, grouped by camera view. Built
+                     by ui/suggestions-panel.js. -->
+                <div class="panel-tab-content" id="tabSuggestions"></div>
 
                 <!-- ==================== Cameras Tab ==================== -->
                 <div class="panel-tab-content" id="tabCameras">
@@ -1115,11 +1125,12 @@
                             <div><kbd>Enter</kbd> Create group (assign)</div>
                             <div><kbd>Alt+Drag</kbd> Move whole instance</div>
                             <div><kbd>Alt+Wheel</kbd> Rotate instance about node</div>
+                            <div><kbd>Ctrl+Click</kbd> Copy pose (Cmd+Click on a Mac)</div>
                             <div><kbd>Space</kbd> Play/Pause</div>
                             <div><kbd>Left/Right</kbd> Prev/Next frame</div>
                             <div>Drag empty: Box zoom / Pan</div>
                             <div>Double-click: Reset zoom / Convert</div>
-                            <div>Right-click: Toggle node visibility</div>
+                            <div>Right-click: Toggle node visibility (also Ctrl+Click on a Mac)</div>
                         </div>
                     </div>
                 </div>
@@ -1472,7 +1483,7 @@
                             <summary>Danger Zone</summary>
                             <div class="plane-details-body">
                                 <div class="panel-button-row">
-                                    <button class="panel-btn" id="btnExportCalibration" title="Download calibration-updated.toml: every camera's extrinsics re-expressed in the defined origin">Export New Calibration</button>
+                                    <button class="panel-btn" id="btnExportCalibration" title="Download calibration-rebased.toml: every camera's extrinsics re-expressed in the defined origin (and the campy cage, when the session has one)">Export New Calibration</button>
                                 </div>
                                 <div class="panel-button-row">
                                     <button class="panel-btn panel-btn-danger" id="btnSetCalibration" title="Re-base every 3D point in the project onto the defined origin and export a new calibration file to match. Your calibration.toml is not overwritten.">Set as New Calibration</button>
@@ -1546,6 +1557,8 @@
                 </div>
                 <!-- Time ruler under the track (ui/seekbar-ticks.js) -->
                 <div class="seekbar-ruler" id="seekbarRuler" aria-hidden="true"></div>
+                <!-- Suggested frames' faint ticks, under the ID-switch ones (ui/seekbar-markers.js) -->
+                <div class="seekbar-suggestion-marks" id="seekbarSuggestionMarks" aria-hidden="true"></div>
                 <!-- Possible-ID-switch ticks (ui/seekbar-markers.js) -->
                 <div class="seekbar-marks" id="seekbarMarks"></div>
                 <!-- Hover line at the frame a click would land on (ui/seekbar-tooltip.js):

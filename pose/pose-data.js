@@ -1961,6 +1961,16 @@ export class Session {
          */
         this.fileProvenance = null;
         /**
+         * Frames suggested for labelling (Suggestions panel, `pose/suggestions.js`):
+         * one entry per (camera view, frame), saved as SLEAP's `suggestions_json`
+         * (`import-export/kept-suggestions.js`). A loaded file's suggestions on this
+         * session's cameras land here (with `order`, `seq` and `video` for the save); the
+         * rest stay in `keptSuggestions`.
+         * Empty unless the file or the user makes some.
+         * @type {Array<{camera: string, frameIdx: number, group: number}>}
+         */
+        this.suggestions = [];
+        /**
          * Eager loads only: poses of the loaded .slp this session does not show.
          * `frames` are on a video no session names, `otherSkeletonFrames` (the
          * reader's own sleap-io.js instances) on another skeleton, on any video. A
@@ -2215,8 +2225,15 @@ export class Session {
      * exported .slp gets exactly one uniquely-named Track per identity and no
      * instance points at the wrong track name.
      *
-     * @returns {{tracks:number, instances:number}} new track count and number
-     *   of instances whose trackIdx changed.
+     * With no identity assigned anywhere (`identityTrackPlan()` names no
+     * track) it changes nothing and returns `tracks: 0`: going on would leave
+     * every pose trackless and the track list empty.
+     *
+     * @returns {{tracks:number, instances:number, lazyErrorRows:number,
+     *   ambiguousRawKeys:number}} new track count; number of instances whose
+     *   trackIdx changed; store rows that failed to remap; and (frame, camera,
+     *   raw trackIdx) keys two identities share that left a lazy store row
+     *   trackless (always 0 on an eager session, which has no store).
      */
     propagateIdentitiesToTracks() {
         // `frameIdentityMap` ("frameIdx:cam:trackIdx" → identityId) is the
@@ -2237,6 +2254,7 @@ export class Session {
         var plan = this.identityTrackPlan();
         var newTracks = plan.names;
         var idToTrackIdx = plan.idToTrackIdx;   // identityId → new trackIdx
+        if (!newTracks.length) return { tracks: 0, instances: 0, lazyErrorRows: 0, ambiguousRawKeys: 0 };
 
         // 2. Remap the EXISTING, complete frameIdentityMap onto the new track
         //    indices. No frameGroups walk needed for this — every
@@ -2352,9 +2370,8 @@ export class Session {
                 }
             }
         }
-        var ambiguousRawKeys = 0;
         for (var [rawKeyC, claimedId] of rawClaim) {
-            if (claimedId < 0) { ambiguousRawKeys++; continue; }
+            if (claimedId < 0) continue;   // contested: left to the per-row claim (step 4)
             // Never override what step 2 already derived from frameIdentityMap —
             // only fill the gaps it had to skip.
             if (oldKeyToNewTrackIdx.has(rawKeyC)) continue;
@@ -2466,6 +2483,9 @@ export class Session {
         //    it up too, without materializing a single extra frame.
         var lazyChanged = 0;
         var lazyErrorRows = 0;
+        // Contested raw keys (two identities, one raw trackIdx) whose store row
+        // no per-row claim resolved, so it stays trackless.
+        var contestedLeft = new Set();
         if (this.lazyLoader && typeof this.lazyLoader.remapTracksFromIdentity === 'function') {
             // Diagnostic for the "export only has tracks on the first frame(s)"
             // report: if oldKeyToNewTrackIdx is suspiciously small relative to
@@ -2487,7 +2507,9 @@ export class Session {
                     if (byRow != null) return byRow;
                 }
                 if (oldTrackIdx == null || oldTrackIdx < 0) return -1;
-                var newTrackIdx = oldKeyToNewTrackIdx.get(self._fimKey(frameIdx, camName, oldTrackIdx));
+                var rawKey = self._fimKey(frameIdx, camName, oldTrackIdx);
+                var newTrackIdx = oldKeyToNewTrackIdx.get(rawKey);
+                if (newTrackIdx == null && rawClaim.get(rawKey) === -1) contestedLeft.add(rawKey);
                 return newTrackIdx != null ? newTrackIdx : -1;
             });
             if (typeof lazyResult === 'number') {
@@ -2509,10 +2531,13 @@ export class Session {
         this.tracks = newTracks;
         this.frameIdentityMap = newFrameMap;
         // `ambiguousRawKeys` counts (frame, camera, rawTrackIdx) keys that two
-        // different identities genuinely share, which the track-keyed columnar
-        // remap cannot resolve per row (luc3d #203) — those instances stay
-        // trackless in the store. Reported so the condition is visible instead of
+        // different identities genuinely share AND that left a store row
+        // trackless: no per-row claim resolved it (luc3d #203). Counted only
+        // where it happened, so an eager session, or a lazy one whose rows
+        // all resolved, reports 0 rather than a warning about rows that kept
+        // their track. Reported so the condition is visible instead of
         // presenting as an unexplained gap in the first frames.
+        var ambiguousRawKeys = contestedLeft.size;
         if (ambiguousRawKeys > 0) {
             console.warn('[propagateIdentitiesToTracks] ' + ambiguousRawKeys + ' (frame,camera,trackIdx) key(s) ' +
                 'are claimed by two different identities — the raw per-camera tracker gave two animals the same ' +
@@ -3714,10 +3739,13 @@ export class Session {
             this.lazyLoader.renameCamera(oldName, newName);
         }
 
-        // Suggestions on this camera's video
+        // Suggestions on this camera's video (kept, and the Suggestions panel's)
         for (const row of this.keptSuggestions || []) {
             if (row.camera === oldName) row.camera = newName;
         }
+        this.suggestions = (this.suggestions || []).map(function (s) {
+            return s.camera === oldName ? Object.assign({}, s, { camera: newName }) : s;
+        });
     }
 
     /**

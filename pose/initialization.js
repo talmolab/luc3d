@@ -21,7 +21,7 @@ import { rebuildVideoController } from '../loading/session-loader.js';
 import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js';
 import { resetPlaneState } from '../import-export/plane-metadata.js';
 import { createDemoSession } from '../demo-data.js';
-import { setupUI, setupMenus, updateSeekbar, onPlaybackStateChange, fitTimelineToData, toggleInfoPanel } from '../ui/ui-wiring.js';
+import { setupUI, setupMenus, updateSeekbar, onPlaybackStateChange, fitTimelineToData, toggleInfoPanel, setSoloView } from '../ui/ui-wiring.js';
 import { setupPanelRail } from '../ui/panel-rail.js';
 import { setupMemoryPanel } from '../ui/memory-panel.js';
 import { setupDemoEntry } from '../ui/demo-entry.js';
@@ -37,8 +37,9 @@ import {
     setupPlaneDefinition, planeInteractionCallbacks, syncPlanes3D, refreshPlanePanel,
 } from '../ui/plane-definition.js';
 import { setupSplitHandles } from '../ui/layout-controls.js';
-import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform } from '../ui/rendering.js';
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js';
+import { drawAllOverlays, setReprojErrorVisible, noteOverlayViewTransform, noteOverlayZoomChange } from '../ui/rendering.js';
+import { populateViewStrip, populateSessionStrip, activatePanelForView } from '../ui/sessions-panes.js';
+import { setupSuggestionsPanel } from '../ui/suggestions-panel.js';
 import {
     manualAssignState, getTotalUnlinkedCount, cleanupManualAssignment, startManualAssignment,
     editGroupState, cancelEditGroup, finishEditGroup, updateEditGroupToast,
@@ -77,6 +78,7 @@ async function init() {
         setupUI();
         setupPanelRail({ toggleInfoPanel });
         setupMemoryPanel();
+        setupSuggestionsPanel({ seekToFrame: navigateToFrame, focusView: focusSuggestionView });
         setupSkeletonEditing();
         setupVideosTab();
         setupRecordingInfo();
@@ -105,7 +107,6 @@ async function init() {
 /**
  * Create a minimal video controller for empty state (no views loaded yet).
  */
-var _zoomRedrawTimer = null;
 function setupEmptyVideoController() {
     setVideoController(new VideoController(state, {
         updateSeekbar: updateSeekbar,
@@ -113,12 +114,9 @@ function setupEmptyVideoController() {
         isViewShown: isViewDocked,
         onPlaybackStateChange: onPlaybackStateChange,
         log: window.logMessage,
-        onZoomChange: function () {
-            clearTimeout(_zoomRedrawTimer);
-            _zoomRedrawTimer = setTimeout(function () {
-                drawAllOverlays(state.currentFrame);
-            }, 200);
-        },
+        // Redraws the views that zoomed before the next paint, so names keep
+        // their size through a wheel zoom (was a 200 ms debounce).
+        onZoomChange: noteOverlayZoomChange,
         onViewTransform: noteOverlayViewTransform,
     }));
 }
@@ -490,6 +488,18 @@ export function setupInteraction() {
             drawAllOverlays(state.currentFrame);
             updateInfoPanel();
             update3DViewport(state.currentFrame);
+        },
+
+        // Ctrl+click (Cmd+click on a Mac) copied a pose (ui/pose-copy.js):
+        // a new user pose is new annotation, so the project is dirty, and its
+        // frame now holds a user pose (which keeps a lazy frame resident).
+        onPoseCopied: function (viewName, unlinked) {
+            markDirty();
+            recordUserPoints(viewName, unlinked.instance.toPointsArray());
+            if (timeline) timeline.setFrameModified(state.currentFrame, true);
+            updateTimelineForFrame(state.currentFrame);
+            updateInfoPanel();
+            setStatus('Copied pose in ' + viewName + ': drag to place it', 'success');
         },
 
         onUserInstanceCreated: function (viewName, points) {
@@ -1049,6 +1059,17 @@ export function update3DViewport(frameIdx) {
         }
     }
     viewport3d.setFrame(groups);
+}
+
+/**
+ * Make `viewName` the focused view for the Suggestions panel: the solo view in
+ * single-view mode, else its pane is activated (which sets
+ * `lastInteractedView`); a view with no pane is just made the focused one.
+ */
+function focusSuggestionView(viewName) {
+    if (setSoloView(viewName)) return;
+    if (activatePanelForView(viewName)) return;
+    if (interactionManager) interactionManager.lastInteractedView = viewName;
 }
 
 /**

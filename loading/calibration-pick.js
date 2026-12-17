@@ -29,6 +29,14 @@
 export const REBASED_CALIBRATION_NAME = 'calibration-rebased.toml';
 
 /**
+ * The campy cage `Set as New Calibration` writes beside the re-based
+ * calibration (the session's cage moved into the new frame): the name
+ * `pickCalibrationFile` pairs with `REBASED_CALIBRATION_NAME`, so a folder
+ * reopened after a re-base keeps its cage.
+ */
+export const REBASED_CAGE_NAME = REBASED_CALIBRATION_NAME.replace(/\.[^.]*$/, '') + '.cage.json';
+
+/**
  * Choose ONE calibration file out of everything in a folder matching
  * `*calib*.toml` / `*calib*.json`.
  *

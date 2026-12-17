@@ -835,6 +835,52 @@ export function markContactChanges(scored, o) {
     return flagged;
 }
 
+/** A view's feature vectors as one flat n x D Float64Array (the same numbers: float32 values are exact in a double). */
+export function flatFeatures(vecs) {
+    var n = vecs.length, D = n ? vecs[0].length : 0, X = new Float64Array(n * D);
+    for (var r = 0; r < n; r++) { var v = vecs[r]; for (var x = 0; x < D; x++) X[r * D + x] = v[x]; }
+    return X;
+}
+
+/**
+ * One view's fit, as `scoreContacts` does it: centre its features (weighted mean),
+ * scale each to unit length when `unitRows`, learn the identity metric from at
+ * most `o.maxTrainRows` of them (whole samples), and project every feature into it.
+ * Pure (numbers in, numbers out), so it runs the same on a worker
+ * (pose/image-fit-worker.js) as here: the same arithmetic in the same order.
+ * @param {{rows: ArrayLike<number>, X: Float64Array, D: number, weights: ?Float64Array}} view
+ *        rows = sample * K + identity; X = the n x D features (flatFeatures); weights per row or null
+ * @param {number} K, @param {number} every, @param {boolean} unitRows
+ * @param {Int32Array} stretchOf  (sample * K + identity) -> its tracklet, or -1
+ * @param {object} o  the check's options (numbers only are read)
+ * @returns {{U: Float64Array, Q: number}} every feature projected (n x Q)
+ */
+export function fitFeatureView(view, K, every, unitRows, stretchOf, o) {
+    var rows = view.rows, n = rows.length, D = view.D, V = view.X, w = view.weights;
+    var X = new Float64Array(n * D), mean = new Float64Array(D);
+    var wRow = function (r0) { return w ? w[r0] : 1; }, W = 0;
+    for (var r0 = 0; r0 < n; r0++) W += wRow(r0);
+    for (var r1 = 0; r1 < n; r1++) { var wr = wRow(r1); for (var x = 0; x < D; x++) mean[x] += wr * V[r1 * D + x] / W; }
+    for (var r = 0; r < n; r++) {
+        var nn = 0;
+        for (var x1 = 0; x1 < D; x1++) { var t = V[r * D + x1] - mean[x1]; X[r * D + x1] = t; nn += t * t; }
+        if (unitRows) { nn = Math.sqrt(nn) || 1; for (var x2 = 0; x2 < D; x2++) X[r * D + x2] /= nn; }
+    }
+    var stride = Math.max(1, Math.ceil(n / o.maxTrainRows)), use = [];
+    for (var r5 = 0; r5 < n; r5++) if (Math.floor(rows[r5] / K / every) % stride === 0) use.push(r5);   // whole samples
+    var Xt = new Float64Array(use.length * D), st = new Int32Array(use.length), sm = new Int32Array(use.length);
+    var wt = w ? new Float64Array(use.length) : null;
+    use.forEach(function (r2, j) {
+        Xt.set(X.subarray(r2 * D, (r2 + 1) * D), j * D);
+        st[j] = stretchOf[rows[r2]]; sm[j] = Math.floor(rows[r2] / K);
+        if (wt) wt[j] = wRow(r2);
+    });
+    var metric = learnIdentityMetric(Xt, use.length, D, st, sm, o, wt), Q = metric.dims;
+    var U = new Float64Array(n * Q);
+    for (var r3 = 0; r3 < n; r3++) metric.projectInto(X.subarray(r3 * D, (r3 + 1) * D), U, r3 * Q);
+    return { U: U, Q: Q };
+}
+
 /**
  * The pipeline both checks share, from features to change points. Per view (a
  * camera's crop embeddings, or the bone lengths): centre the features — and, for
@@ -862,34 +908,37 @@ async function scoreContacts(grid, views, o, every, unitRows, fitProgress, sampl
     // garbage). `rowHas` answers "does it have features?" without building any.
     var feats = new Map();    // row (sample * K + identity) -> [{c, u}], built on first read
     var rowHas = new Uint8Array(T * K), viewFeat = [];
-    for (var ci = 0; ci < views.length; ci++) {
+    var weightsOf = function (data) {
+        if (!sampleWeight) return null;
+        var w = new Float64Array(data.rows.length);
+        for (var r0 = 0; r0 < w.length; r0++) w[r0] = sampleWeight(Math.floor(data.rows[r0] / K));
+        return w;
+    };
+    // Each view's fit is a pure function of its numbers (fitFeatureView): `o.fitViews`, when given,
+    // runs them elsewhere — the app hands them to workers, one view each (pose/image-fit-pool.js) —
+    // and resolves to each view's {U, Q} (or null: fit them here); otherwise they are fitted here, one at a time.
+    var fits = null;
+    if (typeof o.fitViews === 'function' && views.length) {
         throwIfAborted(o.signal);
-        if (fitProgress) await fitProgress(ci, views.length);
-        var data = views[ci], n = data.rows.length, D = data.vecs[0].length;
-        var X = new Float64Array(n * D), mean = new Float64Array(D);
-        var wRow = function (r0) { return sampleWeight ? sampleWeight(Math.floor(data.rows[r0] / K)) : 1; }, W = 0;
-        for (var r0 = 0; r0 < n; r0++) W += wRow(r0);
-        data.vecs.forEach(function (v, r1) { var wr = wRow(r1); for (var x = 0; x < D; x++) mean[x] += wr * v[x] / W; });
-        data.vecs.forEach(function (v, r) {
-            var nn = 0;
-            for (var x = 0; x < D; x++) { var t = v[x] - mean[x]; X[r * D + x] = t; nn += t * t; }
-            if (unitRows) { nn = Math.sqrt(nn) || 1; for (var x2 = 0; x2 < D; x2++) X[r * D + x2] /= nn; }
-        });
-        var stride = Math.max(1, Math.ceil(n / o.maxTrainRows)), use = [];
-        for (var r = 0; r < n; r++) if (Math.floor(data.rows[r] / K / every) % stride === 0) use.push(r);   // whole samples
-        var Xt = new Float64Array(use.length * D), st = new Int32Array(use.length), sm = new Int32Array(use.length);
-        var wt = sampleWeight ? new Float64Array(use.length) : null;
-        use.forEach(function (r2, j) {
-            Xt.set(X.subarray(r2 * D, (r2 + 1) * D), j * D);
-            st[j] = stretchOf[data.rows[r2]]; sm[j] = Math.floor(data.rows[r2] / K);
-            if (wt) wt[j] = wRow(r2);
-        });
-        var metric = learnIdentityMetric(Xt, use.length, D, st, sm, o, wt), Q = metric.dims;
+        if (fitProgress) await fitProgress(0, views.length);
+        fits = await o.fitViews(views.map(function (data) {
+            return { rows: data.rows, X: flatFeatures(data.vecs), D: data.vecs[0].length, weights: weightsOf(data) };
+        }), { K: K, every: every, unitRows: unitRows, stretchOf: stretchOf, o: o }, fitProgress);
+    }
+    for (var ci = 0; ci < views.length; ci++) {
+        var data = views[ci], fit;
+        if (fits) fit = fits[ci];
+        else {
+            throwIfAborted(o.signal);
+            if (fitProgress) await fitProgress(ci, views.length);
+            fit = fitFeatureView({ rows: data.rows, X: flatFeatures(data.vecs), D: data.vecs[0].length, weights: weightsOf(data) },
+                K, every, unitRows, stretchOf, o);
+        }
+        var n = data.rows.length, U = fit.U, Q = fit.Q;
         // rowAt: a row's first index in this view; nextAt chains any further ones in push order
-        var U = new Float64Array(n * Q), rowAt = new Int32Array(T * K).fill(-1), lastAt = new Int32Array(T * K).fill(-1);
+        var rowAt = new Int32Array(T * K).fill(-1), lastAt = new Int32Array(T * K).fill(-1);
         var nextAt = new Int32Array(n).fill(-1);
         for (var r3 = 0; r3 < n; r3++) {
-            metric.projectInto(X.subarray(r3 * D, (r3 + 1) * D), U, r3 * Q);
             var row3 = data.rows[r3];
             if (rowAt[row3] < 0) rowAt[row3] = r3; else nextAt[lastAt[row3]] = r3;
             lastAt[row3] = r3; rowHas[row3] = 1;

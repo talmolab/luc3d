@@ -614,6 +614,19 @@ export function mapFrameInstances(session, frame, items, cams, atFrames, fn) {
 }
 
 /**
+ * Whether every source pixel `cutCrop` reads for crop `g` lies inside a w x h frame:
+ * the crop's rotated square mapped back to the frame (half-side CROP/2/scale),
+ * plus a margin for the resampling filter (4 px + 8 crop px, generous). The crop
+ * workers cut such a crop from a copy of the frame; one reaching past the border
+ * they cut from the frame itself (ui/image-crop-worker.js).
+ */
+export function cropInsideFrame(g, w, h) {
+    if (!g || !(g.scale > 0)) return false;
+    const r = (CROP / 2 / g.scale) * (Math.abs(Math.cos(g.angle)) + Math.abs(Math.sin(g.angle))) + 4 + 8 / g.scale;
+    return g.cx - r >= 0 && g.cy - r >= 0 && g.cx + r <= w && g.cy + r <= h;
+}
+
+/**
  * Cut one masked, pose-aligned greyscale crop (Uint8Array CROP*CROP) from `image`.
  * `others` = hulls of the other animals in this view (source pixel coords).
  */

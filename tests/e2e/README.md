@@ -276,3 +276,9 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
   each fix on its own was undone to see this test notice.
 - **`_real-embedded-save.mjs`** (not part of the suite: needs a real package) — saves it over
   itself twice, in a profile on disk, and reports time and the browser's memory.
+- **`_bench-image-stages.mjs`** (not part of the suite: needs a real per-camera session
+  folder and a headed Chrome, so run it under the browser lock) — where the time goes in one
+  image ID-switch check, stage by stage (model load, keyframe index, crop plan, embedding,
+  fit and score, the dialog after), with how busy the decoders, crop workers' read token
+  and model were, and the decode, crop and model ceilings alone. `REPO=<other copy>` A/Bs
+  another build of the app; `_bench-image-stages.aggregate.mjs` prints the tables.

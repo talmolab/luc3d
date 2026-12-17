@@ -57,7 +57,10 @@ helpers used by every load path. Calls `init()` at module-load.
   `onInstanceDeleted` (Delete key, Edit ▸ Delete Instance, "- Instance") calls
   `markDirty()`, so the delete survives a session switch (which evicts the
   session's lazy store). Pinned by `tests/e2e/sequence-lazy-workflow.mjs`
-  cycle 5c.
+  cycle 5c. Its `onPoseCopied` (Ctrl+click, Cmd+click on a Mac, copied a pose;
+  `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
+  the timeline: the copy is a user pose, which keeps a lazy frame resident and
+  is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
   `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
   and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
   `markDirty()` too: a null toggle is saved. Pinned by
@@ -123,6 +126,13 @@ helpers used by every load path. Calls `init()` at module-load.
 - `../ui/memory-panel.js` — `setupMemoryPanel`, right after `setupPanelRail`
   (builds `#tabMemory`, starts its once-a-second heap reading, and follows the
   rail to draw only while it is seen).
+- `../ui/suggestions-panel.js` — `setupSuggestionsPanel({ seekToFrame,
+  focusView })`, right after `setupMemoryPanel` (builds `#tabSuggestions`;
+  `seekToFrame` is `navigateToFrame`, `focusView` is the private
+  `focusSuggestionView(viewName)`: `setSoloView` in single-view mode, else
+  `activatePanelForView`, else it just sets `interactionManager.lastInteractedView`).
+  `setSoloView` (`ui/ui-wiring.js`) and `activatePanelForView`
+  (`ui/sessions-panes.js`) are imported for it.
 - `../ui/info-panel.js` — `setupSkeletonEditing`,
   `setupVideosTab` (the Videos tab's Load/Remove buttons, wired once here
   because `updateInfoPanel` returns early with no session),
@@ -135,7 +145,9 @@ helpers used by every load path. Calls `init()` at module-load.
   callback bag in `setupInteraction`, so `ui/interaction.js` needs no import of
   the plane feature), plus `syncPlanes3D` / `refreshPlanePanel`.
 - `../ui/layout-controls.js` — `setupSplitHandles`.
-- `../ui/rendering.js` — `drawAllOverlays`, `setReprojErrorVisible`.
+- `../ui/rendering.js` — `drawAllOverlays`, `setReprojErrorVisible`,
+  `noteOverlayViewTransform`, `noteOverlayZoomChange` (the controller's
+  `onViewTransform` / `onZoomChange`).
 - `../ui/sessions-panes.js` — `populateViewStrip`, `populateSessionStrip`.
 - `../ui/identity-assignment.js` — `manualAssignState`, `getTotalUnlinkedCount`,
   `cleanupManualAssignment`, `startManualAssignment`, `editGroupState`,
@@ -638,6 +650,11 @@ inverse is `p_old = Rᵀ · p_new + origin`.
   plane normal) needs, as against `applyOriginFrame`, which is an affine map of
   a POINT. Confusing the two is how a rotated normal picks up a translation.
 - `applyOriginFrame(frame, p)` / `unapplyOriginFrame(frame, q)`.
+- `cageInOriginFrame(cage, frame)` → a campy cage in the frame (corners as
+  points, `up` as a direction; height, margin, units kept; a new object), or
+  null for none. The one rule both Set as New Calibration (`planOriginRebase`)
+  and Export New Calibration use for the cage they write beside the re-based
+  calibration.
 - `rebaseExtrinsics(camR, camT, frame)` → `{R, rvec, tvec}` or **null** — the
   **calibration half of the origin change**: `R_new = R_cam·Rᵀ`,
   `t_new = R_cam·origin + t_cam`. **The translation is built from
@@ -657,7 +674,7 @@ inverse is `p_old = Rᵀ · p_new + origin`.
 `pose/calibration-compare.js` (`rotationAboutAxis`,
 `rotationMatrixToAxisAngle`, `normalize3`).
 
-**Tests.** `tests/test-origin-frame.mjs` (§9 the `rotationAboutAxis` ↔
+**Tests.** `tests/test-origin-frame.mjs` (§12 `cageInOriginFrame`; §9 the `rotationAboutAxis` ↔
 `rotationMatrixToAxisAngle` round trip; §10 `rebaseExtrinsics` — a point lands
 on the same camera coordinates before and after, with the `frame.translation`
 negative control) and `tests/e2e/define-plane-mode.mjs` §14 end to end.
@@ -1527,6 +1544,11 @@ every revisit and would refill it, so its scores stay in the store (below).
 truth for skeletons, cameras, instances, frame groups, identities, and the
 session graph that holds them.
 
+`Session.suggestions` (`[{camera, frameIdx, group}]`, empty by default) holds
+the frames suggested for labelling by the Suggestions panel
+(`pose/suggestions.js`); `import-export/kept-suggestions.js` fills it from a
+loaded file and saves it as the `.slp`'s `suggestions_json`.
+
 **Key exports.**
 - `Skeleton` — node names + edge list. Methods: `addNode`, `removeNode`,
   `addEdge`, `removeEdge`, `clone()` (deep copy; used to cache/seed a
@@ -1723,8 +1745,12 @@ session graph that holds them.
     instance's `trackIdx` with its identity and rewrites `tracks` to one unique,
     non-empty name per used identity, rewriting `frameIdentityMap` under the new
     keys; instances with no identity (entry-less OR the negative sentinel)
-    become trackless (`trackIdx = null`) — no "No ID" track is created. Returns
-    `{tracks, instances, lazyErrorRows, ambiguousRawKeys}`. Which identities
+    become trackless (`trackIdx = null`) — no "No ID" track is created. With no
+    identity assigned anywhere it changes nothing and returns `tracks: 0` (going
+    on would leave every pose trackless). Returns
+    `{tracks, instances, lazyErrorRows, ambiguousRawKeys}`; `ambiguousRawKeys`
+    (and its console warning) counts only raw keys two identities share that
+    left a lazy store row trackless, so an eager session always reports 0. Which identities
     become which tracks is `identityTrackPlan()` (`{names, idToTrackIdx}`, changes
     nothing), which the `.slp` exporters also read. Its rules:
     - **Whole-project on a lazy session.** The used-identity set and the
@@ -1962,6 +1988,56 @@ result (e2e `size-check-worker`).
 **Tests.** `tests/e2e/size-check-worker.mjs` (worker = page, value for value; the
 app's size check uses it; kill switch; a worker that cannot start or fails to load;
 abort), `tests/test-id-switch-check.mjs` (a structured-cloned grid scores the same).
+
+---
+
+### pose/image-fit-worker.js
+
+**Purpose.** Fits one camera's identity metric for the image ID-switch check off
+the main thread (module worker, spawned by `pose/image-fit-pool.js`): runs
+`fitFeatureView` on the numbers it is sent — the same code the page runs without
+a worker, so the same `{U, Q}`, bit for bit. Messages: out `{type: 'ready'}` once
+loaded; in `{type: 'fit', i, view: {rows, X, D, weights}, K, every, unitRows,
+stretchOf, o}`; out `{type: 'fitted', i, U (transferred), Q, ms}` or
+`{type: 'error', i, message}`.
+
+**Imports from project modules.** `./id-switch-check.js` (`fitFeatureView`).
+
+**Imported by.** None (spawned by `pose/image-fit-pool.js`).
+
+**Tests.** `tests/e2e/id-switch-image-check.mjs` §6.
+
+---
+
+### pose/image-fit-pool.js
+
+**Purpose.** The image ID-switch check's per-camera fit on workers, one camera
+each, in parallel: `fitViewsOffThread(views, ctx, onFitted)` is
+`checkImageSwitches`' `fitViews`. The fit (centring, PCA, the identity metric,
+the projection) ran one camera after another on the main thread: 3.8 s on an
+8-camera 3-mouse recording (Apple M2 Pro), 23-24 s on a 5-mouse one (a Windows VM on
+an Intel Arc Pro B50), in frames of up to 0.9 s and 6.6 s the page could not paint
+through; on workers 1.0-1.1 s and 5.9-6.9 s.
+Workers: one per camera, at most `hardwareConcurrency - 1` and 8
+(`imageFitWorkerCount`; `window.LUCID_IMAGE_FIT_WORKERS` = n forces n, 0 = none,
+the kill switch and the tests' in-page side, which resolves null so the check fits
+them itself). Views are COPIED (structured clone), so the page still holds them:
+a worker that fails to load, does not say `ready` within `IMAGE_FIT_READY_MS`
+(10 s) or fails while fitting has its camera fitted in the page (`fellBack`). An
+abort (`o.signal`) terminates the workers and rejects with AbortError. Same code
+on the same numbers: the same scores, bit for bit.
+
+**Key exports.** `fitViewsOffThread`, `imageFitWorkerCount(nViews)`,
+`IMAGE_FIT_READY_MS`, `imageFitRuns` (`{worker, inPage, fellBack}`, for tests).
+
+**Imports from project modules.** `./id-switch-check.js` (`fitFeatureView`,
+`sizeScoreOptions`).
+
+**Imported by.** `ui/id-switch-modal.js` (`runImage`).
+
+**Tests.** `tests/e2e/id-switch-image-check.mjs` §6 (workers = in the page =
+after a broken worker, score for score), `tests/test-id-switch-check.mjs` (a
+structured-cloned view fits the same).
 
 ---
 
@@ -4561,7 +4637,15 @@ took the size check from ~1.3 s to ~0.6 s on the 8-camera, 108,000-frame project
 (same encounters and flags, scores within 3e-14). `scoreContacts` projects each
 view's rows into ONE flat buffer (`metric.projectInto`) and builds a row's `[{c, u}]`
 entries (views of that buffer) only when the scoring reads it, answering presence
-from a byte per row: ~0.5 s, the fitting task 392 → 297 ms, bit-identical. Which image
+from a byte per row: ~0.5 s, the fitting task 392 → 297 ms, bit-identical.
+A view's fit is `fitFeatureView({rows, X, D, weights}, K, every, unitRows,
+stretchOf, o)` → `{U, Q}` (centre with the samples' weights, unit rows, the metric
+from at most `o.maxTrainRows` rows of whole samples, every row projected): pure
+numbers, so `o.fitViews(views, ctx, onFitted)`, when given, fits the views
+elsewhere — the app's workers, one per camera (`pose/image-fit-pool.js`) — and
+resolves to each view's `{U, Q}`, or to null to have them fitted here one at a
+time; `flatFeatures(vecs)` gives a view's n x D Float64Array. Same code on the
+same numbers: the same scores, bit for bit (test "the per-camera fit off the page"). Which image
 samples to embed — `contactReads(grid, has, o, every)` (the samples the scoring
 asks about, given which have features), `planImageSamples(grid, o, every, st)`,
 `MAX_PLAN_ROUNDS` (4), `MAX_BACKGROUND_GAP_SECONDS` (10); the classifier's (coat
@@ -5067,6 +5151,58 @@ checked by projecting through the real `Camera` and rotating the way CSS does)
 and `tests/e2e/align-views-to-references.mjs` (the dialog in the real app).
 Real-data check: `tests/e2e/_diag-real-align-views.mjs`.
 
+### pose/suggestions.js
+
+**Purpose.** The DOM-free half of the Suggestions panel: generating, editing
+and ordering a session's suggested frames. A suggestion is one (camera view,
+frame) pair, `{camera, frameIdx, group}` (the shape of `Session.suggestions`);
+SLEAP stores it per video, and in LUCID each camera view is one video.
+Ported from sleap-app (`suggestionStrategies.ts`, `suggestionEdits.ts`,
+`seededRng.ts`). Methods: Stride, Random, Frame chunk. Every list function
+returns a new array and never mutates its input.
+
+**Key exports.** `SUGGESTION_METHODS`, `DEFAULT_PER_VIDEO` (20),
+`mulberry32(seed)`, `suggestionKey`, `sampleFrames(nFrames, perVideo, sampling,
+range, existing, rng)`, `frameChunkFrames(nFrames, from, to)`,
+`generateSuggestions(views, params, existing)`, `suggestionExists`,
+`mergeSuggestions`, `shuffleSuggestions`, `removeUnlabeledSuggestions`,
+`removeSuggestion`, `labeledSummary(list, isLabeled)` (`{labeled, total, pct}`),
+`groupSuggestionsByView(list, cameraOrder, current)` (focused view first, then
+the session's order, then views it no longer has), `stepSuggestion(rows,
+selected, here, delta)` (Prev / Next, wraps).
+
+**Imports from project modules.** None.
+
+**Imported by.** `ui/suggestions-panel.js`.
+
+**User-facing features.** Suggestions panel. Tests: `tests/test-suggestions.mjs`.
+
+### pose/suggested-frames.js
+
+**Purpose.** The frames a session's suggestions name, in the list's order, and where
+Previous / Next suggested frame (Opt+Shift+← / →, `ui/suggested-frame-nav.js`) lands.
+`Session.suggestions` keeps the file's order (a relabel scan: rank 1 in every camera,
+then rank 2, ...), and these keys follow it, a frame once however many views suggest it,
+where the panel's Prev / Next (`stepSuggestion`) walk each view's rows in turn.
+Import-free and DOM-free.
+
+**Key exports.**
+- `suggestedFrameOrder(rows, cameraNames)` — the frames of `rows` (`{camera, frameIdx}`)
+  on any of the session's cameras, each once, where it first appears. A row on a camera
+  the session does not have, or a frame that is not a 0-based integer, is skipped.
+- `stepSuggestedFrame(frames, current, direction, lastFrame)` — `{index, frame}`, or null
+  without suggestions. On a suggested frame: its neighbour in the list. Off one: from the
+  suggestion last stepped to, as if just past it (Next → the one after it, Previous →
+  back to it); with none, both go to the first. Stops at the ends (no wrap): `frame` is
+  null and `index` is that end.
+
+**Imports from project modules.** None.
+
+**Imported by.** `ui/suggested-frame-nav.js`.
+
+**User-facing features.** Previous / Next suggested frame. Tests:
+`tests/test-suggested-frames.mjs`, `tests/e2e/suggested-frame-nav.mjs`.
+
 ---
 
 ### pose/outline-core.js
@@ -5244,7 +5380,10 @@ the mouse, only the 3D pose mirrored across the wall says which pixels are the
 image (`ui/animal-outlines.js` `bodyMirrors`, `pose/outline-core.js`).
 
 **Exports.** `isCampyCageName(name)` (`*.cage.json`); `parseCampyCage(text)` →
-`{corners (4, the floor's, in order), up (unit), height, units}` or null;
+`{corners (4, the floor's, in order), up (unit), height, units, margin (when the
+file has one)}` or null; `campyCageText(cage)` → a cage file's text in campy's
+format (kind, version 1, units, corners, up, height, margin when present), which
+`parseCampyCage` reads back as the same cage;
 `cagePlanes(cage)` → the floor, then a wall per floor edge, each `{name, point,
 normal (into the box), quad}`; `mirroredPoint(X, plane)`;
 `reflectionVisible(C, X, Xm, plane)` (camera and point on the box's side, and
@@ -5261,20 +5400,29 @@ a refused one leaves none, and its reason on `session.campyCageRefused`, in
 memory only), → the same or null with nothing changed;
 `provenanceCageNote(session, named)` → the load's status line for an ignored
 cage (why, and that the 3D view is not on its floor), or ''.
+`moveCageWithCameras(cage, wasCameras, nowCameras)` → `{cage, reason}`: the
+same rigid move between any two sets of cameras (LUC3D `Camera`s or stored
+`{name, rotation, translation}`), which `cageFromProvenance` uses after reading
+its entry; extra cameras in `nowCameras` do not count.
 
 **The cage lives in its calibration's frame**, so it follows it: Set as New
-Calibration moves it with the cameras (`pose/origin-rebase.js`), and File ▸
-Load Calibration, which replaces the cameras, drops it
-(`handleLoadCalibration`).
+Calibration moves it with the cameras (`pose/origin-rebase.js`) and writes the
+moved cage beside the re-based calibration (`ui/origin-rebase.js`,
+`campyCageText`, `REBASED_CAGE_NAME`), and File ▸
+Load Calibration, which replaces the cameras, keeps it when the new cameras
+are the old ones or the old ones moved together (`moveCageWithCameras`), and
+drops it otherwise, saying why on the status (`handleLoadCalibration`).
 
 **Imports.** None. **Imported by.** `loading/session-loader.js` (`adoptCampyCage`,
-and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
+`moveCageWithCameras` in `handleLoadCalibration`, and `adoptProvenanceCage` in the lazy open; `provenanceCageNote` on the lazy and
 single-SLP folder loads' status), `import-export/slp-session-build.js`
 (`adoptProvenanceCage`), `import-export/slp-import.js` (`provenanceCageNote`, on
-File ▸ Load SLP's status), `ui/animal-outlines.js`. Its parsed cage (`session.campyCage`) is also read by
+File ▸ Load SLP's status), `ui/animal-outlines.js`, `ui/origin-rebase.js`
+(`campyCageText`). Its parsed cage (`session.campyCage`) is also read by
 `pose/view-frame.js` (the 3D view's floor) and moved by `pose/origin-rebase.js`.
-**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box),
-`tests/test-provenance-cage.mjs`, `tests/e2e/slp-provenance-cage.mjs`.
+**Tests.** `tests/test-cage-mirrors.mjs` (a real 8-camera mouse box; §4 the
+written cage reads back), `tests/test-provenance-cage.mjs`,
+`tests/e2e/slp-provenance-cage.mjs`, `tests/e2e/view-align-cage.mjs` §6.
 
 ### pose/view-frame.js
 
@@ -5850,9 +5998,16 @@ change), and each is rebuilt when its view is next active.
   differ here saw a change to non-resident frames (a bulk operation), which
   `updateFrameCounters` takes as its cue to drop the other views' halves.
 
+**`frameUserCountInView(session, cam, frameIdx)`** (exported) — one frame of
+one camera, resident `FrameGroup` first, else the lazy store walked for that
+frame's rows only (`forEachInstanceRow` with a one-frame range, resolved as
+hydration would via `storeFrameUserCount`); returns `residentFrameUserCount`'s
+encoding (-1 not labeled, > 0 user instances). The Suggestions panel's
+"Labeled" column.
+
 **Imports from project modules.** None.
 
-**Imported by.** `ui/rendering.js`; bridged as `window.__FrameCounters` by
+**Imported by.** `ui/rendering.js`, `ui/suggestions-panel.js`; bridged as `window.__FrameCounters` by
 `tests/test-runner.html`.
 
 **Tests.** `tests/test-frame-counters.mjs` (lazy counts equal a fully-hydrated
@@ -6088,9 +6243,9 @@ SLP all-sessions, JSON labels, points3d H5, reproj H5).
   wired to a File-menu item; retained for reference.
 - `showExport3DVideoModal()` — File ▸ "Export 3D Video". Mounts a second
   `Viewport3D` (reusing the panel code) in a modal so the user can orbit/zoom to
-  pick the camera angle. It is handed the session's view frame
-  (`setViewFrame(viewFrameFor(session))`, `ui/view-frame-3d.js`), so the video
-  stands on the cage floor as the panel does. Controls: a preview transport; **draggable start/end
+  pick the camera angle. It is handed the main view's two frames
+  (`applyShownFrames(vp, session)`, `ui/view-frame-3d.js`), so the video shows
+  what the panel does: the user's origin when set, else the cage floor. Controls: a preview transport; **draggable start/end
   nodes** backed by **validated Start/End fields** (non-integer, out of
   `[0, lastFrame]`, or crossing the other bound is rejected and reverted); an
   editable FPS; a **`Quality` picker** — the four shared tiers 480p / 720p /
@@ -6313,6 +6468,17 @@ task, with the three cells showing '…' until the end. A newer rebuild
 task of a DLT Triangulate All on the 8-camera, 539,852-group project, with the
 section closed (only Instances is open by default). Test:
 `tests/e2e/videos-table-counts.mjs`.
+
+**Layout.** The table fits the 300px panel in one row per video: Name, then
+Frames, Labeled, Groups and Score right-aligned. Counts are compact
+(`compactCount`: `108k`, `98.8k`) with the exact comma-grouped count as the
+cell's title (`setCountCell`), so Name keeps the widest column (~99 of 268px);
+a longer name ellipsizes, its title = name + path. Headers are sentence case
+here (no uppercase/letter-spacing) and cells pad 3px: the headers, not the
+values, set the count columns' widths. Path and resolution are in the
+selected-video detail (`showVideoFileDetail`), where a path breaks anywhere.
+`#videosTable` rules in `styles.css`. Test: `tests/e2e/videos-table-fit.mjs`
+(Chromium; WebKit where Playwright's WebKit is installed).
 
 **Reprojection Error panel (`updateFrameInfo`).** The headline mean,
 undistorted residual, method label, and per-camera rows are the frame SUMMARY
@@ -6562,6 +6728,9 @@ In-memory only; see `ui/app-state.js`.
   `setSkeletonEditWarningSuppressed` for `#skeletonWarnOffNote`.
 - `./id-switch-modal.js` — `refreshIdSwitchPanel`: `updateInfoPanel` re-renders
   the ID Switches tab (and its seekbar markers) for the active session.
+- `./suggested-frame-nav.js` — `refreshSuggestedFrameMarks`: first thing in
+  `updateInfoPanel`, collapsed panel or not (the ticks are on the seekbar, and a load,
+  a session switch or a closed project does not otherwise reach them).
 - `./outline-flags-panel.js` — `refreshOutlinePanel`: likewise the Outlines panel
   (empty arenas per camera, flags on bad outlines).
 - `./app-state.js` — `state`, `timeline`, `interactionManager`,
@@ -6671,6 +6840,33 @@ edit-group mode, keyboard shortcuts.
   occlusion and it is saved visible again.
 - `isInteractiveClickTarget(target)` — used by other UI to skip
   click-through on form controls.
+- **Picking a pose by keyboard** (keys 1–9 and `` ` ``, as in SLEAP 1.6.5):
+  `posesInView(viewName)` lists the poses drawn in a view on the current frame
+  (`ui/pose-pick.js`, with the User / Predictions / Reprojections checkboxes);
+  `selectPoseByNumber(viewName, n)` and `selectNextPose(viewName)` pick from it
+  and return the pose, or null (past the last pose nothing changes). They
+  select as a click does (`_selectPoseEntry`), minus a click's edit (a click on
+  a grouped prediction turns it into a user pose): a group becomes
+  `selectedInstanceGroup`, so the dashed box and the dimming follow; an
+  ungrouped pose becomes `selectedUnlinked` and joins `assignmentSelection`
+  (replacing that view's pose there), never toggled off by a key. Both set
+  `lastInteractedView`, and pick nothing in Edit Group mode, where a click on a
+  pose edits the group instead (the wiring says so in the status bar). Wired in `ui/ui-wiring.js` (`selectPose1`–`9`,
+  `selectNextPose`). They replace the old `_cycleSelection`, which nothing
+  called.
+- **Copying a pose by click** (Ctrl+click, Cmd+click on a Mac, as in SLEAP
+  1.6.5; `ui/pose-copy.js`): `onMouseDown` checks `isCopyPoseClick` first and
+  calls `_copyPoseAt(viewName, vx, vy, frameIdx)`, which takes the pose a plain
+  click would (grouped, ungrouped, a prediction or a reprojection), adds
+  `copyPose`'s copy as an ungrouped user pose in that view and frame
+  (`Session.addUnlinkedInstance`), selects it as a click on an ungrouped pose
+  does, reports `onPoseCopied(viewName, unlinked, source)` (the wiring marks the
+  project dirty), and starts an Alt-style whole-pose drag on the copy, so it
+  follows the mouse until the button is let go. The source is never changed (a
+  plain click on a grouped prediction would convert it). Nothing is copied in
+  Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
+  empty spot: the press is then a plain click. The node hide / show branch
+  takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -6723,13 +6919,17 @@ so a plane node on top of a pose instance is still grabbable, and a MISS falls
 through to the normal handling so pose editing keeps working.
 `tests/e2e/define-plane-mode.mjs` pins both directions of that gate.
 **Deselecting an unlinked instance clears the Delete target too.**
-`assignmentSelection` (the amber ring / Ungrouped Instances highlight) and
+`assignmentSelection` (the pose drawn amber / Ungrouped Instances highlight) and
 `selectedUnlinked` (what `_deleteSelected` acts on) both track an unlinked
 selection. `addToAssignmentSelection`'s toggle-off branch (a plain re-click,
 via `_unlinkedWasSelected`) also clears `selectedUnlinked` when it names the
-same instance, so nothing is armed for **Delete** without a ring saying so.
-`drawUnlinkedInstances`' `selectedUnlinkedId` stays deliberately undrawn (the
-amber ring already marks it); it is kept as the hook for a PRIMARY selection
+same instance, so nothing is armed for **Delete** without the amber colour saying so.
+`drawUnlinkedInstances`' `selectedUnlinkedId` stays deliberately undrawn (its
+amber colour and lines `ASSIGN_SELECTED_EDGE_SCALE` (2) times as thick already
+mark it, the thick lines so an amber-like track colour still shows it; the amber ring that once circled each of its
+nodes was removed at the owner's request, as was the white pair of rings
+the since-removed `drawSelectionHighlight` drew round a grouped pose's last-clicked node: they
+covered what was around the node. Test: `tests/test-selection-no-rings.mjs`); it is kept as the hook for a PRIMARY selection
 within a multi-camera one. Tests: `tests/test-assignment.js` "Assignment -
 deselect clears the Delete target too".
 
@@ -6805,9 +7005,33 @@ the in-memory edit applies. Covered by
 - `./node-tooltip.js` — `nodeTooltipText`, `setNodeTooltipTarget`,
   `hideNodeTooltip`.
 - `./overlays.js` — `getGroupColor`, `unlinkedDupIndices`, `unlinkedBaseColor`
-  (the node tooltip's color; `overlays.js` imports nothing, so no cycle).
+  (the node tooltip's color; `overlays.js` imports only the import-free
+  `node-label-hits.js`, so no cycle).
+- `./node-label-hits.js` — `findLabelHit`.
+- `./drag-magnifier.js` — `showDragMagnifier` (`_showMagnifier`, from
+  `_onDragMove`), `releaseDragMagnifier` (`_endDrag`), `hideDragMagnifiers`
+  (`onMouseDown`).
 
 **Imported by.** `pose/initialization.js`, `ui/info-panel.js`.
+
+**A node's name grabs the node, as in SLEAP 1.6.5** (`QtNodeLabel` hands its
+mouse events to its node). `findNearestNode` / `findNearestUnlinkedNode` run
+their node-then-edge test (`_findNearestNodeShape` / `_findNearestUnlinkedShape`);
+when that finds no USER node, the name label under the cursor
+(`_findNodeLabel`, from `view.nodeLabelHits` that `ui/rendering.js` refills
+every draw, same frame only) wins over an edge or a prediction beneath it and
+returns that node with `viaLabel: true` and `distance: Number.MAX_VALUE`, so in
+`onMouseDown`'s grouped-vs-ungrouped comparison any node or edge of the other
+kind wins and two labels go to the ungrouped one (drawn on top); the hover
+applies the same rule. So press, drag, right-click (hide), double-click and
+Alt+wheel all work from a name. A drag started on a name keeps the node's
+offset from the cursor (`_grabByLabel` → `dragInfo.grabOffset`) instead of
+jumping the node under it; a press on the node itself still snaps. Every
+reader of a single-node drag's position goes through `_nodeDragTarget` (the
+moves, the release, `onNodeMoved`), and the overlay's drag preview reads
+`dragPreviewInfo()` (`ui/rendering.js`), never `dragInfo.currentPos`, which is
+the cursor. No node tooltip over a name. Tests:
+`tests/test-node-label-hits.mjs`, `tests/e2e/node-label-drag.mjs`.
 
 **The node tooltip is fed from the hover.** `onMouseMove` hands
 `_nodeTooltipTarget(state, view, frame, hit, ulHit)` to
@@ -6819,8 +7043,11 @@ the instance a click would select (grouped wins over ungrouped).
 `onMouseLeave` hides it. See `ui/node-tooltip.js`.
 
 **User-facing features.** Click-to-select skeleton nodes, drag to move
-keypoints, Alt+drag to move a whole instance, Alt+wheel to rotate one about a
-node, double-click to convert predicted → user, shift-drag to add
+keypoints (from the node or its name label), Alt+drag to move a whole instance, Alt+wheel to rotate one about a
+node, double-click to convert predicted → user (with Alt the view's zoom resets
+too, `loading/video.js`), double-click on empty space to reset the view's zoom
+(`callbacks.onDoubleClickEmpty`; skipped when `e._viewZoomReset` says the view
+already did), shift-drag to add
 to manual-assignment selection, right-click to null/restore nodes,
 keyboard shortcuts (delete, alt-drag clone, etc.).
 
@@ -6835,6 +7062,59 @@ The primary group (`Shift+G`) and ungroup (`Shift+U`) shortcuts are
 delegates to that module's `unlinkGroup` (the complete path: data-model
 `Session.unlinkGroup` + triangulation purge + overlay/3D/timeline/info-panel
 refresh).
+
+---
+
+### ui/pose-pick.js
+
+**Purpose.** Which pose keys 1–9 and `` ` `` pick in a view, as in SLEAP
+1.6.5: the Nth pose drawn there, and the one after the selection, wrapping
+from the last to the first (the first with nothing, or a pose of another view,
+selected). Import-free and DOM-free (Node tests load it).
+
+**Exports.**
+- `posesInView(groups, unlinked, viewName, shown)` — the poses a view draws,
+  in counting order: the frame's grouped poses in group order, then the view's
+  ungrouped ones in theirs; only with a placed point, and only kinds `shown`
+  (`{ user, predicted, reprojected }`, missing = shown). A group's
+  reprojection is not a pose of the view and is not counted. Entries are
+  `{ group }` or `{ unlinked }`.
+- `poseNumber(poses, n)` — entry `n` (1-based), or null past the end, for 0 or
+  for a non-number.
+- `nextPose(poses, current)` — the entry after `current` (`{ group }` matched
+  by object, `{ unlinked }` by id), wrapping; the first when `current` is not
+  among them; null for an empty list.
+
+**Depended on by.** `ui/interaction.js` (`posesInView`, `selectPoseByNumber`,
+`selectNextPose`). Test: `tests/test-pose-pick.mjs`; e2e
+`tests/e2e/pose-pick-keys.mjs`.
+
+---
+
+### ui/pose-copy.js
+
+**Purpose.** Ctrl+click copies a pose, as in SLEAP 1.6.5
+(`QtInstance.duplicate_instance` → `AddInstance` with `copy_instance`). On a Mac
+it is Cmd+click (Qt reads Command as Control; Ctrl+click is the Mac's
+right-click, which hides a node). Imports only `pose/pose-data.js`; DOM-free
+apart from reading `navigator` (Node tests load it).
+
+**Exports.**
+- `isApplePlatform(nav)` — Mac / iPad / iPhone, from `navigator.platform`.
+- `isCopyPoseClick(e, apple)` — left button with Cmd on a Mac, Ctrl elsewhere,
+  no Alt or Shift.
+- `isNodeToggleClick(e, apple)` — right button, or Ctrl+left on a Mac.
+- `copyPose(source)` — a new `'user'` `Instance` on the same spot (its own
+  coordinates), or null with no node placed. Hidden nodes stay hidden (on a
+  prediction or reprojection an occluded node is hidden too); a user pose's
+  occlusion bits are copied; a node the source lacks is placed around the
+  middle of the others and hidden. Track: a prediction's, else `null` (as SLEAP
+  copies only a prediction's track). No identity, score 1, `modified`.
+
+**Depended on by.** `ui/interaction.js` (`_copyPoseAt`, `onMouseDown`). Test:
+`tests/test-pose-copy.mjs`; e2e `tests/e2e/copy-pose-click.mjs` (both
+platforms' modifiers, Edit Group and Defining Plane Mode, a lazy project
+saved and reopened).
 
 ---
 
@@ -7510,7 +7790,8 @@ stacked tab) is skipped. `addTile` with no position splits right rather than
 stacking, since a stacked tab would be invisible.
 
 **3D tile.** A second `Viewport3D` (`preserveDrawingBuffer: true`), as in
-`showExport3DVideoModal`. For export its renderer is `setSize(w, h, false)`'d to
+`showExport3DVideoModal`, given the main view's frames (`applyShownFrames`,
+`ui/view-frame-3d.js`: the user's origin, else the cage floor). For export its renderer is `setSize(w, h, false)`'d to
 the output tile box (CSS size untouched) with the container `ResizeObserver`
 **disconnected**, then restored afterwards.
 
@@ -7776,8 +8057,7 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   as a triangle from its source node to a tip on its destination:
   `wedgeHalfWidth(nodeSize)` (half the node radius) each side at the source,
   half-opacity fill, full-colour outline at the edge weight. `drawSkeleton`,
-  `drawReprojectedSkeleton`, `drawUnlinkedInstances` and
-  `drawSelectionHighlight` (`options.wedgeNodeSize`) share `traceEdge` +
+  `drawReprojectedSkeleton` and `drawUnlinkedInstances` share `traceEdge` +
   `paintEdges`; `drawDragPreview` stays lines. `ui/interaction.js` hit-tests the
   same shape. Test: `tests/e2e/edge-style-wedge.mjs`.
 - Symmetry edges: `symmetricNodePairs(names)` finds left/right node pairs from
@@ -7886,9 +8166,33 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   axis-aligned bounding box). Covered by `tests/test-labels.js` and
   `tests/e2e/label-size-rotation-invariant.mjs`.
 - Skeleton drawing: `drawSkeleton`, `drawReprojectedSkeleton`,
-  `drawReprojectionErrors`, `drawSelectionHighlight`,
+  `drawReprojectionErrors`, `drawSelectionBox`,
   `drawHoverHighlight`, `drawDragPreview`, `drawInstanceLabels`,
   `drawInstanceTypeIndicator`, `drawUnlinkedInstances`, `drawViewNameLabel`.
+  **A selected pose keeps its own colours**, as in SLEAP 1.6.5: steps 3 and 4
+  of `drawFrameOverlays` draw it as any other, and step 5 adds
+  `drawSelectionBox` (a dashed box round its points in its `getGroupColor`
+  colour, 0.8 opacity, SLEAP's `QtInstance.updateBox`); the drag preview takes
+  that colour too. It used to be repainted white (`drawSelectionHighlight`,
+  removed once nothing called it),
+  which the owner did not like. The group being edited in Edit Group mode is
+  marked the same way (step 5b: one box, also when it is the selected group).
+  So is a selected reprojection (step 2: drawn with its own Node Color and
+  line colour, plus the box in its group's colour). Nothing selected is
+  painted white any more. Test:
+  `tests/test-selection-no-rings.mjs` §3–5.
+  **A pose's nodes are darker than its lines** (`POSE_NODE_SHADE` = 'dark',
+  `poseNodeColor(hex)` = `trailColor(hex, 'dark')`: the default node trail's
+  shade, and the reprojections' "Dark" node colour), so nodes stand out from
+  edges: labelled poses (`drawSkeleton`'s `color` dark, `edgeColor` the pose's
+  colour), predictions, ungrouped poses (`drawUnlinkedInstances`' nodes) and
+  the drag preview (`drawDragPreview`'s `nodeColor`);
+  names, boxes and lines keep the pose's colour. Reprojections keep their own
+  Node Color. Overlay exports draw the same. Test:
+  `tests/test-pose-node-shade.mjs`.
+  **The drag preview draws no ring round the dragged node** (it drew a white
+  one at 1.5x the node's size, over the spot being placed; the drag magnifier
+  shows where the node is). Test: `tests/test-pose-node-shade.mjs` §5.
   **`drawViewNameLabel(ctx, text, options)`** draws a camera name **top-left**
   for "Export Video Overlays" ▸ Layers ▸ **Render Video Names**
   (`layers.videoNames`, **default ON**: the dock's name chips are never
@@ -7916,9 +8220,61 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   **`drawUnlinkedInstances` draws the track/identity NAME pill**, so the name
   survives an ungroup (the ID-correction workflow, luc3d #201: ungroup, fix a
   view, regroup). It shares the module-private **`drawNamePill(ctx, cp, text,
-  color, fontSize)`** with `drawInstanceLabels`, so linked and unlinked put the
+  color, fontSize, uprightRad, below)`** with `drawInstanceLabels`, so linked and unlinked put the
   SAME pill at the SAME anchor; it save/restores `textAlign`/`textBaseline`
-  (the unlinked caller interleaves center- and left-aligned text). Gating
+  (the unlinked caller interleaves center- and left-aligned text). **The pill
+  sits below the pose, at its left** (`poseNamePillAnchor(canvasPoints, rad,
+  pad)`, exported; `drawNamePill`'s `below`), as SLEAP 1.6.5 puts its track
+  label: above the first node, where it used to be, it covered that node's
+  name. Below its lowest node only a name can reach, and only as far as
+  `poseNamePillPad` allows for (the name's clearance plus its height); at
+  least the selection box's margin (3 x the node size). Taken in the upright
+  frame, so it holds on a rotated view. Test:
+  `tests/test-name-pill-placement.mjs`.
+  **Node names never cover a node and no node covers a name.**
+  `computeLabelOffset(..., clearance)` moves a name on along its bisector
+  until its box is `nodeNameClearance` from its node's centre (the largest
+  node shape's reach, 1.4 x the node size, plus the outline); without
+  `clearance` it is SLEAP's placement unchanged. Every pose's names go into
+  `drawFrameOverlays`' name layer (`options.nameLayer`, set by
+  `makeRenderOpts`), painted after all poses, the selection boxes and the
+  drag preview (step 7.1); a caller without one paints them at once. Tests:
+  `tests/test-node-names-on-top.mjs`, `tests/test-name-pill-placement.mjs` §4.
+  **Names keep clear of other poses too.** The layer carries `avoid`
+  (`makeNameAvoid`, in the upright frame): each pose registers its nodes and
+  lines as it is drawn (`registerPoseObstacles`), each pill its box, and each
+  name its box once placed. `placeNodeName` keeps SLEAP's spot when nothing
+  is in it, else tries directions round the node in 22.5° steps either side
+  of that gap, then two rings farther out (`NAME_SEARCH_RINGS` = 3: at most
+  1.5 x the font size past the spot just off its node, ~17 px at 11 px); with
+  no free spot it takes the spot among those that overlaps least
+  (`nameBoxCost`: `NAME_ON_NAME` (10) x the share of another name it covers,
+  `NAME_ON_NODE` (0.2) per other node, `NAME_ON_LINE` (0.05) per other pose's
+  line), so a name stays by its node and may sit over a node or line, rarely
+  on text. #608 searched 6 rings (up to ~41 px) for a spot touching nothing,
+  and a name could sit so far off that it read as another node's; the owner:
+  "It's ok if they overlap a little." On the demo clip zoomed in to label
+  (`_diag-pose-look.mjs --wide`, which prints each camera's name gaps and
+  overlaps), the farthest name 56 → 30 px, the worst name-on-name overlap
+  33 → 15 %; in small grid cells, where a mouse is ~40 px across, names are
+  nearer but more of them sit on each other (`tests/test-name-avoid.mjs` §1,
+  §7).
+  It does not avoid its own pose's lines (the gap already does). Per name it
+  first keeps only the obstacles its search can reach (`nearObstacles`), and
+  tests lines with an allocation-free clip (`segHitsBox`): a 5-mouse, 15-node
+  pile-up draws in 1.6 ms per view, against 10.2 ms without these and 0.1 ms
+  with no placement at all (`tests/e2e/_diag-pose-look.mjs --bench-only`). The
+  selected pose's names are placed first (`paint.first`), so they keep their
+  usual spots. **A selected animal stands out:** while one is selected (its
+  pose or its reprojection), every OTHER animal's poses, predictions,
+  reprojections and the ungrouped poses are drawn at `DIMMED_POSE_ALPHA`
+  (0.4) and their names at `DIMMED_NAME_ALPHA` (0.6); the selected animal's
+  own pose and reprojection are not. Only in a view where the selected animal
+  is drawn (`selectedAnimalInView`: a pose there, or its reprojection while
+  reprojections are shown), and never while grouping (`assignmentMode` or
+  poses picked for grouping). The selected pose's names are filled in
+  `selectedNameColor` (its colour 60 % toward white). Test:
+  `tests/test-name-avoid.mjs` §2, §5. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
@@ -8031,8 +8387,18 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   `if`/`else` so both branches honour the Visibility panel. Test:
   `tests/e2e/reprojection-fallback-color-setting.mjs`.
 - Misc: `drawLegend`, `getFrameStats`.
+- Grabbing a node by its name: `drawSkeleton` and `drawUnlinkedInstances` take
+  `options.labelHits` (an array; `drawFrameOverlays` forwards it to the USER
+  instances' draws, linked and ungrouped, the only ones with node names) and
+  push one `{instance, nodeIdx, corners}` per node name they paint: the text's
+  box, rotation included, as video-px offsets from its node
+  (`labelCornerOffsets`, `ui/node-label-hits.js`). Without the option nothing
+  is recorded, so every export draws as before. Test:
+  `tests/e2e/node-label-drag.mjs`.
 
-**Imports from project modules.** None.
+**Imports from project modules.** `./node-label-hits.js`
+(`labelCornerOffsets`; import-free itself, so `overlays.js` still loads alone
+in Node and adds no cycle).
 
 **Imported by.** `pose/initialization.js`, `ui/timeline.js`,
 `ui/rendering.js`, `ui/info-panel.js`, `ui/app-state.js` (`DEFAULT_TRAIL_SHADE`),
@@ -8103,7 +8469,20 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
   Defaults: user `'circle'`, predicted `'x'`, reproj `'circle'` (matching the 3D
   viewer marker). `drawReprojectedSkeleton`'s own fallback stays `'x'` for
   direct callers; the user-facing default comes from here.
-- `drawAllOverlays(frameIdx, viewFrames?)` — main per-frame redraw across every
+- `noteOverlayZoomChange()` — every `VideoController`'s `callbacks.onZoomChange`
+  (both constructions, `pose/initialization.js` and `loading/session-loader.js`).
+  On the next animation frame (coalesced: one per frame however many wheel
+  events) it redraws the overlays of the views whose zoom is not the one their
+  overlay was drawn at (`view._overlayDrawnZoom`, set by `drawAllOverlays`),
+  through `drawAllOverlays(…, { views })`; nothing during playback. Names, node
+  radii and line widths are drawn for one zoom, and the wrapper's CSS transform
+  magnifies the canvas with the picture until this redraw: it was a 200 ms
+  debounce, so every wheel step showed names ~10 % off their size for ~215 ms.
+  Test: `tests/e2e/zoom-name-size-immediate.mjs`.
+- `drawAllOverlays(frameIdx, viewFrames?, opts?)` — `opts.views` (an array of
+  views) redraws only those views' overlays and skips the toolbar, legend,
+  info-panel and timeline refresh (for a redraw that changes no frame and no
+  selection). Main per-frame redraw across every
   DOCKED view (`isViewDocked`: a view whose pane is closed, or that another
   solo'd camera hides, has a detached overlay canvas and is skipped — docking it
   again creates a new canvas and redraws, so nothing stale shows; with no view
@@ -8205,8 +8584,8 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
     window no longer covers what the cell shows (`overlayPlanCovers`: a pan or
     zoom out past the margin, a box resize), one `drawAllOverlays` on the next
     animation frame (coalesced; not during playback, which redraws anyway). A
-    pan inside the margin costs nothing; a zoom IN is only magnified until the
-    existing 200 ms zoom redraw sharpens it, as before. The window's SIZE
+    pan inside the margin costs nothing; a zoom IN is redrawn at its new scale
+    before the same paint by `noteOverlayZoomChange`. The window's SIZE
     depends on the visible size only, so a pan never reallocates.
   Covered by `tests/e2e/zoom-overlay-budget.mjs` (§6-8: window size, pan /
   zoom-out redraw, on-screen node position rotated and panned) and
@@ -8333,6 +8712,8 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
   `getInstanceGroupsForFrame`, `triangulateAndReproject`,
   `reprojectStoredPoints3d`, `storeReprojectedInstances`.
 - `../pose/lazy-residency.js` — `dropDerivedReprojections`.
+- `./suggestions-panel.js` — `refreshSuggestionsPanel`, after each overlay
+  redraw (a no-op while the panel is off screen).
 - `../pose/pose-data.js` — `points3dNodeCount`, `isPoints3dFromFile`, `isPoints3dSmoothed`.
 - `./overlays.js` — `drawFrameOverlays`.
 - `./view-legend.js` — `syncViewLegends`.
@@ -8357,6 +8738,13 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
 - `./node-tooltip.js` — `syncNodeTooltipFrame`, first thing in
   `drawAllOverlays`: a node tooltip about another frame names a node that has
   moved out from under the pointer.
+- `./drag-magnifier.js` — `syncDragMagnifierFrame`, right after it: a drag
+  magnifier left up after a drag shows the old frame's video.
+
+**Node name boxes.** Each view's draw sets `view.nodeLabelHits =
+{frameIdx, entries}` and passes `entries` to `drawFrameOverlays` as
+`labelHits`, so `ui/interaction.js` can grab a node by its name
+(`ui/node-label-hits.js`).
 
 **Imported by.** `pose/triangulation.js`, `pose/tracker.js`,
 `pose/initialization.js`, `import-export/save-load.js`,
@@ -8420,7 +8808,8 @@ A **LEAF module**: it imports nothing.
 **Imported by** `ui/plane-definition.js` (which also re-exports it, so the name
 stays reachable at its original path) and `ui/plane-nodes-panel.js`;
 `ui/plane-angle.js` and `ui/origin-definition.js` reach it through the
-`ui/plane-definition.js` re-export.
+`ui/plane-definition.js` re-export; `ui/suggestions-panel.js` (Clear all's
+confirmation).
 
 ### ui/reproj-threshold-field.js
 
@@ -9515,10 +9904,12 @@ differ as soon as a node is shared.
 
 **Imports from project modules.** `./app-state.js` (`state`, `viewport3d`),
 `../import-export/save-load.js` (`setStatus`, `markDirty`),
-`../pose/origin-frame.js` (`buildOriginFrame`, `rebaseExtrinsics`),
-`../pose/pose-data.js` (`getPoint3d`, `hasPoint3d`, `Camera`),
-`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`),
-`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`), and
+`../pose/origin-frame.js` (`buildOriginFrame`, `rebaseExtrinsics`,
+`cageInOriginFrame`), `../pose/pose-data.js` (`getPoint3d`, `hasPoint3d`, `Camera`),
+`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`,
+`downloadText`), `../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`,
+`REBASED_CAGE_NAME`), `../pose/cage-mirrors.js` (`campyCageText`),
+`./view-frame-3d.js` (`activeViewFrame`), and
 **circularly** `./plane-definition.js` (`planeState`, `planeModel`, `getPlane`,
 `planePoints3d`, `planeNodeNameAt`, `syncPlanes3D`, `showPlaneDialog`) and
 `./origin-rebase.js` (`showSetCalibrationModal` — this module owns the button,
@@ -9566,12 +9957,21 @@ Zone", **collapsed** by default). Both appear and disappear with
   world is. Intrinsics, distortion, size and camera ORDER are untouched, and the
   rotation keeps the NOTATION it arrived in (3×3 for anipose-style, Rodrigues
   otherwise), so a diff shows the origin change and nothing else. Returns the
-  TOML string (what the e2e asserts on).
+  TOML string (what the e2e asserts on). A session with a campy cage also
+  downloads it in the same frame (`cageInOriginFrame`, `campyCageText`) as
+  `calibration-rebased.cage.json` (`REBASED_CAGE_NAME`), the file Set as New
+  Calibration writes: a folder loader pairs the re-based calibration only with
+  that cage, so without it the folder reopens with none. Test:
+  `tests/e2e/view-align-cage.mjs` §8 (byte-identical to Set as New
+  Calibration's two files).
 - **`Set as New Calibration`** → `ui/origin-rebase.js`, which writes
   `calibration-rebased.toml` (never over `calibration.toml`) AND re-bases every
   3D number in the project so the world becomes the defined origin. See that
   module's entry for the ordering that makes a cancel safe.
-- **`Reset to Calibration Origin`** goes through `confirmClearOrigin`, which raises `showPlaneDialog` first. `clearOrigin`
+- **`Reset to Calibration Origin`** goes through `confirmClearOrigin`, which raises `showPlaneDialog` first.
+  When the session has a campy cage and the view is aligned to it, the dialog
+  and `clearOrigin`'s status say the view goes back to the cage floor, which it
+  does (`activeViewFrame`). `clearOrigin`
   itself stays unguarded — the load path (`plane-metadata.js`) and the tests must
   reach it without a dialog; the confirmation is about an unrecoverable CLICK
   (nothing records which node and arrow were picked).
@@ -9625,6 +10025,26 @@ file is empty (`emptiedTargetNote`), that the file is now empty and how to get
 it back (Set as New Calibration / Export New Calibration again, or a backup),
 instead of only "the calibration was not written". Test:
 `tests/test-rebase-cancel-reports-emptied-file.mjs`.
+
+**A campy cage goes with it.** When the active session has a cage
+(`session.campyCage`), the plan moves it with the cameras, and the cage is
+written beside the new calibration as `calibration-rebased.cage.json`
+(`REBASED_CAGE_NAME`, `campyCageText`), the name `pickCalibrationFile` pairs
+with the re-based calibration; without it a reopened folder lost its cage (the
+3D view tipped off the floor, the outlines lost their mirrors). A save picker
+gives one file, so for such a session step 2 gets a FOLDER: the one the session
+was opened from (`session._recordingFolder`, kept by the folder loaders), whose
+read handle is asked for write access (`requestPermission`, one prompt, no
+picker; declining is a cancel), so both files land beside the calibration the
+loader reads; without it, `showDirectoryPicker` (mode readwrite, opening there
+or in the project's folder). Remembered per session in `calibFolders`. Both
+files are written by `writeInFolder`: all written before any is closed; on a
+failure every writable is aborted and a file it created removed, so no empty
+calibration is left to be picked. The confirmation says which of these happens,
+that earlier re-based files there are replaced, and that the browser's prompt
+defaults to Cancel (`cageWriteNote`, exported). A browser without a folder
+picker downloads both (`downloadText`) and the status says to put them in the
+session folder. A session without a cage gets the file picker as before.
 
 **The calibration file is never overwritten.** The re-based calibration goes to
 a NEW file, `calibration-rebased.toml` (`REBASED_CALIBRATION_NAME`) — not over
@@ -9788,8 +10208,10 @@ skeletons are built from `points3d`.
 **Imports from project modules.** `./progress-delta.js` (`noteProgress`, the
 lit stretch on the re-base bar), `./app-state.js` (`state`, `viewport3d`),
 `../import-export/save-load.js` (`setStatus`, `markDirty`, `quickSave`),
-`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`),
-`../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`),
+`../import-export/file-io.js` (`exportCalibrationTOML`, `downloadTOML`,
+`downloadText`), `../loading/calibration-pick.js` (`REBASED_CALIBRATION_NAME`,
+`REBASED_CAGE_NAME`), `../loading/folder-picker-start.js`
+(`projectFolderStart`), `../pose/cage-mirrors.js` (`campyCageText`),
 `../pose/origin-rebase.js` (`countRebaseTargets`, `subsetRebaseTally`,
 `planOriginRebase`, `applyOriginRebase`), `./rendering.js` (`drawAllOverlays`),
 `../pose/initialization.js` (`update3DViewport`), and
@@ -9808,6 +10230,13 @@ commit to a stand-in `FileSystemFileHandle` (headless Chromium rejects
 origin collapses, the file name and both warnings.
 `tests/e2e/origin-rebase-slp-diff.mjs` diffs every HDF5 dataset of `project.slp`
 across the re-base, with a negative control for a leftover `calibration.toml`.
+`tests/e2e/view-align-cage.mjs` §8: a session with a cage writes both files
+into the folder it was opened from after one permission prompt (declining
+writes nothing), else through one folder picker; the cage reads back as the
+moved one, a failed cage write leaves neither file and moves nothing, the
+reopened folder stands on the same floor; Export New Calibration's two
+downloads are byte-identical; a session without one writes only the
+calibration.
 
 ---
 
@@ -10067,7 +10496,9 @@ existing changes" checkable — `plane-definition.js` gains one import, one
 
 **Key exports.** `meshObjectState` (`{selectedObjectId}` — panel-local, NOT
 persisted), `getSelectedMeshObject()`, `meshObjectGeometry(obj)` (builds in the
-applied origin frame at scale 1, so reported numbers match the viewport),
+frame the 3D view shows, `activeShownFrame()`: the user's origin, else the
+session's cage floor, at scale 1, so reported numbers match the viewport and an
+open object's faces point up into the box; the export's status names the frame),
 `refreshMeshObjectsPanel()`, `createMeshObject(name)`, `deleteObject(obj)`,
 `setupMeshObjects()`.
 
@@ -10116,7 +10547,8 @@ conversion are `import-export/mesh-export.js`.
 **Imports from project modules.** `./plane-definition.js` — `planeModel`,
 `refreshPlanePanel`, `syncPlanes3D` (circular, and safe for the same reason the
 rest of this feature's cycles are: every use is inside a function body);
-`./origin-definition.js` — `originState`; `../pose/mesh-object-geometry.js`;
+`./view-frame-3d.js` — `activeShownFrame`, `shownFrameWords`; `./app-state.js` —
+`state`; `../pose/mesh-object-geometry.js`;
 `../import-export/save-load.js` — `setStatus`, `markDirty`;
 `../import-export/mesh-export.js` — `meshObjectToSTL`, `meshObjectToGLB`,
 `isExportable`, `meshFilenameStem`; `../import-export/file-io.js` —
@@ -10140,12 +10572,16 @@ for a selection); `tests/e2e/mesh-object-export.mjs` (the two export buttons).
 ### ui/seekbar-markers.js
 
 **Purpose.** Possible-ID-switch ticks on the transport seekbar (`#seekbarMarks`
-inside `#seekbar`), for the active session's ID Switches results.
+inside `#seekbar`), for the active session's ID Switches results; and the suggested
+frames' faint ticks (`#seekbarSuggestionMarks`, a layer under them), for
+`ui/suggested-frame-nav.js`.
 
-**Key exports.** `installSeekbarMarkers(layerEl, totalFrames)`;
+**Key exports.** `installSeekbarMarkers(layerEl, totalFrames, suggestionLayerEl)`;
 `setSeekbarSwitchMarkers(markers, totalFrames)` (`[]` clears) /
-`getSeekbarSwitchMarkers()`; `setSeekbarMarkerFrames(totalFrames)` (re-lays the
-ticks out only when the frame count changed — called from `updateSeekbarVisual`);
+`getSeekbarSwitchMarkers()`; `setSeekbarSuggestedFrames(frames, totalFrames)` (`[]`
+clears; a no-op when the frames and the frame count are the ones shown) /
+`getSeekbarSuggestedFrames()`; `setSeekbarMarkerFrames(totalFrames)` (re-lays both
+layers out only when the frame count changed — called from `updateSeekbarVisual`);
 `seekbarMarkerAt(frac, widthPx, tolPx = 5)` (the tick nearest the cursor; a change
 point beats a repeat); `describeSwitchMarker(m)` (the tooltip text).
 
@@ -10160,12 +10596,18 @@ mousedown/drag handlers (`ui/ui-wiring.js`) snap to a tick within 5 px, and the
 seekbar tooltip names it ("Frame 18,105 · 05:01.733 — possible ID switch: id_1 ↔
 id_2 (size score -1415)").
 
+**Suggested frames.** A 2 x 7 px violet tick per frame just above the track, at the
+same mapping. They never snap a click or name themselves in the tooltip: a ranked file
+can suggest so many frames that most of the bar would snap. Rebuilt only when the
+frames or the frame count change, never per repaint.
+
 **Imports from project modules.** None.
 
-**Imported by.** `ui/ui-wiring.js`, `ui/id-switch-modal.js`.
+**Imported by.** `ui/ui-wiring.js`, `ui/id-switch-modal.js`, `ui/suggested-frame-nav.js`.
 
 **Coverage.** `tests/e2e/size-switch-check.mjs` (ticks drawn, none on the
-timeline, hover text, click snaps to the tick's frame, reviewed dimming).
+timeline, hover text, click snaps to the tick's frame, reviewed dimming);
+`tests/e2e/suggested-frame-nav.mjs` (the suggested frames' ticks).
 
 ---
 
@@ -10472,6 +10914,8 @@ multi-video docking layout.
   module), hoist-safe because the only read is inside the view strip's click
   handler, which cannot run during module evaluation.
 - `./info-panel.js` — `updateInfoPanel`, `populateTimelineVisibility`.
+- `./suggestions-panel.js` — `refreshSuggestionsPanel`, when the focused pane
+  changes (the panel's "current video" follows it).
 - `./loading-progress-modal.js` — `getLoadingProgressModal` (`switchSession`'s
   "Loading videos" progress).
 - `./toolbar-menu-keys.js` — `wireMenuReturn`, for each pane's zoom badge.
@@ -10740,7 +11184,15 @@ usual — refusing would be wrong for a user who opted in; `fmtDuration`
 therefore reaches hours.
 
 Runs under its own cancellable progress dialog (Cancel / Esc -> "cancelled", no
-markers added): model download (first use), "Cropping and embedding N views:
+markers added). While it embeds, the check reports every frame and the dialog
+changes its text at most every `PROGRESS_TEXT_MS` (100 ms), and waits for a paint
+only when the page has not painted for `PAINT_GAP_MS` (50 ms; a frame callback
+loop, `paintWatchTick`, keeps the time). It used to wait for one every 5th frame,
+and the embedding loop starts no frame while it waits: a run from the cache spent
+nearly all its embedding in those waits (1.5 s on an Apple M2 Pro, 12.1 s on a
+Windows VM on an Intel Arc Pro B50; now 0.02 and 0.07-0.08 s). A run that embeds is
+model-bound and barely changes. The fit stage still waits for a paint per camera.
+Stages: model download (first use), "Cropping and embedding N views:
 frame i of n — about X min left", then "Learning what tells the animals apart
 (camera i of n)", with the overall percentage under the bar (embedding is its
 first 90%) and the ID Switches rows' playhead line (`.id-switch-phead`) at the
@@ -10750,10 +11202,12 @@ and a graph of both loads to their right (`hardware(cpu, gpu)` /
 - **The CPU line** (`formatEmbedCpu`): the share of ALL
   `navigator.hardwareConcurrency` cores the check kept busy over the last 5 s —
   `createLoadMeter` over (`cpuBusyMs()` + the fit's main-thread time) / cores.
-  The fit is timed HERE: it runs synchronously between `progress('fit', …)`
-  calls, so the time from the end of one callback's `yieldToPaint` to the start
-  of the next is fitting (`fitMs`; the first camera's interval is the wait for
-  the last embeddings and is not counted). `cpuBusyMs()` counts compute only
+  The fit runs on workers, one per camera (`fitViews: fitViewsOffThread`,
+  `pose/image-fit-pool.js`), each reporting its compute time, which is added to
+  `fitMs` as each camera is done. Without workers it runs here, synchronously
+  between `progress('fit', …)` calls, and is timed HERE: the time from the end of
+  one callback's `yieldToPaint` to the start of the next is fitting (the first
+  camera's interval is the wait for the last embeddings and is not counted). `cpuBusyMs()` counts compute only
   (no waits on the decoder, the GPU or the crop workers' read token), so on a
   GPU machine the line follows the OS's CPU reading for Chrome; video decoding
   is not in it, and its tooltip says so. Where the browser has the Compute
@@ -10885,6 +11339,7 @@ halves. On the 8-camera, 108,000-frame project no task of the check passes ~50 m
 `swapSingleCameraIdentities`, `singleCameraFixSwapsTracks`, `singleCameraCheckOptions`),
 `ui/frame-readout.js` (`formatFrameNumber`),
 `pose/size-check-pool.js` (`scoreSizeGridOffThread`),
+`pose/image-fit-pool.js` (`fitViewsOffThread`),
 `ui/image-embedder.js` (`createImageEmbedder`, `IMAGE_MODEL_MB`, `formatEmbedTiming`,
 `formatEmbedDevice`, `formatEmbedCpu`, `inputTensorToPixels`, `INPUT`, `setActiveImageModel`),
 `pose/image-prejudge.js` (`prejudgeFor`, `prejudgeSettings`, `PREJUDGE_DEFAULTS`,
@@ -11513,6 +11968,7 @@ against `cutCrop` itself within 0.04 px, at any rotation);
 `summarizeKeyframePlans(plans)`; WebNN: `hasWebNN()`, `loadWebNNModel(onStatus)`,
 `chooseBackend(trial)`, `WEBNN_BATCH`, `WEBNN_TRIAL_FRAMES`; crop helpers
 `cropGeometry` (also `pts`: every keypoint, for the overlay — cutCrop ignores it), `cutCrop`,
+`cropInsideFrame(g, w, h)` (whether every pixel cutCrop reads lies inside the frame; the crop worker cuts such crops from its copy),
 `convexHull`, `writeInputTensor`, `skeletonIndex(nodes)` (also `n`, the node count; Nose and TTI found regardless
 of case through `pose/id-switch-check.js` `findNode`, the body = every node
 `isTailNode` does not call tail),
@@ -11719,25 +12175,39 @@ bit-identical (asserted).
 **Messages.** IN `{id, image: VideoFrame|ImageBitmap (transferred), crops:
 [{g: cropGeometry, others: [hull]}], input}` — one camera view of one frame, `input`
 the active model's input side (default `BUILTIN_INPUT`); OUT `{id,
-tensors: [Float32Array(3 x input x input)], cpuMs}` (transferred, one per crop, in order) or
+tensors: [Float32Array(3 x input x input)], cpuMs, copied}` (transferred, one per crop, in order) or
 `{id, error, cpuMs}`. The worker owns the image and closes it. `cpuMs` is the job's
-compute (`createSyncTimer`: the cut under the token and the input writes), never its
+compute (`createSyncTimer`: the frame's read and copy, the cuts and the input writes), never its
 wait in the queue or for the token; the pool adds it to the CPU load's busy clock.
 
-**Read token.** Cutting is serialised across the pool; turning crops into model inputs
-is not. A job posts `{want: id}`, waits for the pool's `{grant: true}`, cuts all its
-crops, closes the frame and posts `{release: id}`. The pool (`createCropPool`) grants
-one worker at a time. Why: Chrome on an M2 Pro sometimes gave a worker ANOTHER
-picture's pixels when two workers drew hardware-decoded VideoFrames at once — whole
-frames, about one camera-frame per run of SLAP 145420 (11,345 crops), at a different
-place every run; never with one worker, never on the main thread, and more often
-the faster frames arrive (2026-10-28; in 4 of 9 runs with the faster decoding, 1 of 9
-before it). With the token, 8 + 4 runs gave the old code's crops bit for bit, at
-~315 crops/s (above the model's ~132 crops/s at the 224-px input, ~243 at 168). Cutting from a 1:1 canvas copy of the frame
-outside the token is NOT a substitute: the frame's border is drawn differently (hard
-vs anti-aliased edge), and for a software-made VideoFrame every pixel can differ.
+**Read token.** Reading a frame is serialised across the pool; cutting most crops and
+turning them into model inputs is not. A job posts `{want: id}`, waits for the pool's
+`{grant: true}`, reads the frame, closes it and posts `{release: id}`. The pool
+(`createCropPool`) grants one worker at a time. Why: Chrome on an M2 Pro sometimes gave a
+worker ANOTHER picture's pixels when two workers drew hardware-decoded VideoFrames at
+once — whole frames, about one camera-frame per run of SLAP 145420 (11,345 crops), at a
+different place every run; never with one worker, never on the main thread, and more
+often the faster frames arrive (2026-10-28; in 4 of 9 runs with the faster decoding, 1
+of 9 before it). With the token, 8 + 4 runs gave the old code's crops bit for bit.
 
-**Imports from project modules.** `ui/image-embedder.js` (`cutCrop`,
+**One copy per frame.** Under the token the worker draws the frame ONCE, 1:1, into its
+own full-size canvas (`copyFrame`, one per frame size, kept for the pool's life), and
+cuts from the frame itself only the crops reaching past its border
+(`cropInsideFrame`, ui/image-embedder.js); the crops inside it are cut from the copy
+after the token is handed back, in parallel. Each `cutCrop` from a hardware frame read
+the whole frame back, so the token was held once per crop: CD1 (8 cameras, 1280x1024
+HEVC, M2 Pro) one copy 3.4 ms vs 2.3 ms per crop; on an Intel Arc Pro B50 (Windows) the
+token was held 100% of a 5-mouse run, the check's limit. Pixels: from a copy, a crop
+reaching past the border differs along the frame's edge (hard vs anti-aliased edge, up
+to 128 grey levels) and for a software-made VideoFrame every pixel can differ, so the
+copy is trusted per KIND of frame (class, pixel format, size) only after its first
+`COPY_CHECK_JOBS` (3) jobs cut every inside crop both ways and matched; one mismatch and
+that kind is cut from the frame only, as before. The frame's pixels are what is kept
+while checking. A job with fewer than `COPY_MIN_CROPS` (2) inside crops makes no copy:
+one copy costs about 1.5 crops cut from the frame (M2 Pro 3.4 vs 2.3 ms, Arc 11.7 vs 7.5). Inside crops from a hardware frame matched on an M2 Pro (117 of 117);
+the reply's `copied` counts the crops that came from the copy.
+
+**Imports from project modules.** `ui/image-embedder.js` (`cutCrop`, `cropInsideFrame`,
 `writeInputTensor`, `CROP`, `BUILTIN_INPUT`; that module's static imports —
 `ui/app-state.js`, `pose/id-switch-check.js`, `pose/lazy-residency.js`,
 `ui/load-graph.js` — must stay worker-safe, which is why it imports
@@ -11960,9 +12430,15 @@ Keyboard Shortcuts panel — see the keyboard-shortcuts note in `CLAUDE.md`.
 **No storage (the command-line LUCID).** `useSettingsSnapshot(obj)` replaces the settings in effect with `obj` — the JSON stored under `SETTINGS_STORAGE_KEY` (`lucid.settings.v1`), read with the same checks and clamps — without persisting it; `null` = the defaults. Without `localStorage` the module loads its defaults (its read is in a try).
 
 **Catalog entries.** `{ id, label, category, binding, editable, dispatched }`.
+Two Navigation entries serve the Suggestions panel: `nextSuggestion` (`.`) and
+`prevSuggestion` (`,`), editable and dispatched (handlers wired in
+`ui/ui-wiring.js`; sleap-app's Space / Shift+Space is Play / Pause here). Two more,
+`prevSuggestedFrame` / `nextSuggestedFrame` (`Alt+Shift+ArrowLeft` / `ArrowRight`,
+editable and dispatched), step through the suggested FRAMES, every view at once, in the
+list's order (`ui/suggested-frame-nav.js`).
 `binding` is a "+"-joined accelerator (modifier tokens: `Mod` = Ctrl-or-Cmd,
 `Ctrl`, `Cmd`/`Meta`, `Shift`, `Alt`/`Option`/`Opt`; last token is the key) for
-dispatched entries, or a free-form display string (e.g. `← / →`, `1 – 9`) for
+dispatched entries, or a free-form display string (e.g. `← / →`, `Alt+1 – 9`) for
 fixed reference entries. `dispatched:true` → matched live and needs a runtime
 handler via `setHandler`; `dispatched:false` → handled by its own dedicated
 handler elsewhere and listed for reference only. The two **mouse gestures** on
@@ -13365,14 +13841,25 @@ chord); every other view is rotated to match, from the calibration
 (`pose/view-frame.js`) when it has a campy cage and View ▸ Align 3D View to
 Cage is on, else none (the calibration's own frame). The toggle is
 browser-local display taste (`localStorage.view3dAlignToCage`: `'off'` when
-turned off, absent when on; on when storage fails), never the `.slp`.
+turned off, absent when on; on when storage fails), never the `.slp`. Also the
+one rule for what is SHOWN (`shownFrameFor`): the user's origin (Set Origin,
+`originState.frame`) over the cage floor over the calibration's frame, as
+`Viewport3D.shownFrame` decides for the panel; every other place that draws
+or measures in 3D takes it from here.
 
 **Exports.** `alignToCageEnabled()`, `setAlignToCage(on)`,
-`viewFrameFor(session)`, `activeViewFrame()` (for `state.session`).
+`viewFrameFor(session)`, `activeViewFrame()` (for `state.session`);
+`shownFrameFor(session)`, `activeShownFrame()`; `applyShownFrames(vp,
+session)` (a second `Viewport3D` gets both frames); `shownFrameWords(session)`
+(status wording: on the cage floor / in the origin at "node" / in the
+calibration's frame).
 
-**Imports.** `./app-state.js`, `../pose/view-frame.js`. **Imported by.**
-`pose/initialization.js` (the panel's `getViewFrame`), `ui/ui-wiring.js` (the
-menu item), `ui/export-modals.js` (the 3D video's viewport). **Tests.**
+**Imports.** `./app-state.js`, `./plane-state.js` (`originState`),
+`../pose/view-frame.js`. **Imported by.** `pose/initialization.js` (the
+panel's `getViewFrame`), `ui/ui-wiring.js` (the menu item),
+`ui/export-modals.js` (the 3D video's viewport), `ui/overlay-export-modal.js`
+(its 3D pane), `ui/mesh-objects.js` (the frame objects are measured and
+exported in), `ui/origin-definition.js` (Reset's wording). **Tests.**
 `tests/e2e/view-align-cage.mjs`.
 
 ### ui/view-legend.js
@@ -13543,6 +14030,10 @@ drive a private timer-based stepper (`startNoVideoPlayback` /
 `stopNoVideoPlayback` / `toggleNoVideoPlayback`) that advances frames at
 `state.fps` over `[0, totalFrames-1]`, rendering each via `navigateToFrame` and
 stopping at the last frame; the step transport buttons/keys stop it first.
+Space toggles play/pause once per press: its auto-repeated keydowns
+(`e.repeat`) are ignored, with or without video, or a press held past the
+system's repeat delay plays and pauses at once (test:
+`tests/e2e/space-ignores-key-repeat.mjs`).
 
 The toolbar's Triangulate All picks its pass with `triangulateAllRoute` (`pose/triangulate-all-core.js`), which the command-line LUCID reads too.
 
@@ -13692,6 +14183,13 @@ environment file is too new, rather than triangulating from the readable cameras
   `setGridMode`, `updateVideoGridDisplay`, `showViewIndicator`. See
   **Single-view ("solo") mode** below.
 - Playback: `applyPlaybackRate`, `seekToLabeledFrame`.
+- **Previous / Next suggested frame** (`Alt+Shift+ArrowLeft` / `ArrowRight`,
+  catalog-dispatched `prevSuggestedFrame` / `nextSuggestedFrame`) call
+  `stepToSuggestedFrame` (`ui/suggested-frame-nav.js`) with the private
+  `jumpToSuggestedFrame`: it moves the timeline and seekbar on the same keystroke as the
+  labeled-frame jump, or draws the frame statically (`navigateToFrame`) in a video-less
+  project, then `selectSuggestionOnScreen` so the panel's Prev / Next go on from there.
+  That project's arrow handler steps no frame on those keys (`matchesBinding`).
 - View ▸ **Native Resolution (1:1)** (`menuNativeResolution`) and **`Shift+0`**
   (matched by `e.code === 'Digit0'` in the transport keydown handler, beside
   `+` / `-` / `0`, so only while real video is loaded) both call
@@ -13840,7 +14338,8 @@ would sit low in grid mode.
 `outlineBrush` (`B`, `toggleOutlineBrush`) from `./outline-brush.js`.
 
 **Imports from project modules.** Nearly every other module — see file
-header for the full list. Notable ones: `app-state.js`,
+header for the full list (`setHandler('nextSuggestion' / 'prevSuggestion')`
+call `stepSuggestionNav` from `suggestions-panel.js`). Notable ones: `app-state.js`,
 `timeline-controller.js`, `pose-data.js`, `triangulation.js`
 (incl. `evictLazyFrames`), `lazy-residency.js` (`LAZY_PLAYBACK_AHEAD`),
 `rendering.js`, `info-panel.js`, `save-load.js`, `slp-import.js`,
@@ -13866,7 +14365,9 @@ time / frame readout, written by `updateSeekbarVisual`, the inline frame editor
 and the FPS pill),
 `seekbar-markers.js` (`installSeekbarMarkers`, `seekbarMarkerAt`,
 `describeSwitchMarker`, `setSeekbarMarkerFrames` — the possible-ID-switch ticks:
-the scrub handlers and the tooltip snap to a tick within 5 px),
+the scrub handlers and the tooltip snap to a tick within 5 px; also handed
+`#seekbarSuggestionMarks`),
+`suggested-frame-nav.js` (`stepToSuggestedFrame`),
 `seekbar-ticks.js` (`installSeekbarTicks`, `refreshSeekbarTicks` — the time
 ruler under the seekbar; `updateSeekbarVisual` calls the refresh, a no-op
 unless the frame count or FPS changed),
@@ -14037,9 +14538,16 @@ shortcut is dispatched (`setHandler(id, fn)` + one `keydown` listener calling
 toggles (`u`/`p`/`r`/`e`, `v`, `g`, `t`, `n`, `i`, `\`, `?`, `Shift+G`,
 `Shift+U`, `f`), `Shift+T`, `Mod+Shift+T`, `Mod+Shift+I`, `Mod+I`, `Mod+,`,
 `Mod+O`. `Shift+G` calls the **same** `performGroupButtonAction()` as the
-toolbar Group button. The rest keep dedicated handlers and are **fixed**
-reference entries: `Mod+S` (works while typing), transport (`←/→`, `Space`,
-`Home`/`End`, `Opt+←/→`), `1–9` / `Shift+1–9`, zoom (`+`/`-`/`0`, `Shift+0`),
+toolbar Group button. Keys `1`–`9` and `` ` `` (`selectPose1`–`9`,
+`selectNextPose`, category Selection) pick a pose as in SLEAP 1.6.5, in the
+view under the pointer (`lastInteractedView` while `lastCursorPos` is set),
+else the solo view, else the active pane, else the first view
+(`poseKeyView`); a number past the last pose says so in the status bar. The
+rest keep dedicated handlers and are **fixed** reference entries: `Mod+S`
+(works while typing), transport (`←/→`, `Space`, `Home`/`End`, `Opt+←/→`),
+`Alt+1–9` (assign identity; read by `e.code`, since Option+digit types another
+character on a Mac; it was the bare digits until they went to picking poses) /
+`Shift+1–9` (assign track), zoom (`+`/`-`/`0`, `Shift+0`),
 `Shift+R`+rotate, `Delete` and the legacy `c` (`groupConfirmLegacy`, in
 `interaction.js`), and `Mod+J`/`Mod+Shift+J` (timeline-controller).
 `Enter`/`Escape` remain hard-coded modal-button cases.
@@ -14419,6 +14927,74 @@ Score / Node header).
 Coverage: `tests/e2e/info-tip.mjs` (incl. that the status bar is left untouched
 and that an element created after startup is served with no wiring),
 `tests/e2e/plane-section-info.mjs`.
+
+### ui/drag-magnifier.js
+
+**Purpose.** While a node is dragged, a zoomed inset in the view's top-right
+corner shows the VIDEO under it (not the overlay: the node's own marker is
+what hides the feature being labelled), with a crosshair where the node is,
+turned the way the view is turned. − / + step the zoom.
+
+**Key exports.** Pure: `magnifierTransform({px, py, cssPerVideo, zoom,
+rotationDeg, size, dpr})` (video px → the inset's backing px, the node in the
+centre, clockwise like CSS `rotate()`), `stepMagnifierZoom(zoom, dir)`
+(through `MAGNIFIER_ZOOM_STEPS` 1.5/2/3/4/6/8, clamped), `MAGNIFIER_DEFAULT_ZOOM`
+(2), `MAGNIFIER_LINGER_MS` (2500), `magnifierSide(w, h)` (45 % of the pane's
+smaller side, 96–270 CSS px: `MAGNIFIER_PANE_SHARE`, `MAGNIFIER_MIN_SIZE`,
+`MAGNIFIER_SIZE`), `MAGNIFIER_ZOOM_KEY`. DOM: `showDragMagnifier(view, point, {cssPerVideo,
+frameIdx, color, clientX, clientY})`, `releaseDragMagnifier(viewName)`,
+`hideDragMagnifiers()`, `syncDragMagnifierFrame(frameIdx)`, `magnifierZoom()`,
+`magnifierEnabled()`. Nothing runs at import, so Node loads it.
+
+**Rules.**
+- Pane chrome, like the legend: a child of the `.video-cell`, never inside
+  `.canvas-wrapper` (which `applyZoom` rotates), so it stays upright and one
+  size at every view zoom. The picture is drawn from `view.canvas` (whole
+  video box, the CSS brightness/contrast filter copied), unsmoothed.
+- Magnified relative to what is on screen (`cssPerVideo` from
+  `InteractionManager._displayToVideo`), so 2× is twice what the user sees at
+  any view zoom.
+- Shown from `_onDragMove` once a drag passes its dead zone (never on a plain
+  click), centred on the grabbed node read off the instance after it moved,
+  so a drag by the node's name shows the node, not the cursor; an Alt+drag
+  shows its pivot node. `_endDrag` calls `releaseDragMagnifier`: the inset
+  stays `MAGNIFIER_LINGER_MS` (test knob `__lucidMagnifierLingerMs`) so its
+  buttons can be clicked, longer while the pointer is on it. A frame change
+  hides a lingering one (`drawAllOverlays` → `syncDragMagnifierFrame`). One
+  inset at a time.
+- When the cursor comes within 24 px of it, it moves to the top-left corner
+  (`drag-magnifier-left`), so it never covers the node being placed.
+- **It must never block a click on the video.** The picture is
+  `pointer-events: none`; only the − / + bar takes the mouse, and it sits
+  along the inset's top edge, by the pane's other corner controls (at the
+  bottom edge it sat over plane nodes `define-plane-mode.mjs` presses right
+  after a drag). `InteractionManager.onMouseDown` hides a lingering inset
+  (`hideDragMagnifiers`); a new drag brings it back.
+- Display taste, browser-local: zoom in `localStorage`
+  (`lucidDragMagnifierZoom`), on/off as Visibility ▸ User ▸ "Magnifier while
+  dragging" (`visDragMagnifier`, in `visCheckIds`). Never in the `.slp`.
+
+**Imported by.** `ui/interaction.js` (`showDragMagnifier`,
+`releaseDragMagnifier`, `hideDragMagnifiers` on each press), `ui/rendering.js` (`syncDragMagnifierFrame`),
+`ui/ui-wiring.js` (`hideDragMagnifiers`, when the switch is turned off).
+Tests: `tests/test-drag-magnifier.mjs`, `tests/e2e/drag-magnifier.mjs`.
+
+### ui/node-label-hits.js
+
+**Purpose.** Where each node's name label was drawn, so a press on the name
+acts on the node, as SLEAP 1.6.5's `QtNodeLabel` does. Import-free and
+DOM-free.
+
+**Key exports.** `labelCornerOffsets(dx, dy, width, height, rad, scale, pad?)`
+(the box of a label drawn `left`/`bottom` at (dx, dy) canvas px in a frame
+rotated by `rad`, as 8 video-px offsets from its node), `pointInQuad(q, x, y)`
+(either winding, edges in, NaN never), `findLabelHit(entries, vx, vy,
+accept?)` (searched from the end, since later labels are drawn on top; reads
+each box off the node's CURRENT position, so a node moved since the draw
+still finds its label, and a node with no point has none).
+
+**Imported by.** `ui/overlays.js` (records), `ui/interaction.js` (hit tests).
+Tests: `tests/test-node-label-hits.mjs`, `tests/e2e/node-label-drag.mjs`.
 
 ### ui/node-tooltip.js
 
@@ -14994,8 +15570,8 @@ actually stops the corresponding rendering / data work.
 ### ui/panel-rail.js
 
 **Purpose.** The right-edge icon rail and the stack of collapsible panel
-sections it drives (Instances, Visibility, ID Switches, Videos, Cameras,
-Skeleton, Session, Memory); it also shows/hides the info panel. It replaced the
+sections it drives (Instances, Visibility, ID Switches, Outlines, Videos, Suggestions,
+Cameras, Skeleton, Session, Memory); it also shows/hides the info panel. It replaced the
 horizontal tab bar. Modelled on sleap-app's sidebar
 (`src/components/layout/AppShell.tsx` `Sidebar`; rules in `appStore.ts`
 `togglePanelOpen` / `openPanel` / `closePanel` / `toggleSectionCollapsed`) in
@@ -15068,7 +15644,8 @@ cycle.
 **Imported by.** `pose/initialization.js` (`setupPanelRail`),
 `ui/id-switch-modal.js` (`showPanelTab` in `openIdSwitchPanel`),
 `ui/plane-definition.js` (`setPanelRailLocked` in `setPanelPlaneMode`),
-`ui/memory-panel.js` (`onPanelRailChange`, `isPanelOnScreen`).
+`ui/memory-panel.js` (`onPanelRailChange`, `isPanelOnScreen`),
+`ui/suggestions-panel.js` (`onPanelRailChange`, `isPanelOnScreen`).
 
 **User-facing features.** The icon rail on the window's right edge and the
 collapsible panel sections. Covered by `tests/e2e/panel-rail.mjs`.
@@ -15079,7 +15656,7 @@ collapsible panel sections. Covered by `tests/e2e/panel-rail.mjs`.
 release sleap-app uses through `lucide-react`; ISC, notice in the file header
 and `lib/LICENSES.txt`). sleap-app's glyph wherever the panel matches:
 Instances = Users, Visibility = Eye (sleap-app's View panel), Videos = Film,
-Skeleton = Bone. Others: ID Switches = ArrowLeftRight (two opposing arrows),
+Skeleton = Bone, Suggestions = Lightbulb (sleap-app's glyph). Others: ID Switches = ArrowLeftRight (two opposing arrows),
 Cameras = Camera, Session = FolderTree, Memory = MemoryStick, plus PanelRightClose / PanelRightOpen
 and the section headers' ChevronDown / ChevronRight / X (sleap-app's).
 Inline strings: no fetch, so offline mode and the version stamp are unaffected.
@@ -15170,6 +15747,82 @@ above the ~4 GB cap.
 
 **User-facing features.** Memory panel. Tests: `tests/e2e/memory-panel.mjs`,
 `tests/test-memory-plot.mjs`, `tests/e2e/isolated-server.mjs`.
+
+### ui/suggestions-panel.js
+
+**Purpose.** The Suggestions panel (`#tabSuggestions`, right-edge rail, after
+Videos): frames suggested for labelling, per camera view. A port of sleap-app's
+Suggestions panel (count pill, method, Per video, On Generate Add / Replace,
+Target, Add labeled frames / Shuffle / Remove unlabeled, Limit to frame range,
+Generate, a table, Add current frame / Remove / Clear all, Prev / Next with
+"x/N labeled (%)"), changed for multi-camera sessions: Target is "All videos in
+session" or "Current video <camera>" (the focused view,
+`interactionManager.lastInteractedView`), and the table is grouped by view in
+collapsible groups (header: camera, labeled count and bar), the focused view's
+group first, tagged "current" and opened by itself; Prev / Next walk the groups
+in that order and open the one they land in. Table columns include a Labeled
+mark (`frameUserCountInView`) and a Score (mean score of the predicted
+instances in that view-frame, resident or `SioLazyLoader.instanceScore`).
+Frame numbers are 1-based. The list is the active session's
+`Session.suggestions`; every edit calls `markDirty()`; Clear all confirms
+through `showPlaneDialog`.
+
+It works only while on screen (`isPanelOnScreen`); the info panel is its one
+scroller. Seeking and focusing a view are handed in by `setupSuggestionsPanel`.
+
+**Key exports.** `setupSuggestionsPanel({ seekToFrame, focusView })`,
+`refreshSuggestionsPanel(opts)` (repaint; no-op off screen), `stepSuggestionNav(delta)`
+(the `nextSuggestion` / `prevSuggestion` hot keys, `.` / `,`), `currentViewName()`,
+`selectSuggestionOnScreen(frameIdx)` (after Previous / Next suggested frame: selects the
+focused view's row on that frame, or none, so Prev / Next go on from there).
+Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks`
+(`ui/suggested-frame-nav.js`), so the seekbar's ticks follow it.
+
+**Imports from project modules.** `ui/app-state.js` (`state`,
+`interactionManager`), `ui/panel-rail.js` (`isPanelOnScreen`,
+`onPanelRailChange`), `import-export/save-load.js` (`setStatus`, `markDirty`),
+`ui/frame-readout.js` (`formatFrameNumber`), `ui/frame-counters.js`
+(`frameUserCountInView`), `ui/plane-dialog.js` (`showPlaneDialog`),
+`pose/suggestions.js` (generation, edit, grouping and step helpers),
+`ui/suggested-frame-nav.js` (`refreshSuggestedFrameMarks`).
+
+**Imported by.** `pose/initialization.js` (`setupSuggestionsPanel`),
+`ui/rendering.js` and `ui/sessions-panes.js` (`refreshSuggestionsPanel`),
+`ui/ui-wiring.js` (`stepSuggestionNav`, `selectSuggestionOnScreen`).
+
+**User-facing features.** Suggestions panel and the Next / Previous suggestion
+shortcuts. Tests: `tests/e2e/suggestions-panel.mjs`, `tests/test-suggestions.mjs`.
+
+### ui/suggested-frame-nav.js
+
+**Purpose.** Previous / Next suggested frame (Opt+Shift+← / →, `prevSuggestedFrame` /
+`nextSuggestedFrame` in `ACTION_CATALOG`): steps through the frames the active session's
+suggestions name, every view at once, in the list's order (`pose/suggested-frames.js`
+over `Session.suggestions`), and keeps their ticks on the seekbar. The status line says
+"Suggestion k of n: frame F" (F as the frame readout shows it), or why it did not move
+("No next suggestion: n of n is the last", "No suggested frames in this session"). A
+suggestion on a frame the session cannot show (at or past `state.totalFrames`: no video
+loaded, or a shorter one) is named in a warning and not landed on, since a seek there
+would clamp to another frame. Off in Define Planes, as the panel's Prev / Next. Nothing
+is saved: the suggestion last stepped to is remembered per session in a `WeakMap`.
+
+**Key exports.**
+- `suggestedFramesOf(session)` — `suggestedFrameOrder(session.suggestions, its camera names)`.
+- `stepToSuggestedFrame(direction, goTo)` — the shortcut handlers' body (`goTo` is
+  `ui/ui-wiring.js`'s `jumpToSuggestedFrame`); returns `{index, frame}` or null.
+- `refreshSuggestedFrameMarks()` — ticks the active session's frames
+  (`setSeekbarSuggestedFrames`; a no-op when unchanged). Called from `updateInfoPanel`
+  before its collapsed-panel return (a load, a session switch, a closed project) and
+  from the panel's `setSuggestions` (every edit), never per repaint.
+
+**Imports.** `./app-state.js`, `../import-export/save-load.js` (`setStatus`),
+`../pose/suggested-frames.js`, `./frame-readout.js` (`formatFrameNumber`),
+`./seekbar-markers.js` (`setSeekbarSuggestedFrames`), `./plane-definition.js`
+(`isPlaneModeActive`).
+
+**Imported by.** `ui/ui-wiring.js`, `ui/info-panel.js`, `ui/suggestions-panel.js`.
+
+**Tests.** `tests/e2e/suggested-frame-nav.mjs`.
 
 ### ui/memory-plot.js
 
@@ -15434,6 +16087,9 @@ TDZ for whichever side initializes second.
 - `REBASED_CALIBRATION_NAME` — `'calibration-rebased.toml'`, the file BOTH
   origin actions write (byte-identical TOML for a given origin). Deliberately not
   `calibration.toml`: that one is usually shared with tools outside LUCID.
+- `REBASED_CAGE_NAME` — `'calibration-rebased.cage.json'` (the stem of
+  `REBASED_CALIBRATION_NAME` + `.cage.json`): the moved campy cage Set as New
+  Calibration writes beside it, so `pickCalibrationFile` pairs them.
 - `pickCalibrationFile(matches)` → `{file, ambiguous, cage}`. Prefers
   `REBASED_CALIBRATION_NAME` (case-insensitively), else the lexicographically
   first match, so the choice is DETERMINISTIC across loads of the same folder.
@@ -15442,8 +16098,9 @@ TDZ for whichever side initializes second.
   A campy cage (`*.cage.json`, campy's `campy-cage`) matches `*calib*.json` and
   sorts before `calibration.toml`, so it used to be loaded AS the calibration
   (no cameras); it is never a candidate, and the picked file's own cage
-  (`<its name without extension>.cage.json`) comes back as `cage` (none for a
-  re-based calibration: the original's cage is in another frame).
+  (`<its name without extension>.cage.json`) comes back as `cage` (a re-based
+  calibration takes `REBASED_CAGE_NAME`, never the original's cage, which is in
+  another frame).
   A macOS AppleDouble sidecar (`._calibration.toml`, written beside files on
   exFAT/FAT drives and SMB shares) sorts first too and parses to no cameras: it
   is dropped before anything else, so it is no candidate, no cage, and not in
@@ -15638,8 +16295,7 @@ this decision is pure and worth pinning in Node.
   never dropped.
 - `matchVideoToCamera(file, cameraNames, refBaseByCam)` — the camera a video
   belongs to, by parent directory, then the camera name as the whole stem, then
-  ANYWHERE in the stem (cameras named after videos can sit inside each other:
-  `clip10.mp4` is camera `clip10`, not `clip1`), then the filename the project
+  the camera the stem names best (`bestCameraName`), then the filename the project
   references for that camera. Case-insensitive;
   null when nothing matches. Used both to assign a camera and, in the same load,
   as the group key above — matching twice with two rules is how a video gets
@@ -15650,8 +16306,13 @@ this decision is pure and worth pinning in Node.
   name (campy's `<camera>/0.mp4`). Signals, strongest first: folder = camera
   name; folder + name = the referenced path's; stem = camera name; the
   referenced file name when only one picked video has it; camera name in the
-  stem; the referenced stem in only one video's stem. A `-calibration` stem
+  stem (stronger `cameraNameScore` first); the referenced stem in only one
+  video's stem. A `-calibration` stem
   loses a tie. A video with no signal is `unused` — never bound by elimination.
+- `cameraNameScore(text, cam)` / `bestCameraName(text, cameraNames)` — a camera
+  name in a stem: exact, then a whole word, then touching a letter or digit, then
+  inside a word, then the longer name, so `backL-1.mp4` is camera backL's, not
+  back's, in any camera order. Also the single-SLP folder loader's rule.
 - `isFolderPick(files)` (a relative path with a folder in it),
   `isVideoFileName(name)`, `FOLDER_VIDEO_EXTENSIONS`.
 
@@ -15921,7 +16582,8 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   `applyOverlayPlan` (`ui/rendering.js`) sizes and places: it calls
   `noteOverlayViewTransform(view)` instead, which redraws (re-plans) the window
   only when the box changed. The controller is built with
-  `onViewTransform: noteOverlayViewTransform` (also in `pose/initialization.js`).
+  `onViewTransform: noteOverlayViewTransform` and `onZoomChange:
+  noteOverlayZoomChange` (both also in `pose/initialization.js`).
   `reapplyAllZoom()` runs `videoController.reapplyZoom` on every view — after
   `fitCanvasesToCells` in `cellResizeObserver`, and on a devicePixelRatio change
   via a module-level `matchMedia('(resolution: Ndppx)')` watcher (re-armed each
@@ -15961,8 +16623,10 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   provenance (`adoptProvenanceCage`) wins, and the file is not read.
   `handleLoadProjectSlpLazy` calls `adoptProvenanceCage` itself. Animal outlines use its walls and floor as mirrors,
   and the 3D view stands on its floor (`ui/view-frame-3d.js`).
-  `handleLoadCalibration` drops it when it replaces the session's cameras (it
-  was measured in the old calibration's frame).
+  `handleLoadCalibration` keeps it when the new cameras are the old ones, moves
+  it when they are the old ones moved together, and otherwise drops it (it was
+  measured in the old calibration's frame) and says why on the status
+  (`moveCageWithCameras`).
 - **campy recordings** (`loading/campy-session.js`):
   `adoptCampyRecording(session, files, {record, calibFile, calibrationNames})`
   reads a picked folder's session.json (+ campy-live's manifests) onto
@@ -16297,7 +16961,8 @@ calibration. Test: `tests/e2e/nocalib-folder-save-reopen.mjs`.
   `keepUnopenedSessionsOfRead` and `seatMembersOnOpenVideos` on the folder loader's eager
   read, `session.unopenedSessions`, the status sentence),
 - `../import-export/kept-suggestions.js` (`keepSuggestions`: the single-`.slp` and
-  per-camera folder loaders keep a file's suggestions),
+  per-camera folder loaders keep a file's suggestions; `adoptLazySuggestions`: the lazy
+  project reopen puts those on its cameras into the Suggestions panel),
 - `./calibration-pick.js` (`REBASED_CALIBRATION_NAME`, `pickCalibrationFile`,
   `calibrationReadNote`: a present calibration file with no cameras goes on the final status),
   `./folder-picker-start.js` (`projectFolderStart`),
@@ -16707,7 +17372,11 @@ called duck-typed from `pose/lazy-residency.js`, `predictedPointScore` from
 `Session.predictedNodeScore` and `predictedPointScorer` from
 `Session.predictedNodeScorer` (`pose/pose-data.js`), `hiddenCameras` from
 `pose/triangulation.js` (`lazyCamerasMissingFrom`) and
-`import-export/slp-streaming-write.js`.
+`import-export/slp-streaming-write.js`. `instanceScore(camName,
+instanceRow)` returns the model's score for one predicted store row (the
+`instanceRow` `forEachInstanceRow` hands out; NaN for a user row or one with no
+score), called by `ui/suggestions-panel.js` for the Score column of a frame that
+is not resident.
 
 **User-facing features.** Lets a session folder of large multi-camera prediction
 `.slp` files — and a large saved project `.slp` (Load Project) — load and render
@@ -17173,8 +17842,12 @@ hence the slices. DOM-free and import-free (Node tests load it).
   `globalThis.__lucidVideoCountSliceFrames` (tests) makes each step count
   exactly that many frames.
 - `videoTableCounts(session)`: the whole count at once.
+- `compactCount(n)`: the table's short count — exact below 1,000, then `k`
+  with one decimal below 100k (`98.8k`, `12k` not `12.0k`), whole `k` below a
+  million (`108k`), then `M`/`B` the same way; rounding into the next unit moves
+  to it (`1M`, never `1000k`); at most 5 characters; NaN/negative → `-`.
 
-**Imported by.** `ui/info-panel.js` (`countVideosInSlices`).
+**Imported by.** `ui/info-panel.js` (`countVideosInSlices`, `setCountCell`).
 
 **Test.** `tests/test-video-table-counts.mjs` (random eager and lazy sessions
 against the old per-camera loops; any slice size gives the one-shot result).
@@ -17525,6 +18198,109 @@ as with no fix; held back-steps showed no clear difference:
   back-steps, up to 500 ms. Paused stepping itself never waits on it.
 Test: `tests/e2e/playback-resume-keeps-hw-decoders.mjs`.
 
+**Stepping decoders are reused (`STEP_DECODER_PARK_MS`, `stepDecoderReuseStats`).**
+Every jump, drag position and back-step chunk opens a new mediabunny stream,
+and each one used to make a new WebCodecs `VideoDecoder` and close its old one
+(~11 a second per user while dragging). Chrome counts a closed decoder's
+hardware slot as taken until its GPU process tears it down, the later the
+busier, so with the budget kept a new decoder was still refused ("too many
+decoders in use": H.264, HEVC) or, for AV1 on Linux, given software dav1d
+with no error. Measured on an EVO-X2 (3 users x 8 AV1 cameras, random seeking,
+`tests/e2e/_diag-step-decoder-count.mjs`): LUC3D's count always equalled the
+open decoders, yet a decoder made while the page's open plus recently closed
+(500 ms) stepping decoders were 0-7 was never in software; at 16 or more, 38 %
+were (21-366 per user). Now the gate builds mediabunny's wrapper around a
+stand-in (`makePooledDecoderClass`): when its stream closes, the real decoder
+is `reset()` and parked for `STEP_DECODER_PARK_MS` (3 s), and the next stream
+configures a parked one (its camera's first, else any: `configure()` takes any
+config) instead of making one. A parked decoder is still an open stepping
+decoder (a `trackStepDecoder` entry): it counts against the budget, room-making
+closes it first (`freeStepDecoderSlot`), and Play's claim closes it (under a
+claim nothing is parked). A failed decoder is never parked. Handing a decoder
+on notes no close for `stepDecodersFreed` (`_lucidKept`). Same EVO-X2 run:
+0 stepping decoders in software for every user (24-330 with reuse off), 43-163
+decoders made per user instead of 223-1,042. Arc B50 VM, HEVC, same run: 5-8
+"too many decoders" refusals per user instead of 29-679.
+`window.LUCID_STEP_DECODER_REUSE = false` turns it off. Test: `tests/e2e/step-decoder-reuse.mjs`.
+
+**mediabunny's wrapper class is learnt once for the page, with no WebCodecs decoder (`stepWrapper`, `probeStepWrapper`).**
+The gate builds stepping decoders with mediabunny's VideoDecoderWrapper class,
+which is not exported. It used to be learnt from each camera's first decoder,
+which mediabunny's own `_createDecoder` made: a plain decoder, never parked. So
+the first jump or drag after a project opened closed all 8 and made 8 new ones
+within ~300 ms; on the Arc B50 VM (3 users x 8 HEVC cameras) that is where most
+of the refusals per user above came from (decoders the gate made minus pooled
+ones = 8 on every page). Now `_createDecoder` is asked once per page with a
+tagged copy of a track's config, which only `StepWrapperProbe` (a registered
+mediabunny `CustomVideoDecoder` that decodes nothing) supports, so mediabunny
+builds its wrapper around that and no WebCodecs decoder is made. If the probe
+fails (a mediabunny bump), the page's first decoder is a plain one, as before.
+While the class is being learnt (`stepWrapperLearning`) other cameras wait for
+it, at most `STEP_BUDGET_WAIT_MS`. A class of another arity is never used
+(`stepWrapperUnknown`). `stepWrapperState()` → `{ learnt, probes, unknown }`
+(tests). Test: `tests/e2e/step-decoder-reuse.mjs` §4.
+
+**A refused decoder waits and asks again (`noteDecoderRefusal`, `REFUSAL_HOLD_MS`, `REFUSAL_RETRY_MS`).**
+Chrome refuses a WebCodecs decoder when its hardware slots are full ("Decoder
+initialization failed, too many decoders in use"; HEVC on Linux has no software
+decoder). A refused decoder is closed by its error, so it is never parked and
+its camera has nothing left to reuse. Each fallback asked for another slot at
+once: the step cursor's failure decoded the frame alone (`be.getFrame`, a new
+decoder), and that failure seeked the camera's `<video>` (getFrame's HTML5 path;
+previews loaded their own `<video>`), which takes a decoder too and is not
+frame-accurate. So that camera asked for a new decoder at every step, at the
+limit. Arc B50 VM, 3 users x 8 HEVC cameras, 90 s of random actions
+(`tests/e2e/_diag-step-decoder-count.mjs` with Chrome's media log): on main,
+users in this state went on for the rest of the run (107-490 refusals,
+49-139 `<video>` fallbacks, their `<video>`s suspended 2-10 times against
+9-25 for the others). Now the gate's error handler notes a refusal
+(`isDecoderRefusal`): it closes the oldest parked decoder and holds every new
+stepping decoder on the page off for `REFUSAL_HOLD_MS` (250 ms), doubled at each
+refusal in a row up to `REFUSAL_HOLD_MAX_MS` (1 s); a frame that decodes ends
+the streak. The step cursor and back-step chunk rethrow a refusal, and
+`getFrame` asks WebCodecs again after the hold (`_mbGetFrameAskingAgain`, as
+the same step) for up to `REFUSAL_RETRY_MS` (3 s), and only then seeks the
+`<video>`, so a frame is always shown. `getFrame(frame, { stillWanted })`:
+`seekToFrame` passes whether nothing newer has come (a seek, a scrub target,
+playback or a pending resume); once it is false the step stops asking and
+rejects with `lucidSuperseded`, and that seek paints nothing: no view's
+picture and no poses, since what took over paints (painting the rest would
+leave that view's older picture under the newer poses). If what took over
+went away without painting, it asks again for the current frame. A refused preview
+(`peekFrame`) returns null. `window.LUCID_REFUSAL_HOLD_MS` /
+`LUCID_REFUSAL_RETRY_MS` override them. `decoderRefusalStats()` →
+`{ refused, retried, html5, superseded, streak }` (tests, benches).
+Measured, same VM and run, 15 users per build, alternating rounds: main 4 users
+over 50 refusals (59-359), median 22, 471 `<video>` fallbacks; main with this
+0 over 50 (at most 8), median 4, 0 fallbacks; with the wrapper probe too, at most
+5, median 0, 0 fallbacks. Play, then Pause 30-500 ms later, then steps at once
+(115 times per user): `<video>` fallbacks after a refusal 89 → at most 2, most
+refusals per user 43 → 24. Step latency on a Mac (8 HEVC cameras, no refusals,
+a loaded machine, 4-8 steps per row): inconclusive, 30 steps back held 424/354
+→ 449/441 ms, other rows within run-to-run spread. Where refusals happen (the
+B50, Play then Pause then steps, waiting for each burst's frame; 15 users per
+build): time from the burst's last key to its frame painted p50 1,016 → 1,024
+ms, p90 1,942 → 1,884 ms, max 3,026 → 2,863 ms; refusals per user 54 → 0
+(median), `<video>` fallbacks 215 → 0. Test: `tests/e2e/step-decoder-refusal.mjs`.
+
+**A stepping decoder's job (`openStepStream`, `stepGateStats`).** mediabunny
+asks for its decoder synchronously inside `samples()` / `getSample()`, so the
+gate reads the job it is for (step stream, back-step chunk, prefetch, preview)
+before its first await. A job cancelled while its request waits for a slot (the
+step stream moved on, a prefetch was cancelled) makes no decoder. An optional
+job (`peekFrame`'s previews), which no step waits on, waits for a slot however
+long it takes and never opens past the budget after `STEP_BUDGET_WAIT_MS`:
+before, with slow decoding, previews opened past the budget behind 8 jump
+streams (9 open, budget 8). The back-step prefetch is not optional: made
+optional, 30 held back-steps with decoding slowed took 16.4 s instead of 13.9 s
+(`playback-resume-keeps-hw-decoders.mjs`, cycle 1). Room-making cancels only a
+prefetch that holds a decoder.
+A stream that fails closes its decoder (`openStepStream`, through `job.dec`):
+mediabunny 1.30 closes a stream's decoder only when the stream ends, so a failed
+packet read (a file gone, a share dropped) left it open, counted against the
+budget until Play. Test: `tests/e2e/video-file-gone.mjs` part 1 (11 left counted on
+main once stepping stops, 0 now).
+
 **Callers must coalesce rapid single-frame steps via `scrubToFrame`, never
 call `seekToFrame` directly for repeatable user input.** With backend calls
 serialized (`_mbSeekLock`), uncoalesced rapid presses queue FULLY IN ORDER, so
@@ -17739,7 +18515,7 @@ How it behaves:
 - `STEP_CURSOR_IDLE_MS` (3000) — idle time before a paused-stepping stream closes.
 - `STEP_BACK_CHUNK` (24) — frames decoded and cached per backward step.
 - `STEP_BACK_WARM_MS` (250) — pause after landing on a frame before warming the chunk behind it.
-- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500).
+- `claimPlaybackDecoders()` → release function — hold stepping decoders off while a `<video>` takes its decoder (above); `PLAYBACK_CLAIM_MAX_MS` (10000) — longest a claim lasts. `openStepDecoderCount()`, `playbackClaimOpen()` — for tests and benches. `stepDecoderBudget()` → most stepping decoders open at once (above); `stepDecodersFreed()` → promise, or null when no wait (above); `HW_DECODER_SLOTS` (16), `STEP_BUDGET_WAIT_MS` (2000), `DECODER_FREE_MS` (500); `STEP_DECODER_PARK_MS` (3000); `stepDecoderReuseStats()` → `{ made, reused, parked }`, `stepWrapperState()` → `{ learnt, probes, unknown }` and `stepGateStats()` → `{ made, dropped, openedAnyway, openedAnywayCancelled }` — for tests and benches (above); `REFUSAL_HOLD_MS` (250), `REFUSAL_HOLD_MAX_MS` (1000), `REFUSAL_RETRY_MS` (3000), `isDecoderRefusal(e)`, `decoderRefusalStats()` → `{ refused, retried, html5, superseded, streak }` (above).
 - `VF_JUDGE_WINDOW_MS` (2000) — longest a playback's VideoFrame-timestamp judgement stays open before a still or trailing timestamp counts as unusable (`window.LUCID_VF_JUDGE_MS`).
 - `snapZoomToNative(oldScale, newScale, nativeScale)` → `{scale, snapped}` — the
   pure snap rule. `NATIVE_SNAP_TOL` (0.02), `NATIVE_SNAP_HOLD_MS` (250).
@@ -17769,7 +18545,7 @@ How it behaves:
   being readable, when a frame or Play runs into that again, and when it can be read
   again (see "A video file that has gone away"). One listener: `ui/video-read-status.js`.
 - `OnDemandVideoDecoder` — class. Selected methods: `init(source)`, `fileUnreadable`,
-  `getFrame(frameIndex)` (mediabunny: via `_mbGetFrame`),
+  `getFrame(frameIndex, opts)` (mediabunny: via `_mbGetFrameAskingAgain` → `_mbGetFrame`; `opts.stillWanted`: see "A refused decoder waits and asks again"),
   `peekFrame(frameIndex, width)` (a caller-owned copy scaled to `width`, for the
   seekbar's hover thumbnail, `ui/seekbar-preview.js` — it touches NOTHING
   playback or stepping uses: no `_mbSeekLock`, step cursor, back-prefetch,
@@ -17872,7 +18648,22 @@ How it behaves:
   while not laid out), `setNativeResolution(on)`, `toggleNativeResolution()`,
   `nativeResolutionActive()`, `zoomPercent(view)` (% of 1:1, or null),
   `setZoomPercent(view, pct)` (the badge presets), `reapplyZoom`,
-  `resetAllZoom`, `setupZoomHandlers`, `visibleBoxRect(view)` (the part of the
+  `resetAllZoom`, `setupZoomHandlers` (wheel zoom, middle-drag pan, box zoom,
+  and Alt+double-click: THAT view's zoom resets after a left double-click with
+  exactly Alt held (`isAltDoubleClick`), anywhere on the picture or its
+  letterbox margin but not the cell's chrome, as in SLEAP 1.6.5's
+  `mouseDoubleClickEvent`. A capture-phase `mousedown` on the cell marks the
+  second press (`view._altDoublePress`, and `e._viewZoomReset` so the overlay's
+  empty-space double-click does not reset too) and lets it through, so the pose
+  under the pointer still gets its double-click where it is drawn; the reset
+  itself waits for the cell's `dblclick`, after the release, because an
+  Alt+press on a user pose or a plane node starts a whole-pose drag stored in
+  video pixels, which a zoom change mid-drag would carry off. A second press
+  whose pointer got `ALT_DOUBLE_SLOP` (3 CSS px, the drag deadzone of
+  `ui/interaction.js`) or more from where it went down, at any moment (a
+  capture-phase `mousemove` on window, ahead of the drag's own, which stops
+  propagation), was a drag and resets nothing. Test: `tests/e2e/alt-double-click-zoom-reset.mjs`),
+  `visibleBoxRect(view)` (the part of the
   canvas box the cell shows, `{x0, y0, x1, y1}` in box CSS px: `_boxPointAt`
   of the cell's corners, rotation included; null without zoom state or layout —
   what `ui/rendering.js` sizes the overlay window to). `applyZoom` ends in the
@@ -18584,8 +19375,10 @@ load's status sentence).
 ### import-export/kept-suggestions.js
 
 **Purpose.** A `.slp`'s suggestions (`suggestions_json`, SLEAP's frames to label next)
-through a save. LUC3D has no screen for them, so a save only leaves them alone: each on
-its own video and frame, in the file's order, its group as the file holds it. The
+through a save: each on its own video and frame, in the file's order, its group as the
+file holds it. Those on one of a session's cameras are the Suggestions panel's
+(`session.suggestions`): the save writes the panel's list in their place (edits, removals
+and new rows included; a new row, with no `order`, after the file's, in list order). The
 vendored `writeSuggestions` finds a suggestion's video in the header by object and writes
 -1 for one the header lacks, which Python reads as the LAST video: the wrong video, with
 no error. The header holds fresh objects, so a suggestion is never handed along as read.
@@ -18593,10 +19386,14 @@ no error. The header holds fresh objects, so a suggestion is never handed along 
 Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`), so it loads without the page (the command-line LUCID uses it).
 
 **Key exports.**
-- `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` onto
-  `session.keptSuggestions` of the sessions in `opened`
-  (`[{session, cameraByVideo}]`), each row with the camera whose video it is on. The
-  first session holds a suggestion on a video none of them reads, as kept poses are.
+- `keepSuggestions(slpData, opened)` — eager load: `slpData.suggestions` of the sessions
+  in `opened` (`[{session, cameraByVideo}]`): one on a camera's video into that session's
+  `suggestions` (the panel's list, with `order` and `video`, as the file lists them, a repeat included), any other
+  onto `keptSuggestions`. Marks each session `fileSuggestionsAdopted`. The first session
+  holds a suggestion on a video none of them reads, as kept poses are.
+- `adoptLazySuggestions(session)` — lazy load (`handleLoadProjectSlpLazy`, once
+  `session.lazyLoader` is set): the reader's suggestions on the session's cameras into
+  its `suggestions` (`order` -1, `seq` = place in the reader). The rest are read at save.
   Every eager loader calls it: `handleLoadSlpFile`, `handleAddSlp`,
   `handleLoadSessionFolderSingleSlp`, `handleLoadSessionFolderPerCamera`.
 - `suggestionsForSave(session, listed)` — both writers (`buildSlpBytes`,
@@ -18608,12 +19405,14 @@ Reads sleap-io.js from `globalThis.SleapIO` (the page's `window.SleapIO`), so it
   else on the entry of the kept poses on that video (`placedVideos`, by the read's record,
   never an id), else on its own place. So a camera that is gone leaves its suggestions on
   the video the file named. A lazy session's rows are read from its reader's `Labels` at
-  save, by the rule `SioLazyLoader` reads a camera's video by. No group or a null one is
+  save, by the rule `SioLazyLoader` reads a camera's video by; its rows on a camera are
+  left to the panel's list once the session adopted them, else kept unless the list has
+  the same (camera, frame). No group or a null one is
   written as 0, what Python reads a missing one as.
 - `suggestionsInFileOrder(entries)` — those frames, kept rows in the order their files
   held them, a lazy session's first, in session order.
 - `moveKeptSuggestions(fromSession, toSession, cameraName)` — a video moved to another
-  session takes its suggestions along.
+  session takes its suggestions along, the panel's included.
 
 Nothing is written to `metadata.lucid`, and a file with no suggestions saves
 byte-identically. Exports (per session, by camera) and the JSON project format have no
@@ -18628,6 +19427,33 @@ suggestions.
 
 **Tests.** `tests/e2e/eager-save-keeps-suggestions.mjs`,
 `tests/e2e/lazy-save-keeps-suggestions.mjs`.
+
+### import-export/image-list-video.js
+
+**Purpose.** A `.slp` video that is a list of separate image files (SLEAP's
+`ImageVideo`: its file name is the list, as when the frames to label were exported as
+images). LUC3D reads videos and images embedded in a `.slp`, not image files, so such a
+video gets no view. `handleLoadSlpFile` does not ask for a video folder for it (the
+prompt keeps only video files, so no answer could help) and its final status says why
+there are no images; a save writes the video back as the same list, so SLEAP still
+finds every image. Before this, a save wrote the list's first image as the whole video.
+DOM-free.
+
+**Key exports.**
+- `imageListOf(video)` — the images of a reader's video record
+  (`parseSlpViaSleapIO`'s `videos[].imageFiles`), or null.
+- `imageListNote(fileVideos, cameraNames)` — the load's status note for those cameras
+  whose video is an image list, or `''`.
+- `imageListSioVideo(SIO, fileVideo, shape)` — the `SIO.Video` a save writes for one:
+  the list as file name and the backend record Python sleap-io writes for an
+  `ImageVideo` (`type`, `shape`, `filename`, `filenames`, `height_`, `width_`,
+  `channels_`, `grayscale`, `fps`), built from the shape, since the reader keeps none
+  of the file's record.
+
+**Imported by.** `import-export/slp-import.js`, `import-export/slp-labels-build.js`.
+
+**Tests.** `tests/test-image-list-video.mjs`, `tests/e2e/slp-image-list.mjs` (fixture
+`tests/fixtures/slp-image-list/`, `make_fixture.py`).
 
 ### import-export/slp-provenance.js
 
@@ -18783,7 +19609,9 @@ session's resident/total) rather than truncate silently. Covered by
   camera at the origin; test `tests/test-calibration-json-refuses-non-cameras.mjs`),
   `loadCalibrationFile` (→ `{cameras, fileName, file}`; `file` lets
   `handleLoadCalibration` hash it for a campy recording),
-  `exportCalibrationTOML`, `downloadTOML`. `parseCalibrationTOML` reads an
+  `exportCalibrationTOML`, `downloadTOML`, `downloadText(text, filename, type)`
+  (any text file, the same way: a re-based campy cage beside its calibration).
+  `parseCalibrationTOML` reads an
   array that spans several lines (tomli_w's layout) until its brackets balance
   (`tests/test-calibration-toml-multiline.mjs`), takes any legal table
   header (indented, spaces inside the brackets, a comment after it) as a new
@@ -19662,7 +20490,9 @@ from: `parseSlpViaSleapIO` (sleap-io.js's streaming reader, from
 `globalThis.SleapIO`), `parseSlpH5` (the raw `loading/slp-import-worker.js`,
 `{ columnar: true }` for per-camera folders), `parseSlpWithRawFallback` (the
 streaming reader, then the raw one when it can stand in), plus the dedup matchers
-`instancePointsMatch` / `instanceMatchesPoints`. Moved unchanged from
+`instancePointsMatch` / `instanceMatchesPoints`. A video record's `filename` is
+one string; an image sequence's whole list is `imageFiles` (else null,
+`import-export/image-list-video.js`). Moved unchanged from
 `import-export/file-io.js` (which re-exports them). Both readers run in a Worker
 whose files resolve against `document.baseURI`, or without a page against
 `setAppBaseURI(url)` (`appBaseURI()`). DOM-free.
@@ -19739,7 +20569,8 @@ unchanged (`tests/e2e/save-golden-digest.mjs`).
 
 **Imports.** the `metadata.lucid` writers, `./slp-provenance.js`,
 `./detection-labels.js`, `./outside-frames.js`, `./kept-suggestions.js`,
-`./unopened-sessions.js`, `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
+`./unopened-sessions.js`, `./image-list-video.js` (a camera whose video is a list of
+image files, not loaded, is written back as that list), `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
 `import-export/save-load.js`, `cli/track.mjs`.
 
 
@@ -19754,6 +20585,11 @@ loader share. `reconstructInstanceGroupsFromSessionLazy` takes a null session,
 and returns its usual result with nothing restored.
 
 **Session building moved to `import-export/slp-session-build.js`** (DOM-free, shared with the command-line LUCID): `parseSlpForImport`, the grouping reconstructors, `restoreGroupingAndUnlink` (re-exported here) `buildSessionFromSlpData` (each session's cameras, tracks, `metadata.lucid` readers, 2D and grouping), which `handleLoadSlpFile` calls per session before opening its videos, and `keepWhatNoSessionShows`, which it calls after the last.
+
+**Videos that are image lists.** When every camera of a session has a video that is a
+list of image files (`import-export/image-list-video.js`), `handleLoadSlpFile` skips the
+video prompt, and the final status names those cameras and says LUC3D cannot show
+separate images.
 
 **Compact copies.** `handleLoadSlpFile`'s end-of-load status goes through `withCompactNote` (`import-export/compact-save.js`): a compact copy opens with a warning saying what was rounded.
 
@@ -20196,7 +21032,7 @@ cluster array jobs. Usage and cluster notes: `cli/README.md`.
 
 **Purpose.** `node cli/track.mjs --slp <project.slp | per-camera .slp files>
 [--calibration calibration.toml] --num-animals N|auto --out tracked.slp
-[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--settings settings.json]`. Loads like File ▸
+[--frames a-b] [--fps rate] [--no-size-check] [--no-triangulate] [--no-smooth] [--ids-to-tracks] [--settings settings.json]`. Loads like File ▸
 Load SLP (`buildSessionFromSlpData`) or Load Session Folder
 (`parseSlpH5` columnar + `addCameraSlpDataToSession` + `moveInstancesToUnlinked`,
 files matched to calibration cameras by folder, then file name, or `CAM=path`),
@@ -20210,7 +21046,9 @@ ID-switch check by body size as `runTrackingPass` does (`autoSwitchCheck`, on th
 tracker's 3D, before Triangulate All: `checkSizeSwitches` + `recordIdSwitchResults`),
 so the file carries the same `idSwitchReview`; without `--fps` (the app reads the rate
 from the video) it is skipped and says so. Not run (it reads the videos): the image
-check. `--settings` takes the app's stored settings JSON
+check. `--ids-to-tracks` runs Tracks ▸ Propagate IDs → Tracks last, before the
+save (`Session.propagateIdentitiesToTracks`, per session; with no identity
+assigned it changes nothing, and the CLI says so). `--settings` takes the app's stored settings JSON
 (`useSettingsSnapshot`). Exports `parseArgs`, `main`.
 
 **Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app
@@ -20366,7 +21204,9 @@ rig. Protocol and shopping list in `PROTOCOL.md`, usage in `README.md`, findings
 
 **CLI.** `uv run --no-project --with numpy --with scipy --with opencv-contrib-python-headless
 --with aniposelib --with matplotlib --with sleap-io python scripts/board_study
-{boards|scan|run|report|simulate}`.
+{boards|scan|run|report|simulate|selftest}`. `selftest` checks a simulated rig against
+its truth and, with `--calibrat3 <checkout>`, calibrat3's `sample_session` re-encoded
+as campy-style HEVC through both engines (`selftest.py`).
 
 **Imports from project modules.** None (Python; reads the same anipose
 `calibration.toml` format LUC3D loads).
