@@ -1454,6 +1454,7 @@ export class InteractionManager {
                 return null;
             });
             var newInst = new Instance(clonedPoints, predInst.trackIdx, 'user', 1.0);
+            newInst.markAllUntouched();        // a copy of a prediction: nothing touched yet
             if (_nulled.size > 0) newInst.nulledNodes = _nulled;
             newInst.modified = true;
             var newUl = state.session.addUnlinkedInstance(frameIdx, viewName, newInst);
@@ -1777,12 +1778,16 @@ export class InteractionManager {
                     const d = this._dragDelta(info);
                     this._applyInstanceTransform(instance, info.originalPoints,
                         info.pivot, info.rotationDeg, d[0], d[1], info.indexFilter);
-                    if (promoteType) instance.type = 'user';
+                    // Moving the whole pose touches no node (as in SLEAP 1.6.5).
+                    if (promoteType) instance.becomeUser();
                 } else if (info.nodeIdx >= 0 && instance.numNodes > info.nodeIdx) {
                     // Single-node drag: finalize the single point
                     const t = this._nodeDragTarget(info, state);
                     instance.setPoint(info.nodeIdx, t[0], t[1]);
-                    if (promoteType) instance.type = 'user';
+                    if (promoteType) {
+                        instance.becomeUser();
+                        instance.setUntouched(info.nodeIdx, false);
+                    }
                 }
 
                 instance.modified = true;
@@ -2147,7 +2152,8 @@ export class InteractionManager {
 
         if (!g.angleDeg) return;
 
-        g.instance.type = 'user';
+        if (g.instance.type === 'predicted' && g.instance.becomeUser) g.instance.becomeUser();
+        else g.instance.type = 'user';
         g.instance.modified = true;
 
         if (g.group && this.callbacks.onNodeMoved) {
@@ -2853,7 +2859,7 @@ export class InteractionManager {
                     instance.nulledNodes = nulled;
                 }
 
-                instance.type = 'user';
+                instance.becomeUser();
                 converted = true;
             }
         }
@@ -2936,8 +2942,8 @@ export class InteractionManager {
     /**
      * Select a pose the way a click on it does, without the click's edits (a
      * click on a grouped prediction turns it into a user pose; a key only
-     * selects). A grouped pose becomes the selected group, so the dashed box,
-     * the dimming of other animals and the tinted names follow. An ungrouped
+     * selects). A grouped pose becomes the selected group, so the dashed box
+     * and the dimming of other animals follow. An ungrouped
      * pose joins the grouping selection, replacing any pose of the same view
      * there, as a click does; it is never toggled off by a key.
      * @private
@@ -3269,6 +3275,7 @@ export class InteractionManager {
 
         const instance = new Instance(points, 0, 'user', 1.0);
         instance.modified = true;
+        instance.markAllUntouched();           // a new pose: nothing touched yet (SLEAP 1.6.5)
         // Nodes we filled in for null template slots start occluded (positioned
         // but flagged), so they draw a clickable marker the user can un-occlude.
         if (occludedFill && occludedFill.size > 0) instance.nulledNodes = occludedFill;

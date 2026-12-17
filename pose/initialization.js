@@ -553,6 +553,7 @@ export function setupInteraction() {
                 var srcTrackIdx = group.getInstance(viewName) ? group.getInstance(viewName).trackIdx : identityId;
                 var newInst = new Instance(clonedPoints, srcTrackIdx, 'user', 1.0);
                 newInst.modified = true;
+                newInst.markAllUntouched();    // copied from a reprojection: nothing touched yet
                 existingGroup.addInstance(viewName, newInst);
                 if (fg) fg.addInstance(viewName, newInst);
                 recordUserPoints(viewName, clonedPoints);
@@ -572,6 +573,7 @@ export function setupInteraction() {
                             inst.trackIdx, 'user', 1.0
                         );
                         userClone.modified = true;
+                        userClone.markAllUntouched();
                         recordUserPoints(camName, userClone.toPointsArray());
                         var ul = state.session.addUnlinkedInstance(frameIdx, camName, userClone);
                         unlinkedList.push(ul);
@@ -583,6 +585,7 @@ export function setupInteraction() {
                     var clickTrackIdx = reprojInst.trackIdx != null ? reprojInst.trackIdx : identityId;
                     var newInst = new Instance(clonedPoints, clickTrackIdx, 'user', 1.0);
                     newInst.modified = true;
+                    newInst.markAllUntouched();
                     recordUserPoints(viewName, clonedPoints);
                     var ul = state.session.addUnlinkedInstance(frameIdx, viewName, newInst);
                     unlinkedList.push(ul);
@@ -663,7 +666,7 @@ export function setupInteraction() {
                     return null;
                 }));
                 if (nulled.size > 0) inst.nulledNodes = nulled;
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
                 recordUserPoints(camName, inst.toPointsArray());
             }
@@ -814,7 +817,7 @@ export function setupInteraction() {
             var srcMixed = (hasUser && hasPred) ||
                 !!(editGroupState && editGroupState.wasMixed);
             if (srcMixed && inst.type === 'predicted') {
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
             }
 

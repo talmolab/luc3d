@@ -107,6 +107,8 @@ function adaptTypedInstance(inst, typedTracks, numNodes, PredictedInstance) {
     var pts = inst.points || [];
     var points = new Array(numNodes);
     var occluded = new Array(numNodes);
+    // A user point placed but not `complete`: not yet touched (`Instance.isUntouched`).
+    var untouched = null;
     for (var k = 0; k < numNodes; k++) {
         var pt = pts[k];
         var xy = pt ? pt.xy : null;
@@ -115,6 +117,7 @@ function adaptTypedInstance(inst, typedTracks, numNodes, PredictedInstance) {
         if (isFinite(x) && isFinite(y)) {
             points[k] = [x, y];
             occluded[k] = !(pt && pt.visible);
+            if (!isPred && pt && pt.complete === false) (untouched || (untouched = [])).push(k);
         } else {
             points[k] = null;
             occluded[k] = false;
@@ -126,6 +129,7 @@ function adaptTypedInstance(inst, typedTracks, numNodes, PredictedInstance) {
         type: isPred ? 'predicted' : 'user',
         points: points,
         occluded: occluded,
+        untouched: untouched,
     };
 }
 

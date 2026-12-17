@@ -2618,6 +2618,7 @@ export async function handleLoadSessionFolderSingleSlp() {
                 var resolvedTrackIdx = resolveImportTrackIdx(session, instData.trackIdx, instData.type);
                 var inst = new Instance(instData.points, resolvedTrackIdx, instData.type || 'user', instData.score || 0);
                 if (instData.occluded) inst.setOccludedFrom(instData.occluded);
+                if (instData.untouched && inst.type === 'user') inst.setUntouchedNodes(instData.untouched);   // not yet touched (SLEAP `complete = 0`)
                 if (instData.pointScores) inst.setPointScores(instData.pointScores);
                 if (instData.trackingScore) inst.trackingScore = instData.trackingScore;
                 if (instData.fileLabels) inst.fileLabels = instData.fileLabels;
