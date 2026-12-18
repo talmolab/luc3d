@@ -63,6 +63,11 @@ helpers used by every load path. Calls `init()` at module-load.
   `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
   the timeline: the copy is a user pose, which keeps a lazy frame resident and
   is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
+  Its `onPoseMarkedDone(viewName, instance, info)` (Shift+click marked a pose
+  done; `pose/pose-done.js`) calls `markDirty()` and marks the frame modified
+  when a node changed, and the status names the undo key (Cmd+Z on a Mac,
+  Ctrl+Z elsewhere); on a pose already done, or not a user pose, it only says
+  so (`tests/e2e/shift-click-pose-done.mjs`).
   `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
   and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
   `markDirty()` too: a null toggle is saved. Pinned by
@@ -170,6 +175,33 @@ helpers used by every load path. Calls `init()` at module-load.
 (`Mod+I`), 3D viewport auto-init, FPS display, all interaction
 callbacks (selection status bar, drag/move feedback, double-click clone,
 edit-group remove/add).
+
+---
+
+### pose/pose-done.js
+
+**Purpose.** Shift+click marks a pose done, as in SLEAP 1.6.5
+(`QtNode.mousePressEvent`: Shift alone runs `updatePoints(complete=True)`; a
+prediction's node ignores the press; no toggle): every node of a user pose
+touched (`Instance.setUntouchedNodes(null)`), so its names turn green and a save
+writes `complete = 1`. Plus the one-step undo the owner asked for (Cmd/Ctrl+Z).
+DOM-free, no imports.
+
+**Exports.**
+- `isMarkDoneClick(e)` — left button with Shift and no other modifier.
+- `poseEditSignature(inst)` — type, node places, hidden and occluded nodes, as
+  a string: what an edit would change.
+- `markPoseDone(inst)` — touches every node (hidden ones too) of a `'user'`
+  pose; returns `{instance, before, signature}` (`before`: the nodes that were
+  untouched), or null when nothing changed (not a user pose, or already done).
+- `undoMarkPoseDone(rec, stillThere)` — `before` untouched again, once; false
+  and nothing changed if the pose has any untouched node or another signature
+  since, or `stillThere()` says it is gone.
+
+**Depended on by.** `ui/interaction.js` (`_markPoseDoneAt`,
+`undoMarkPoseDone`). Tests: `tests/test-pose-done.mjs`; e2e
+`tests/e2e/shift-click-pose-done.mjs` (the mouse and keys, Edit Group and
+Defining Plane Mode, another frame, save and reopen eager and lazy).
 
 ---
 
@@ -6431,6 +6463,24 @@ edit-group mode, keyboard shortcuts.
   Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
   empty spot: the press is then a plain click. The node hide / show branch
   takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
+- **Marking a pose done by Shift+click** (as in SLEAP 1.6.5;
+  `pose/pose-done.js`): after the plane and Edit Group handling (so a plane
+  node under the pointer and a group edit take it as a plain click),
+  `onMouseDown` checks `isMarkDoneClick` and calls
+  `_markPoseDoneAt(viewName, vx, vy, frameIdx)`. On a node or its name (an edge
+  or an empty spot is a plain click) it selects the pose a plain click would
+  take, starts no drag, and `markPoseDone` touches every node of a user pose; a
+  prediction or reprojection is selected and left as it is (a plain click would
+  convert a prediction). It reports `onPoseMarkedDone(viewName, instance,
+  {changed, count, reason})` and keeps the one undo record
+  (`_markDoneUndo`). `undoMarkPoseDone()` (Cmd/Ctrl+Z, wired in
+  `ui/ui-wiring.js`) puts the untouched nodes back while the same session shows
+  the same frame, the pose is still in its group or the frame's ungrouped list,
+  and it is unedited; then the record is gone. `Mod+Z` is held by this one action only because LUC3D has no general
+  undo: a general undo should take the key over and absorb this record
+  (catalog id `undoMarkPoseDone`, rebindable, so a user's saved binding moves
+  with it). Returns `{undone, viewName,
+  instance, count}`.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -13853,7 +13903,12 @@ toolbar Group button. Keys `1`–`9` and `` ` `` (`selectPose1`–`9`,
 `selectNextPose`, category Selection) pick a pose as in SLEAP 1.6.5, in the
 view under the pointer (`lastInteractedView` while `lastCursorPos` is set),
 else the solo view, else the active pane, else the first view
-(`poseKeyView`); a number past the last pose says so in the status bar. The
+(`poseKeyView`); a number past the last pose says so in the status bar.
+`Mod+Z` (`undoMarkPoseDone`) undoes the last Shift+click mark-done
+(`InteractionManager.undoMarkPoseDone`, `pose/pose-done.js`): marks the project
+dirty and redraws, or says there is nothing to undo; the one pose edit with an
+undo. While the outline brush is out its own capture-phase Cmd/Ctrl+Z (a
+stroke) comes first. The
 rest keep dedicated handlers and are **fixed** reference entries: `Mod+S`
 (works while typing), transport (`←/→`, `Space`, `Home`/`End`, `Opt+←/→`),
 `Alt+1–9` (assign identity; read by `e.code`, since Option+digit types another

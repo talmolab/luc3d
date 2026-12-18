@@ -14,16 +14,17 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=640d06ee3143';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=640d06ee3143';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=640d06ee3143';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=640d06ee3143';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=640d06ee3143';
-import { findLabelHit } from './node-label-hits.js?v=640d06ee3143';
-import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=640d06ee3143';
-import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=640d06ee3143';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=640d06ee3143';
-import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=640d06ee3143';
+import { Instance } from '../pose/pose-data.js?v=15002f805c1c';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=15002f805c1c';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=15002f805c1c';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=15002f805c1c';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=15002f805c1c';
+import { findLabelHit } from './node-label-hits.js?v=15002f805c1c';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=15002f805c1c';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=15002f805c1c';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=15002f805c1c';
+import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=15002f805c1c';
+import { isMarkDoneClick, markPoseDone, undoMarkPoseDone } from '../pose/pose-done.js?v=15002f805c1c';
 
 // ============================================
 // Alt + wheel instance rotation
@@ -1304,6 +1305,19 @@ export class InteractionManager {
                 e._consumedByInteraction = true;
                 this._requestRedraw();
             }
+            return;
+        }
+
+        // --- Shift+click on a node or its name: mark the pose done (every
+        // node touched), as in SLEAP 1.6.5 (pose/pose-done.js). After the plane
+        // and Edit Group handling above, so a plane node and a group edit take
+        // a Shift+click as a plain click. Anywhere else (an edge, empty space)
+        // it is a plain click too.
+        if (isMarkDoneClick(e) && this._markPoseDoneAt(viewName, vx, vy, frameIdx)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e._consumedByInteraction = true;
+            this._requestRedraw();
             return;
         }
 
@@ -2739,6 +2753,112 @@ export class InteractionManager {
         }
 
         this._requestRedraw();
+    }
+
+    /**
+     * Shift+click on a node or its name in `viewName` (pose/pose-done.js):
+     * select the pose a plain click would take, without a drag, and if it is
+     * a user pose mark every node touched, as SLEAP 1.6.5. A prediction or a
+     * reprojection is selected and left as it was (a plain click would turn a
+     * prediction into a user pose). Remembers the change for
+     * `undoMarkPoseDone`.
+     *
+     * @returns {boolean} whether the press was taken (false: a plain click)
+     * @private
+     */
+    _markPoseDoneAt(viewName, vx, vy, frameIdx) {
+        if (this.editGroupMode) return false;
+        var state = this._getState();
+        if (!state || !state.session) return false;
+
+        var linkedHit = this.findNearestNode(vx, vy, viewName, frameIdx);
+        var ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+        // The plain click's choice (onMouseDown): in assignment mode an
+        // ungrouped pose; else a grouped pose wins over an ungrouped
+        // prediction, else the nearer, an ungrouped one on a tie.
+        if (linkedHit && ulHit) {
+            var ulPredicted = ulHit.unlinked.instance && ulHit.unlinked.instance.type === 'predicted';
+            if (this.assignmentMode) linkedHit = null;
+            else if (ulPredicted || linkedHit.distance < ulHit.distance) ulHit = null;
+            else linkedHit = null;
+        }
+        var hit = linkedHit || ulHit;
+        // A node or its name, as SLEAP (QtNode, QtNodeLabel); an edge is a
+        // plain click.
+        if (!hit || hit.nodeIdx < 0) return false;
+
+        var inst = null, group = null, unlinked = null;
+        if (linkedHit) {
+            group = linkedHit.instanceGroup;
+            inst = linkedHit.hitReprojected
+                ? (group.reprojectedInstances ? group.reprojectedInstances.get(viewName) : null)
+                : group.getInstance(viewName);
+            this.selectedUnlinked = null;
+            if (this.assignmentMode) {
+                this.assignmentSelection = [];
+                this.setAssignmentMode(false);
+                if (this.callbacks.onAssignmentCancelled) this.callbacks.onAssignmentCancelled();
+            }
+            this.select(group, -1, !!linkedHit.hitReprojected);
+        } else {
+            unlinked = ulHit.unlinked;
+            inst = unlinked.instance;
+            this.select(null, -1);
+            this.selectedUnlinked = unlinked;
+            if (!this.assignmentMode) {
+                this.assignmentMode = true;
+                this.assignmentSelection = [];
+            }
+            var already = false;
+            for (var i = 0; i < this.assignmentSelection.length; i++) {
+                if (this.assignmentSelection[i].id === unlinked.id) { already = true; break; }
+            }
+            if (!already) this.addToAssignmentSelection(unlinked);
+        }
+
+        var rec = markPoseDone(inst);
+        // Only the last Shift+click can be undone.
+        this._markDoneUndo = rec ? {
+            rec: rec, session: state.session, frameIdx: frameIdx, viewName: viewName,
+            group: linkedHit && !linkedHit.hitReprojected ? group : null, unlinked: unlinked,
+        } : null;
+        if (this.callbacks.onPoseMarkedDone) {
+            this.callbacks.onPoseMarkedDone(viewName, inst, {
+                changed: !!rec,
+                count: rec ? rec.before.length : 0,
+                reason: rec ? null : (inst && inst.type === 'user' ? 'done' : 'notUser'),
+            });
+        }
+        return true;
+    }
+
+    /**
+     * Undo the last Shift+click mark-done (Cmd/Ctrl+Z; pose/pose-done.js):
+     * the nodes it touched are untouched again. Only while the same session
+     * shows the same frame, the pose is still where it was, and it has not
+     * been edited since. One step: a second undo finds nothing.
+     *
+     * @returns {{undone: boolean, viewName?: string, instance?: object, count?: number}}
+     */
+    undoMarkPoseDone() {
+        var u = this._markDoneUndo;
+        if (!u) return { undone: false };
+        var state = this._getState();
+        var stillThere = function () {
+            if (!state || state.session !== u.session || state.currentFrame !== u.frameIdx) return false;
+            var inst = u.rec.instance;
+            if (u.group) {
+                var groups = u.session.getInstanceGroupsForFrame(u.frameIdx);
+                return groups.indexOf(u.group) >= 0 && u.group.getInstance(u.viewName) === inst;
+            }
+            var fg = u.session.getFrameGroup(u.frameIdx);
+            var list = fg ? fg.getUnlinkedInstances(u.viewName) : [];
+            for (var i = 0; i < list.length; i++) if (list[i] === u.unlinked && list[i].instance === inst) return true;
+            return false;
+        };
+        if (!undoMarkPoseDone(u.rec, stillThere)) return { undone: false };
+        this._markDoneUndo = null;
+        return { undone: true, viewName: u.viewName, instance: u.rec.instance, count: u.rec.before.length };
     }
 
     /**
