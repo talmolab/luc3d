@@ -6476,7 +6476,10 @@ edit-group mode, keyboard shortcuts.
   (`_markDoneUndo`). `undoMarkPoseDone()` (Cmd/Ctrl+Z, wired in
   `ui/ui-wiring.js`) puts the untouched nodes back while the same session shows
   the same frame, the pose is still in its group or the frame's ungrouped list,
-  and it is unedited; then the record is gone. Returns `{undone, viewName,
+  and it is unedited; then the record is gone. `Mod+Z` is held by this one action only because LUC3D has no general
+  undo: a general undo should take the key over and absorb this record
+  (catalog id `undoMarkPoseDone`, rebindable, so a user's saved binding moves
+  with it). Returns `{undone, viewName,
   instance, count}`.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
