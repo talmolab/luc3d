@@ -26,7 +26,11 @@
  *     camera's (its camera is named "side", not after its folder, so only the referenced
  *     folder + name places it).
  *  C. Load SLP top.slp again: its cameras are renamed (`Camera1_topB_2`, …) because the
- *     names are taken, and each still gets its own 0.mp4 by the referenced path.
+ *     names are taken, and each still gets its own 0.mp4 by the referenced path. (Only a
+ *     one-video file is checked against the videos the session has, `camerasAlreadyInSession`;
+ *     a file with several cameras is added again as copies.)
+ *  D. Esc on the prompt continues without video. It loads extra.slp, a one-video file not in
+ *     the session: side.slp again would be recognised as the same video, with no prompt.
  *
  * Negative control, run once on the build before this change: in A Camera1_topB shows
  * rec/Camera5_side/0.mp4, and B finds no Select Session Folder.
@@ -117,6 +121,7 @@ try {
         return {
             top: await make([['Camera1_topB', '/data/rec/Camera1_topB/0.mp4'], ['Camera2_topB', '/data/rec/Camera2_topB/0.mp4']]),
             side: await make([['side', '/data/rec/Camera5_side/0.mp4']]),
+            extra: await make([['extra', '/data/rec/Camera9_extra/0.mp4']]),
         };
     }, NFRAMES);
     for (const [k, b64] of Object.entries(slps)) fs.writeFileSync(path.join(tmp, k + '.slp'), Buffer.from(b64, 'base64'));
@@ -197,7 +202,7 @@ try {
     console.log('D. Esc still continues without video');
     {
         const before = (await videos()).length;
-        await loadSlp('side.slp');
+        await loadSlp('extra.slp');
         await page.keyboard.press('Escape');
         check(await waitStatus(/Added SLP|error/i), 'the add finishes', await status());
         check(!(await page.$('#videoSelectOverlay')) && (await videos()).length === before, 'no prompt, no video');
