@@ -36,6 +36,8 @@ its target to the list on the next deploy, and a dynamic `import()` stays lazy.
 
 ### pose/initialization.js
 
+**Untouched nodes.** The double-click copies of a prediction or reprojection start with every node untouched, and mixed-group promotion goes through `Instance.becomeUser`.
+
 **Purpose.** App startup logic. Builds the empty-session UI, wires the
 `InteractionManager`, sets up the 3D viewport and timeline, and exposes
 helpers used by every load path. Calls `init()` at module-load.
@@ -61,6 +63,11 @@ helpers used by every load path. Calls `init()` at module-load.
   `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
   the timeline: the copy is a user pose, which keeps a lazy frame resident and
   is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
+  Its `onPoseMarkedDone(viewName, instance, info)` (Shift+click marked a pose
+  done; `pose/pose-done.js`) calls `markDirty()` and marks the frame modified
+  when a node changed, and the status names the undo key (Cmd+Z on a Mac,
+  Ctrl+Z elsewhere); on a pose already done, or not a user pose, it only says
+  so (`tests/e2e/shift-click-pose-done.mjs`).
   `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
   and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
   `markDirty()` too: a null toggle is saved. Pinned by
@@ -168,6 +175,33 @@ helpers used by every load path. Calls `init()` at module-load.
 (`Mod+I`), 3D viewport auto-init, FPS display, all interaction
 callbacks (selection status bar, drag/move feedback, double-click clone,
 edit-group remove/add).
+
+---
+
+### pose/pose-done.js
+
+**Purpose.** Shift+click marks a pose done, as in SLEAP 1.6.5
+(`QtNode.mousePressEvent`: Shift alone runs `updatePoints(complete=True)`; a
+prediction's node ignores the press; no toggle): every node of a user pose
+touched (`Instance.setUntouchedNodes(null)`), so its names turn green and a save
+writes `complete = 1`. Plus the one-step undo the owner asked for (Cmd/Ctrl+Z).
+DOM-free, no imports.
+
+**Exports.**
+- `isMarkDoneClick(e)` — left button with Shift and no other modifier.
+- `poseEditSignature(inst)` — type, node places, hidden and occluded nodes, as
+  a string: what an edit would change.
+- `markPoseDone(inst)` — touches every node (hidden ones too) of a `'user'`
+  pose; returns `{instance, before, signature}` (`before`: the nodes that were
+  untouched), or null when nothing changed (not a user pose, or already done).
+- `undoMarkPoseDone(rec, stillThere)` — `before` untouched again, once; false
+  and nothing changed if the pose has any untouched node or another signature
+  since, or `stillThere()` says it is gone.
+
+**Depended on by.** `ui/interaction.js` (`_markPoseDoneAt`,
+`undoMarkPoseDone`). Tests: `tests/test-pose-done.mjs`; e2e
+`tests/e2e/shift-click-pose-done.mjs` (the mouse and keys, Edit Group and
+Defining Plane Mode, another frame, save and reopen eager and lazy).
 
 ---
 
@@ -1497,8 +1531,36 @@ resize any backup alongside, so `restorePoints()` stays node-aligned),
 hide/unhide: un-hiding also clears node `k`'s occlusion bit on a non-predicted
 instance, since a node loaded hidden carries both flags and every writer saves
 `visible = !nulled && !occluded`; it assigns a fresh bit set rather than writing
-through one `adoptPointsFrom` shares. Tests: `tests/test-pose-data.js`,
+through one `adoptPointsFrom` shares; hiding or showing also touches the node,
+below. Tests: `tests/test-pose-data.js`,
 `tests/e2e/node-unhide-visible.mjs`).
+
+**Untouched nodes (SLEAP's per-point `complete`).** `isUntouched(k)`,
+`setUntouched(k, v)`, `markAllUntouched()`, `anyUntouched()`,
+`untouchedNodes()` / `setUntouchedNodes(list)`, `isComplete(k)` (placed and
+not untouched: what every writer saves as `complete`), and `becomeUser()`
+(a prediction becomes the user's pose with every node untouched; anything else
+is left alone). A bit set like `_occ`, default the prototype's `0` (none), so a
+pose that never had one holds no set and saves byte-identically. Set by every
+edit that turns a prediction into a user pose (`becomeUser`: a press on a
+grouped prediction `_convertToUserInstance`, a drag or rotation of one,
+`convertPredictedToUser`, unlink with promote, mixed-group promotion) and on
+poses made new (`_addNewInstance`, the double-click copies of a prediction or
+reprojection, pose/initialization.js); cleared node by node by a node drag
+(ui/interaction.js) and `toggleNulled`. `adoptPointsFrom` shares it with the
+row (a write copies first), `insertNodeAt`/`removeNodeAt` splice it,
+`setPointsFrom` with a new node count clears it. Read from a `.slp` user point
+placed but not `complete` (`untouched` on the readers' records:
+`_typedInstanceToSlpData`, `adaptTypedInstance`, the typed group rebuild in
+`reconstructInstanceGroupsFromSession`, and the raw worker's records and
+columnar `untouched` column (`loading/slp-import-worker.js`, which the eager
+per-camera folder and the raw fallbacks read with); `lazyRowInstance`, the eager
+loaders, `addColumnarFramesToSession`, Add SLP's merge, kept outside poses and
+a node reorder (`readCameraPosesByName`) apply it; Add SLP's store rows write it
+back to `complete`; the project JSON keeps it as `untouched`). Every way of
+opening a project keeps it: test `tests/e2e/node-name-states-loaders.mjs`. Shown by
+`nodeNameStyle` (ui/overlays.js). Tests: `tests/test-node-name-states.mjs`,
+`tests/e2e/node-name-states.mjs`.
 
 **The constructor** still takes boxed `[[x,y]|null, ...]` (or a
 `Float64Array`, adopted by reference) and normalizes. A boxed `[NaN, NaN]` row
@@ -3857,6 +3919,8 @@ DOM-free.
 
 
 ### pose/lazy-residency.js
+
+**Untouched nodes.** `lazyRowInstance` gives a user row its record's `untouched` nodes; `adoptMemberRow` passes them on through `adoptPointsFrom` (`Instance.isUntouched`).
 
 **Purpose.** Keep a LAZY project's resident frames bounded during playback,
 without ever dropping a frame that holds anything the store cannot rebuild. On a
@@ -6574,6 +6638,8 @@ Every static checkbox in the panel uses the `.toggle-switch` markup.
 
 ### ui/interaction.js
 
+**Untouched nodes.** A node drag touches its node, and every way a prediction becomes the user's goes through `Instance.becomeUser` (every node untouched); a new pose starts untouched (`_addNewInstance`, the double-click copy).
+
 **Purpose.** Mouse and keyboard interaction system — node selection,
 dragging, hit testing, instance conversion, manual-assignment selection,
 edit-group mode, keyboard shortcuts.
@@ -6632,6 +6698,24 @@ edit-group mode, keyboard shortcuts.
   Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
   empty spot: the press is then a plain click. The node hide / show branch
   takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
+- **Marking a pose done by Shift+click** (as in SLEAP 1.6.5;
+  `pose/pose-done.js`): after the plane and Edit Group handling (so a plane
+  node under the pointer and a group edit take it as a plain click),
+  `onMouseDown` checks `isMarkDoneClick` and calls
+  `_markPoseDoneAt(viewName, vx, vy, frameIdx)`. On a node or its name (an edge
+  or an empty spot is a plain click) it selects the pose a plain click would
+  take, starts no drag, and `markPoseDone` touches every node of a user pose; a
+  prediction or reprojection is selected and left as it is (a plain click would
+  convert a prediction). It reports `onPoseMarkedDone(viewName, instance,
+  {changed, count, reason})` and keeps the one undo record
+  (`_markDoneUndo`). `undoMarkPoseDone()` (Cmd/Ctrl+Z, wired in
+  `ui/ui-wiring.js`) puts the untouched nodes back while the same session shows
+  the same frame, the pose is still in its group or the frame's ungrouped list,
+  and it is unedited; then the record is gone. `Mod+Z` is held by this one action only because LUC3D has no general
+  undo: a general undo should take the key over and absorb this record
+  (catalog id `undoMarkPoseDone`, rebindable, so a user's saved binding moves
+  with it). Returns `{undone, viewName,
+  instance, count}`.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -6880,7 +6964,9 @@ apart from reading `navigator` (Node tests load it).
   prediction or reprojection an occluded node is hidden too); a user pose's
   occlusion bits are copied; a node the source lacks is placed around the
   middle of the others and hidden. Track: a prediction's, else `null` (as SLEAP
-  copies only a prediction's track). No identity, score 1, `modified`.
+  copies only a prediction's track). No identity, score 1, `modified`. Every
+  node starts untouched (red name; `Instance.markAllUntouched`), as SLEAP's
+  copies start with no point complete.
 
 **Depended on by.** `ui/interaction.js` (`_copyPoseAt`, `onMouseDown`). Test:
 `tests/test-pose-copy.mjs`; e2e `tests/e2e/copy-pose-click.mjs` (both
@@ -8043,9 +8129,17 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   own pose and reprojection are not. Only in a view where the selected animal
   is drawn (`selectedAnimalInView`: a pose there, or its reprojection while
   reprojections are shown), and never while grouping (`assignmentMode` or
-  poses picked for grouping). The selected pose's names are filled in
-  `selectedNameColor` (its colour 60 % toward white). Test:
-  `tests/test-name-avoid.mjs` §2, §5. Gating
+  poses picked for grouping). **A user pose's names say what was done to each
+  node**, as SLEAP 1.6.5's `QtNodeLabel.adjustStyle` does, selected or not:
+  `nodeNameStyle(instance, k, nulled, otherColor)` gives hidden (nulled, or
+  placed and not visible) `NODE_NAME_HIDDEN` grey italic bold, not yet
+  touched (`Instance.isUntouched`) `NODE_NAME_UNTOUCHED` red in normal
+  weight, else `NODE_NAME_TOUCHED` green bold; both name painters
+  (`drawSkeleton`, `drawUnlinkedInstances`) use it. Any other pose's names
+  (a reprojection; a prediction shows none, as in SLEAP) stay white, a
+  selected reprojection's `selectedNameColor` (its colour 60 % toward white).
+  Tests: `tests/test-name-avoid.mjs` §2, §3, §5,
+  `tests/test-node-name-states.mjs`, `tests/e2e/node-name-states.mjs`. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
@@ -14194,7 +14288,12 @@ toolbar Group button. Keys `1`–`9` and `` ` `` (`selectPose1`–`9`,
 `selectNextPose`, category Selection) pick a pose as in SLEAP 1.6.5, in the
 view under the pointer (`lastInteractedView` while `lastCursorPos` is set),
 else the solo view, else the active pane, else the first view
-(`poseKeyView`); a number past the last pose says so in the status bar. The
+(`poseKeyView`); a number past the last pose says so in the status bar.
+`Mod+Z` (`undoMarkPoseDone`) undoes the last Shift+click mark-done
+(`InteractionManager.undoMarkPoseDone`, `pose/pose-done.js`): marks the project
+dirty and redraws, or says there is nothing to undo; the one pose edit with an
+undo. While the outline brush is out its own capture-phase Cmd/Ctrl+Z (a
+stroke) comes first. The
 rest keep dedicated handlers and are **fixed** reference entries: `Mod+S`
 (works while typing), transport (`←/→`, `Space`, `Home`/`End`, `Opt+←/→`),
 `Alt+1–9` (assign identity; read by `e.code`, since Option+digit types another
@@ -15985,6 +16084,10 @@ paths).
 
 ### loading/folder-skeleton.js
 
+**Untouched nodes.** `readCameraPosesByName` moves the columnar `untouched` column with
+the other per-node columns, and maps a record's `untouched` list (node indices) through
+the reorder.
+
 **Purpose.** Which skeleton a per-camera session folder shows, and what each camera's
 file does about it, as one rule both routes of `handleLoadSessionFolderPerCamera` use
 (eager loop, `SioLazyLoader`, `LazyFrameLoader`).
@@ -16099,6 +16202,8 @@ its poses (`keepGroupAside`, `import-export/outside-frames.js`). Import-free, be
 `tests/test-lazy-residency.mjs`, `tests/test-frame-counters.mjs`.
 
 ### loading/session-loader.js
+
+**Untouched nodes.** The eager `.slp` read applies each user instance's `untouched` nodes (`Instance.setUntouchedNodes`).
 
 **Purpose.** Orchestrator for every session-loading workflow — empty
 session, per-camera SLPs, single-SLP, multi-session, video-only,
@@ -16657,6 +16762,8 @@ skeleton-only 3D-points import prompts before discarding it.
 
 ### loading/lazy-store-rows.js
 
+**Untouched nodes.** A user row's `complete` is 0 for the record's `untouched` nodes (`Instance.isUntouched`).
+
 **Purpose.** Another file's poses, added to a lazy project's columnar store (File ▸
 Add SLP). On a lazy project the store is the project: frames hydrate from it, a save
 writes it whole, and everything holding frames in memory may drop one with no user
@@ -16691,6 +16798,8 @@ only fills what is allocated and swaps it in, without a break. Import-free and D
 **Tests.** `tests/test-lazy-store-rows.mjs`, `tests/e2e/add-slp-lazy-project.mjs`.
 
 ### loading/sio-lazy-loader.js
+
+**Untouched nodes.** `adaptTypedInstance` gives a user row's `untouched` nodes (placed, `complete` false), which `lazyRowInstance` applies (`Instance.isUntouched`).
 
 **Purpose.** Main-thread lazy frame loader for large prediction `.slp` files,
 backed by sleap-io.js's streaming lazy reader (`readSlpStreaming({ lazy: true })`).
@@ -17016,6 +17125,13 @@ without OOMing the tab. Lazy project reopen is covered by
 ---
 
 ### loading/slp-import-worker.js
+
+**Untouched nodes.** A USER node placed but not `complete` is one the user has not
+touched (`Instance.isUntouched`), as the typed reader says: each pose record carries
+`untouched` (node indices, or null) and the columnar result an `untouched` column
+(`buildColumnarFrames`, transferred like the others). A prediction's flag is not read;
+a file with no `complete` column reads every node touched. Analysis `.h5` holds
+predictions only, so nothing there is untouched.
 
 **Purpose.** Web Worker that runs h5wasm in a separate thread to parse
 and lazily index SLP HDF5 files. Mounts File objects via WORKERFS for
@@ -18826,6 +18942,11 @@ end-of-load status, warning when the file is a compact copy).
 
 ### import-export/outside-frames.js
 
+**Untouched nodes.** `keepOutsideFrames` gives a kept user pose its record's `untouched`
+nodes (through the node reorder), and `keepOutsideColumnarFrames` reads them from the
+columnar `untouched` column (`untouchedOfRow(col, i)`, exported: also what
+`addColumnarFramesToSession` uses), so a save writes them back as `complete = 0`.
+
 **Purpose.** Poses a `.slp` holds that LUC3D does not show, kept by every save: those
 on a video no recording session names, each on its own video, and those on a skeleton
 their session does not show, each on its own skeleton with its own nodes, on any video.
@@ -19184,6 +19305,8 @@ the shared table first and SLEAP's **separate** edge-type id space (1 = regular,
 `tests/test-skeleton-json.js`.
 
 ### import-export/file-io.js
+
+**Untouched nodes.** `_buildSioPoints`, `buildSlpExportData` and `buildPerCameraSlpJson` write `complete = 0` for a node the user has not touched (`Instance.isUntouched`).
 
 **Purpose.** File-picker helpers, calibration parsing (TOML + JSON),
 SLP-LABELS bytes-builder used by export, points3d / reproj H5 builders,
@@ -19809,6 +19932,10 @@ Tests: `tests/e2e/slp-embedded-images.mjs` §8.
 
 ### import-export/save-load.js
 
+**Untouched nodes.** The project JSON (v2 and v3) writes a pose's untouched nodes as
+`untouched` (node indices), only when it has any, and `handleLoadProject` reads them back
+onto user poses.
+
 **Purpose.** Project lifecycle — newProject, save paths (quickSave,
 saveAs, saveCompactCopy, saveProjectSlp, saveProject), load dispatcher
 (`handleLoadProject`), session-frame serialization helpers, the
@@ -20115,6 +20242,8 @@ the status bar at the bottom.
 
 ### import-export/slp-read.js
 
+**Untouched nodes.** `_typedInstanceToSlpData` gives a user instance's `untouched` nodes (placed, `complete = 0`), null when none (`Instance.isUntouched`, pose/pose-data.js).
+
 **Purpose.** Read a `.slp` into the `slpData` shape the importers build sessions
 from: `parseSlpViaSleapIO` (sleap-io.js's streaming reader, from
 `globalThis.SleapIO`), `parseSlpH5` (the raw `loading/slp-import-worker.js`,
@@ -20141,6 +20270,8 @@ helpers; `quoteTOMLString(text)` for the TOML writer. Moved unchanged from
 
 
 ### import-export/slp-session-build.js
+
+**Untouched nodes.** Group members rebuilt from the typed session take their untouched nodes from the typed instance's `_complete`; the record-based builders apply `untouched` (`Instance.isUntouched`), `addColumnarFramesToSession` the columnar `untouched` column, and a group rebuilt from the old position-based dicts takes them from the raw row it replaces.
 
 **Purpose.** Build LUCID sessions from a parsed `.slp`, DOM-free, shared by the
 app's loaders and the command-line LUCID. From `import-export/slp-import.js`:
@@ -20185,6 +20316,8 @@ campy-label-pack package's cage, on each built session), `../loading/track-union
 
 
 ### import-export/slp-labels-build.js
+
+**Untouched nodes.** `makePooledSioInstances` writes `complete = 0` for a node the user has not touched (`Instance.isUntouched`).
 
 **Purpose.** Turn sessions into a sleap-io.js `Labels` for saving, DOM-free:
 `buildSlpLabelsAllViews(session, views, videoFiles)` and
@@ -20584,6 +20717,9 @@ re-exports, and `nulledNodesFromOcclusion`),
 ---
 
 ### import-export/slp-merge.js
+
+**Untouched nodes.** `mergeSlpFramesIntoSession` (File ▸ Add SLP, eager) gives an added
+user pose its record's `untouched` nodes, through the node reorder.
 
 **Purpose.** Pure helpers for additive multi-SLP loading — skeleton
 compatibility check, track merging, frame merging, group rebuild.

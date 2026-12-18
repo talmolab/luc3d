@@ -50,6 +50,7 @@ import { Viewport3D } from '../ui/viewport3d.js';
 import { isViewport3DVisible, markViewport3DSkipped } from '../ui/panel-visibility.js';
 import { Timeline } from '../ui/timeline.js';
 import { InteractionManager } from '../ui/interaction.js';
+import { isApplePlatform } from '../ui/pose-copy.js';
 
 // ============================================
 // Logging
@@ -502,6 +503,23 @@ export function setupInteraction() {
             setStatus('Copied pose in ' + viewName + ': drag to place it', 'success');
         },
 
+        // Shift+click on a node or its name (pose/pose-done.js): every node of
+        // a user pose is now touched, saved as `complete`, so the project is
+        // dirty. Cmd/Ctrl+Z right after undoes it (`undoMarkPoseDone`).
+        onPoseMarkedDone: function (viewName, instance, info) {
+            if (info && info.changed) {
+                markDirty();
+                if (timeline) timeline.setFrameModified(state.currentFrame, true);
+                var undoKey = isApplePlatform() ? 'Cmd+Z' : 'Ctrl+Z';
+                setStatus('Marked ' + info.count.toLocaleString('en-US') + ' untouched node' +
+                    (info.count === 1 ? '' : 's') + ' done in ' + viewName + ' (' + undoKey + ' undoes it)', 'success');
+            } else if (info && info.reason === 'done') {
+                setStatus('Every node of this pose in ' + viewName + ' is already done');
+            } else {
+                setStatus('Shift+click marks a user pose done; this one in ' + viewName + ' is not a user pose');
+            }
+        },
+
         onUserInstanceCreated: function (viewName, points) {
             recordUserPoints(viewName, points);
             // Refresh timeline track bars so the new user instance is
@@ -553,6 +571,7 @@ export function setupInteraction() {
                 var srcTrackIdx = group.getInstance(viewName) ? group.getInstance(viewName).trackIdx : identityId;
                 var newInst = new Instance(clonedPoints, srcTrackIdx, 'user', 1.0);
                 newInst.modified = true;
+                newInst.markAllUntouched();    // copied from a reprojection: nothing touched yet
                 existingGroup.addInstance(viewName, newInst);
                 if (fg) fg.addInstance(viewName, newInst);
                 recordUserPoints(viewName, clonedPoints);
@@ -572,6 +591,7 @@ export function setupInteraction() {
                             inst.trackIdx, 'user', 1.0
                         );
                         userClone.modified = true;
+                        userClone.markAllUntouched();
                         recordUserPoints(camName, userClone.toPointsArray());
                         var ul = state.session.addUnlinkedInstance(frameIdx, camName, userClone);
                         unlinkedList.push(ul);
@@ -583,6 +603,7 @@ export function setupInteraction() {
                     var clickTrackIdx = reprojInst.trackIdx != null ? reprojInst.trackIdx : identityId;
                     var newInst = new Instance(clonedPoints, clickTrackIdx, 'user', 1.0);
                     newInst.modified = true;
+                    newInst.markAllUntouched();
                     recordUserPoints(viewName, clonedPoints);
                     var ul = state.session.addUnlinkedInstance(frameIdx, viewName, newInst);
                     unlinkedList.push(ul);
@@ -663,7 +684,7 @@ export function setupInteraction() {
                     return null;
                 }));
                 if (nulled.size > 0) inst.nulledNodes = nulled;
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
                 recordUserPoints(camName, inst.toPointsArray());
             }
@@ -814,7 +835,7 @@ export function setupInteraction() {
             var srcMixed = (hasUser && hasPred) ||
                 !!(editGroupState && editGroupState.wasMixed);
             if (srcMixed && inst.type === 'predicted') {
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
             }
 

@@ -357,6 +357,7 @@ export function lazyRowInstance(d, trackIdx) {
             break;
         }
     }
+    if (type === 'user' && d.untouched) inst.setUntouchedNodes(d.untouched);
     return inst;
 }
 

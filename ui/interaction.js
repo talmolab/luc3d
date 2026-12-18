@@ -25,6 +25,7 @@ import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './d
 import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js';
 import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js';
 import { poseCheckOf, poseTooltipLine } from '../pose/pose-check-session.js';
+import { isMarkDoneClick, markPoseDone, undoMarkPoseDone } from '../pose/pose-done.js';
 
 // ============================================
 // Alt + wheel instance rotation
@@ -1308,6 +1309,19 @@ export class InteractionManager {
             return;
         }
 
+        // --- Shift+click on a node or its name: mark the pose done (every
+        // node touched), as in SLEAP 1.6.5 (pose/pose-done.js). After the plane
+        // and Edit Group handling above, so a plane node and a group edit take
+        // a Shift+click as a plain click. Anywhere else (an edge, empty space)
+        // it is a plain click too.
+        if (isMarkDoneClick(e) && this._markPoseDoneAt(viewName, vx, vy, frameIdx)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e._consumedByInteraction = true;
+            this._requestRedraw();
+            return;
+        }
+
         // --- Find the closest node (linked or unlinked) ---
         var linkedHit = this.findNearestNode(vx, vy, viewName, frameIdx);
         var ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
@@ -1455,6 +1469,7 @@ export class InteractionManager {
                 return null;
             });
             var newInst = new Instance(clonedPoints, predInst.trackIdx, 'user', 1.0);
+            newInst.markAllUntouched();        // a copy of a prediction: nothing touched yet
             if (_nulled.size > 0) newInst.nulledNodes = _nulled;
             newInst.modified = true;
             var newUl = state.session.addUnlinkedInstance(frameIdx, viewName, newInst);
@@ -1781,12 +1796,16 @@ export class InteractionManager {
                     const d = this._dragDelta(info);
                     this._applyInstanceTransform(instance, info.originalPoints,
                         info.pivot, info.rotationDeg, d[0], d[1], info.indexFilter);
-                    if (promoteType) instance.type = 'user';
+                    // Moving the whole pose touches no node (as in SLEAP 1.6.5).
+                    if (promoteType) instance.becomeUser();
                 } else if (info.nodeIdx >= 0 && instance.numNodes > info.nodeIdx) {
                     // Single-node drag: finalize the single point
                     const t = this._nodeDragTarget(info, state);
                     instance.setPoint(info.nodeIdx, t[0], t[1]);
-                    if (promoteType) instance.type = 'user';
+                    if (promoteType) {
+                        instance.becomeUser();
+                        instance.setUntouched(info.nodeIdx, false);
+                    }
                 }
 
                 instance.modified = true;
@@ -2151,7 +2170,8 @@ export class InteractionManager {
 
         if (!g.angleDeg) return;
 
-        g.instance.type = 'user';
+        if (g.instance.type === 'predicted' && g.instance.becomeUser) g.instance.becomeUser();
+        else g.instance.type = 'user';
         g.instance.modified = true;
 
         if (g.group && this.callbacks.onNodeMoved) {
@@ -2740,6 +2760,112 @@ export class InteractionManager {
     }
 
     /**
+     * Shift+click on a node or its name in `viewName` (pose/pose-done.js):
+     * select the pose a plain click would take, without a drag, and if it is
+     * a user pose mark every node touched, as SLEAP 1.6.5. A prediction or a
+     * reprojection is selected and left as it was (a plain click would turn a
+     * prediction into a user pose). Remembers the change for
+     * `undoMarkPoseDone`.
+     *
+     * @returns {boolean} whether the press was taken (false: a plain click)
+     * @private
+     */
+    _markPoseDoneAt(viewName, vx, vy, frameIdx) {
+        if (this.editGroupMode) return false;
+        var state = this._getState();
+        if (!state || !state.session) return false;
+
+        var linkedHit = this.findNearestNode(vx, vy, viewName, frameIdx);
+        var ulHit = this.findNearestUnlinkedNode(vx, vy, viewName, frameIdx);
+        // The plain click's choice (onMouseDown): in assignment mode an
+        // ungrouped pose; else a grouped pose wins over an ungrouped
+        // prediction, else the nearer, an ungrouped one on a tie.
+        if (linkedHit && ulHit) {
+            var ulPredicted = ulHit.unlinked.instance && ulHit.unlinked.instance.type === 'predicted';
+            if (this.assignmentMode) linkedHit = null;
+            else if (ulPredicted || linkedHit.distance < ulHit.distance) ulHit = null;
+            else linkedHit = null;
+        }
+        var hit = linkedHit || ulHit;
+        // A node or its name, as SLEAP (QtNode, QtNodeLabel); an edge is a
+        // plain click.
+        if (!hit || hit.nodeIdx < 0) return false;
+
+        var inst = null, group = null, unlinked = null;
+        if (linkedHit) {
+            group = linkedHit.instanceGroup;
+            inst = linkedHit.hitReprojected
+                ? (group.reprojectedInstances ? group.reprojectedInstances.get(viewName) : null)
+                : group.getInstance(viewName);
+            this.selectedUnlinked = null;
+            if (this.assignmentMode) {
+                this.assignmentSelection = [];
+                this.setAssignmentMode(false);
+                if (this.callbacks.onAssignmentCancelled) this.callbacks.onAssignmentCancelled();
+            }
+            this.select(group, -1, !!linkedHit.hitReprojected);
+        } else {
+            unlinked = ulHit.unlinked;
+            inst = unlinked.instance;
+            this.select(null, -1);
+            this.selectedUnlinked = unlinked;
+            if (!this.assignmentMode) {
+                this.assignmentMode = true;
+                this.assignmentSelection = [];
+            }
+            var already = false;
+            for (var i = 0; i < this.assignmentSelection.length; i++) {
+                if (this.assignmentSelection[i].id === unlinked.id) { already = true; break; }
+            }
+            if (!already) this.addToAssignmentSelection(unlinked);
+        }
+
+        var rec = markPoseDone(inst);
+        // Only the last Shift+click can be undone.
+        this._markDoneUndo = rec ? {
+            rec: rec, session: state.session, frameIdx: frameIdx, viewName: viewName,
+            group: linkedHit && !linkedHit.hitReprojected ? group : null, unlinked: unlinked,
+        } : null;
+        if (this.callbacks.onPoseMarkedDone) {
+            this.callbacks.onPoseMarkedDone(viewName, inst, {
+                changed: !!rec,
+                count: rec ? rec.before.length : 0,
+                reason: rec ? null : (inst && inst.type === 'user' ? 'done' : 'notUser'),
+            });
+        }
+        return true;
+    }
+
+    /**
+     * Undo the last Shift+click mark-done (Cmd/Ctrl+Z; pose/pose-done.js):
+     * the nodes it touched are untouched again. Only while the same session
+     * shows the same frame, the pose is still where it was, and it has not
+     * been edited since. One step: a second undo finds nothing.
+     *
+     * @returns {{undone: boolean, viewName?: string, instance?: object, count?: number}}
+     */
+    undoMarkPoseDone() {
+        var u = this._markDoneUndo;
+        if (!u) return { undone: false };
+        var state = this._getState();
+        var stillThere = function () {
+            if (!state || state.session !== u.session || state.currentFrame !== u.frameIdx) return false;
+            var inst = u.rec.instance;
+            if (u.group) {
+                var groups = u.session.getInstanceGroupsForFrame(u.frameIdx);
+                return groups.indexOf(u.group) >= 0 && u.group.getInstance(u.viewName) === inst;
+            }
+            var fg = u.session.getFrameGroup(u.frameIdx);
+            var list = fg ? fg.getUnlinkedInstances(u.viewName) : [];
+            for (var i = 0; i < list.length; i++) if (list[i] === u.unlinked && list[i].instance === inst) return true;
+            return false;
+        };
+        if (!undoMarkPoseDone(u.rec, stillThere)) return { undone: false };
+        this._markDoneUndo = null;
+        return { undone: true, viewName: u.viewName, instance: u.rec.instance, count: u.rec.before.length };
+    }
+
+    /**
      * Copy the pose under the pointer in `viewName` (Ctrl+click, Cmd+click on
      * a Mac; ui/pose-copy.js): a new ungrouped user pose on the same spot,
      * selected as a click on an ungrouped pose selects it, and dragged whole
@@ -2857,7 +2983,7 @@ export class InteractionManager {
                     instance.nulledNodes = nulled;
                 }
 
-                instance.type = 'user';
+                instance.becomeUser();
                 converted = true;
             }
         }
@@ -2940,8 +3066,8 @@ export class InteractionManager {
     /**
      * Select a pose the way a click on it does, without the click's edits (a
      * click on a grouped prediction turns it into a user pose; a key only
-     * selects). A grouped pose becomes the selected group, so the dashed box,
-     * the dimming of other animals and the tinted names follow. An ungrouped
+     * selects). A grouped pose becomes the selected group, so the dashed box
+     * and the dimming of other animals follow. An ungrouped
      * pose joins the grouping selection, replacing any pose of the same view
      * there, as a click does; it is never toggled off by a key.
      * @private
@@ -3273,6 +3399,7 @@ export class InteractionManager {
 
         const instance = new Instance(points, 0, 'user', 1.0);
         instance.modified = true;
+        instance.markAllUntouched();           // a new pose: nothing touched yet (SLEAP 1.6.5)
         // Nodes we filled in for null template slots start occluded (positioned
         // but flagged), so they draw a clickable marker the user can un-occlude.
         if (occludedFill && occludedFill.size > 0) instance.nulledNodes = occludedFill;

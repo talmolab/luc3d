@@ -90,11 +90,20 @@ test('columnar poses take the session\'s order, every per-node value with its no
         xy: new Float64Array([1, 2, 3, 4, 5, 6, NaN, NaN]),
         occluded: new Uint8Array([1, 0, 0, 0]),
         pointScore: new Float64Array([0.1, 0.2, 0.3, 0.4]),
+        untouched: new Uint8Array([0, 1, 1, 0]),
     };
     readCameraPosesByName({ columnar: col, frames: [] }, [1, 0]);
     assert.deepEqual([...col.xy], [3, 4, 1, 2, NaN, NaN, 5, 6]);
     assert.deepEqual([...col.occluded], [0, 1, 0, 0]);
     assert.deepEqual([...col.pointScore], [0.2, 0.1, 0.4, 0.3]);
+    // Not yet touched (SLEAP `complete = 0`) stays with its node.
+    assert.deepEqual([...col.untouched], [1, 0, 0, 1]);
+});
+
+test('a pose record\'s untouched nodes (a list of node indices) follow their nodes', () => {
+    const d = { points: [[1, 2], [3, 4], [5, 6]], occluded: [false, false, false], untouched: [0, 2] };
+    readCameraPosesByName({ frames: [{ instances: [d] }] }, [2, 0, 1]);
+    assert.deepEqual(d.untouched, [2, 1]);
 });
 
 test('nested poses take it too, and what a pose does not carry stays absent', () => {

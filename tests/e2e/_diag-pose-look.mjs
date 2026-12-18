@@ -16,8 +16,18 @@
  * pointer over the camera where the two are closest and press that key there
  * (e.g. `2`: pick the second pose by number, as in SLEAP 1.6.5; `Backquote`).
  *
+ * `--states`: the poses become the user's as a press on a prediction makes
+ * them (`Instance.becomeUser`: every node untouched, red names), then the
+ * selected animal's first half of nodes is touched (green) and one more is
+ * hidden (grey), as SLEAP 1.6.5 colours node names.
+ *
+ * `--shift-click` (with `--states`): the pictures are `before-…`, then a real
+ * Shift+click on the selected animal's node farthest from the other animal in
+ * the closest camera (marks the pose done, `pose/pose-done.js`) gives
+ * `after-…`, and Ctrl+Z (its undo) gives `undo-…`.
+ *
  * Run (under the rig lock):
- *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--press <key>] [--bench | --bench-only]
+ *   node tests/e2e/_diag-pose-look.mjs --out <folder> [--frame <n>] [--wide] [--press <key>] [--states [--shift-click]] [--bench | --bench-only]
  *
  * It also prints, per camera, how far each name is from its node on screen
  * (the farthest three, and how many are past 16 CSS px), and how much names
@@ -37,6 +47,8 @@ const arg = (name, dflt) => {
 const outDir = path.resolve(arg('--out', 'pose-look'));
 const wantFrame = arg('--frame', null);
 const pressKey = arg('--press', null);
+const nodeStates = process.argv.includes('--states');
+const shiftClick = process.argv.includes('--shift-click');
 const benchOnly = process.argv.includes('--bench-only');
 const bench = benchOnly || process.argv.includes('--bench');
 fs.mkdirSync(outDir, { recursive: true });
@@ -116,7 +128,7 @@ try {
     await page.goto(`http://localhost:${server.port}/index.html?demo`);
     await page.waitForFunction(() => window.__lucid && window.__lucid.state.session &&
         window.__lucid.state.views.length === 8, null, { timeout: 180000 });
-    const picked = await page.evaluate(async ([want, pressKey]) => {
+    const picked = await page.evaluate(async ([want, pressKey, nodeStates]) => {
         const L = window.__lucid, ses = L.state.session;
         // A view's poses in a frame: grouped members and ungrouped ones.
         const posesIn = (fg, view) => {
@@ -164,9 +176,21 @@ try {
         if (!list.length) { best.info += '; tracking made no group'; return best; }
         const fgb = ses.frameGroups.get(best.f);
         for (const v of L.state.views) {
-            for (const inst of posesIn(fgb, v.name)) inst.type = 'user';
+            for (const inst of posesIn(fgb, v.name)) {
+                if (nodeStates && inst.type === 'predicted') inst.becomeUser();
+                else inst.type = 'user';
+            }
         }
         const selected = list.find(g => g.getInstance && g.getInstance(best.view)) || list[0];
+        if (nodeStates) {
+            for (const [, inst] of selected.instances) {
+                if (!inst || inst.type !== 'user') continue;
+                const n = inst.numNodes;
+                for (let k = 0; k < Math.ceil(n / 2); k++) inst.setUntouched(k, false);
+                const hide = Math.min(n - 1, Math.ceil(n / 2) + 1);
+                if (inst.hasPoint(hide)) inst.toggleNulled(hide);
+            }
+        }
         // Labelled poses (their names) and reprojections on.
         for (const id of ['visUser', 'visReprojections']) {
             const vis = document.getElementById(id);
@@ -178,7 +202,7 @@ try {
             L.interactionManager.selectedReprojected = false;
         }
         return best;
-    }, [wantFrame, pressKey]);
+    }, [wantFrame, pressKey, nodeStates]);
     if (!picked || picked.f == null) throw new Error('no frame with a group and two poses in one camera: ' + (picked && picked.info));
     console.log(picked.info);
     console.log(`Frame ${picked.f}: the two animals are ${picked.d.toFixed(0)} px apart in ${picked.view}`);
@@ -266,34 +290,81 @@ try {
     }
     // Each camera cropped to its poses (with 60 px round them), or the whole
     // cell when it has none. The overlay canvas spans the video, unzoomed.
-    const cells = await page.evaluate((f) => {
-        const L = window.__lucid, ses = L.state.session, fg = ses.frameGroups.get(f);
-        return L.state.views.map((v, i) => {
-            const cv = v.overlayCanvas;
-            const cell = cv && cv.closest('.video-cell');
-            if (!cell) return null;
-            const cr = cell.getBoundingClientRect(), r = cv.getBoundingClientRect();
-            const own = (fg.instances instanceof Map ? fg.instances.get(v.name) : fg.instances && fg.instances[v.name]) || [];
-            const ul = ((fg.unlinkedInstances && fg.unlinkedInstances.get(v.name)) || []).map(u => u.instance || u);
-            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-            for (const inst of own.concat(ul)) for (let k = 0; k < inst.numNodes; k++) {
-                if (!inst.hasPoint(k)) continue;
-                const x = r.x + inst.getX(k) * r.width / v.videoWidth, y = r.y + inst.getY(k) * r.height / v.videoHeight;
-                x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    const shoot = async (prefix) => {
+        const cells = await page.evaluate((f) => {
+            const L = window.__lucid, ses = L.state.session, fg = ses.frameGroups.get(f);
+            return L.state.views.map((v, i) => {
+                const cv = v.overlayCanvas;
+                const cell = cv && cv.closest('.video-cell');
+                if (!cell) return null;
+                const cr = cell.getBoundingClientRect(), r = cv.getBoundingClientRect();
+                const own = (fg.instances instanceof Map ? fg.instances.get(v.name) : fg.instances && fg.instances[v.name]) || [];
+                const ul = ((fg.unlinkedInstances && fg.unlinkedInstances.get(v.name)) || []).map(u => u.instance || u);
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                for (const inst of own.concat(ul)) for (let k = 0; k < inst.numNodes; k++) {
+                    if (!inst.hasPoint(k)) continue;
+                    const x = r.x + inst.getX(k) * r.width / v.videoWidth, y = r.y + inst.getY(k) * r.height / v.videoHeight;
+                    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+                }
+                if (!(x1 > x0)) return { i, name: v.name, x: cr.x, y: cr.y, width: cr.width, height: cr.height };
+                const X0 = Math.max(cr.x, x0 - 60), Y0 = Math.max(cr.y, y0 - 60);
+                const X1 = Math.min(cr.x + cr.width, x1 + 60), Y1 = Math.min(cr.y + cr.height, y1 + 60);
+                return { i, name: v.name, x: X0, y: Y0, width: X1 - X0, height: Y1 - Y0 };
+            }).filter(c => c && c.width > 0 && c.height > 0);
+        }, picked.f);
+        for (const c of cells) {
+            const file = path.join(outDir, `${prefix}cam-${c.i}-${c.name}.png`);
+            await page.screenshot({ path: file, clip: { x: c.x, y: c.y, width: c.width, height: c.height } });
+            console.log('wrote', file);
+        }
+        await page.screenshot({ path: path.join(outDir, prefix + 'all.png') });
+        console.log('wrote', path.join(outDir, prefix + 'all.png'));
+    };
+    await shoot(shiftClick ? 'before-' : '');
+    if (shiftClick) {
+        // The selected animal's placed, shown node farthest from the other
+        // animal's nodes in the closest camera: where the Shift+click goes.
+        const target = await page.evaluate((vn) => {
+            const L = window.__lucid, im = L.interactionManager, g = im.selectedInstanceGroup;
+            const inst = g && g.getInstance(vn);
+            if (!inst) return null;
+            const others = (L.state.session.instanceGroups.get(L.state.currentFrame) || [])
+                .filter(o => o !== g).map(o => o.getInstance(vn)).filter(Boolean);
+            let best = null;
+            for (let k = 0; k < inst.numNodes; k++) {
+                if (!inst.hasPoint(k) || (inst.nulledNodes && inst.nulledNodes.has(k))) continue;
+                let d = Infinity;
+                for (const o of others) for (let j = 0; j < o.numNodes; j++) {
+                    if (o.hasPoint(j)) d = Math.min(d, Math.hypot(o.getX(j) - inst.getX(k), o.getY(j) - inst.getY(k)));
+                }
+                if (!best || d > best.d) best = { k, d };
             }
-            if (!(x1 > x0)) return { i, name: v.name, x: cr.x, y: cr.y, width: cr.width, height: cr.height };
-            const X0 = Math.max(cr.x, x0 - 60), Y0 = Math.max(cr.y, y0 - 60);
-            const X1 = Math.min(cr.x + cr.width, x1 + 60), Y1 = Math.min(cr.y + cr.height, y1 + 60);
-            return { i, name: v.name, x: X0, y: Y0, width: X1 - X0, height: Y1 - Y0 };
-        }).filter(c => c && c.width > 0 && c.height > 0);
-    }, picked.f);
-    for (const c of cells) {
-        const file = path.join(outDir, `cam-${c.i}-${c.name}.png`);
-        await page.screenshot({ path: file, clip: { x: c.x, y: c.y, width: c.width, height: c.height } });
-        console.log('wrote', file);
+            if (!best) return null;
+            const v = L.state.views.find(x => x.name === vn);
+            const r = v.overlayCanvas.getBoundingClientRect();
+            window.__shiftInst = inst;
+            return { k: best.k, untouched: inst.untouchedNodes(),
+                x: r.left + inst.getX(best.k) * r.width / v.videoWidth, y: r.top + inst.getY(best.k) * r.height / v.videoHeight };
+        }, picked.view);
+        if (!target) throw new Error('no node to Shift+click in ' + picked.view);
+        const status = () => page.evaluate(() => document.getElementById('statusText').textContent);
+        const untouched = () => page.evaluate(() => window.__shiftInst.untouchedNodes());
+        await page.mouse.move(target.x - 2, target.y - 2);
+        await page.mouse.move(target.x, target.y);
+        await page.keyboard.down('Shift');
+        await page.mouse.down();
+        await page.mouse.up();
+        await page.keyboard.up('Shift');
+        await page.waitForTimeout(600);
+        console.log(`Shift+click on node ${target.k} in ${picked.view}: untouched ${JSON.stringify(target.untouched)} -> ${JSON.stringify(await untouched())}; status "${await status()}"`);
+        await shoot('after-');
+        // The pointer off the poses, then the undo.
+        await page.mouse.move(5, 5);
+        await page.keyboard.press('Control+z');
+        await page.waitForTimeout(600);
+        console.log(`Ctrl+Z: untouched ${JSON.stringify(await untouched())}; status "${await status()}"`);
+        await shoot('undo-');
     }
-    await page.screenshot({ path: path.join(outDir, 'all.png') });
-    console.log('wrote', path.join(outDir, 'all.png'));
 } finally {
     await browser.close();
     server.kill();
