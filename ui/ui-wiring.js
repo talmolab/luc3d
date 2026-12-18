@@ -2454,6 +2454,22 @@ export function setupUI() {
     setHandler('addInstanceSmart', function () { addNewInstanceSmart(); });
     setHandler('copyInstance', copySelectedInstance);
     setHandler('pasteInstance', pasteInstance);
+    // Cmd/Ctrl+Z: undo the last Shift+click mark-done (pose/pose-done.js), the
+    // one pose edit with an undo. The outline brush takes Cmd/Ctrl+Z first
+    // while it is out (its capture-phase listener).
+    setHandler('undoMarkPoseDone', function () {
+        if (!interactionManager || !state.session) return;
+        var res = interactionManager.undoMarkPoseDone();
+        if (!res.undone) {
+            setStatus('Nothing to undo: only the last Shift+click (mark done) can be undone, on its frame, before the pose is edited');
+            return;
+        }
+        markDirty();
+        if (timeline) timeline.setFrameModified(state.currentFrame, true);
+        drawAllOverlays(state.currentFrame);
+        setStatus('Undid mark done in ' + res.viewName + ': ' + res.count.toLocaleString('en-US') +
+            ' node' + (res.count === 1 ? '' : 's') + ' untouched again', 'success');
+    });
     setHandler('trackFrame', function () { trackCurrentFrame(); });
     setHandler('trackAll', function () { trackAll(); });
     setHandler('findMatch', function () {
