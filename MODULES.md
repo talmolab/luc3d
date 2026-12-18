@@ -1552,8 +1552,13 @@ row (a write copies first), `insertNodeAt`/`removeNodeAt` splice it,
 `setPointsFrom` with a new node count clears it. Read from a `.slp` user point
 placed but not `complete` (`untouched` on the readers' records:
 `_typedInstanceToSlpData`, `adaptTypedInstance`, the typed group rebuild in
-`reconstructInstanceGroupsFromSession`; `lazyRowInstance` and the eager
-loaders apply it; Add SLP's store rows write it back to `complete`). Shown by
+`reconstructInstanceGroupsFromSession`, and the raw worker's records and
+columnar `untouched` column (`loading/slp-import-worker.js`, which the eager
+per-camera folder and the raw fallbacks read with); `lazyRowInstance`, the eager
+loaders, `addColumnarFramesToSession`, Add SLP's merge, kept outside poses and
+a node reorder (`readCameraPosesByName`) apply it; Add SLP's store rows write it
+back to `complete`; the project JSON keeps it as `untouched`). Every way of
+opening a project keeps it: test `tests/e2e/node-name-states-loaders.mjs`. Shown by
 `nodeNameStyle` (ui/overlays.js). Tests: `tests/test-node-name-states.mjs`,
 `tests/e2e/node-name-states.mjs`.
 
@@ -15699,6 +15704,10 @@ paths).
 
 ### loading/folder-skeleton.js
 
+**Untouched nodes.** `readCameraPosesByName` moves the columnar `untouched` column with
+the other per-node columns, and maps a record's `untouched` list (node indices) through
+the reorder.
+
 **Purpose.** Which skeleton a per-camera session folder shows, and what each camera's
 file does about it, as one rule both routes of `handleLoadSessionFolderPerCamera` use
 (eager loop, `SioLazyLoader`, `LazyFrameLoader`).
@@ -16736,6 +16745,13 @@ without OOMing the tab. Lazy project reopen is covered by
 ---
 
 ### loading/slp-import-worker.js
+
+**Untouched nodes.** A USER node placed but not `complete` is one the user has not
+touched (`Instance.isUntouched`), as the typed reader says: each pose record carries
+`untouched` (node indices, or null) and the columnar result an `untouched` column
+(`buildColumnarFrames`, transferred like the others). A prediction's flag is not read;
+a file with no `complete` column reads every node touched. Analysis `.h5` holds
+predictions only, so nothing there is untouched.
 
 **Purpose.** Web Worker that runs h5wasm in a separate thread to parse
 and lazily index SLP HDF5 files. Mounts File objects via WORKERFS for
@@ -18546,6 +18562,11 @@ end-of-load status, warning when the file is a compact copy).
 
 ### import-export/outside-frames.js
 
+**Untouched nodes.** `keepOutsideFrames` gives a kept user pose its record's `untouched`
+nodes (through the node reorder), and `keepOutsideColumnarFrames` reads them from the
+columnar `untouched` column (`untouchedOfRow(col, i)`, exported: also what
+`addColumnarFramesToSession` uses), so a save writes them back as `complete = 0`.
+
 **Purpose.** Poses a `.slp` holds that LUC3D does not show, kept by every save: those
 on a video no recording session names, each on its own video, and those on a skeleton
 their session does not show, each on its own skeleton with its own nodes, on any video.
@@ -19531,6 +19552,10 @@ Tests: `tests/e2e/slp-embedded-images.mjs` §8.
 
 ### import-export/save-load.js
 
+**Untouched nodes.** The project JSON (v2 and v3) writes a pose's untouched nodes as
+`untouched` (node indices), only when it has any, and `handleLoadProject` reads them back
+onto user poses.
+
 **Purpose.** Project lifecycle — newProject, save paths (quickSave,
 saveAs, saveCompactCopy, saveProjectSlp, saveProject), load dispatcher
 (`handleLoadProject`), session-frame serialization helpers, the
@@ -19866,7 +19891,7 @@ helpers; `quoteTOMLString(text)` for the TOML writer. Moved unchanged from
 
 ### import-export/slp-session-build.js
 
-**Untouched nodes.** Group members rebuilt from the typed session take their untouched nodes from the typed instance's `_complete`; the record-based builders apply `untouched` (`Instance.isUntouched`).
+**Untouched nodes.** Group members rebuilt from the typed session take their untouched nodes from the typed instance's `_complete`; the record-based builders apply `untouched` (`Instance.isUntouched`), `addColumnarFramesToSession` the columnar `untouched` column, and a group rebuilt from the old position-based dicts takes them from the raw row it replaces.
 
 **Purpose.** Build LUCID sessions from a parsed `.slp`, DOM-free, shared by the
 app's loaders and the command-line LUCID. From `import-export/slp-import.js`:
@@ -20312,6 +20337,9 @@ re-exports, and `nulledNodesFromOcclusion`),
 ---
 
 ### import-export/slp-merge.js
+
+**Untouched nodes.** `mergeSlpFramesIntoSession` (File ▸ Add SLP, eager) gives an added
+user pose its record's `untouched` nodes, through the node reorder.
 
 **Purpose.** Pure helpers for additive multi-SLP loading — skeleton
 compatibility check, track merging, frame merging, group rebuild.

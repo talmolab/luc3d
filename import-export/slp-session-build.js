@@ -35,7 +35,7 @@ import { reconcileSessionIdentities, typedSessionGroups, applyMovedGroupIdentiti
 import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js';
 import { sessionSkeletonEntry, fileSkeletons, noteVideoReaders, keepOutsideFrames, keepOtherSkeletonFrames,
          ownVideoOfColumnar, ownVideoOfFrames, keepOutsideColumnarFrames, keepCameraOtherSkeletonFrames,
-         groupLinksPoseNotShown, keepGroupAside } from './outside-frames.js';
+         groupLinksPoseNotShown, keepGroupAside, untouchedOfRow } from './outside-frames.js';
 import { videosClaimedBy } from './slp-merge.js';
 import { keepSuggestions } from './kept-suggestions.js';
 import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js';
@@ -204,6 +204,8 @@ export async function reconstructInstanceGroupsFromDicts(session, fgDicts, camKe
                             // row it replaces does.
                             inst.adoptPointScoresFrom(_dupCamInsts[_dpi]);
                             inst.adoptFileLabelsFrom(_dupCamInsts[_dpi]);
+                            // ...and its `complete` flags (not yet touched).
+                            if (inst.type === 'user') inst.setUntouchedNodes(_dupCamInsts[_dpi].untouchedNodes());
                             _dupCamInsts.splice(_dpi, 1);
                             break;
                         }
@@ -1324,6 +1326,8 @@ export function addColumnarFramesToSession(session, camName, col, trackRemap, ow
             var instance = new Instance(col.xy.slice(i * stride, (i + 1) * stride),
                 trackIdx, instType, col.score[i] || 1.0);
             instance.setOccludedFrom(col.occluded.subarray(i * nn, (i + 1) * nn));
+            // A user node the file holds not `complete`: not yet touched (SLEAP `complete = 0`).
+            if (col.untouched && instType === 'user') instance.setUntouchedNodes(untouchedOfRow(col, i));
             if (col.pointScore && instType === 'predicted') instance.setPointScores(col.pointScore, i * nn);
             if (col.trackingScore && col.trackingScore[i]) instance.trackingScore = col.trackingScore[i];
             fg.addInstance(camName, instance);

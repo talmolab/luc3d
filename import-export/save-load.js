@@ -359,6 +359,8 @@ function serializeSessionFrames(session) {
                 if (inst.nulledNodes && inst.nulledNodes.size > 0) {
                     instData.nulledNodes = Array.from(inst.nulledNodes);
                 }
+                // Nodes not yet touched (`Instance.isUntouched`); absent = none.
+                if (inst.anyUntouched()) instData.untouched = inst.untouchedNodes();
                 groupData.instances[camName] = instData;
             }
             frameData.instanceGroups.push(groupData);
@@ -378,6 +380,7 @@ function serializeSessionFrames(session) {
                 if (unlinked.instance.nulledNodes && unlinked.instance.nulledNodes.size > 0) {
                     ulData.nulledNodes = Array.from(unlinked.instance.nulledNodes);
                 }
+                if (unlinked.instance.anyUntouched()) ulData.untouched = unlinked.instance.untouchedNodes();
                 frameData.unlinkedInstances.push(ulData);
             }
         }
@@ -1676,6 +1679,8 @@ export function saveProject() {
                 if (inst.nulledNodes && inst.nulledNodes.size > 0) {
                     instData.nulledNodes = Array.from(inst.nulledNodes);
                 }
+                // Nodes not yet touched (`Instance.isUntouched`); absent = none.
+                if (inst.anyUntouched()) instData.untouched = inst.untouchedNodes();
                 groupData.instances[camName] = instData;
             }
             frameData.instanceGroups.push(groupData);
@@ -1696,6 +1701,7 @@ export function saveProject() {
                 if (unlinked.instance.nulledNodes && unlinked.instance.nulledNodes.size > 0) {
                     ulData.nulledNodes = Array.from(unlinked.instance.nulledNodes);
                 }
+                if (unlinked.instance.anyUntouched()) ulData.untouched = unlinked.instance.untouchedNodes();
                 frameData.unlinkedInstances.push(ulData);
             }
         }
@@ -2289,6 +2295,7 @@ function _restoreProjectV2(data) {
                         );
                         inst.modified = instData.modified || false;
                         if (instData.occluded) inst.setOccludedFrom(instData.occluded);
+                        if (instData.untouched && inst.type === 'user') inst.setUntouchedNodes(instData.untouched);
                         if (instData.nulledNodes && instData.nulledNodes.length > 0) {
                             inst.nulledNodes = new Set(instData.nulledNodes);
                         }
@@ -2332,6 +2339,7 @@ function _restoreProjectV2(data) {
                     );
                     ulInst.modified = ulData.modified || false;
                     if (ulData.occluded) ulInst.setOccludedFrom(ulData.occluded);
+                    if (ulData.untouched && ulInst.type === 'user') ulInst.setUntouchedNodes(ulData.untouched);
                     if (ulData.nulledNodes && ulData.nulledNodes.length > 0) {
                         ulInst.nulledNodes = new Set(ulData.nulledNodes);
                     }
