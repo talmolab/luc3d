@@ -66,8 +66,8 @@
  * app state.
  */
 
-import { Instance, lazyPlaceholderXY } from './pose-data.js?v=2dc7bfd3a094';
-import { nulledNodesFromOcclusion, fileNulledNodes } from '../import-export/import-track-resolve.js?v=2dc7bfd3a094';
+import { Instance, lazyPlaceholderXY } from './pose-data.js?v=f531c286fc74';
+import { nulledNodesFromOcclusion, fileNulledNodes } from '../import-export/import-track-resolve.js?v=f531c286fc74';
 
 /** Frames the playback loader keeps hydrated ahead of the playhead. */
 export const LAZY_PLAYBACK_AHEAD = 600;
@@ -357,6 +357,7 @@ export function lazyRowInstance(d, trackIdx) {
             break;
         }
     }
+    if (type === 'user' && d.untouched) inst.setUntouchedNodes(d.untouched);
     return inst;
 }
 

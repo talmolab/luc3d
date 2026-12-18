@@ -16,18 +16,18 @@
  *   import-export/{slp-provenance, detection-labels, outside-frames, kept-suggestions, unopened-sessions}.js,
  *   pose/pose-data.js
  */
-import { someValidPoint3d } from '../pose/pose-data.js?v=2dc7bfd3a094';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=2dc7bfd3a094';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=2dc7bfd3a094';
-import { writePlaneMetadata } from './plane-metadata.js?v=2dc7bfd3a094';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=2dc7bfd3a094';
-import { buildSaveProvenance } from './slp-provenance.js?v=2dc7bfd3a094';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=2dc7bfd3a094';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=2dc7bfd3a094';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=2dc7bfd3a094';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=2dc7bfd3a094';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=2dc7bfd3a094';
-import { imageListOf, imageListSioVideo } from './image-list-video.js?v=2dc7bfd3a094';
+import { someValidPoint3d } from '../pose/pose-data.js?v=f531c286fc74';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=f531c286fc74';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=f531c286fc74';
+import { writePlaneMetadata } from './plane-metadata.js?v=f531c286fc74';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=f531c286fc74';
+import { buildSaveProvenance } from './slp-provenance.js?v=f531c286fc74';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=f531c286fc74';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=f531c286fc74';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=f531c286fc74';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=f531c286fc74';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=f531c286fc74';
+import { imageListOf, imageListSioVideo } from './image-list-video.js?v=f531c286fc74';
 
 /** Keypoints per pooled column chunk in `makePooledSioInstances`. */
 var SIO_POOL_CHUNK_POINTS = 65536;
@@ -52,7 +52,8 @@ var SIO_POOL_CHUNK_POINTS = 65536;
  *
  * The VALUES are exactly `_buildSioPoints`' followed by `Instance._ingest`, so
  * the written file is unchanged: a missing node is NaN/invisible/incomplete, a
- * nulled one keeps its position and is invisible but complete, and a
+ * nulled one keeps its position and is invisible but complete, a node the user
+ * has not touched is not complete (`Instance.isUntouched`), and a
  * prediction's node carries its own score, else the instance score (1 when it
  * has none). A user instance has no score column, as before.
  *
@@ -113,6 +114,7 @@ export function makePooledSioInstances(SIO, skeleton, numNodes) {
         var nulled = inst.nulledNodes || null;
         var perPointScore = inst.score != null ? inst.score : 1.0;
         var ownScores = typeof inst.pointScore === 'function';
+        var anyUntouched = typeof inst.anyUntouched === 'function' && inst.anyUntouched();
         for (var n = 0; n < numNodes; n++) {
             var p = off + n, j = p << 1;
             if (!inst.hasPoint(n)) {
@@ -120,7 +122,8 @@ export function makePooledSioInstances(SIO, skeleton, numNodes) {
             } else {
                 xy[j] = inst.getX(n); xy[j + 1] = inst.getY(n);
                 vis[p] = (nulled && nulled.has(n)) || inst.isOccluded(n) ? 0 : 1;
-                comp[p] = 1;
+                // 0 for a node the user has not touched (`Instance.isUntouched`).
+                comp[p] = anyUntouched && inst.isUntouched(n) ? 0 : 1;
             }
             if (sc) {
                 var own = ownScores ? inst.pointScore(n) : NaN;

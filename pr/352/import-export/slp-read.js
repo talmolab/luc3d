@@ -12,8 +12,8 @@
  * Depends on: (sleap-io.js on globalThis.SleapIO), loading/slp-import-worker.js,
  *   loading/slp-format-check.js, import-export/detection-labels.js
  */
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=2dc7bfd3a094';
-import { typedFileLabels } from './detection-labels.js?v=2dc7bfd3a094';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=f531c286fc74';
+import { typedFileLabels } from './detection-labels.js?v=f531c286fc74';
 
 var _baseURI = null;
 
@@ -92,7 +92,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await globalThis.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=2dc7bfd3a094', appBaseURI()).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=f531c286fc74', appBaseURI()).href,
         });
     } catch (e) {
         return false;
@@ -187,7 +187,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI (appBaseURI()) keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=2dc7bfd3a094', appBaseURI()).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=f531c286fc74', appBaseURI()).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
@@ -362,6 +362,10 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
 
     var xy = inst._xy;
     var vis = inst._visible;
+    // A user point placed but not `complete` is one the user has not touched
+    // (`Instance.isUntouched`); a prediction's flag means nothing to LUC3D.
+    var comp = isPred ? null : inst._complete;
+    var untouched = null;
     var points = new Array(numNodes);
     var occluded = new Array(numNodes);
     for (var k = 0; k < numNodes; k++) {
@@ -370,6 +374,7 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         if (isFinite(x) && isFinite(y)) {
             points[k] = [x, y];
             occluded[k] = !(vis && vis[k]);
+            if (comp && k < comp.length && !comp[k]) (untouched || (untouched = [])).push(k);
         } else {
             points[k] = null;
             occluded[k] = false;
@@ -381,6 +386,7 @@ function _typedInstanceToSlpData(inst, typedTracks, numNodes, PredictedInstance)
         type: isPred ? 'predicted' : 'user',
         points: points,
         occluded: occluded,
+        untouched: untouched,
         pointScores: isPred && inst._score ? inst._score : null,
         trackingScore: inst.trackingScore || 0,
         fileLabels: typedFileLabels(inst),

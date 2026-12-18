@@ -48,11 +48,11 @@
  * The other sessions themselves (cameras, groups, 3D) are `unopened-sessions.js`.
  */
 
-import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=2dc7bfd3a094';
-import { makePooledSioInstances } from './slp-labels-build.js?v=2dc7bfd3a094';   // DOM-free (was file-io.js)
-import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=2dc7bfd3a094';
-import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=2dc7bfd3a094';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=2dc7bfd3a094';
+import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=f531c286fc74';
+import { makePooledSioInstances } from './slp-labels-build.js?v=f531c286fc74';   // DOM-free (was file-io.js)
+import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=f531c286fc74';
+import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=f531c286fc74';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=f531c286fc74';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
@@ -351,6 +351,10 @@ export function keepOutsideFrames(session, slpData, claimedVideos, nodeReorderMa
             var d = fd.instances[ii];
             var inst = new Instance(inSessionOrder(d.points, null), keptTrackSlot(d.trackIdx), d.type || 'user', d.score || 0);
             if (d.occluded) inst.setOccludedFrom(inSessionOrder(d.occluded, false));
+            // Not yet touched (SLEAP `complete = 0`): a list of node indices.
+            if (d.untouched && inst.type === 'user') {
+                inst.setUntouchedNodes(nodeReorderMap ? d.untouched.map(function (k) { return nodeReorderMap[k]; }) : d.untouched);
+            }
             if (d.pointScores) inst.setPointScores(inSessionOrder(d.pointScores, NaN));
             if (d.trackingScore) inst.trackingScore = d.trackingScore;
             if (d.fileLabels) inst.fileLabels = d.fileLabels;
@@ -556,6 +560,17 @@ export function keepCameraOtherSkeletonFrames(session, slpData, own, camName) {
 }
 
 /**
+ * The nodes of columnar row `i` the user has not touched (`col.untouched`, the raw
+ * worker's `buildColumnarFrames`), as `Instance.setUntouchedNodes` takes them; null for none.
+ */
+export function untouchedOfRow(col, i) {
+    var nn = col.numNodes, out = null;
+    if (!col.untouched) return null;
+    for (var k = 0; k < nn; k++) if (col.untouched[i * nn + k]) (out || (out = [])).push(k);
+    return out;
+}
+
+/**
  * `keepOutsideFrames` for a camera file's columnar poses: every frame not on `own`,
  * and every pose on another skeleton.
  *
@@ -582,6 +597,7 @@ export function keepOutsideColumnarFrames(session, slpData, own, camName) {
             instances.push({
                 points: points, occluded: occluded, trackIdx: col.trackIdx[i], score: col.score[i],
                 type: predicted ? 'predicted' : 'user',
+                untouched: predicted ? null : untouchedOfRow(col, i),
                 pointScores: predicted && col.pointScore ? col.pointScore.subarray(i * nn, (i + 1) * nn) : null,
                 trackingScore: col.trackingScore ? col.trackingScore[i] : 0,
             });

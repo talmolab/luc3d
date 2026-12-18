@@ -17,7 +17,7 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=2dc7bfd3a094';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=f531c286fc74';
 
 const STORAGE_KEY = 'lucid.settings.v1';
 
@@ -86,6 +86,11 @@ const ACTION_CATALOG = [
     // As in SLEAP 1.6.5 (ui/pose-copy.js): Ctrl+click, Cmd+click on a Mac,
     // where Ctrl+click is the right-click that hides / shows a node.
     { id: 'copyPose', label: 'Copy the pose under the cursor (drag to place it)', category: 'Editing', binding: 'Mod+Click', editable: false, dispatched: false },
+    // As in SLEAP 1.6.5 (pose/pose-done.js): Shift+click on a node or its
+    // name marks every node of a user pose touched (green names, saved as
+    // `complete`). Cmd/Ctrl+Z right after undoes only that.
+    { id: 'markPoseDone', label: 'Mark the pose done (every node touched)', category: 'Editing', binding: 'Shift+Click', editable: false, dispatched: false },
+    { id: 'undoMarkPoseDone', label: 'Undo the last Shift+click mark-done', category: 'Editing', binding: 'Mod+Z', editable: true, dispatched: true },
 
     // --- Selection (as in SLEAP 1.6.5; ui/pose-pick.js) ---
     // In the view under the pointer, else the active one: N picks the Nth pose
