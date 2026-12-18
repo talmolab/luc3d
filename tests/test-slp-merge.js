@@ -226,6 +226,40 @@ describe('SLP Merge Helpers', function () {
             assertDeepEqual(insts[0].getPoint(1), [30, 31], 'Node B should be at position 1');
             assertDeepEqual(insts[0].getPoint(2), [10, 11], 'Node C should be at position 2');
         });
+
+        it('keeps the file\'s placed-but-not-visible nodes: hidden on a user pose, occluded on a prediction, through the reorder map', function () {
+            // Incoming ['C', 'A', 'B'] → existing ['A', 'B', 'C'] (reorderMap [2, 0, 1]).
+            var skeleton = new Skeleton('test', ['A', 'B', 'C'], []);
+            var cam = new Camera('cam', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480]);
+            var session = new Session([cam], skeleton, ['track_0']);
+            var pts = [[10, 11], [20, 21], [30, 31]];
+            var slpData = {
+                frames: [{
+                    frameIdx: 0, videoIdx: 0,
+                    instances: [
+                        // Incoming node C (index 0) placed, not visible.
+                        { points: pts, occluded: [true, false, false], trackIdx: 0, type: 'user', score: 0 },
+                        // Incoming node A (index 1) placed, not visible.
+                        { points: pts, occluded: [false, true, false], trackIdx: null, type: 'predicted', score: 0.9 },
+                    ]
+                }]
+            };
+            mergeSlpFramesIntoSession(session, slpData, { 0: 'cam' }, [cam], new Map([[0, 0]]), [2, 0, 1]);
+            var insts = session.frameGroups.get(0).getInstances('cam');
+            var user = insts[0], pred = insts[1];
+            assertDeepEqual(user.toOccludedArray(), [false, false, true], 'user pose: C occluded, at its own index');
+            assertDeepEqual(Array.from(user.nulledNodes || []), [2], 'user pose: C hidden');
+            assertDeepEqual(user.getPoint(2), [10, 11], 'user pose: the hidden node keeps its position');
+            assertDeepEqual(pred.toOccludedArray(), [true, false, false], 'prediction: A occluded');
+            assertTrue(!pred.nulledNodes || pred.nulledNodes.size === 0, 'prediction: nothing hidden');
+
+            // Same order, no reorder map.
+            var s2 = new Session([cam], skeleton, ['track_0']);
+            mergeSlpFramesIntoSession(s2, slpData, { 0: 'cam' }, [cam], new Map([[0, 0]]), null);
+            var u2 = s2.frameGroups.get(0).getInstances('cam')[0];
+            assertDeepEqual(u2.toOccludedArray(), [true, false, false], 'no reorder: A occluded');
+            assertDeepEqual(Array.from(u2.nulledNodes || []), [0], 'no reorder: A hidden');
+        });
     });
 
     // --- rebuildInstanceGroupsForFrames ---
