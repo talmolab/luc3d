@@ -7,7 +7,8 @@
  * (cli/track.mjs) run the same code. pose/tracker.js keeps everything that
  * touches the page (the animal-count dialog, the progress card, the worker,
  * the summary box) and calls in here for the work itself. DOM-free: its only
- * imports are the model, the tracker, the detection filter and the settings
+ * imports are the model, the tracker, the detection filter, the 2D pose
+ * check (pose/pose-check-session.js, import-free but for pose/pose-check.js) and the settings
  * store (ui/settings.js, which reads localStorage inside a try and nothing
  * else of the page).
  *
@@ -17,12 +18,14 @@
  * pose/tracker.js, which shares it.
  *
  * Depends on: pose/pose-data.js, pose/cross-view-tracker.js,
- *             pose/detection-filter-stats.js, ui/settings.js
+ *             pose/detection-filter-stats.js, pose/pose-check-session.js,
+ *             ui/settings.js
  */
 
 import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js';
 import { InstanceGroup, pooledPoints3d } from './pose-data.js';
 import { passesDetectionFilter } from './detection-filter-stats.js';
+import { poseCheckExcludes } from './pose-check-session.js';
 import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js';
 
 // User-editable tracking thresholds for the current run (Tracking Wizard),
@@ -105,9 +108,12 @@ export function crossViewHyperparams() {
 }
 
 // Build Map(camName -> Detection[]) for one frame from linked + unlinked
-// instances (honoring the detection filter). Each Detection records whether it
-// came from the unlinked pool so commit can promote it into a group.
-export function buildTrackerDetections(frameGroup, cameras, frameIdx, session) {
+// instances (honoring the detection filter, and the 2D pose check when the run
+// has one: `poseRun`, pose/pose-check-session.js — it scores every prediction,
+// and leaves an outlier pose out when the run excludes outliers).
+// Each Detection records whether it came from the unlinked pool so commit can
+// promote it into a group.
+export function buildTrackerDetections(frameGroup, cameras, frameIdx, session, poseRun) {
     var minVis = thr('filterMinVisibleNodes');
     var minScore = thr('filterMinInstanceScore');
     var minNode = thr('filterMinMeanNodeScore');
@@ -119,6 +125,7 @@ export function buildTrackerDetections(frameGroup, cameras, frameIdx, session) {
         var linked = frameGroup.getInstances(cam.name);
         if (linked) for (var i = 0; i < linked.length; i++) {
             if (!passesDetectionFilter(linked[i], minVis, minScore, minNode, session, cam.name, frameIdx)) continue;
+            if (poseRun && poseCheckExcludes(poseRun, cam.name, linked[i], frameIdx)) continue;
             var dl = new Detection(linked[i], cam, frameIdx, slot++);
             dl.unlinkedId = null;
             dets.push(dl);
@@ -126,6 +133,7 @@ export function buildTrackerDetections(frameGroup, cameras, frameIdx, session) {
         var unlinked = frameGroup.getUnlinkedInstances(cam.name);
         if (unlinked) for (var j = 0; j < unlinked.length; j++) {
             if (!passesDetectionFilter(unlinked[j].instance, minVis, minScore, minNode, session, cam.name, frameIdx)) continue;
+            if (poseRun && poseCheckExcludes(poseRun, cam.name, unlinked[j].instance, frameIdx)) continue;
             var du = new Detection(unlinked[j].instance, cam, frameIdx, slot++);
             du.unlinkedId = unlinked[j].id;
             dets.push(du);
@@ -253,6 +261,8 @@ export function createTrackerRun(session, cameras, maxTargets, identityPool) {
         identityPool: identityPool ? identityPool.slice() : null,
         // The tracker worker (attachTrackerWorker), or null to track inline.
         pool: null, pending: null, committedFi: -Infinity, liveTargets: 0,
+        // The 2D pose check (pose/pose-check-session.js), or null for none.
+        pose: null,
     };
 }
 
@@ -260,7 +270,7 @@ export function createTrackerRun(session, cameras, maxTargets, identityPool) {
 export function stepTrackerFrame(session, run, fi) {
     var fg = session.getFrameGroup(fi);
     if (!fg) return;
-    var detsByCam = buildTrackerDetections(fg, run.cameras, fi, session);
+    var detsByCam = buildTrackerDetections(fg, run.cameras, fi, session, run.pose);
     run.trk.trackFrame(detsByCam, run.cameras);
     commitTrackedFrame(session, run.trk, fi, run.trackToIdentity, run.identityPool);
 }
