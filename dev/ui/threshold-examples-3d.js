@@ -10,8 +10,8 @@
 //
 // Depends on: ui/viewport3d.js (Viewport3D), ui/overlays.js (getTrackColor).
 
-import { getTrackColor } from './overlays.js?v=15002f805c1c';
-import { Viewport3D } from './viewport3d.js?v=15002f805c1c';
+import { getTrackColor } from './overlays.js?v=84608c0f4c16';
+import { Viewport3D } from './viewport3d.js?v=84608c0f4c16';
 
 const RAY = 0xc8c8c8, RAY_DROPPED = 0xf39c12, POINT = 0xffffff, FIRST_SOLVE = 0xb5b5b5;
 

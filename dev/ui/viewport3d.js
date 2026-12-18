@@ -17,8 +17,8 @@
  * requires the shared accessors rather than array indexing.
  */
 
-import { points3dNodeCount, getPoint3d } from '../pose/pose-data.js?v=15002f805c1c';
-import { sameViewFrame } from '../pose/view-frame.js?v=15002f805c1c';
+import { points3dNodeCount, getPoint3d } from '../pose/pose-data.js?v=84608c0f4c16';
+import { sameViewFrame } from '../pose/view-frame.js?v=84608c0f4c16';
 
 // ============================================
 // Deferred work (hidden viewport)

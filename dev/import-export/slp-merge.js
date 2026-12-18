@@ -5,7 +5,7 @@
  * Used by index.html for the additive merge path in handleAddSlp().
  */
 
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=15002f805c1c';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=84608c0f4c16';
 
 /**
  * Validate that incoming skeleton is compatible with existing session skeleton.
@@ -158,7 +158,10 @@ export function mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName
             // Reorder points if node ordering differs between incoming and existing skeleton
             var points = instData.points;
             var pointScores = instData.pointScores || null;
+            // Not yet touched (SLEAP `complete = 0`): a list of node indices.
+            var untouched = instData.untouched || null;
             if (nodeReorderMap) {
+                if (untouched) untouched = untouched.map(function (k) { return nodeReorderMap[k]; });
                 var reorderedPoints = new Array(nodeReorderMap.length);
                 var reorderedScores = pointScores ? new Array(nodeReorderMap.length).fill(NaN) : null;
                 for (var ri = 0; ri < nodeReorderMap.length; ri++) {
@@ -176,6 +179,7 @@ export function mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName
                 instData.score || 1.0
             );
             if (pointScores) inst.setPointScores(pointScores);
+            if (untouched && inst.type === 'user') inst.setUntouchedNodes(untouched);
             fg.addInstance(camName, inst);
         }
         affectedFrames.add(fd.frameIdx);
