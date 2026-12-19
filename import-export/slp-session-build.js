@@ -1217,7 +1217,7 @@ export async function buildSessionFromSlpData(slpData, slpSessIdx, skeleton, opt
             var _nn = nulledNodesFromOcclusion(instData.points, instData.occluded, inst.type);
             if (_nn) inst.nulledNodes = _nn;
             // ii2 counts ALL of the camera-frame's instances in the file, user
-            // and predicted, so it is not "animal N". The Model Check panel
+            // and predicted, so it is not "animal N". The Prediction Errors panel
             // only sorts by it to recover the file's order of hand labels
             // (pose-data.js tagFileRow); never read it as an animal number.
             tagFileRow(inst, ii2);
