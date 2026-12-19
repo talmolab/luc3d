@@ -528,13 +528,17 @@ group('Image check — which device runs the model, and its load (ui/image-embed
     const tc = E.formatEmbedTiming(Object.assign(E.summarizeEmbedTiming({ frames: 10, crops: 100, batches: 5, t0: 0, t1: 10000, decodeMs: 0, cropMs: 0, queueMs: 0, runMs: 9000, readMs: 0, maxBatch: 20 }, 'cpu', 'fp32'), { workers: 4 }));
     ok(/^10 crops\/s over 10 s · model busy 90% /.test(tc) && / · CPU \(4 workers\) fp32$/.test(tc), 'CPU run summary: "model busy", not "GPU busy", and the workers ("' + tc + '")');
 
-    // how many CPU workers: half the cores beyond two, one per 2 GB, 1..4
-    eq(E.cpuModelWorkerCount(12, 8), 4, '12 cores, 8 GB → 4 (the cap)');
+    // how many CPU workers: half the cores beyond two, one per 2 GB, 1..16 (1..4 with memory unknown)
+    eq(E.cpuModelWorkerCount(12, 8), 4, '12 cores, 8 GB → 4 (memory)');
     eq(E.cpuModelWorkerCount(8, 8), 3, '8 cores → 3');
     eq(E.cpuModelWorkerCount(16, 4), 2, '4 GB → 2');
     eq(E.cpuModelWorkerCount(4, 8), 1, '4 cores → 1');
     eq(E.cpuModelWorkerCount(2, 0.5), 1, 'never fewer than 1');
-    eq(E.cpuModelWorkerCount(32, undefined), 4, 'memory unknown (not Chrome) → cores and the cap decide');
+    eq(E.cpuModelWorkerCount(32, 32), 15, '32 threads, 32 GB (Chrome on a GMKtec EVO-X2) → 15, past the old cap of 4');
+    eq(E.cpuModelWorkerCount(12, 32), 5, '12 cores, 32 GB (Chrome on a Jetson AGX Orin, an M2 Pro) → 5');
+    eq(E.cpuModelWorkerCount(64, 32), 16, '64 threads → 16 (the cap: 32 GB, Chrome\'s top report, / 2)');
+    eq(E.cpuModelWorkerCount(32, 16), 8, '16 GB → 8');
+    eq(E.cpuModelWorkerCount(32, undefined), 4, 'memory unknown (Firefox, Safari) → at most 4, as before');
     eq(E.cpuModelWorkerCount(undefined, undefined), 1, 'cores unknown → as if 4');
 
     // the dialog's sample crop: a model input back to the grey pixels the model sees
