@@ -227,7 +227,7 @@ try {
             cpuPath: document.querySelector('.id-switch-progress-graph path.is-cpu').getAttribute('d') || '',
             gpuPath: document.querySelector('.id-switch-progress-graph path.is-gpu').getAttribute('d') || '',
             greys: greys.size, litPct: 100 * lit / (px.length / 4), coloured }; });
-    check(/^No GPU: running on the CPU \(\d workers?\) — slow$/.test(dlg.gpu) && dlg.warn && /frame \d/.test(dlg.text),
+    check(/^No GPU: running on the CPU \(\d+ workers?\) — slow$/.test(dlg.gpu) && dlg.warn && /frame \d/.test(dlg.text),
           `the after-tracking check runs on the CPU: "${dlg.text}" / "${dlg.gpu}"`);
     check(/^id_\d · cam[ABC]$/.test(dlg.caption) && dlg.greys > 20 && dlg.litPct > 5 && dlg.litPct < 95,
           `…showing a real sample crop, "${dlg.caption}" (${dlg.greys} grey levels, ${dlg.litPct.toFixed(0)}% inside the mask)`);

@@ -10,7 +10,7 @@
 //
 // DOM-free; imports only origin-frame.js, so Node tests load it.
 
-import { buildOriginFrame } from './origin-frame.js?v=864fe3e012d2';
+import { buildOriginFrame } from './origin-frame.js?v=e46258d3b65c';
 
 /**
  * The view frame a cage gives: origin at the middle of its floor, +Z its up,

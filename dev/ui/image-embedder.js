@@ -52,12 +52,12 @@
  * spawns ui/image-crop-worker.js and ui/image-model-worker.js.
  */
 
-import { state } from './app-state.js?v=864fe3e012d2';
-import { planKeyframeSamples, KEYFRAME_GAP_TOLERANCE } from '../pose/id-switch-check.js?v=864fe3e012d2';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=864fe3e012d2';
-import { createLoadMeter, createBusyClock, formatCpuLoad, LOAD_WINDOW_MS } from './load-graph.js?v=864fe3e012d2';
-import { EmbeddingCache, cropKeyHash, hullsReachingCrop } from '../pose/embedding-cache.js?v=864fe3e012d2';
-import { installModelPackageFetch, withPackageCachePolicy, modelPackageTransfer, checkCachedPackageFiles } from './image-model-package.js?v=864fe3e012d2';
+import { state } from './app-state.js?v=e46258d3b65c';
+import { planKeyframeSamples, KEYFRAME_GAP_TOLERANCE } from '../pose/id-switch-check.js?v=e46258d3b65c';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=e46258d3b65c';
+import { createLoadMeter, createBusyClock, formatCpuLoad, LOAD_WINDOW_MS } from './load-graph.js?v=e46258d3b65c';
+import { EmbeddingCache, cropKeyHash, hullsReachingCrop } from '../pose/embedding-cache.js?v=e46258d3b65c';
+import { installModelPackageFetch, withPackageCachePolicy, modelPackageTransfer, checkCachedPackageFiles } from './image-model-package.js?v=e46258d3b65c';
 
 // The load meter now lives in ui/load-graph.js (shared with the loading overlay); still exported from here.
 export { createLoadMeter };
@@ -291,21 +291,28 @@ export async function pickImageDevice() {
              why: !gpu ? 'this browser has no WebGPU' : !a ? 'WebGPU found no GPU' : 'WebGPU offers only a software adapter' };
 }
 
-/** Most CPU model workers (each holds its own ~600 MB model + runtime). */
-export const CPU_MODEL_MAX_WORKERS = 4;
+/**
+ * Most CPU model workers (each holds its own ~600 MB model + runtime): one per
+ * 2 GB of the most memory Chrome reports (`navigator.deviceMemory` tops out at 32).
+ */
+export const CPU_MODEL_MAX_WORKERS = 16;
+/** Most CPU model workers when the browser does not say how much memory it has (Firefox, Safari). */
+export const CPU_MODEL_WORKERS_MEMORY_UNKNOWN = 4;
 
 /**
  * How many CPU model workers to run. One model per worker, because WebAssembly
  * gets ONE thread without cross-origin isolation (which GitHub Pages cannot
  * turn on). Measured on a 12-core M2 Pro: 1 -> 2.8, 2 -> 5.1, 4 -> 9.7, 6 -> 13.8,
- * 8 -> 14.6 crops/s, at ~600 MB each. So half the cores beyond two (decoding and
- * cropping need the rest), at most one per 2 GB the browser reports
- * (`navigator.deviceMemory`, which Chrome caps at 8), at most
- * CPU_MODEL_MAX_WORKERS, and at least one.
+ * 8 -> 14.6 crops/s; on a 32-thread GMKtec EVO-X2 (Linux) still rising at 12
+ * (4 -> 13, 8 -> 25, 12 -> 35 crops/s), at ~600 MB each. So half the cores beyond
+ * two (decoding and cropping need the rest), at most one per 2 GB the browser
+ * reports (`navigator.deviceMemory`: Chrome 153-159 report up to 32, older
+ * Chrome up to 8), at most CPU_MODEL_MAX_WORKERS, and at least one. A browser
+ * that reports no memory gets at most CPU_MODEL_WORKERS_MEMORY_UNKNOWN.
  */
 export function cpuModelWorkerCount(cores, memoryGB) {
     let k = Math.floor(((cores > 0 ? cores : 4) - 2) / 2);
-    if (memoryGB > 0) k = Math.min(k, Math.floor(memoryGB / 2));
+    k = memoryGB > 0 ? Math.min(k, Math.floor(memoryGB / 2)) : Math.min(k, CPU_MODEL_WORKERS_MEMORY_UNKNOWN);
     return Math.max(1, Math.min(CPU_MODEL_MAX_WORKERS, k));
 }
 
@@ -338,7 +345,7 @@ export async function createCpuModelPool(count, onStatus, clock) {
                 try { slot.w.terminate(); } catch (e) { /* ignore */ }
                 reject(err);                                     // no-op once started
             };
-            try { slot.w = new Worker(new URL('./image-model-worker.js?v=864fe3e012d2', import.meta.url), { type: 'module' }); }
+            try { slot.w = new Worker(new URL('./image-model-worker.js?v=e46258d3b65c', import.meta.url), { type: 'module' }); }
             catch (e) { reject(e); return; }
             slot.w.onerror = function (e) {
                 if (e && e.preventDefault) e.preventDefault();
@@ -1302,7 +1309,7 @@ export function createCropPool(clock, maxCpuPct) {
     };
     try {
         for (let i = 0; i < n; i++) {
-            const w = { worker: new Worker(new URL('./image-crop-worker.js?v=864fe3e012d2', import.meta.url), { type: 'module' }),
+            const w = { worker: new Worker(new URL('./image-crop-worker.js?v=e46258d3b65c', import.meta.url), { type: 'module' }),
                         load: 0, idle: null, dead: false, from: 0 };
             w.worker.onmessage = function (e) {
                 if (e.data.want) { wanting.push(w); grantNext(); return; }

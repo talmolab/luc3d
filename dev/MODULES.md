@@ -11252,9 +11252,12 @@ than ONE CPU worker, so it is never used.
   cannot start from the CDN bundle, so LUCID runs its own.
 - **Several workers, because one thread each.** Without cross-origin isolation
   (which GitHub Pages cannot turn on) WebAssembly gets ONE thread; workers scale
-  roughly linearly to 6. Each costs ~600 MB, so `cpuModelWorkerCount` takes half
-  the cores beyond two, at most one per 2 GB of `navigator.deviceMemory`, at most
-  `CPU_MODEL_MAX_WORKERS` (4), at least 1.
+  roughly linearly to 6 on a 12-core M2 Pro, and to at least 12 on a 32-thread
+  GMKtec EVO-X2. Each costs ~600 MB, so `cpuModelWorkerCount` takes half the cores
+  beyond two, at most one per 2 GB of `navigator.deviceMemory` (Chrome 153-159
+  report up to 32 GB, older Chrome up to 8), at most `CPU_MODEL_MAX_WORKERS` (16),
+  at least 1. A browser that reports no memory (Firefox, Safari) gets at most
+  `CPU_MODEL_WORKERS_MEMORY_UNKNOWN` (4).
 - The first worker downloads the model (88 MB, reported) and the rest load it
   from the browser cache; a worker that fails to start is dropped.
   `run(data, n)` splits a batch evenly over the workers, in order.
@@ -11457,7 +11460,7 @@ because on the CPU frames arrive in bursts); `opts.device` ('auto' | 'webgpu' |
 `clearEmbeddingCache()`, `embeddingCacheInfo()` -> `{entries, bytes, maxEntries, samples}` (the cache, above);
 `SAMPLE_FRAMES_PER_RUN`, `SAMPLE_PIXELS_MAX`, `tensorToGrey(tensor)`, `greyToTensor(grey)` (sample crops on cached runs);
 `pickImageDevice()` -> `{kind: 'webgpu'|'cpu', adapter, why}`; `cpuModelWorkerCount(cores, memoryGB)`,
-`CPU_MODEL_MAX_WORKERS`; `createCpuModelPool(count, onStatus, clock?)` -> `{size, run(data, n) ->
+`CPU_MODEL_MAX_WORKERS`, `CPU_MODEL_WORKERS_MEMORY_UNKNOWN`; `createCpuModelPool(count, onStatus, clock?)` -> `{size, run(data, n) ->
 Promise<Float32Array[]>, terminate()}`; `createCropPool(clock?, maxCpuPct?)` -> `{broken, run(image, crops), terminate()}` | null
 (`clock`: a `createBusyClock`, ui/load-graph.js, given each job's `cpuMs` via `add`; `maxCpuPct`: the CPU cap, each worker's duty cycle);
 `loadImageModel(onStatus)` (WebGPU; once, cached promise);

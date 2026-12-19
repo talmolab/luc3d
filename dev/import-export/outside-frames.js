@@ -48,11 +48,11 @@
  * The other sessions themselves (cameras, groups, 3D) are `unopened-sessions.js`.
  */
 
-import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=864fe3e012d2';
-import { makePooledSioInstances } from './slp-labels-build.js?v=864fe3e012d2';   // DOM-free (was file-io.js)
-import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=864fe3e012d2';
-import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=864fe3e012d2';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=864fe3e012d2';
+import { Instance, pooledPoints3d } from '../pose/pose-data.js?v=e46258d3b65c';
+import { makePooledSioInstances } from './slp-labels-build.js?v=e46258d3b65c';   // DOM-free (was file-io.js)
+import { hasMembersOnOpenVideos, identityEntriesOfOpenSession, unopenedSessionsForSave } from './unopened-sessions.js?v=e46258d3b65c';
+import { shownSkeletonEntry } from '../loading/poses-not-shown.js?v=e46258d3b65c';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=e46258d3b65c';
 
 function newHeaderVideo(SIO, filename, shape) {
     var videoShape = shape || [0, 0, 0, 1];
