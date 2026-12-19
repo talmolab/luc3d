@@ -20,7 +20,7 @@ import { isCameraTracked, getTrackingThreshold } from './settings.js';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock, refreshPlanePanelIfStale } from './plane-definition.js';
 import { drawAnimalOutlines } from './animal-outlines.js';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
@@ -492,6 +492,9 @@ export function drawAllOverlays(frameIdx, viewFrames, opts) {
     // full draw refreshes (toolbar, legends, info panel, timeline) — for a
     // redraw that changes no frame and no selection (`noteOverlayZoomChange`).
     var onlyViews = opts && opts.views ? opts.views : null;
+    // A load or session switch while Define Planes is open changes the
+    // panel's project without drawing it.
+    refreshPlanePanelIfStale();
     if (!state.session) return;
 
     // A node tooltip names a node on the frame it was hovered on; on any other
