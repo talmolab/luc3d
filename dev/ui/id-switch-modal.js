@@ -28,26 +28,26 @@
  * import-export/save-load.js (setStatus).
  */
 
-import { noteProgress } from './progress-delta.js?v=84608c0f4c16';
-import { state, getActiveSession } from './app-state.js?v=84608c0f4c16';
-import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=84608c0f4c16';
-import { showPanelTab } from './panel-rail.js?v=84608c0f4c16';
-import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=84608c0f4c16';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=84608c0f4c16';
-import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=84608c0f4c16';
-import { getTrackingThreshold } from './settings.js?v=84608c0f4c16';
-import { checkSizeSwitches, checkImageSwitches } from '../pose/id-switch-check.js?v=84608c0f4c16';
-import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=84608c0f4c16';
-import { fitViewsOffThread } from '../pose/image-fit-pool.js?v=84608c0f4c16';
+import { noteProgress } from './progress-delta.js?v=864fe3e012d2';
+import { state, getActiveSession } from './app-state.js?v=864fe3e012d2';
+import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=864fe3e012d2';
+import { showPanelTab } from './panel-rail.js?v=864fe3e012d2';
+import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=864fe3e012d2';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=864fe3e012d2';
+import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=864fe3e012d2';
+import { getTrackingThreshold } from './settings.js?v=864fe3e012d2';
+import { checkSizeSwitches, checkImageSwitches } from '../pose/id-switch-check.js?v=864fe3e012d2';
+import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=864fe3e012d2';
+import { fitViewsOffThread } from '../pose/image-fit-pool.js?v=864fe3e012d2';
 import { createImageEmbedder, IMAGE_MODEL_MB, formatEmbedTiming, formatEmbedDevice, formatEmbedCpu,
-         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=84608c0f4c16';
-import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine } from './image-model-dialog.js?v=84608c0f4c16';
-import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=84608c0f4c16';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=84608c0f4c16';
+         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=864fe3e012d2';
+import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine } from './image-model-dialog.js?v=864fe3e012d2';
+import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=864fe3e012d2';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=864fe3e012d2';
 import { idSwitchRowKey as rowKey, idSwitchMarkers as markersOf, idSwitchOnsets as countOnsets,
          idSwitchEncounterCount as encounterCount,
          idSwitchFixPlan, idSwitchFixFor, idSwitchRenameForFix, hasTrackedIdentities, idSwitchRows as listRows,
-         recordIdSwitchResults } from './id-switch-review.js?v=84608c0f4c16';
+         recordIdSwitchResults } from './id-switch-review.js?v=864fe3e012d2';
 
 const CUE_LABEL = { size: 'body size', image: 'images' };
 

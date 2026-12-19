@@ -5,7 +5,8 @@
  * Used by index.html for the additive merge path in handleAddSlp().
  */
 
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=84608c0f4c16';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=864fe3e012d2';
+import { nulledNodesFromOcclusion } from './import-track-resolve.js?v=864fe3e012d2';
 
 /**
  * Validate that incoming skeleton is compatible with existing session skeleton.
@@ -160,16 +161,21 @@ export function mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName
             var pointScores = instData.pointScores || null;
             // Not yet touched (SLEAP `complete = 0`): a list of node indices.
             var untouched = instData.untouched || null;
+            // Placed but not visible (the file's `visible = 0`): one flag per node.
+            var occluded = instData.occluded || null;
             if (nodeReorderMap) {
                 if (untouched) untouched = untouched.map(function (k) { return nodeReorderMap[k]; });
                 var reorderedPoints = new Array(nodeReorderMap.length);
                 var reorderedScores = pointScores ? new Array(nodeReorderMap.length).fill(NaN) : null;
+                var reorderedOccluded = occluded ? new Array(nodeReorderMap.length).fill(false) : null;
                 for (var ri = 0; ri < nodeReorderMap.length; ri++) {
                     reorderedPoints[nodeReorderMap[ri]] = points[ri] || null;
                     if (reorderedScores && ri < pointScores.length) reorderedScores[nodeReorderMap[ri]] = pointScores[ri];
+                    if (reorderedOccluded) reorderedOccluded[nodeReorderMap[ri]] = !!occluded[ri];
                 }
                 points = reorderedPoints;
                 pointScores = reorderedScores;
+                occluded = reorderedOccluded;
             }
 
             var inst = new Instance(
@@ -180,6 +186,14 @@ export function mergeSlpFramesIntoSession(session, slpData, videoIdxToCameraName
             );
             if (pointScores) inst.setPointScores(pointScores);
             if (untouched && inst.type === 'user') inst.setUntouchedNodes(untouched);
+            // The file's visibility, as every loader reads it: occluded, and on a user
+            // pose also hidden (nulled), the node keeping its position. Without it an
+            // added pose's hidden nodes showed, and the next save wrote them visible.
+            if (occluded) {
+                inst.setOccludedFrom(occluded);
+                var nulled = nulledNodesFromOcclusion(points, occluded, inst.type);
+                if (nulled) inst.nulledNodes = nulled;
+            }
             fg.addInstance(camName, inst);
         }
         affectedFrames.add(fd.frameIdx);

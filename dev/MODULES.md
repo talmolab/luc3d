@@ -20331,7 +20331,7 @@ re-exports, and `nulledNodesFromOcclusion`),
 `session-loader.js`), `import-export/slp-session-build.js`
 (`resolveImportTrackIdx`, `remapGlobalTrackToSession`, `nulledNodesFromOcclusion`,
 `fileNulledNodes`), `pose/lazy-residency.js` (`nulledNodesFromOcclusion`,
-`fileNulledNodes`). Bridged into
+`fileNulledNodes`), `import-export/slp-merge.js` (`nulledNodesFromOcclusion`). Bridged into
 `tests/test-runner.html`; covered by `tests/test-import-track-resolve.js`.
 
 ---
@@ -20340,6 +20340,12 @@ re-exports, and `nulledNodesFromOcclusion`),
 
 **Untouched nodes.** `mergeSlpFramesIntoSession` (File ▸ Add SLP, eager) gives an added
 user pose its record's `untouched` nodes, through the node reorder.
+
+**Hidden nodes.** It also applies the record's `occluded` (placed, `visible = 0` in the
+file), through the node reorder: occluded, and on a user pose also hidden
+(`nulledNodesFromOcclusion`), the node keeping its position, as every eager loader
+reads it. Without it an added pose's hidden nodes showed and the next save wrote
+them visible. Test: `tests/e2e/add-slp-hidden-nodes.mjs`.
 
 **Purpose.** Pure helpers for additive multi-SLP loading — skeleton
 compatibility check, track merging, frame merging, group rebuild.
@@ -20364,6 +20370,7 @@ compatibility check, track merging, frame merging, group rebuild.
 **Imports from project modules.**
 - `../pose/pose-data.js` — `Skeleton`, `Camera`, `Instance`,
   `InstanceGroup`, `FrameGroup`, `Session`.
+- `./import-track-resolve.js` — `nulledNodesFromOcclusion`.
 
 **Imported by.** `import-export/slp-import.js`, `import-export/file-io.js`
 (`validateSkeletonCompatibility`).
