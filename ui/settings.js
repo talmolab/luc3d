@@ -53,9 +53,9 @@ const ACTION_CATALOG = [
     { id: 'firstLastFrame', label: 'First / Last frame', category: 'Navigation', binding: 'Home / End', editable: false, dispatched: false },
     { id: 'playPause', label: 'Play / Pause', category: 'Navigation', binding: 'Space', editable: false, dispatched: false },
     { id: 'gotoFrame', label: 'Go to frame number', category: 'Navigation', binding: 'Mod+Shift+J', editable: false, dispatched: false },
-    // ui/model-check-panel.js: the Model Check tab's entries (File ▸ Load Model Check…).
-    { id: 'modelCheckNext', label: 'Next Model Check entry', category: 'Navigation', binding: 'm', editable: true, dispatched: true },
-    { id: 'modelCheckPrev', label: 'Previous Model Check entry', category: 'Navigation', binding: 'Shift+m', editable: true, dispatched: true },
+    // ui/model-check-panel.js: the Prediction Errors tab's entries (File ▸ Load Prediction Error Report…).
+    { id: 'modelCheckNext', label: 'Next prediction error', category: 'Navigation', binding: 'm', editable: true, dispatched: true },
+    { id: 'modelCheckPrev', label: 'Previous prediction error', category: 'Navigation', binding: 'Shift+m', editable: true, dispatched: true },
     // Suggestions panel (ui/suggestions-panel.js). sleap-app uses Space /
     // Shift+Space, which is Play / Pause here.
     { id: 'nextSuggestion', label: 'Next suggestion', category: 'Navigation', binding: '.', editable: true, dispatched: true },

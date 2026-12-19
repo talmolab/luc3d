@@ -1,20 +1,21 @@
 /**
- * ui/model-check-panel.js — File ▸ Load Model Check… and the right panel's
- * **Model Check** tab: the animals a model misread, from the `scan.json` that
+ * ui/model-check-panel.js — File ▸ Load Prediction Error Report… and the right
+ * panel's **Prediction Errors** tab: the hand-labelled animals a model predicted
+ * with errors, from the `scan.json` (the prediction error report) that
  * `scripts/sleap_explain_error.py --sweep` writes, to step through while
  * proofreading.
  *
  * Loading reads the file (`parseModelCheck`, import-export/model-check.js), matches each
  * of its cameras to the project's (`matchScanCameras`: by video file name, then
  * camera name; the user picks when more than one fits) and reports how many rows
- * matched. The tab lists the misread animals, worst first, filterable by split and
+ * matched. The tab lists the animals with prediction errors, worst first, filterable by split and
  * cause. Selecting one goes to its frame on its camera (switching session and solo
  * view when needed) and marks the animal (ui/model-check-highlight.js); its
- * misread nodes are listed with what each was read on. The row's `animal` is
+ * node errors are listed with what each was predicted on. The row's `animal` is
  * matched to an instance by `matchAnimals` (file order, checked against node
  * positions), and the entry says how, or why it could not be.
  *
- * Nothing goes into the project: the check lives in this page until it is closed
+ * Nothing goes into the project: the report lives in this page until it is closed
  * or the page reloads, and the filters are browser-local (`localStorage`).
  *
  * Kept a leaf like ui/id-switch-modal.js: navigation (frame, view, session) is
@@ -28,7 +29,7 @@ import { formatFrameNumber } from './frame-readout.js';
 import { readBlobArrayBuffer } from '../loading/cold-read-guard.js';
 import {
     parseModelCheck, scanCameras, matchScanCameras, scanCameraKey, rowKey, reviewEntries, rowCauses,
-    matchAnimals, describeNode, formatPx, baseName, frameRegion, CAUSE_LABELS, CAUSE_TEXT, SPLITS, MATCH_STATUS_TEXT,
+    matchAnimals, describeNode, formatPx, baseName, frameRegion, CAUSE_LABELS, CAUSE_TEXT, LEGACY_CAUSES, SPLITS, MATCH_STATUS_TEXT,
 } from '../import-export/model-check.js';
 import { setModelCheckHighlight, updateModelCheckHighlight, setModelCheckDrawListener } from './model-check-highlight.js';
 import { showPanelTab } from './panel-rail.js';
@@ -68,7 +69,8 @@ function plural(n, one, many) { return count(n) + ' ' + (n === 1 ? one : (many |
 function readFilter() {
     try {
         var f = JSON.parse(localStorage.getItem(FILTER_KEY) || '{}');
-        return { split: typeof f.split === 'string' ? f.split : 'all', cause: typeof f.cause === 'string' ? f.cause : 'all', zoom: f.zoom !== false };
+        var cause = typeof f.cause === 'string' ? (LEGACY_CAUSES[f.cause] || f.cause) : 'all';    // a filter saved before the rename
+        return { split: typeof f.split === 'string' ? f.split : 'all', cause: cause, zoom: f.zoom !== false };
     } catch (e) { return { split: 'all', cause: 'all', zoom: true }; }
 }
 function writeFilter(f) {
@@ -217,9 +219,9 @@ function resolveRowNow(row) {
 
 // ---- loading ------------------------------------------------------------------
 
-/** File ▸ Load Model Check…: pick a scan.json and load it. */
+/** File ▸ Load Prediction Error Report…: pick a scan.json and load it. */
 export async function openModelCheckFile(pick) {
-    if (!projectSessions().length) { setStatus('Open the project the model check was run on first', 'warning'); return; }
+    if (!projectSessions().length) { setStatus('Open the project the prediction error report was made from first', 'warning'); return; }
     var files = pick ? await pick() : [];
     if (!files || !files.length) { setStatus('No file selected', 'warning'); return; }
     var file = files[0];
@@ -241,13 +243,13 @@ export async function openModelCheckFile(pick) {
 export async function loadModelCheckText(text, fileName) {
     var parsed;
     try { parsed = parseModelCheck(text); }
-    catch (e) { setStatus((fileName || 'Model check') + ': ' + e.message, 'error'); return null; }
+    catch (e) { setStatus((fileName || 'Prediction error report') + ': ' + e.message, 'error'); return null; }
     var scams = scanCameras(parsed.rows);
     var camMatch = matchScanCameras(scams, projectCameras());
     var ambiguous = scams.filter(function (s) { return camMatch.get(s.key).status === 'ambiguous'; });
     if (ambiguous.length) {
         var picks = await askCameras(ambiguous, camMatch);
-        if (!picks) { setStatus('Model check not loaded', 'warning'); return null; }
+        if (!picks) { setStatus('Prediction error report not loaded', 'warning'); return null; }
         ambiguous.forEach(function (s) {
             var p = picks.get(s.key), m = camMatch.get(s.key);
             if (p) camMatch.set(s.key, { status: 'matched', cam: p, candidates: m.candidates, how: 'chosen', reason: '' });
@@ -274,10 +276,10 @@ export async function loadModelCheckText(text, fileName) {
     if (rep.matched && _nav.reviewLayout) _nav.reviewLayout(true);
     openModelCheckPanel();
     refreshModelCheckPanel();
-    var misread = parsed.rows.filter(function (r) { return r.misread; }).length;
-    setStatus('Model check: ' + count(rep.matched) + ' of ' + plural(rep.total, 'row') + ' matched to the project' +
+    var withErrors = parsed.rows.filter(function (r) { return r.hasErrors; }).length;
+    setStatus('Prediction error report: ' + count(rep.matched) + ' of ' + plural(rep.total, 'row') + ' matched to the project' +
         (rep.total - rep.matched ? ', ' + count(rep.total - rep.matched) + ' not' : '') + '; ' +
-        plural(misread, 'misread animal') + ' to review', rep.matched ? 'success' : 'warning');
+        plural(withErrors, 'animal') + ' with prediction errors to review', rep.matched ? 'success' : 'warning');
     return { matched: rep.matched, total: rep.total, unmatched: rep.total - rep.matched };
 }
 
@@ -306,8 +308,8 @@ function askCameras(ambiguous, camMatch) {
         var overlay = document.createElement('div');
         overlay.className = 'multi-frame-modal-overlay';
         overlay.innerHTML = '<div class="multi-frame-modal model-check-ask" role="dialog" aria-labelledby="modelCheckAskTitle">' +
-            '<h3 id="modelCheckAskTitle">Which camera did the check read?</h3>' +
-            '<p>More than one camera in the project fits ' + (ambiguous.length === 1 ? 'this camera' : 'these cameras') + ' of the model check.</p>' +
+            '<h3 id="modelCheckAskTitle">Which camera is the report about?</h3>' +
+            '<p>More than one camera in the project fits ' + (ambiguous.length === 1 ? 'this camera' : 'these cameras') + ' of the prediction error report.</p>' +
             ambiguous.map(function (s, i) {
                 var m = camMatch.get(s.key);
                 return '<label class="model-check-ask-row"><span><b>' + esc(s.camera || '(no folder)') + '</b> · ' + esc(s.video) +
@@ -347,7 +349,7 @@ export function closeModelCheck() {
 
 // ---- the tab ----------------------------------------------------------------------
 
-/** Open the Model Check panel on the right-edge rail (`showPanelTab` opens the side panel too). */
+/** Open the Prediction Errors panel on the right-edge rail (`showPanelTab` opens the side panel too). */
 export function openModelCheckPanel() {
     showPanelTab('tabModelCheck');
 }
@@ -371,14 +373,14 @@ function entryHtml(row, cur) {
     var who = 'animal ' + row.animal + (r.name ? ' · ' + esc(r.name) : '');
     var where = r.cam ? esc(r.cam.camera) + (projectSessions().length > 1 ? ' <small>(' + esc(r.cam.sessionName) + ')</small>' : '') : esc(row.camera || row.video);
     var nodes = row.nodes.map(function (n) { return n.node; });
-    var brief = !isFinite(row.maxPx) ? 'not detected at all'
-        : nodes.length ? plural(nodes.length, 'body part') + ': ' + esc(nodes.slice(0, 3).join(', ')) + (nodes.length > 3 ? ' and ' + (nodes.length - 3) + ' more' : '')
+    var brief = !isFinite(row.maxPx) ? 'missed detection (no instance predicted)'
+        : nodes.length ? plural(nodes.length, 'node error') + ': ' + esc(nodes.slice(0, 3).join(', ')) + (nodes.length > 3 ? ' and ' + (nodes.length - 3) + ' more' : '')
         : 'median ' + formatPx(row.medianPx);
     var statusText = MATCH_STATUS_TEXT[r.status] + (r.reason ? ': ' + r.reason : '');
     var html = '<div class="model-check-row status-' + r.status + (cur ? ' is-current' : '') + '" data-key="' + esc(rowKey(row)) + '">' +
         '<div class="model-check-line1"><span class="model-check-where">' + where + ' · frame ' + formatFrameNumber(row.frame + 1) + '</span>' +
         '<span class="model-check-who">' + who + '</span>' +
-        '<span class="model-check-px" title="Worst misread node">' + (isFinite(row.maxPx) ? formatPx(row.maxPx) : 'missed') + '</span></div>' +
+        '<span class="model-check-px" title="Worst node error">' + (isFinite(row.maxPx) ? formatPx(row.maxPx) : 'missed detection') + '</span></div>' +
         '<div class="model-check-line2"><span class="model-check-split">' + esc(row.split) + '</span> · ' + brief +
         ' <span class="model-check-status" title="' + esc(statusText) + '">' + STATUS_ICON[r.status] + '</span></div>';
     if (cur) {
@@ -388,12 +390,12 @@ function entryHtml(row, cur) {
         };
         html += '<ul class="model-check-nodes">' + row.nodes.map(function (n) {
             return '<li><div class="model-check-node">' + esc(describeNode(n, nameOf)) + '</div>' +
-                '<div class="model-check-nodemeta"><span class="model-check-cause cause-' + esc(n.cause) + '" title="Read on ' + esc(CAUSE_TEXT[n.cause] || n.cause) + '">' +
+                '<div class="model-check-nodemeta"><span class="model-check-cause cause-' + esc(n.cause) + '" title="Predicted on ' + esc(CAUSE_TEXT[n.cause] || n.cause) + '">' +
                 esc(CAUSE_LABELS[n.cause] || n.cause) + '</span>' +
                 '<span class="model-check-npx">' + formatPx(n.px) + ' from its label' +
                 (n.ref ? ', ' + formatPx(n.ref.px) + ' from ' + (n.ref.own ? 'its own ' : "animal " + n.ref.animal + "'s ") + esc(n.ref.node) : '') + '</span></div></li>';
         }).join('') + '</ul>' +
-            (!isFinite(row.maxPx) ? '<p class="model-check-note">The model found no animal here: there is no reading to explain.</p>' : '') +
+            (!isFinite(row.maxPx) ? '<p class="model-check-note">Missed detection: the model predicted no instance here, so there is no prediction to explain.</p>' : '') +
             '<p class="model-check-note model-check-match">' + esc(statusText) +
             (r.checks && (r.status === 'verified' || r.status === 'positions') ? ' (' + plural(r.checks, 'distance') + ' checked)' : '') + '.' +
             (r.status === 'order' ? ' Nothing in the check gives a position to confirm it is the right animal.' : '') + '</p>';
@@ -412,29 +414,29 @@ export function refreshModelCheckPanel() {
     var host = typeof document !== 'undefined' && document.getElementById('modelCheckPanel');
     if (!host) return;
     if (!_check) {
-        host.innerHTML = '<div class="info-section"><h3>Model check</h3><p class="table-empty">No model check loaded.</p>' +
+        host.innerHTML = '<div class="info-section"><h3>Prediction errors</h3><p class="table-empty">No prediction error report loaded.</p>' +
             '<p class="model-check-intro">Load the <code>scan.json</code> that <code>scripts/sleap_explain_error.py --sweep</code> writes ' +
-            'to step through the hand-labelled animals the model misread, with what each body part was read on.</p>' +
-            '<div class="id-switch-run"><button class="panel-btn" id="modelCheckLoadBtn">Load Model Check…</button></div></div>';
+            'to step through the hand-labelled animals the model predicted with errors, with what each node was predicted on.</p>' +
+            '<div class="id-switch-run"><button class="panel-btn" id="modelCheckLoadBtn">Load Prediction Error Report…</button></div></div>';
         host.querySelector('#modelCheckLoadBtn').addEventListener('click', function () {
             var m = document.getElementById('menuLoadModelCheck'); if (m) m.click();
         });
         return;
     }
-    var f = readFilter(), rows = _check.rows, misread = rows.filter(function (r) { return r.misread; });
+    var f = readFilter(), rows = _check.rows, withErrors = rows.filter(function (r) { return r.hasErrors; });
     var rep = matchReport();
     var list = entries();
     var splits = SPLITS.filter(function (s) { return rows.some(function (r) { return r.split === s; }); });
-    var causes = Object.keys(CAUSE_LABELS).filter(function (c) { return misread.some(function (r) { return rowCauses(r).has(c); }); });
+    var causes = Object.keys(CAUSE_LABELS).filter(function (c) { return withErrors.some(function (r) { return rowCauses(r).has(c); }); });
     var howText = Object.keys(rep.how).map(function (h) {
         return plural(rep.how[h], 'camera') + ' ' + ({ video: 'by video file name', camera: 'by camera name', chosen: 'chosen by you' }[h] || h);
     }).join(', ');
     var at = list.findIndex(function (r) { return rowKey(r) === _check.current; });
-    host.innerHTML = '<div class="info-section model-check-head"><h3>Model check</h3>' +
+    host.innerHTML = '<div class="info-section model-check-head"><h3>Prediction errors</h3>' +
         '<div class="model-check-file">' + esc(_check.fileName) + ' · loaded ' + time12(_check.loadedAt) + '</div>' +
         splits.map(function (s) {
-            var all = rows.filter(function (r) { return r.split === s; }), bad = all.filter(function (r) { return r.misread; });
-            return '<div class="model-check-summary"><b>' + esc(s) + ':</b> ' + count(bad.length) + ' of ' + plural(all.length, 'animal') + ' misread</div>';
+            var all = rows.filter(function (r) { return r.split === s; }), bad = all.filter(function (r) { return r.hasErrors; });
+            return '<div class="model-check-summary"><b>' + esc(s) + ':</b> ' + count(bad.length) + ' of ' + plural(all.length, 'animal') + ' with prediction errors</div>';
         }).join('') +
         '<div class="model-check-summary">Matched ' + count(rep.matched) + ' of ' + plural(rep.total, 'row') + ' to the project' +
         (howText ? ' (' + howText + ')' : '') + '.</div>' +
@@ -448,19 +450,19 @@ export function refreshModelCheckPanel() {
         '<select id="modelCheckSplit" title="Show the animals of one split">' +
         optionsHtml(['all'].concat(splits), f.split, function (v) { return v === 'all' ? 'All splits' : v; },
             function (v) { return reviewEntries(rows, { split: v, cause: 'all' }).length; }) + '</select>' +
-        '<select id="modelCheckCause" title="Show the animals with a node misread this way">' +
+        '<select id="modelCheckCause" title="Show the animals with a node error of this kind">' +
         optionsHtml(['all'].concat(causes), f.cause, function (v) { return v === 'all' ? 'All causes' : CAUSE_LABELS[v]; },
             function (v) { return reviewEntries(rows, { split: f.split, cause: v }).length; }) + '</select>' +
         '<span class="model-check-pos">' + (at >= 0 ? count(at + 1) + ' of ' : '') + plural(list.length, 'animal') + '</span>' +
-        '<button class="panel-btn" id="modelCheckPrev" title="Previous entry (Shift+M)"' + (list.length ? '' : ' disabled') + '>◂ Prev</button>' +
-        '<button class="panel-btn id-switch-next" id="modelCheckNext" title="Next entry (M)"' + (list.length ? '' : ' disabled') + '>Next ▸</button>' +
-        '<label class="model-check-zoom" title="Zoom the view in on each animal you select (the animal and the ones its body parts were read on)">' +
+        '<button class="panel-btn" id="modelCheckPrev" title="Previous prediction error (Shift+M)"' + (list.length ? '' : ' disabled') + '>◂ Prev</button>' +
+        '<button class="panel-btn id-switch-next" id="modelCheckNext" title="Next prediction error (M)"' + (list.length ? '' : ' disabled') + '>Next ▸</button>' +
+        '<label class="model-check-zoom" title="Zoom the view in on each animal you select (the animal and the ones its nodes were predicted on)">' +
         '<input type="checkbox" id="modelCheckZoom"' + (f.zoom ? ' checked' : '') + '> Zoom in</label>' +
-        '<button class="panel-btn" id="modelCheckClose" title="Forget this model check">Close</button>' +
+        '<button class="panel-btn" id="modelCheckClose" title="Forget this prediction error report">Close</button>' +
         '</div>' +
         '<div class="model-check-list" id="modelCheckList">' +
         (list.length ? list.map(function (r) { return entryHtml(r, rowKey(r) === _check.current); }).join('')
-            : '<p class="table-empty">' + (misread.length ? 'No misread animal matches these filters.' : 'The model read every animal correctly.') + '</p>') +
+            : '<p class="table-empty">' + (withErrors.length ? 'No animal with prediction errors matches these filters.' : 'The model predicted every animal within the error threshold.') + '</p>') +
         '</div>';
     host.querySelector('#modelCheckSplit').addEventListener('change', function (e) {
         var nf = readFilter(); nf.split = e.target.value; writeFilter(nf); refreshModelCheckPanel();
@@ -475,7 +477,7 @@ export function refreshModelCheckPanel() {
     host.querySelector('#modelCheckNext').addEventListener('click', function () { stepModelCheck(1); });
     host.querySelector('#modelCheckClose').addEventListener('click', function () {
         closeModelCheck();
-        setStatus('Closed the model check', 'success');
+        setStatus('Closed the prediction error report', 'success');
     });
     host.querySelector('#modelCheckList').addEventListener('click', function (e) {
         var el = e.target.closest('.model-check-row');
@@ -489,9 +491,9 @@ export function refreshModelCheckPanel() {
 
 /** Next (+1) / previous (-1) entry of the filtered list, wrapping. The M / Shift+M shortcuts. */
 export function stepModelCheck(dir) {
-    if (!_check) { setStatus('No model check loaded: File ▸ Load Model Check…', 'warning'); return; }
+    if (!_check) { setStatus('No prediction error report loaded: File ▸ Load Prediction Error Report…', 'warning'); return; }
     var list = entries();
-    if (!list.length) { setStatus('No misread animal matches the Model Check filters', 'warning'); return; }
+    if (!list.length) { setStatus('No animal with prediction errors matches the Prediction Errors filters', 'warning'); return; }
     var at = list.findIndex(function (r) { return rowKey(r) === _check.current; });
     var next = at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length;
     return goToEntry(list[next]);
@@ -529,7 +531,7 @@ export async function goToEntry(row) {
     if (!r.cam) {
         setMark(null);
         refreshSelection(prevKey);
-        setStatus('Model check: ' + r.reason, 'warning');
+        setStatus('Prediction errors: ' + r.reason, 'warning');
         return;
     }
     if (r.cam.session !== state.session && _nav.switchSession) {
@@ -540,13 +542,13 @@ export async function goToEntry(row) {
     if (_nav.goToFrame) _nav.goToFrame(row.frame);
     setMark({
         session: r.cam.session, camera: r.cam.camera, frame: row.frame,
-        label: 'animal ' + row.animal + (r.name ? ' · ' + r.name : '') + ' · ' + (isFinite(row.maxPx) ? formatPx(row.maxPx) : 'missed'),
+        label: 'animal ' + row.animal + (r.name ? ' · ' + r.name : '') + ' · ' + (isFinite(row.maxPx) ? formatPx(row.maxPx) : 'missed detection'),
         locate: function () { return locate(row); },
         onLocated: function (loc) { if (readFilter().zoom) frameAnimal(r.cam.camera, loc); },
     });
     refreshSelection(prevKey);
     var list = entries(), at = list.indexOf(row);
-    var where = 'Model check' + (at >= 0 ? ' ' + count(at + 1) + ' of ' + count(list.length) : '') + ': ' + r.cam.camera +
+    var where = 'Prediction error' + (at >= 0 ? ' ' + count(at + 1) + ' of ' + count(list.length) : '') + ': ' + r.cam.camera +
         ', frame ' + formatFrameNumber(row.frame + 1) + ', animal ' + row.animal + (r.name ? ' (' + r.name + ')' : '');
     var hidden = r.cam.session._hiddenCameras;
     if (hidden && (hidden.has ? hidden.has(r.cam.camera) : hidden.indexOf && hidden.indexOf(r.cam.camera) >= 0)) {

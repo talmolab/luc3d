@@ -1197,7 +1197,7 @@ export function lazyPlaceholderXY(numNodes) {
  * it was read from (`_fileRow`), set by the eager readers (Load SLP, the
  * single-SLP folder loader) and carried to the instance that replaces it when
  * groups are rebuilt. The eager readers put grouped instances before ungrouped
- * ones, so the frame's lists are not in file order; the Model Check tab
+ * ones, so the frame's lists are not in file order; the Prediction Errors tab
  * (ui/model-check-panel.js) needs the file's order to name "animal N" the way a
  * tool reading the file does. Lazy projects have `_rawInstIndex` instead.
  * In memory only, never saved; user instances only (a few per labelled frame),

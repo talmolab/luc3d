@@ -1330,7 +1330,7 @@ pass (`handleLoadSlpFile`, `handleLoadSessionFolderSingleSlp`), and
 rebuild the groups — from the hand-labelled pass-1 instance at the same points
 (`fileRowSource` in import-export/slp-session-build.js), looked up apart from the
 duplicate those remove, which can be a prediction at the same points. Those readers list grouped instances before unlinked ones, so
-a frame's lists are not in file order; the Model Check tab
+a frame's lists are not in file order; the Prediction Errors tab
 (`ui/model-check-panel.js`) sorts by `_fileRow` to name "animal N" as a tool
 reading the file does (a lazy project has `_rawInstIndex`). In memory only, never
 saved, never on predictions (no per-instance cost on the millions of those).
@@ -8290,7 +8290,7 @@ data sources. Plus visibility-toggle helpers and frame counter updates.
 - `./drag-magnifier.js` — `syncDragMagnifierFrame`, right after it: a drag
   magnifier left up after a drag shows the old frame's video.
 - `./model-check-highlight.js` — `modelCheckQuietsLabels(view, frame)`: the
-  selected Model Check entry's view and frame draw with user and reprojected
+  selected prediction error's view and frame draw with user and reprojected
   node names off (that draw only; the Visibility settings stay as they are).
   `modelCheckBeforeDraw(frameIdx)` at the start of every `drawAllOverlays` (the
   mark and the panel read that frame afresh; the mark repaints once after) and
@@ -11145,11 +11145,15 @@ only). **Imported by.** `ui/ui-wiring.js`, `ui/info-panel.js`,
 
 ### ui/model-check-panel.js
 
-**Purpose.** File ▸ **Load Model Check…** and the right panel's **Model Check**
-panel (`#tabModelCheck` / `#modelCheckPanel`, on the right-edge rail after
-Outlines as **Misreads**, since "Model Check" is wider than the rail's labels; `openModelCheckPanel` opens it with `showPanelTab`): the animals a
-model misread, from a `scan.json` (`import-export/model-check.js`), to step through while
-proofreading.
+**Purpose.** File ▸ **Load Prediction Error Report…** and the right panel's
+**Prediction Errors** panel (`#tabModelCheck` / `#modelCheckPanel`, on the
+right-edge rail after Outlines as **Pred. Errors**, since "Prediction Errors" is
+wider than the rail's labels; `openModelCheckPanel` opens it with
+`showPanelTab`): the hand-labelled animals a model predicted with errors, from a
+prediction error report (`scan.json`, `import-export/model-check.js`), to step
+through while proofreading. The code keeps its first name (`model-check*`, the
+element ids, `modelCheckNext` / `modelCheckPrev`); only what a user reads says
+prediction errors.
 
 **Loading.** `openModelCheckFile(pick)` reads the file through
 `readBlobArrayBuffer` (it is often on a share or Drive); `loadModelCheckText(text,
@@ -11163,13 +11167,13 @@ Esc / Cancel / a click outside cancels the load; keys stop at it). The status li
 and the tab report rows matched and not (frames past the end of a camera's video
 count as not matched), and how cameras matched (video name / camera name / chosen).
 
-**The list.** Misread animals worst first (`reviewEntries`), filtered by split
+**The list.** Animals with prediction errors worst first (`reviewEntries`), filtered by split
 and cause (`<select>`s in the sticky toolbar, with counts; kept in
 `localStorage.modelCheckFilter`). Each entry: camera (session when there are
 several), frame (1-based), "animal N · <identity or track>", worst error, split,
-the misread body parts, and a match mark (✓ verified, · file order, ↔ by
+the node errors, and a match mark (✓ verified, · file order, ↔ by
 positions, ⚠ not matched; the title says why). The selected entry lists every
-misread node — `describeNode` naming the neighbour's identity when the row is
+node error — `describeNode` naming the neighbour's identity when the row is
 verified — with its cause and both distances, and says how its animal was matched
 and how many distances were checked.
 
@@ -11177,19 +11181,19 @@ and how many distances were checked.
 **Shift+M**, `ACTION_CATALOG` `modelCheckNext` / `modelCheckPrev`, wrapping):
 switches session when needed, solos the camera in single-view mode (else focuses
 its pane), goes to the frame, marks the animal (`ui/model-check-highlight.js`),
-zooms the view in on it and the neighbours its nodes were read on once the
+zooms the view in on it and the neighbours its nodes were predicted on once the
 animal is there to draw (`onLocated` → `frameRegion` → the navigator's `zoomTo`
 → `videoController.zoomToVideoRect`; the toolbar's **Zoom in** box turns it off,
 kept as `zoom` in `localStorage.modelCheckFilter`; nothing zooms without a video
-controller, as with no videos loaded) and writes "Model check k of n: camera, frame, animal" (or why it is not matched,
+controller, as with no videos loaded) and writes "Prediction error k of n: camera, frame, animal" (or why it is not matched,
 or that the camera is hidden) on the status line. An entry whose camera did not
 match only says why.
 
 **Matching an animal.** `userInstancesAt(session, cam, frame)`: the resident
 frame's user instances (grouped and unlinked), sorted into the file's order by
 `_rawInstIndex` (lazy) or `_fileRow` (eager: `tagFileRow` in pose/pose-data.js —
-the eager readers list grouped instances before unlinked ones; on the real DPBox
-labels, LUC3D's own order failed the distance check on 9 of the 31 misread rows,
+the eager readers list grouped instances before unlinked ones; on one real
+labels file, LUC3D's own order failed the distance check on 9 of the 31 rows with errors,
 and with `_fileRow` none fails, as on the lazy load), when every one has it; else
 a lazy project's store rows (`lazyLoader.getFrameSync`, file order) for a frame
 not loaded. Re-resolved on every render and draw (cheap), so edits and
@@ -11242,11 +11246,11 @@ Chrome, and `SHOTS=<dir>` saves every entry's view).
 
 ### ui/model-check-highlight.js
 
-**Purpose.** The selected Model Check entry's mark in its camera's view: a box
-around the misread animal labelled "animal N · name · worst px", a red ring on
-each misread node, its name in a column beside the animals joined to the ring by
+**Purpose.** The selected prediction error's mark in its camera's view: a box
+around the animal with errors labelled "animal N · name · worst px", a red ring on
+each node error, its name in a column beside the animals joined to the ring by
 a thin line (`spreadLabels` keeps the names a line apart; written beside the
-rings they covered each other where misread parts cluster), a dashed line from it to the labelled node it was read
+rings they covered each other where node errors cluster), a dashed line from it to the labelled node it was predicted
 on, and a thin grey box around that neighbour ("animal M · name", below its box). Only where the
 entry's animal is matched; neighbours only on a verified row.
 
@@ -13506,7 +13510,7 @@ environment file is too new, rather than triangulating from the readable cameras
   `setIdSwitchRefresher` (the repaint after the tab fixes a switch) are called
   once at setup, as is `setTrackSummaryNavigator` (`ui/track-summary-modal.js`:
   the Track All summary's Identities samples and maps go to a frame).
-  File ▸ **Load Model Check…** (`menuLoadModelCheck`) calls `openModelCheckFile`
+  File ▸ **Load Prediction Error Report…** (`menuLoadModelCheck`) calls `openModelCheckFile`
   with `pickFiles({accept: '.json'})` (`ui/model-check-panel.js`);
   `setModelCheckNavigator` gets `navigateToFrame`, `setSoloView` (else
   `activatePanelForView`), `switchSession`, `zoomTo` (`zoomToVideoRect`),
@@ -15020,7 +15024,7 @@ actually stops the corresponding rendering / data work.
 ### ui/panel-rail.js
 
 **Purpose.** The right-edge icon rail and the stack of collapsible panel
-sections it drives (Instances, Visibility, ID Switches, Outlines, Misreads (the Model Check panel),
+sections it drives (Instances, Visibility, ID Switches, Outlines, Pred. Errors (the Prediction Errors panel),
 Videos, Suggestions, Cameras, Skeleton, Session, Memory); it also shows/hides the info panel. It replaced the
 horizontal tab bar. Modelled on sleap-app's sidebar
 (`src/components/layout/AppShell.tsx` `Sidebar`; rules in `appStore.ts`
@@ -15107,7 +15111,7 @@ release sleap-app uses through `lucide-react`; ISC, notice in the file header
 and `lib/LICENSES.txt`). sleap-app's glyph wherever the panel matches:
 Instances = Users, Visibility = Eye (sleap-app's View panel), Videos = Film,
 Skeleton = Bone, Suggestions = Lightbulb (sleap-app's glyph). Others: ID Switches = ArrowLeftRight (two opposing arrows),
-Misreads (Model Check) = ScanSearch, Cameras = Camera, Session = FolderTree, Memory = MemoryStick, plus PanelRightClose / PanelRightOpen
+Pred. Errors (Prediction Errors) = ScanSearch, Cameras = Camera, Session = FolderTree, Memory = MemoryStick, plus PanelRightClose / PanelRightOpen
 and the section headers' ChevronDown / ChevronRight / X (sleap-app's).
 Inline strings: no fetch, so offline mode and the version stamp are unaffected.
 
@@ -17876,7 +17880,7 @@ state work), then `_panToDraw`s the centre to the container centre (a plain
 does the same for a rectangle in VIDEO pixels (corners scaled into the canvas
 box, then the same screen-axis extent); both end in `_fitBoxExtent` (scale
 clamped to [min, 10], centre panned to the cell centre, constrain, apply,
-`onZoomChange`). The Model Check review uses it to frame the animal it selects;
+`onZoomChange`). The prediction error review uses it to frame the animal it selects;
 false while the view is not laid out.
 
 **Native resolution (1:1).** View ▸ Native Resolution / `Shift+0`
@@ -20425,21 +20429,25 @@ store instead (`loading/lazy-store-rows.js`).
 
 ### import-export/model-check.js
 
-**Purpose.** A model check — the `scan.json` that `scripts/sleap_explain_error.py
---sweep` writes, one row per hand-labelled animal the sweep read — parsed and
-matched to the open project, DOM-free and import-free so it is unit-tested in Node.
+**Purpose.** A prediction error report — the `scan.json` that
+`scripts/sleap_explain_error.py --sweep` writes, one row per hand-labelled animal
+the sweep predicted — parsed and matched to the open project, DOM-free and import-free so it is unit-tested in Node.
 The panel is `ui/model-check-panel.js`.
 
 **Key exports.**
 - `parseModelCheck(text)` → `{rows, skipped}`, rows camelCased (`videoIndex`,
-  `video`, `camera`, `frame`, `animal`, `split`, `medianPx`, `maxPx`, `barPx`,
-  `misread`, `name`, `nodes: [{node, px, cause, readOn, ref}]`, worst first).
+  `video`, `camera`, `frame`, `animal`, `split`, `medianPx`, `maxPx`,
+  `errorThresholdPx`, `hasErrors`, `name`, `nodes: [{node, px, cause,
+  predictedOn, ref}]`, worst first), from the fields `error_threshold_px`,
+  `has_errors` and `node_errors: {node: {px, cause, predicted_on}}`. A report
+  written before the rename (`bar_px`, `misread`, `misread_nodes`, `read_on`,
+  the old cause codes) reads the same: `LEGACY_CAUSES` maps its causes.
   Python writes NaN as a bare `NaN`, which JSON.parse refuses, so
   `jsonWithoutNaN` turns bare NaN / ±Infinity outside strings into null first and
-  missing numbers read as NaN (`maxPx` NaN = never detected). Rows without a video,
+  missing numbers read as NaN (`maxPx` NaN = missed detection). Rows without a video,
   frame and animal are counted in `skipped`, never fatal. Throws a plain message
-  for a file that is not a check.
-- `parseReadOn(text)` → `{own, animal, node, px}` for "animal 2's Ear_L (5.4 px)" /
+  for a file that is not a report.
+- `parsePredictedOn(text)` → `{own, animal, node, px}` for "animal 2's Ear_L (5.4 px)" /
   "its own Neck (10.2 px)", null for the background (null) or unknown text.
 - `scanCameras(rows)`, `scanCameraKey(row)` (video_index + video + camera),
   `rowKey(row)`.
@@ -20449,32 +20457,34 @@ The panel is `ui/model-check-panel.js`.
   every video as `0.mp4` — and used by one scan camera only), narrowed by camera
   name when several project cameras share it; else by camera name (exact, then
   case-insensitive). Ambiguous when several fit, or when the one camera of that
-  name has a different distinctive video in the project (the check may have read
+  name has a different distinctive video in the project (the report may be of
   another recording). Never matches on a generic name alone.
 - `matchAnimals(frameRows, instances)` → Map animal → `{index, status, reason,
-  checks}` for the misread rows of ONE camera-frame. `instances` are the
+  checks}` for the rows with errors of ONE camera-frame. `instances` are the
   project's hand-labelled instances there, in file order, as `{points: {node:
-  [x, y]}}`. File order first, checked by `rowConstraints`: each misread node
-  must be labelled, the node it was read on too, and since node k was read `px`
+  [x, y]}}`. File order first, checked by `rowConstraints`: each node with an error
+  must be labelled, the node it was predicted on too, and since node k was predicted `px`
   from its own label and `d` from the named label, the two labels are between
-  `px - d` and `px + d` apart (± `DISTANCE_TOLERANCE`, 0.1 px: `read_on` is
-  printed to 0.1 px). Status `verified` (file order, distances agree), `order`
-  (file order, the row gives no distance — background / imprecise only, or never
-  detected), `positions` (file order fails or the counts differ: the ONE instance
+  `px - d` and `px + d` apart (± `DISTANCE_TOLERANCE`, 0.1 px: `predicted_on`
+  is printed to 0.1 px). Status `verified` (file order, distances agree), `order`
+  (file order, the row gives no distance — background / localization errors only, or a
+  missed detection), `positions` (file order fails or the counts differ: the ONE instance
   whose nodes fit, found by trying every injective assignment of the animals the
   row names; up to 12 instances and `MAX_SEARCH_ASSIGNMENTS` (200,000) tries,
   `searchSize(M, k)` = M!/(M-k)!), `unmatched` (with why: count differs and
-  nothing to check, a misread node not labelled, none or several fit, too many to
+  nothing to check, a node with an error not labelled, none or several fit, too many to
   search).
-- `reviewEntries(rows, {split, cause})` — the misread rows, filtered, worst first
-  (`worstPx`: never detected first). `rowCauses(row)` (adds `not_detected`).
-- `describeNode(n, animalName?)` — "Ear_L read on animal 2 (id_1)'s Ear_L",
-  "Nose read on the background", "Neck read near its own label, just past the bar".
-- `CAUSE_TEXT` (the sweep's wording), `CAUSE_LABELS` (filter names), `SPLITS`,
+- `reviewEntries(rows, {split, cause})` — the rows with errors, filtered, worst first
+  (`worstPx`: missed detection first). `rowCauses(row)` (adds `missed_detection`).
+- `describeNode(n, animalName?)` — "Ear_L predicted on animal 2 (id_1)'s Ear_L",
+  "Nose predicted on the background", "Neck predicted near its own label, just
+  over the error threshold".
+- `CAUSE_TEXT` (the sweep's wording), `CAUSE_LABELS` (filter names), `LEGACY_CAUSES`
+  (a cause code written before the rename → today's), `SPLITS`,
   `MATCH_STATUS_TEXT`, `formatPx`, `baseName`.
 - `frameRegion(boxes)` — the video-pixel region a selected entry zooms to: the
-  union of the animals' boxes (the misread one and the ones its nodes were read
-  on) plus 60% of the largest animal side on every side, at least
+  union of the animals' boxes (the one with errors and the ones its nodes were
+  predicted on) plus 60% of the largest animal side on every side, at least
   `MODEL_CHECK_MIN_FRAME_PX` (240) square; null without a box.
 - `spreadLabels(ys, gap, lo, hi)` — heights for a column of labels: each as close
   to its ring's height as it can be, `gap` apart, inside [lo, hi] when they fit.
@@ -20483,7 +20493,7 @@ The panel is `ui/model-check-panel.js`.
 
 **Imported by.** `ui/model-check-panel.js`, `ui/model-check-highlight.js`.
 
-**Coverage.** `tests/test-model-check.mjs` (NaN, malformed rows, read_on, camera
+**Coverage.** `tests/test-model-check.mjs` (NaN, malformed rows, old field names, predicted_on, camera
 matching incl. campy `0.mp4` and multi-session ambiguity, filters and order,
 file order verified / reordered / count changed / labels edited / ambiguous /
 rounding slack); `tests/e2e/model-check-review.mjs`.

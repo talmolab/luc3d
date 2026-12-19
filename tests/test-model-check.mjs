@@ -1,7 +1,7 @@
 /**
- * test-model-check.mjs — reading a model check's scan.json and matching it to a
- * project (import-export/model-check.js): Python's bare NaN, malformed rows, the
- * `read_on` text, matching scan cameras by video then camera name (never on a
+ * test-model-check.mjs — reading a prediction error report's scan.json and
+ * matching it to a project (import-export/model-check.js): Python's bare NaN,
+ * malformed rows, reports written with the old field names, the `predicted_on` text, matching scan cameras by video then camera name (never on a
  * generic campy `0.mp4` alone), sorting and filtering, and matching a row's
  * `animal` to an instance in file order, checked against node positions.
  * The tab itself is covered by tests/e2e/model-check-review.mjs.
@@ -31,13 +31,13 @@ eq(mc.jsonWithoutNaN('[NaN, -Infinity, Infinity, "NaN in a string", "a\\"NaN"]')
 
 const row = (o) => Object.assign({
     video_index: 0, video: 'cam1.mp4', camera: 'Cam1', frame: 10, animal: 0, split: 'held-out',
-    median_px: 3, max_px: 4, bar_px: 10, misread: false, misread_nodes: {},
+    median_px: 3, max_px: 4, error_threshold_px: 10, has_errors: false, node_errors: {},
 }, o);
 const text = JSON.stringify([
     row({ animal: 0 }),
-    row({ animal: 1, misread: true, max_px: 30, misread_nodes: {
-        Ear_L: { px: 30, cause: 'neighbour_same', read_on: "animal 0's Ear_L (2.0 px)" },
-        Nose: { px: 12, cause: 'background', read_on: null },
+    row({ animal: 1, has_errors: true, max_px: 30, node_errors: {
+        Ear_L: { px: 30, cause: 'neighbour_same_node', predicted_on: "animal 0's Ear_L (2.0 px)" },
+        Nose: { px: 12, cause: 'background', predicted_on: null },
     } }),
     { video: 'x.mp4' },                        // no frame: skipped
     'garbage',
@@ -45,33 +45,64 @@ const text = JSON.stringify([
 const parsed = mc.parseModelCheck(text);
 eq(parsed.rows.length, 2, 'two usable rows');
 eq(parsed.skipped, 2, 'malformed rows are counted, not fatal');
-ok(Number.isNaN(parsed.rows[0].maxPx), 'NaN max_px reads as NaN (never detected)');
-eq(parsed.rows[1].nodes[0].node, 'Ear_L', 'misread nodes sorted worst first');
-eq(parsed.rows[1].nodes[1].ref, null, 'background read_on has no reference');
-eq(parsed.rows[1].nodes[0].ref.animal, 0, "read_on names animal 0");
+ok(Number.isNaN(parsed.rows[0].maxPx), 'NaN max_px reads as NaN (missed detection)');
+eq(parsed.rows[1].nodes[0].node, 'Ear_L', 'node errors sorted worst first');
+eq(parsed.rows[1].nodes[1].ref, null, 'background predicted_on has no reference');
+eq(parsed.rows[1].nodes[0].ref.animal, 0, "predicted_on names animal 0");
 eq(mc.parseModelCheck(JSON.stringify({ rows: [row({})] })).rows.length, 1, '{rows: [...]} is accepted too');
-throws(() => mc.parseModelCheck('{"a": 1}'), /not a model check/, 'an object without rows is refused');
+throws(() => mc.parseModelCheck('{"a": 1}'), /not a prediction error report/, 'an object without rows is refused');
 throws(() => mc.parseModelCheck('not json'), /not a JSON file/, 'not JSON');
 throws(() => mc.parseModelCheck('[{"video": "a"}]'), /No rows/, 'nothing usable');
+// ---- reports written before the rename ---------------------------------------
+// The old field names and cause codes read exactly as today's.
+const oldText = JSON.stringify([
+    { video_index: 0, video: 'cam1.mp4', camera: 'Cam1', frame: 10, animal: 1, split: 'held-out',
+      median_px: 3, max_px: 30, bar_px: 10, misread: true, misread_nodes: {
+        Ear_L: { px: 30, cause: 'neighbour_same', read_on: "animal 0's Ear_L (2.0 px)" },
+        Nose: { px: 12, cause: 'own_other', read_on: 'its own Ear (1.0 px)' },
+        Tail: { px: 11, cause: 'imprecise', read_on: 'its own Tail (11.0 px)' },
+        Paw: { px: 10.5, cause: 'neighbour_other', read_on: "animal 0's Head (1.0 px)" },
+        Hip: { px: null, cause: 'not_read', read_on: null },
+    } },
+]);
+const newText = JSON.stringify([
+    { video_index: 0, video: 'cam1.mp4', camera: 'Cam1', frame: 10, animal: 1, split: 'held-out',
+      median_px: 3, max_px: 30, error_threshold_px: 10, has_errors: true, node_errors: {
+        Ear_L: { px: 30, cause: 'neighbour_same_node', predicted_on: "animal 0's Ear_L (2.0 px)" },
+        Nose: { px: 12, cause: 'own_node', predicted_on: 'its own Ear (1.0 px)' },
+        Tail: { px: 11, cause: 'localization', predicted_on: 'its own Tail (11.0 px)' },
+        Paw: { px: 10.5, cause: 'neighbour_other_node', predicted_on: "animal 0's Head (1.0 px)" },
+        Hip: { px: null, cause: 'not_predicted', predicted_on: null },
+    } },
+]);
+const oldRow = mc.parseModelCheck(oldText).rows[0], newRow = mc.parseModelCheck(newText).rows[0];
+eq(JSON.stringify(oldRow), JSON.stringify(newRow), "an old-name report reads exactly as the same report with today's names");
+eq(newRow.nodes.map((n) => n.cause).join(','), 'not_predicted,neighbour_same_node,own_node,localization,neighbour_other_node',
+    "today's cause codes, every node kept, worst first (no distance first)");
+eq(newRow.errorThresholdPx, 10, 'error threshold read');
+ok(newRow.hasErrors, 'has_errors read');
+ok(Object.keys(mc.LEGACY_CAUSES).every((c) => mc.CAUSE_LABELS[mc.LEGACY_CAUSES[c]]), 'every old cause maps to a labelled one');
+ok(Object.keys(mc.LEGACY_CAUSES).every((c) => !(c in mc.CAUSE_LABELS)), 'no old cause code is still a label key');
+
 const missingSplit = mc.parseModelCheck(JSON.stringify([row({ split: 'weird' })])).rows[0];
 eq(missingSplit.split, 'unknown', 'unknown split names read as unknown');
 
-// ---- parseReadOn -------------------------------------------------------------
-const r1 = mc.parseReadOn("animal 2's Ear_L (5.4 px)");
+// ---- parsePredictedOn -------------------------------------------------------------
+const r1 = mc.parsePredictedOn("animal 2's Ear_L (5.4 px)");
 eq(JSON.stringify(r1), JSON.stringify({ own: false, animal: 2, node: 'Ear_L', px: 5.4 }), 'neighbour reference');
-const r2 = mc.parseReadOn('its own Shoulder right (10.0 px)');
+const r2 = mc.parsePredictedOn('its own Shoulder right (10.0 px)');
 eq(r2.own && r2.node === 'Shoulder right' && r2.px === 10, true, 'own reference, node name with a space');
-eq(mc.parseReadOn(null), null, 'null');
-eq(mc.parseReadOn('somewhere'), null, 'unknown text');
+eq(mc.parsePredictedOn(null), null, 'null');
+eq(mc.parsePredictedOn('somewhere'), null, 'unknown text');
 
 // ---- describeNode --------------------------------------------------------------
 const nodes = parsed.rows[1].nodes;
-eq(mc.describeNode(nodes[0]), "Ear_L read on animal 0's Ear_L", 'neighbour sentence');
-eq(mc.describeNode(nodes[0], (b) => 'id_' + (b + 3)), "Ear_L read on animal 0 (id_3)'s Ear_L", 'with the project name');
-eq(mc.describeNode(nodes[1]), 'Nose read on the background', 'background sentence');
-eq(mc.describeNode({ node: 'Neck', cause: 'imprecise', ref: { own: true, node: 'Neck', px: 10.2 } }),
-    'Neck read near its own label, just past the bar', 'imprecise sentence');
-eq(mc.describeNode({ node: 'Neck', cause: 'swap', ref: { own: true, node: 'Ear', px: 1 } }), 'Neck read on its own Ear', 'own sentence');
+eq(mc.describeNode(nodes[0]), "Ear_L predicted on animal 0's Ear_L", 'neighbour sentence');
+eq(mc.describeNode(nodes[0], (b) => 'id_' + (b + 3)), "Ear_L predicted on animal 0 (id_3)'s Ear_L", 'with the project name');
+eq(mc.describeNode(nodes[1]), 'Nose predicted on the background', 'background sentence');
+eq(mc.describeNode({ node: 'Neck', cause: 'localization', ref: { own: true, node: 'Neck', px: 10.2 } }),
+    'Neck predicted near its own label, just over the error threshold', 'localization error sentence');
+eq(mc.describeNode({ node: 'Neck', cause: 'swap', ref: { own: true, node: 'Ear', px: 1 } }), 'Neck predicted on its own Ear', 'own sentence');
 
 // ---- matchScanCameras ------------------------------------------------------------
 const scan = (video, camera, videoIndex) => ({ key: videoIndex + '|' + video + '|' + camera, video, camera, videoIndex });
@@ -113,15 +144,15 @@ eq([...dup.values()].map((m) => m.status + ':' + (m.cam && m.cam.id)).join(','),
 
 // ---- reviewEntries: filter + worst first ----------------------------------------------
 const rows = mc.parseModelCheck(JSON.stringify([
-    row({ animal: 0, misread: true, max_px: 12, split: 'training', misread_nodes: { Nose: { px: 12, cause: 'swap', read_on: 'its own Ear (1.0 px)' } } }),
-    row({ animal: 1, misread: true, max_px: 40, misread_nodes: { Nose: { px: 40, cause: 'background', read_on: null } } }),
-    row({ animal: 2, misread: true, max_px: NaN }),
-    row({ animal: 3, misread: false, max_px: 3 }),
+    row({ animal: 0, has_errors: true, max_px: 12, split: 'training', node_errors: { Nose: { px: 12, cause: 'swap', predicted_on: 'its own Ear (1.0 px)' } } }),
+    row({ animal: 1, has_errors: true, max_px: 40, node_errors: { Nose: { px: 40, cause: 'background', predicted_on: null } } }),
+    row({ animal: 2, has_errors: true, max_px: NaN }),
+    row({ animal: 3, has_errors: false, max_px: 3 }),
 ]).replace(/"max_px":null/, '"max_px":NaN')).rows;
-eq(mc.reviewEntries(rows).map((r) => r.animal).join(','), '2,1,0', 'misread only, never-detected first, then worst error');
+eq(mc.reviewEntries(rows).map((r) => r.animal).join(','), '2,1,0', 'rows with errors only, missed detection first, then worst error');
 eq(mc.reviewEntries(rows, { split: 'training' }).map((r) => r.animal).join(','), '0', 'split filter');
 eq(mc.reviewEntries(rows, { cause: 'background' }).map((r) => r.animal).join(','), '1', 'cause filter');
-eq(mc.reviewEntries(rows, { cause: 'not_detected' }).map((r) => r.animal).join(','), '2', 'not detected filter');
+eq(mc.reviewEntries(rows, { cause: 'missed_detection' }).map((r) => r.animal).join(','), '2', 'missed detection filter');
 eq(mc.formatPx(32.5333), '32.5 px', 'formatPx');
 
 // ---- matchAnimals ------------------------------------------------------------------------
@@ -133,17 +164,17 @@ const A1 = { Ear_L: [100, 120], Ear_R: [110, 120], Nose: [105, 135] };   // Ear_
 const A2 = { Ear_L: [300, 300], Ear_R: [310, 300], Nose: [305, 290] };
 const frameRows = mc.parseModelCheck(JSON.stringify([
     row({ animal: 0 }),
-    row({ animal: 1, misread: true, max_px: 20, misread_nodes: {
-        Ear_L: { px: 20, cause: 'neighbour_same', read_on: "animal 0's Ear_L (2.0 px)" },
-        Nose: { px: 15, cause: 'own_other', read_on: 'its own Ear_R (3.0 px)' },   // |Nose-Ear_R| = 15.8: in [12, 18]
+    row({ animal: 1, has_errors: true, max_px: 20, node_errors: {
+        Ear_L: { px: 20, cause: 'neighbour_same_node', predicted_on: "animal 0's Ear_L (2.0 px)" },
+        Nose: { px: 15, cause: 'own_node', predicted_on: 'its own Ear_R (3.0 px)' },   // |Nose-Ear_R| = 15.8: in [12, 18]
     } }),
-    row({ animal: 2, misread: true, max_px: 14, misread_nodes: { Nose: { px: 14, cause: 'background', read_on: null } } }),
+    row({ animal: 2, has_errors: true, max_px: 14, node_errors: { Nose: { px: 14, cause: 'background', predicted_on: null } } }),
 ])).rows;
 const inst = (pts) => ({ points: pts });
 let res = mc.matchAnimals(frameRows, [inst(A0), inst(A1), inst(A2)]);
 eq(res.get(1).status + ':' + res.get(1).index + ':' + res.get(1).checks, 'verified:1:2', 'file order, both distances agree');
 eq(res.get(2).status + ':' + res.get(2).index, 'order:2', 'background only: file order, nothing to check');
-ok(!res.has(0), 'only misread rows are matched');
+ok(!res.has(0), 'only rows with errors are matched');
 
 // The project holds the same animals in another order: positions find animal 1.
 res = mc.matchAnimals(frameRows, [inst(A2), inst(A0), inst(A1)]);
@@ -163,9 +194,9 @@ res = mc.matchAnimals(frameRows, [inst(A0), inst(moved), inst(A2)]);
 eq(res.get(1).status, 'unmatched', 'edited labels: unmatched');
 ok(/edited since/.test(res.get(1).reason), 'reason suggests the labels were edited');
 
-// A misread node missing from the instance in file order.
+// A node with an error missing from the instance in file order.
 res = mc.matchAnimals(frameRows, [inst(A0), inst(A1), inst({ Ear_L: [300, 300] })]);
-eq(res.get(2).status, 'unmatched', 'misread node not labelled: unmatched');
+eq(res.get(2).status, 'unmatched', 'node with an error not labelled: unmatched');
 ok(/no label on Nose/.test(res.get(2).reason), 'reason names the node');
 
 // Two instances fit equally: ambiguous, never a guess.
@@ -181,7 +212,7 @@ ok(/no hand-labelled animal/.test(res.get(1).reason), 'empty frame');
 // Tolerance: a distance printed to 0.1 px still passes at the edge.
 const edge = mc.parseModelCheck(JSON.stringify([
     row({ animal: 0 }),
-    row({ animal: 1, misread: true, misread_nodes: { Ear_L: { px: 17.96, cause: 'neighbour_same', read_on: "animal 0's Ear_L (2.0 px)" } } }),
+    row({ animal: 1, has_errors: true, node_errors: { Ear_L: { px: 17.96, cause: 'neighbour_same_node', predicted_on: "animal 0's Ear_L (2.0 px)" } } }),
 ])).rows;
 eq(mc.matchAnimals(edge, [inst(A0), inst(A1)]).get(1).status, 'verified', 'a 0.04 px rounding slack passes');
 
@@ -195,9 +226,9 @@ const manyRows = (named) => {
     const nodes = {};
     for (let k = 1; k <= named; k++) {
         const p = manyPts(0)['N' + k], q = manyPts(k)['N' + k], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
-        nodes['N' + k] = { px: d, cause: 'neighbour_same', read_on: `animal ${k}'s N${k} (0.5 px)` };
+        nodes['N' + k] = { px: d, cause: 'neighbour_same_node', predicted_on: `animal ${k}'s N${k} (0.5 px)` };
     }
-    const rs = [row({ animal: 0, misread: true, max_px: 999, misread_nodes: nodes })];
+    const rs = [row({ animal: 0, has_errors: true, max_px: 999, node_errors: nodes })];
     for (let a = 1; a < 12; a++) rs.push(row({ animal: a }));
     return mc.parseModelCheck(JSON.stringify(rs)).rows;
 };
@@ -221,7 +252,7 @@ eq(mc.frameRegion([null]), null, 'a box-less animal, no region');
 // One 200 x 40 animal: a margin of 120 px each side (60% of its larger side).
 let g = mc.frameRegion([{ x0: 100, y0: 200, x1: 300, y1: 240 }]);
 eq([g.x0, g.x1, g.y0, g.y1].join(), [-20, 420, 80, 360].join(), 'margin of 60% of the larger side, centred');
-// The animal and the neighbour its nodes were read on: both inside.
+// The animal and the neighbour its nodes were predicted on: both inside.
 g = mc.frameRegion([{ x0: 100, y0: 100, x1: 160, y1: 400 }, { x0: 500, y0: 300, x1: 560, y1: 350 }]);
 ok(g.x0 < 100 && g.x1 > 560 && g.y0 < 100 && g.y1 > 400, 'covers both animals');
 eq([g.x0, g.y1].join(), [100 - 180, 400 + 180].join(), 'margin from the larger animal (300 px side)');

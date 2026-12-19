@@ -928,8 +928,8 @@ export function setupMenus() {
         closeMenus();
         runIdSwitchChecks({ size: true, navigateToFrame: navigateToFrame });
     });
-    // File ▸ Load Model Check…: the Model Check tab (ui/model-check-panel.js) steps through the
-    // animals a model misread. An entry goes to its session, its camera (solo'd in single-view
+    // File ▸ Load Prediction Error Report…: the Prediction Errors tab (ui/model-check-panel.js) steps
+    // through the animals a model predicted with errors. An entry goes to its session, its camera (solo'd in single-view
     // mode, else the focused pane) and its frame.
     setModelCheckNavigator({
         goToFrame: navigateToFrame,
@@ -3456,7 +3456,7 @@ export function updateSeekbarVisual(frameIdx) {
     setSeekbarMarkerFrames(state.totalFrames);       // no-op unless the frame count changed
     refreshSeekbarTicks();                           // no-op unless the frame count or FPS changed
     updateIdSwitchProgress(frameIdx);                // the ID Switches tab's selected-row bar (no-op without one)
-    updateModelCheckFrame(frameIdx);                 // the Model Check entry's mark in its view (no-op without one)
+    updateModelCheckFrame(frameIdx);                 // the selected prediction error's mark in its view (no-op without one)
 }
 
 export function onPlaybackStateChange(isPlaying) {
@@ -3590,7 +3590,7 @@ export function update3DViewportToggleBtn() {
 }
 
 /**
- * The Model Check review's layout: loading a check hides the 3D viewer and the
+ * The prediction error review's layout: loading a report hides the 3D viewer and the
  * Timeline, so the video gets the room (the review steps through 2D labels);
  * Close brings back only what it hid, and only if it is still hidden. Either
  * can be reopened meanwhile with its own button. Nothing is stored.

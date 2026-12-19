@@ -9587,7 +9587,7 @@ details[open] > summary.origin-rebase-block-title::before {
   background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 3px;
 }
 .id-switch-end:hover { color: var(--text-primary); background: var(--surface-hover); }
-/* File ▸ Load Model Check… — the Model Check tab (ui/model-check-panel.js). Reuses the ID Switches
+/* File ▸ Load Prediction Error Report… — the Prediction Errors tab (ui/model-check-panel.js). Reuses the ID Switches
    tab's sticky toolbar and summary styles; the tab content is the panel's one scroller. */
 .model-check-file { font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; overflow-wrap: anywhere; }
 .model-check-summary { font-size: 12px; margin: 2px 0; }
@@ -9621,7 +9621,7 @@ details[open] > summary.origin-rebase-block-title::before {
   flex: none; font-size: 10px; padding: 0 5px; border-radius: 3px; line-height: 16px;
   border: 1px solid var(--border-color); color: var(--text-secondary);
 }
-.model-check-cause.cause-neighbour_same, .model-check-cause.cause-neighbour_other { border-color: #ff6b5a; color: #ff8a7a; }
+.model-check-cause.cause-neighbour_same_node, .model-check-cause.cause-neighbour_other_node { border-color: #ff6b5a; color: #ff8a7a; }
 .model-check-cause.cause-swap { border-color: #b28cff; color: #c4a6ff; }
 .model-check-note { font-size: 11px; color: var(--text-secondary); margin: 6px 0 0; line-height: 1.4; }
 .model-check-ask-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 8px 0; font-size: 12px; }

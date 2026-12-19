@@ -420,7 +420,7 @@ var _coverRedrawPending = false;
  * redraws it at the new scale before the same paint).
  */
 export function noteOverlayViewTransform(view) {
-    // The Model Check mark's canvas follows the zoom's scale (it repaints once, only on its own view and frame).
+    // The prediction error mark's canvas follows the zoom's scale (it repaints once, only on its own view and frame).
     modelCheckViewTransformed(view);
     if (!view || !view.overlayCanvas || !videoController) return;
     var plan = view._overlayPlan;
@@ -531,7 +531,7 @@ export function drawAllOverlays(frameIdx, viewFrames, opts) {
         finishEditGroup();
     }
 
-    // The Model Check mark reads the instances afresh for this draw (an edit, a
+    // The prediction error mark reads the instances afresh for this draw (an edit, a
     // lazy frame arriving) and repaints once after it, on its own frame only.
     modelCheckBeforeDraw(frameIdx);
 
@@ -769,7 +769,7 @@ export function drawAllOverlays(frameIdx, viewFrames, opts) {
             }
         }
 
-        // The selected Model Check entry's view and frame: no node names but the mark's own.
+        // The selected prediction error's view and frame: no node names but the mark's own.
         var quietLabels = modelCheckQuietsLabels(view, vFrameGroup ? vFrameGroup.frameIdx : frameIdx);
 
         // A windowed canvas is drawn through a transform from the full virtual

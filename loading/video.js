@@ -5649,7 +5649,7 @@ export class VideoController {
 
     /**
      * Zoom `view` so the VIDEO-pixel rectangle (x0, y0)–(x1, y1) fills its
-     * cell, centred, as a box zoom drawn around it would (the Model Check
+     * cell, centred, as a box zoom drawn around it would (the Prediction Errors
      * review frames the animal it selects). Returns false when the view is not
      * laid out yet.
      */
