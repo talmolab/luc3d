@@ -31,15 +31,15 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=2ee7efedfad7';
-import { unionTrackNames } from './track-union.js?v=2ee7efedfad7';
-import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=2ee7efedfad7';
-import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=2ee7efedfad7';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=2ee7efedfad7';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=fa5523376b5b';
+import { unionTrackNames } from './track-union.js?v=fa5523376b5b';
+import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=fa5523376b5b';
+import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=fa5523376b5b';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=fa5523376b5b';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=2ee7efedfad7';
+} from './lazy-store-rows.js?v=fa5523376b5b';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -107,6 +107,8 @@ function adaptTypedInstance(inst, typedTracks, numNodes, PredictedInstance) {
     var pts = inst.points || [];
     var points = new Array(numNodes);
     var occluded = new Array(numNodes);
+    // A user point placed but not `complete`: not yet touched (`Instance.isUntouched`).
+    var untouched = null;
     for (var k = 0; k < numNodes; k++) {
         var pt = pts[k];
         var xy = pt ? pt.xy : null;
@@ -115,6 +117,7 @@ function adaptTypedInstance(inst, typedTracks, numNodes, PredictedInstance) {
         if (isFinite(x) && isFinite(y)) {
             points[k] = [x, y];
             occluded[k] = !(pt && pt.visible);
+            if (!isPred && pt && pt.complete === false) (untouched || (untouched = [])).push(k);
         } else {
             points[k] = null;
             occluded[k] = false;
@@ -126,6 +129,7 @@ function adaptTypedInstance(inst, typedTracks, numNodes, PredictedInstance) {
         type: isPred ? 'predicted' : 'user',
         points: points,
         occluded: occluded,
+        untouched: untouched,
     };
 }
 
@@ -291,7 +295,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=2ee7efedfad7', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=fa5523376b5b', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -737,7 +741,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=2ee7efedfad7', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=fa5523376b5b', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -1392,6 +1396,25 @@ export class SioLazyLoader {
             var s = scores ? Number(scores[pStart + k]) : NaN;
             return Number.isFinite(s) ? s : NaN;
         };
+    }
+
+    /**
+     * The model's score for one PREDICTED instance of the store, by the
+     * `instanceRow` `forEachInstanceRow` hands out — the Suggestions panel's
+     * Mean Score for a frame that is not resident (`ui/suggestions-panel.js`).
+     * @param {string} camName
+     * @param {number} instanceRow
+     * @returns {number} NaN when the row is a user instance or has no score
+     */
+    instanceScore(camName, instanceRow) {
+        var labels = this.labelsByCam.get(camName);
+        var store = labels && labels._lazyDataStore;
+        var idn = store && store.instancesData;
+        if (!idn || !(instanceRow >= 0)) return NaN;
+        var rawType = idn.instance_type ? idn.instance_type[instanceRow] : undefined;
+        if (Number(rawType == null ? 0 : rawType) === 0) return NaN;
+        var s = idn.score ? Number(idn.score[instanceRow]) : NaN;
+        return Number.isFinite(s) ? s : NaN;
     }
 
     /**

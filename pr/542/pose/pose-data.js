@@ -955,7 +955,10 @@ export class Instance {
      */
     setPointsFrom(points) {
         const next = xyFromPoints(points);
-        if ((next.length >> 1) !== this.numNodes) this._occ = makeOccSet(next.length >> 1);
+        if ((next.length >> 1) !== this.numNodes) {
+            this._occ = makeOccSet(next.length >> 1);
+            if (this.anyUntouched()) this._untouched = makeOccSet(next.length >> 1);
+        }
         this._xy = next;
     }
 
@@ -980,6 +983,7 @@ export class Instance {
     adoptPointsFrom(other) {
         this._xy = other._xy;
         this._occ = other._occ;
+        if (other._untouched !== this._untouched) this._untouched = other._untouched;
     }
 
     /**
@@ -995,6 +999,77 @@ export class Instance {
     /** Share another instance's per-node scores (they are never edited in place). */
     adoptPointScoresFrom(other) {
         this._ps = other ? other._ps : -1;
+    }
+
+    /**
+     * Has the user not yet touched node `k` of this pose? SLEAP's per-point
+     * `complete`, inverted: a pose copied from a prediction or made from a
+     * template starts with every node untouched, dragging a node or hiding /
+     * showing it touches it, and a `.slp` point saved `complete = 0` reads back
+     * untouched. Node names show it (`nodeNameColor`, ui/overlays.js), as SLEAP
+     * 1.6.5 does. A bit set like `_occ`; the prototype's 0 means none, so a
+     * pose that never had one costs nothing and saves as before.
+     * @param {number} k @returns {boolean}
+     */
+    isUntouched(k) { return occGet(this._untouched, k); }
+
+    /** Mark node `k` untouched (`v`) or touched. @param {number} k @param {boolean} v */
+    setUntouched(k, v) {
+        const n = this.numNodes;
+        if (k < 0 || k >= n) return;
+        let u = this._untouched;
+        if (!v && !this.anyUntouched()) return;
+        // A fresh set, never a write through one `adoptPointsFrom` shares.
+        if (typeof u === 'number') { if (n > 32) u = makeOccSet(n); }
+        else u = new Uint32Array(u);
+        this._untouched = occSet(u, k, !!v);
+    }
+
+    /** Every node untouched: the pose has just become the user's. */
+    markAllUntouched() {
+        const n = this.numNodes;
+        let u = makeOccSet(n);
+        for (let k = 0; k < n; k++) u = occSet(u, k, true);
+        this._untouched = u;
+    }
+
+    /** Is any node untouched? @returns {boolean} */
+    anyUntouched() { return !occAllClear(this._untouched); }
+
+    /** The untouched nodes, ascending, or null when none. @returns {number[]|null} */
+    untouchedNodes() {
+        if (!this.anyUntouched()) return null;
+        const out = [];
+        for (let k = 0, n = this.numNodes; k < n; k++) if (occGet(this._untouched, k)) out.push(k);
+        return out;
+    }
+
+    /** Mark exactly `nodes` untouched (a list from `untouchedNodes`, or null for none). */
+    setUntouchedNodes(nodes) {
+        if (!nodes || nodes.length === 0) { if (this.anyUntouched()) this._untouched = makeOccSet(this.numNodes); return; }
+        let u = makeOccSet(this.numNodes);
+        for (let i = 0; i < nodes.length; i++) {
+            const k = nodes[i];
+            if (k >= 0 && k < this.numNodes) u = occSet(u, k, true);
+        }
+        this._untouched = u;
+    }
+
+    /**
+     * What a save writes as node `k`'s `complete`: placed and not untouched.
+     * @param {number} k @returns {boolean}
+     */
+    isComplete(k) { return this.hasPoint(k) && !occGet(this._untouched, k); }
+
+    /**
+     * A prediction becomes the user's pose, every node untouched (SLEAP 1.6.5
+     * copies a prediction with `complete = False`). Anything else is left as it
+     * is. Every edit that turns a prediction into a user pose goes through here.
+     */
+    becomeUser() {
+        if (this.type !== 'predicted') return;
+        this.type = 'user';
+        this.markAllUntouched();
     }
 
     /** Take over what the file said about this detection (import-export/detection-labels.js). */
@@ -1018,6 +1093,35 @@ export class Instance {
         // Integer only: `null >= 0` is true, and would read node 0.
         if (!Number.isInteger(k) || k < 0 || k >= this.numNodes) return NaN;
         return readPointScore(this._ps, k);
+    }
+
+    /**
+     * Toggle node `k` in `nulledNodes` (the right-click hide/unhide). Returns
+     * whether it is now nulled.
+     *
+     * Un-hiding also clears the node's occlusion bit on a non-predicted
+     * instance. A node loaded hidden carries BOTH flags (the file's
+     * `visible=0` sets the bit, `nulledNodes` is derived from it), and every
+     * writer saves `visible = !nulled && !occluded`, so clearing only
+     * `nulledNodes` kept writing it hidden. A prediction's occlusion is the
+     * model's and stays (predictions cannot be nulled anyway). Hiding leaves
+     * the bit alone: a nulled node is written invisible regardless.
+     * @param {number} k @returns {boolean}
+     */
+    toggleNulled(k) {
+        this.setUntouched(k, false);       // hiding or showing a node touches it
+        if (this.nulledNodes && this.nulledNodes.has(k)) {
+            this.nulledNodes.delete(k);
+            if (this.type !== 'predicted' && occGet(this._occ, k)) {
+                // A fresh set, never a write through one `adoptPointsFrom` shares.
+                if (typeof this._occ !== 'number') this._occ = new Uint32Array(this._occ);
+                this._occ = occSet(this._occ, k, false);
+            }
+            return false;
+        }
+        if (!this.nulledNodes) this.nulledNodes = new Set();
+        this.nulledNodes.add(k);
+        return true;
     }
 
     /**
@@ -1085,6 +1189,7 @@ export class Instance {
         this._ps = splicePointScores(this._ps, n, idx, 0);
         this._xy = spliceXY(this._xy, idx, 0);
         this._occ = spliceOcc(this._occ, n, idx, 0);
+        if (this.anyUntouched()) this._untouched = spliceOcc(this._untouched, n, idx, 0);
         if (this._originalXY) {
             this._originalOcc = spliceOcc(this._originalOcc, n, idx, 0);
             this._originalXY = spliceXY(this._originalXY, idx, 0);
@@ -1101,6 +1206,7 @@ export class Instance {
         this._ps = splicePointScores(this._ps, n, idx, 1);
         this._xy = spliceXY(this._xy, idx, 1);
         this._occ = spliceOcc(this._occ, n, idx, 1);
+        if (this.anyUntouched()) this._untouched = spliceOcc(this._untouched, n, idx, 1);
         if (this._originalXY) {
             this._originalOcc = spliceOcc(this._originalOcc, n, idx, 1);
             this._originalXY = spliceXY(this._originalXY, idx, 1);
@@ -1111,6 +1217,8 @@ export class Instance {
 // What the file said about a detection, carried through a save unread and unused
 // (import-export/detection-labels.js). Defaults here, so one with none costs nothing.
 Instance.prototype.trackingScore = 0;
+// No node untouched (`isUntouched`); an own set only once a pose has one.
+Instance.prototype._untouched = 0;
 Instance.prototype.fileLabels = null;
 
 
@@ -1167,6 +1275,13 @@ export function lazyPlaceholderXY(numNodes) {
 /** Is `xy` the shared placeholder for its node count? @param {Float64Array} xy */
 export function isLazyPlaceholderXY(xy) {
     return xy != null && _lazyPlaceholders.get(xy.length >> 1) === xy;
+}
+
+/** Is no bit set? */
+function occAllClear(occ) {
+    if (typeof occ === 'number') return occ === 0;
+    for (let i = 0; i < occ.length; i++) if (occ[i] !== 0) return false;
+    return true;
 }
 
 function makeOccSet(n) {
@@ -1888,6 +2003,14 @@ export class Session {
          * @type {?Object}
          */
         this.imageModel = null;
+        /**
+         * @type {Object<string, string|null>|null} For each camera whose data
+         * file the user chose in the per-camera folder loader's chooser (#413):
+         * `"<camera dir>/<file name>"`, or null for "None". Null when the
+         * loader settled every camera on its own. Persisted as
+         * `metadata.lucid.dataFileChoices` (import-export/visibility-metadata.js).
+         */
+        this.dataFileChoices = null;
         /** @type {LazyFrameLoader|null} Set when using lazy H5 loading */
         this.lazyLoader = null;
         /**
@@ -1906,6 +2029,16 @@ export class Session {
          * @type {Object|null}
          */
         this.fileProvenance = null;
+        /**
+         * Frames suggested for labelling (Suggestions panel, `pose/suggestions.js`):
+         * one entry per (camera view, frame), saved as SLEAP's `suggestions_json`
+         * (`import-export/kept-suggestions.js`). A loaded file's suggestions on this
+         * session's cameras land here (with `order`, `seq` and `video` for the save); the
+         * rest stay in `keptSuggestions`.
+         * Empty unless the file or the user makes some.
+         * @type {Array<{camera: string, frameIdx: number, group: number}>}
+         */
+        this.suggestions = [];
         /**
          * Eager loads only: poses of the loaded .slp this session does not show.
          * `frames` are on a video no session names, `otherSkeletonFrames` (the
@@ -2161,8 +2294,15 @@ export class Session {
      * exported .slp gets exactly one uniquely-named Track per identity and no
      * instance points at the wrong track name.
      *
-     * @returns {{tracks:number, instances:number}} new track count and number
-     *   of instances whose trackIdx changed.
+     * With no identity assigned anywhere (`identityTrackPlan()` names no
+     * track) it changes nothing and returns `tracks: 0`: going on would leave
+     * every pose trackless and the track list empty.
+     *
+     * @returns {{tracks:number, instances:number, lazyErrorRows:number,
+     *   ambiguousRawKeys:number}} new track count; number of instances whose
+     *   trackIdx changed; store rows that failed to remap; and (frame, camera,
+     *   raw trackIdx) keys two identities share that left a lazy store row
+     *   trackless (always 0 on an eager session, which has no store).
      */
     propagateIdentitiesToTracks() {
         // `frameIdentityMap` ("frameIdx:cam:trackIdx" → identityId) is the
@@ -2183,6 +2323,7 @@ export class Session {
         var plan = this.identityTrackPlan();
         var newTracks = plan.names;
         var idToTrackIdx = plan.idToTrackIdx;   // identityId → new trackIdx
+        if (!newTracks.length) return { tracks: 0, instances: 0, lazyErrorRows: 0, ambiguousRawKeys: 0 };
 
         // 2. Remap the EXISTING, complete frameIdentityMap onto the new track
         //    indices. No frameGroups walk needed for this — every
@@ -2298,9 +2439,8 @@ export class Session {
                 }
             }
         }
-        var ambiguousRawKeys = 0;
         for (var [rawKeyC, claimedId] of rawClaim) {
-            if (claimedId < 0) { ambiguousRawKeys++; continue; }
+            if (claimedId < 0) continue;   // contested: left to the per-row claim (step 4)
             // Never override what step 2 already derived from frameIdentityMap —
             // only fill the gaps it had to skip.
             if (oldKeyToNewTrackIdx.has(rawKeyC)) continue;
@@ -2412,6 +2552,9 @@ export class Session {
         //    it up too, without materializing a single extra frame.
         var lazyChanged = 0;
         var lazyErrorRows = 0;
+        // Contested raw keys (two identities, one raw trackIdx) whose store row
+        // no per-row claim resolved, so it stays trackless.
+        var contestedLeft = new Set();
         if (this.lazyLoader && typeof this.lazyLoader.remapTracksFromIdentity === 'function') {
             // Diagnostic for the "export only has tracks on the first frame(s)"
             // report: if oldKeyToNewTrackIdx is suspiciously small relative to
@@ -2433,7 +2576,9 @@ export class Session {
                     if (byRow != null) return byRow;
                 }
                 if (oldTrackIdx == null || oldTrackIdx < 0) return -1;
-                var newTrackIdx = oldKeyToNewTrackIdx.get(self._fimKey(frameIdx, camName, oldTrackIdx));
+                var rawKey = self._fimKey(frameIdx, camName, oldTrackIdx);
+                var newTrackIdx = oldKeyToNewTrackIdx.get(rawKey);
+                if (newTrackIdx == null && rawClaim.get(rawKey) === -1) contestedLeft.add(rawKey);
                 return newTrackIdx != null ? newTrackIdx : -1;
             });
             if (typeof lazyResult === 'number') {
@@ -2455,10 +2600,13 @@ export class Session {
         this.tracks = newTracks;
         this.frameIdentityMap = newFrameMap;
         // `ambiguousRawKeys` counts (frame, camera, rawTrackIdx) keys that two
-        // different identities genuinely share, which the track-keyed columnar
-        // remap cannot resolve per row (luc3d #203) — those instances stay
-        // trackless in the store. Reported so the condition is visible instead of
+        // different identities genuinely share AND that left a store row
+        // trackless: no per-row claim resolved it (luc3d #203). Counted only
+        // where it happened, so an eager session, or a lazy one whose rows
+        // all resolved, reports 0 rather than a warning about rows that kept
+        // their track. Reported so the condition is visible instead of
         // presenting as an unexplained gap in the first frames.
+        var ambiguousRawKeys = contestedLeft.size;
         if (ambiguousRawKeys > 0) {
             console.warn('[propagateIdentitiesToTracks] ' + ambiguousRawKeys + ' (frame,camera,trackIdx) key(s) ' +
                 'are claimed by two different identities — the raw per-camera tracker gave two animals the same ' +
@@ -3458,7 +3606,7 @@ export class Session {
      */
     convertPredictedToUser(instanceGroup) {
         for (const instance of instanceGroup.instances.values()) {
-            instance.type = 'user';
+            instance.becomeUser();
             instance.modified = true;
         }
     }
@@ -3579,7 +3727,7 @@ export class Session {
         if (!(hasUser && hasPred)) return false;
         for (const [, inst] of group.instances) {
             if (inst.type === 'predicted') {
-                inst.type = 'user';
+                inst.becomeUser();
                 inst.modified = true;
             }
         }
@@ -3660,10 +3808,13 @@ export class Session {
             this.lazyLoader.renameCamera(oldName, newName);
         }
 
-        // Suggestions on this camera's video
+        // Suggestions on this camera's video (kept, and the Suggestions panel's)
         for (const row of this.keptSuggestions || []) {
             if (row.camera === oldName) row.camera = newName;
         }
+        this.suggestions = (this.suggestions || []).map(function (s) {
+            return s.camera === oldName ? Object.assign({}, s, { camera: newName }) : s;
+        });
     }
 
     /**
@@ -3967,7 +4118,7 @@ export class Session {
                     }
                 }
                 if (promote && instance.type === 'predicted') {
-                    instance.type = 'user';
+                    instance.becomeUser();
                     instance.modified = true;
                 }
                 this._retainIdentityOnUnlink(frameIdx, camName, instance, group.identityId);

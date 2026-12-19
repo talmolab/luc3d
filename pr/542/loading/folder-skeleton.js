@@ -21,7 +21,7 @@
  * Node-order code here touches the file's rows in memory only. It never writes a file.
  */
 
-import { validateSkeletonCompatibility } from '../import-export/slp-merge.js?v=2ee7efedfad7';
+import { validateSkeletonCompatibility } from '../import-export/slp-merge.js?v=fa5523376b5b';
 
 function nodeSetKey(skeleton) {
     return JSON.stringify(skeleton.nodes.slice().sort());
@@ -94,6 +94,7 @@ export function readCameraPosesByName(slpData, reorderMap) {
         var nn = col.numNodes;
         var xy = new Float64Array(nn * 2);
         var occluded = new Uint8Array(nn);
+        var untouched = new Uint8Array(nn);
         var scores = new Float64Array(nn);
         for (var i = 0; i < col.nInstances; i++) {
             var base = i * nn;
@@ -102,10 +103,12 @@ export function readCameraPosesByName(slpData, reorderMap) {
                 xy[to * 2] = col.xy[(base + k) * 2];
                 xy[to * 2 + 1] = col.xy[(base + k) * 2 + 1];
                 occluded[to] = col.occluded[base + k];
+                if (col.untouched) untouched[to] = col.untouched[base + k];
                 scores[to] = col.pointScore[base + k];
             }
             col.xy.set(xy, base * 2);
             col.occluded.set(occluded, base);
+            if (col.untouched) col.untouched.set(untouched, base);
             col.pointScore.set(scores, base);
         }
     }
@@ -114,6 +117,8 @@ export function readCameraPosesByName(slpData, reorderMap) {
             d.points = inSessionOrder(d.points, reorderMap, null);
             d.occluded = inSessionOrder(d.occluded, reorderMap, false);
             d.pointScores = inSessionOrder(d.pointScores, reorderMap, NaN);
+            // A list of node indices (not touched yet), not one value per node.
+            if (d.untouched) d.untouched = d.untouched.map(function (k) { return reorderMap[k]; });
         });
     });
 }

@@ -4,77 +4,80 @@
 // - handleAddSlp: additive merge of an SLP into the current session
 // - handleLoadPoints3dH5: overlay reprojected 3D points from an H5 file
 
-import { withCompactNote, compactRoundingOf } from './compact-save.js?v=2ee7efedfad7';
-import { Skeleton, Camera, InstanceGroup, Session, pooledPoints3d, markPoints3dFromFile } from '../pose/pose-data.js?v=2ee7efedfad7';
+import { withCompactNote, compactRoundingOf } from './compact-save.js?v=fa5523376b5b';
+import { provenanceCageNote } from '../pose/cage-mirrors.js?v=fa5523376b5b';
+import { Skeleton, Camera, InstanceGroup, Session, pooledPoints3d, markPoints3dFromFile } from '../pose/pose-data.js?v=fa5523376b5b';
 import {
     getInstanceGroupsForFrame, ensureLazyFrameData,
-} from '../pose/triangulation.js?v=2ee7efedfad7';
-import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=2ee7efedfad7';
-import { parseSlpViaSleapIO, parsePoints3dH5, pickFiles } from './file-io.js?v=2ee7efedfad7';
+} from '../pose/triangulation.js?v=fa5523376b5b';
+import { hasRealCalibration, cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=fa5523376b5b';
+import { imageListOf, imageListNote } from './image-list-video.js?v=fa5523376b5b';
+import { parseSlpViaSleapIO, parsePoints3dH5, pickFiles } from './file-io.js?v=fa5523376b5b';
 import {
     validateSkeletonCompatibility, mergeTracksIntoSession,
     mergeSlpFramesIntoSession, rebuildInstanceGroupsForFrames, videosClaimedBy, cameraOfClaimedVideos,
-} from './slp-merge.js?v=2ee7efedfad7';
-import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=2ee7efedfad7';
-import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=2ee7efedfad7';
+} from './slp-merge.js?v=fa5523376b5b';
+import { OnDemandVideoDecoder, EmbeddedVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=fa5523376b5b';
+import { embeddedVideoForEntry } from '../loading/slp-package-reader.js?v=fa5523376b5b';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController,
-} from '../ui/app-state.js?v=2ee7efedfad7';
+} from '../ui/app-state.js?v=fa5523376b5b';
 import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder,
     folderPickerStartFor, showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells, rebuildVideoController,
     isCalibrationVideoFile, adoptCampyRecording,
-} from '../loading/session-loader.js?v=2ee7efedfad7';
-import { setPageProject } from '../ui/page-title.js?v=2ee7efedfad7';
+} from '../loading/session-loader.js?v=fa5523376b5b';
+import { setPageProject } from '../ui/page-title.js?v=fa5523376b5b';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
-} from '../loading/video-file-pick.js?v=2ee7efedfad7';
+    cameraNameScore, bestCameraName,
+} from '../loading/video-file-pick.js?v=fa5523376b5b';
 import {
     campyVideoFile, orderByCampyCameras, campyRecordingWarnings,
-} from '../loading/campy-session.js?v=2ee7efedfad7';
-import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=2ee7efedfad7';
-import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=2ee7efedfad7';
+} from '../loading/campy-session.js?v=fa5523376b5b';
+import { readBlobArrayBuffer } from '../loading/cold-read-guard.js?v=fa5523376b5b';
+import { dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=fa5523376b5b';
 import {
     fileSkeletons, groupsAcrossSkeletonsRefusal, headerVideoOfRecord, keepOtherSkeletonFrames,
     keepOutsideFrames, keptOutsideCounts, noteVideoReaders, outsideFramesNote,
-} from './outside-frames.js?v=2ee7efedfad7';
-import { keepSuggestions } from './kept-suggestions.js?v=2ee7efedfad7';
-import { storeFromParsedFrames } from '../loading/lazy-store-rows.js?v=2ee7efedfad7';
-import { stampFrameIdentitiesFromGroups } from './frame-identity-metadata.js?v=2ee7efedfad7';
+} from './outside-frames.js?v=fa5523376b5b';
+import { keepSuggestions } from './kept-suggestions.js?v=fa5523376b5b';
+import { storeFromParsedFrames } from '../loading/lazy-store-rows.js?v=fa5523376b5b';
+import { stampFrameIdentitiesFromGroups } from './frame-identity-metadata.js?v=fa5523376b5b';
 import {
     showLoading, hideLoading, setStatus, clearDirty, markDirty, ensureNo3dImportBlockingLoad,
-} from './save-load.js?v=2ee7efedfad7';
+} from './save-load.js?v=fa5523376b5b';
 
 // Circular import — these are still defined in app.js for now. They are only
 // invoked inside function bodies, never at module-init time, so live-binding
 // lookup keeps them functional.
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=2ee7efedfad7';
-import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=2ee7efedfad7';
-import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=2ee7efedfad7';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=fa5523376b5b';
+import { updateInfoPanel, promptImportSkeletonForAllSessions } from '../ui/info-panel.js?v=fa5523376b5b';
+import { noteSessionCalibrationDivergence } from '../ui/calibration-notice.js?v=fa5523376b5b';
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=2ee7efedfad7';
+import { setup3DViewport } from '../pose/initialization.js?v=fa5523376b5b';
 // Pass 3e-1: fitTimelineToData moved to ui-wiring.js.
-import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=2ee7efedfad7';
-import { refreshReadoutTotals } from '../ui/frame-readout.js?v=2ee7efedfad7';
+import { fitTimelineToData, updateSeekbar } from '../ui/ui-wiring.js?v=fa5523376b5b';
+import { refreshReadoutTotals } from '../ui/frame-readout.js?v=fa5523376b5b';
 // Block 1 (Prompt 4): keep timeline._uploadedCameras in sync after SLP
 // load so the gutter filters to the cameras that actually have video
 // assignments rather than every calibration camera.
-import { recomputeUploadedCameras } from '../loading/session-loader.js?v=2ee7efedfad7';
+import { recomputeUploadedCameras } from '../loading/session-loader.js?v=fa5523376b5b';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=2ee7efedfad7';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=2ee7efedfad7';
-import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=2ee7efedfad7';
-import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=2ee7efedfad7';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=fa5523376b5b';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=fa5523376b5b';
+import { readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=fa5523376b5b';
+import { slpReadErrorStatus } from '../loading/slp-format-check.js?v=fa5523376b5b';
 // Building sessions from a parsed `.slp` (DOM-free, shared with the
 // command-line LUCID): import-export/slp-session-build.js.
 import {
     parseSlpForImport, reconstructInstanceGroupsFromDicts, reconstructInstanceGroupsFromSession,
     reconstructInstanceGroupsFromSessionLazy, restoreGroupingAndUnlink, buildSessionFromSlpData,
     keepWhatNoSessionShows,
-} from './slp-session-build.js?v=2ee7efedfad7';
+} from './slp-session-build.js?v=fa5523376b5b';
 export {
     parseSlpForImport, reconstructInstanceGroupsFromDicts, reconstructInstanceGroupsFromSession,
     reconstructInstanceGroupsFromSessionLazy, restoreGroupingAndUnlink,
@@ -91,7 +94,7 @@ export { stampFrameIdentitiesFromGroups };
  *   videos (`SLPPackageReader.getVideos`), empty when it has none
  */
 function openEmbeddedFrames(slpFile) {
-    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=2ee7efedfad7', import.meta.url), { type: 'module' });
+    var frameWorker = new Worker(new URL('../loading/frame-worker.js?v=fa5523376b5b', import.meta.url), { type: 'module' });
     return new Promise(function (resolve, reject) {
         var fail = function (message) {
             frameWorker.terminate();
@@ -351,6 +354,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         var openedSessions = [];
         // Picked videos that matched no camera, per session, for the status.
         var unboundVideoWarn = [];
+        // Cameras left without images because their video is a list of image files, per session.
+        var imageListWarn = [];
         for (var slpSessIdx = 0; slpSessIdx < numSlpSessions; slpSessIdx++) {
         showLoading('Building session ' + (slpSessIdx + 1) + '/' + numSlpSessions + '...');
         await new Promise(function (r) { setTimeout(r, 0); });
@@ -489,7 +494,15 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             // Prompt for session folder — with parent directory option for multi-session
             var videoFiles;
             var currentSessName = session.name || 'Session';
-            if (slpParentFilesMap && slpParentFilesMap.has(currentSessName)) {
+            // Every camera's video is a list of separate images (SLEAP's ImageVideo):
+            // the prompt keeps only video files, so no answer could give them their
+            // images. The final status says why there are none (image-list-video.js).
+            var allImageLists = cameras.length > 0 && cameras.every(function (c) {
+                return !!imageListOf(session.fileVideos && session.fileVideos.get(c.name));
+            });
+            if (allImageLists) {
+                videoFiles = null;
+            } else if (slpParentFilesMap && slpParentFilesMap.has(currentSessName)) {
                 // Already resolved from parent directory pick
                 videoFiles = slpParentFilesMap.get(currentSessName);
             } else if (slpParentFilesMap) {
@@ -567,6 +580,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
 
                     if (mParentDir && cameraNames.indexOf(mParentDir) >= 0) return mParentDir;
                     if (cameraNames.indexOf(mStem) >= 0) return mStem;
+                    var mBest = null;
+                    var mBestScore = 0;
                     for (var cmi in videoIdxToCameraName) {
                         var camN = videoIdxToCameraName[cmi];
                         var vMeta = slpData.videos[cmi];
@@ -574,9 +589,10 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                         var refPath = vMeta.sourceFilename || vMeta.filename || '';
                         if (refPath === '.') continue;
                         var refBase = refPath.replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase();
-                        if (mStem.toLowerCase() === refBase || mStem.toLowerCase().indexOf(refBase) >= 0) return camN;
+                        var mScore = cameraNameScore(mStem, refBase);
+                        if (mScore > mBestScore) { mBestScore = mScore; mBest = camN; }
                     }
-                    return null;
+                    return mBest;
                 };
 
                 // A picked folder holds more than this session's videos (the
@@ -791,6 +807,15 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 session.videoFileIndices.push(svfi);
             }
         }
+        // Cameras still without a video whose video is a list of image files: say why.
+        var listNote = imageListNote(session.fileVideos, cameras.map(function (c) { return c.name; })
+            .filter(function (cn) {
+                return !session.videoFileIndices.some(function (k) {
+                    var vfk = state.videoFiles[k];
+                    return (vfk.assignedCamera || vfk.name) === cn;
+                });
+            }));
+        if (listNote) imageListWarn.push({ session: session, text: listNote });
 
         } // end session loop
 
@@ -917,6 +942,16 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         });
         var outsideNote = outsideFramesNote(keptOutsideCounts(state.sessions));
         if (outsideNote) loadWarn.push(outsideNote);
+        // Cameras whose video is a list of separate images, which LUC3D does not show.
+        imageListWarn.forEach(function (u) {
+            if (state.sessions.indexOf(u.session) < 0) return;
+            loadWarn.push(state.sessions.length > 1 ? u.session.name + ': ' + u.text : u.text);
+        });
+        // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
+        state.sessions.forEach(function (cs) {
+            var cageNote = provenanceCageNote(cs, state.sessions.length > 1);
+            if (cageNote) loadWarn.push(cageNote);
+        });
         if (planeConflictSessions.length) {
             loadWarn.push('the planes of ' + planeConflictSessions.join(', ') + ' are not this project\'s, so they are not open and a save replaces them');
         }
@@ -1350,23 +1385,22 @@ export async function handleAddSlp() {
                             if (amvRefPath && amvRefPath !== '.') amvMatchedVideoPath = amvRefPath;
                         }
                         var amvStemLower = amvStem.toLowerCase();
+                        // The referenced video this one is named most like
+                        // (`backL-1.mp4` is backL-1's, not back-1's).
+                        var aBest = -1;
+                        var aBestScore = 0;
                         for (var arvi = 0; !amvCam && arvi < addSlpVideoRefs.length; arvi++) {
-                            var aRefName = addSlpVideoRefs[arvi];
-                            if (!aRefName) continue;
-                            var aRefStem = aRefName.replace(/\.[^.]+$/, '').toLowerCase();
-                            if (amvFile.name.toLowerCase() === aRefName.toLowerCase() ||
-                                amvStemLower === aRefStem ||
-                                amvStemLower.indexOf(aRefStem) >= 0 ||
-                                aRefStem.indexOf(amvStemLower) >= 0) {
-                                if (videoIdxToCameraName[arvi]) {
-                                    amvCam = videoIdxToCameraName[arvi];
-                                }
-                                var amvMeta = slpData.videos[arvi];
-                                if (amvMeta) {
-                                    var amvOrigPath = amvMeta.sourceFilename || amvMeta.filename || null;
-                                    if (amvOrigPath && amvOrigPath !== '.') amvMatchedVideoPath = amvOrigPath;
-                                }
-                                break;
+                            if (!addSlpVideoRefs[arvi]) continue;
+                            var aRefStem = addSlpVideoRefs[arvi].replace(/\.[^.]+$/, '').toLowerCase();
+                            var aScore = Math.max(cameraNameScore(amvStemLower, aRefStem), cameraNameScore(aRefStem, amvStemLower));
+                            if (aScore > aBestScore) { aBestScore = aScore; aBest = arvi; }
+                        }
+                        if (aBest >= 0) {
+                            if (videoIdxToCameraName[aBest]) amvCam = videoIdxToCameraName[aBest];
+                            var amvMeta = slpData.videos[aBest];
+                            if (amvMeta) {
+                                var amvOrigPath = amvMeta.sourceFilename || amvMeta.filename || null;
+                                if (amvOrigPath && amvOrigPath !== '.') amvMatchedVideoPath = amvOrigPath;
                             }
                         }
                         // Fallback: match by camera name (exact)
@@ -1378,18 +1412,15 @@ export async function handleAddSlp() {
                                 }
                             }
                         }
-                        // Fallback: substring match between video name and camera name
+                        // Fallback: the free camera the video's name names best,
+                        // else one whose name holds the video's
                         if (!amvCam) {
-                            for (var aci4 = 0; aci4 < cameras.length; aci4++) {
-                                var aci4Lower = cameras[aci4].name.toLowerCase();
-                                var aci4Used = state.videoFiles.some(function (o) { return o.assignedCamera === cameras[aci4].name; });
-                                if (aci4Used) continue;
-                                if (amvStemLower.indexOf(aci4Lower) >= 0 || aci4Lower.indexOf(amvStemLower) >= 0) {
-                                    amvCam = cameras[aci4].name;
-                                    console.log('[add-slp] Substring-matched video "' + amvStem + '" to camera "' + amvCam + '"');
-                                    break;
-                                }
-                            }
+                            var aFree = cameras.map(function (c) { return c.name; }).filter(function (n) {
+                                return !state.videoFiles.some(function (o) { return o.assignedCamera === n; });
+                            });
+                            amvCam = bestCameraName(amvStemLower, aFree)
+                                || aFree.find(function (n) { return n.toLowerCase().indexOf(amvStemLower) >= 0; }) || null;
+                            if (amvCam) console.log('[add-slp] Substring-matched video "' + amvStem + '" to camera "' + amvCam + '"');
                         }
                         // Fallback: assign to first newly-added camera that has no video yet
                         if (!amvCam) {

@@ -28,25 +28,26 @@
  * import-export/save-load.js (setStatus).
  */
 
-import { noteProgress } from './progress-delta.js?v=2ee7efedfad7';
-import { state, getActiveSession } from './app-state.js?v=2ee7efedfad7';
-import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=2ee7efedfad7';
-import { showPanelTab } from './panel-rail.js?v=2ee7efedfad7';
-import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=2ee7efedfad7';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=2ee7efedfad7';
-import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=2ee7efedfad7';
-import { getTrackingThreshold } from './settings.js?v=2ee7efedfad7';
-import { checkSizeSwitches, checkImageSwitches } from '../pose/id-switch-check.js?v=2ee7efedfad7';
-import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=2ee7efedfad7';
+import { noteProgress } from './progress-delta.js?v=fa5523376b5b';
+import { state, getActiveSession } from './app-state.js?v=fa5523376b5b';
+import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=fa5523376b5b';
+import { showPanelTab } from './panel-rail.js?v=fa5523376b5b';
+import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=fa5523376b5b';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=fa5523376b5b';
+import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=fa5523376b5b';
+import { getTrackingThreshold } from './settings.js?v=fa5523376b5b';
+import { checkSizeSwitches, checkImageSwitches } from '../pose/id-switch-check.js?v=fa5523376b5b';
+import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=fa5523376b5b';
+import { fitViewsOffThread } from '../pose/image-fit-pool.js?v=fa5523376b5b';
 import { createImageEmbedder, IMAGE_MODEL_MB, formatEmbedTiming, formatEmbedDevice, formatEmbedCpu,
-         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=2ee7efedfad7';
-import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine } from './image-model-dialog.js?v=2ee7efedfad7';
-import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=2ee7efedfad7';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=2ee7efedfad7';
+         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=fa5523376b5b';
+import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine } from './image-model-dialog.js?v=fa5523376b5b';
+import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=fa5523376b5b';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=fa5523376b5b';
 import { idSwitchRowKey as rowKey, idSwitchMarkers as markersOf, idSwitchOnsets as countOnsets,
          idSwitchEncounterCount as encounterCount,
          idSwitchFixPlan, idSwitchFixFor, idSwitchRenameForFix, hasTrackedIdentities, idSwitchRows as listRows,
-         recordIdSwitchResults } from './id-switch-review.js?v=2ee7efedfad7';
+         recordIdSwitchResults } from './id-switch-review.js?v=fa5523376b5b';
 
 const CUE_LABEL = { size: 'body size', image: 'images' };
 
@@ -167,6 +168,10 @@ function recordingFps(session) {
 
 /** How often the progress dialog's sample crop changes (ms). */
 const CROP_PREVIEW_MS = 400;
+/** The image check's progress line changes at most this often while it embeds. */
+export const PROGRESS_TEXT_MS = 100;
+/** While it embeds, the check waits for a paint only when the page has gone this long without one. */
+export const PAINT_GAP_MS = 50;
 
 function identityOf(session, id) {
     var ids = (session && session.identities) || [];
@@ -334,7 +339,15 @@ async function runImage(session, rate, inject) {
         // on the main thread between progress calls (fitMs, timed below); it is shared by all the cores. It counts
         // computing only, never a wait on the decoder or the GPU. The whole machine's CPU pressure (Compute Pressure
         // API, where the browser has it) goes beside it, other apps included.
-        var meter = createLoadMeter(), cpuMeter = createLoadMeter(), fitMs = 0, fitFrom = 0;
+        var meter = createLoadMeter(), cpuMeter = createLoadMeter(), fitMs = 0, fitFrom = 0, fitOnWorkers = false;
+        var textAt = -Infinity, paintedAt = performance.now(), paintWatch = 0;
+        // when the page last painted (a frame callback), so the progress calls wait for one only when it is overdue
+        var watchPaints = function () {
+            if (typeof requestAnimationFrame !== 'function') return;
+            var tick = function paintWatchTick() { paintedAt = performance.now(); paintWatch = requestAnimationFrame(tick); };
+            paintWatch = requestAnimationFrame(tick);
+        };
+        var fitLine = function (cam, n) { return 'Learning what tells the animals apart (camera ' + cam + ' of ' + n + ')…'; };
         var cores = cpuCores();
         var hasCpu = typeof embedder.cpuBusyMs === 'function';
         if (hasCpu) prog.braveHint(cores);
@@ -379,19 +392,37 @@ async function runImage(session, rate, inject) {
             inFlight: embedder.inFlight || 2,
             releaseFrames: embedder.releaseFrames,
             signal: prog.signal,
-            onProgress: async function (stage, done, total) {
+            // The fit, one worker per camera (pose/image-fit-pool.js). Their compute is added to the CPU line
+            // as each camera is done; the main thread only waits meanwhile, which is not its CPU time.
+            fitViews: function (views, ctx) {
+                fitOnWorkers = true; fitFrom = 0;
+                var t = views.length;
+                return fitViewsOffThread(views, ctx, function (d, tt, ms) {
+                    fitMs += ms || 0;
+                    prog.update(fitLine(Math.min(d + 1, t), t), 0.9 + 0.1 * d / Math.max(1, t));
+                }).finally(function () { fitOnWorkers = false; fitFrom = performance.now(); });
+            },
+            onProgress: function (stage, done, total) {
+                var now = performance.now();
                 if (stage === 'embed') {
-                    if (!ticker) { ticker = setInterval(showDevice, 1000); showDevice(); }
-                    var el = (performance.now() - t0) / 1000, left = done ? el * (total - done) / done : NaN;
+                    if (!ticker) { ticker = setInterval(showDevice, 1000); showDevice(); watchPaints(); }
+                    // The text at most every PROGRESS_TEXT_MS (and at the end). The loop must not wait for a
+                    // paint every few frames: while it waits it starts no new frames. A run from the cache spent
+                    // nearly all its embedding time waiting (1.5 s on an M2 Pro, 12 s on a slower machine; now
+                    // 0.02-0.08 s). It waits only when the page has not painted for PAINT_GAP_MS — a run from the
+                    // cache gets its embeddings without ever giving the page a turn.
+                    if (done < total && now - textAt < PROGRESS_TEXT_MS) return;
+                    textAt = now;
+                    var el = (now - t0) / 1000, left = done ? el * (total - done) / done : NaN;
                     prog.update('Cropping and embedding ' + embedder.views.length + ' views: frame ' + done.toLocaleString() +
                         ' of ' + total.toLocaleString() + (done > 3 ? ' — about ' + fmtDuration(left) + ' left' : ''), 0.9 * done / total);
-                } else {
-                    if (fitFrom) fitMs += performance.now() - fitFrom;   // the fit since the last yield: main-thread CPU
-                    fitFrom = 0;
-                    prog.update('Learning what tells the animals apart (camera ' + Math.min(done + 1, total) + ' of ' + total + ')…', 0.9 + 0.1 * done / Math.max(1, total));
+                    if (now - paintedAt < PAINT_GAP_MS) return;
+                    return yieldToPaint();
                 }
-                await yieldToPaint();
-                if (stage !== 'embed') fitFrom = performance.now();
+                if (fitFrom && !fitOnWorkers) fitMs += now - fitFrom;   // the fit since the last yield: main-thread CPU
+                fitFrom = 0;
+                prog.update(fitLine(Math.min(done + 1, total), total), 0.9 + 0.1 * done / Math.max(1, total));
+                return yieldToPaint().then(function () { if (!fitOnWorkers) fitFrom = performance.now(); });
             },
         });
         if (res && embedder.backend) res.model = embedder.backend();   // after releaseFrames: the final word
@@ -413,6 +444,7 @@ async function runImage(session, rate, inject) {
         throw e;
     } finally {
         clearInterval(ticker); clearInterval(cropTicker);
+        if (paintWatch && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(paintWatch);
         if (pressure) pressure.stop();
         // checkImageSwitches releases it too, but not when it fails before its first frame — and the CPU
         // workers hold ~600 MB each. Releasing twice is harmless.
