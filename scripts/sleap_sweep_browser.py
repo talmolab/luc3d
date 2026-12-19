@@ -11,6 +11,11 @@ tested anywhere. sleap_explain_error.py --sweep / --summarize calls it:
 
 `rows` is scan.json (one row per labelled animal); `reports` is every
 OUT/explained/<name>/report.json, each with "_dir" set to its folder name.
+Sweeps written before the prediction-error names (talmolab/luc3d#542) used
+other field names and cause codes; `normalize_row` / `normalize_report` read
+them as the current ones (`OLD_FIELDS`, `OLD_NODE_FIELDS`, `OLD_CAUSES`,
+`OLD_REPORT_FIELDS`), and `tally` and `write_browser` apply them to what they
+are given, so `--summarize` still reads a sweep already on disk.
 
 sweep_browser.html is one self-contained file: the numbers are inlined as JSON,
 the pictures are referenced by relative path into explained/ (never embedded: a
@@ -28,27 +33,42 @@ import struct
 import time
 from pathlib import Path
 
-# What a misread node was read on, in a sweep's tally (keys are scan.json's "cause").
+# What a node error was predicted on, in a sweep's tally (keys are scan.json's "cause").
 CAUSES = {
-    "neighbour_same": "on a neighbour's same body part",
-    "neighbour_other": "on a neighbour's other body part",
-    "swap": "on its own mirror node (left/right swap)",
-    "own_other": "on another of its own nodes",
-    "imprecise": "near its own label, just past the bar (imprecise, not confused)",
-    "background": "on no labeled node (background)",
-    "not_read": "not read at all",
+    "neighbour_same_node": "jumped to a neighbour's same node",
+    "neighbour_other_node": "jumped to a neighbour's other node",
+    "swap": "left/right swap (on its own mirror node)",
+    "own_node": "jumped to another of its own nodes",
+    "localization": "localization error (near its own label, just over the error threshold)",
+    "background": "background (near no labeled node)",
+    "not_predicted": "node not predicted",
 }
 
 # The same, short enough for a filter and a table cell.
 CAUSES_SHORT = {
-    "neighbour_same": "neighbour's same part",
-    "neighbour_other": "neighbour's other part",
-    "swap": "own mirror node (swap)",
-    "own_other": "another of its own nodes",
-    "imprecise": "imprecise (near its label)",
-    "background": "background",
-    "not_read": "not read",
+    "neighbour_same_node": "Jumped to neighbour (same node)",
+    "neighbour_other_node": "Jumped to neighbour (other node)",
+    "swap": "Left/right swap",
+    "own_node": "Jumped to own node",
+    "localization": "Localization error",
+    "background": "Background",
+    "not_predicted": "Node not predicted",
 }
+
+# Older sweeps' names -> the current ones. A scan.json row's fields:
+OLD_FIELDS = {"misread": "has_errors", "misread_nodes": "node_errors", "bar_px": "error_threshold_px"}
+# ... each node's in node_errors:
+OLD_NODE_FIELDS = {"read_on": "predicted_on"}
+# ... its cause codes (background and swap kept their names):
+OLD_CAUSES = {
+    "neighbour_same": "neighbour_same_node",
+    "neighbour_other": "neighbour_other_node",
+    "own_other": "own_node",
+    "imprecise": "localization",
+    "not_read": "not_predicted",
+}
+# ... and an explained animal's report.json fields.
+OLD_REPORT_FIELDS = {"misread_on_real_frame": "predicted_on_real_frame", "correct_bar_px": "error_threshold_px"}
 
 REGIONS = ("target", "neighbours", "background")
 
@@ -76,32 +96,69 @@ def three_way(by):
     return {"target": t, "neighbours": 1 - t - b, "background": b}
 
 
+def _renamed(d, names):
+    """`d` with each old key of `names` under its new one (the new one wins if both are there)."""
+    out = dict(d)
+    for old, new in names.items():
+        if old in out:
+            value = out.pop(old)
+            out.setdefault(new, value)
+    return out
+
+
+def normalize_row(row):
+    """A scan.json row in the current field names and cause codes, from either an
+    older sweep's or a current one's (a current row comes back equal)."""
+    r = _renamed(row, OLD_FIELDS)
+    nodes = r.get("node_errors")
+    if isinstance(nodes, dict):
+        r["node_errors"] = {}
+        for k, v in nodes.items():
+            v = _renamed(v, OLD_NODE_FIELDS) if isinstance(v, dict) else v
+            if isinstance(v, dict) and v.get("cause") in OLD_CAUSES:
+                v["cause"] = OLD_CAUSES[v["cause"]]
+            r["node_errors"][k] = v
+    return r
+
+
+def normalize_report(rep):
+    """An explained animal's report.json in the current field names."""
+    out = _renamed(rep, OLD_REPORT_FIELDS)
+    if isinstance(out.get("history"), list):
+        out["history"] = [_renamed(h, {"worst_node_read_on": "worst_node_predicted_on"}) if isinstance(h, dict)
+                          else h for h in out["history"]]
+    return out
+
+
 def row_name(r):
     """The explained/ folder of a scan row (older scans have no "name")."""
     return r.get("name") or f"{r['camera']}_f{r['frame']}_a{r['animal']}"
 
 
 def tally(rows, reports):
-    """The sweep's numbers: per split, how many animals were misread and what each
-    misread node was read on; over the explained ones, how many were fixed and
-    where the edit went against the share of the crop window each region covers."""
+    """The sweep's numbers: per split, how many animals had prediction errors and
+    what each node error was predicted on; over the explained ones, how many were
+    fixed and where the edit went against the share of the crop window each region
+    covers."""
+    rows = [normalize_row(r) for r in rows]
+    reports = [normalize_report(r) for r in reports]
     splits = []
     for split in ("held-out", "training", "unknown"):
         rs = [r for r in rows if r["split"] == split]
         if not rs:
             continue
-        bad = [r for r in rs if r["misread"]]
-        nodes = [n for r in bad for n in r["misread_nodes"].values()]
+        bad = [r for r in rs if r["has_errors"]]
+        nodes = [n for r in bad for n in r["node_errors"].values()]
         splits.append({
             "split": split,
             "animals": len(rs),
-            "misread": len(bad),
+            "with_errors": len(bad),
             "nodes": len(nodes),
             "causes": {c: sum(x["cause"] == c for x in nodes) for c in CAUSES},
-            "not_detected": sum(not _finite(r["max_px"]) for r in bad),
-            "on_neighbour": sum(any(x["cause"].startswith("neighbour") for x in r["misread_nodes"].values())
+            "missed_detection": sum(not _finite(r["max_px"]) for r in bad),
+            "on_neighbour": sum(any(x["cause"].startswith("neighbour") for x in r["node_errors"].values())
                                 for r in bad),
-            "swapped": sum(any(x["cause"] == "swap" for x in r["misread_nodes"].values()) for r in bad),
+            "swapped": sum(any(x["cause"] == "swap" for x in r["node_errors"].values()) for r in bad),
         })
     explained = None
     if reports:
@@ -130,20 +187,21 @@ def tally_text(rows, reports):
     t = tally(rows, reports)
     out = []
     for s in t["splits"]:
-        out.append(f"{s['split']} frames: {s['misread']} of {s['animals']} animals misread "
-                   f"({100 * s['misread'] / s['animals']:.1f}%), {s['nodes']} misread nodes")
+        out.append(f"{s['split']} frames: {s['with_errors']} of {s['animals']} animals with prediction errors "
+                   f"({100 * s['with_errors'] / s['animals']:.1f}%), {s['nodes']} node errors")
         for c, text in CAUSES.items():
             n = s["causes"][c]
             if n:
                 out.append(f"  {100 * n / s['nodes']:5.1f}%  {n:3d}  {text}")
-        if s["not_detected"]:
-            out.append(f"  not detected at all (no reading, so not explained): {s['not_detected']} of {s['misread']}")
-        if s["misread"]:
-            out.append(f"  animals with a node read on a neighbour: {s['on_neighbour']} of {s['misread']}; "
-                       f"with a left/right swap: {s['swapped']} of {s['misread']}")
+        if s["missed_detection"]:
+            out.append(f"  missed detection (no instance predicted, so not explained): "
+                       f"{s['missed_detection']} of {s['with_errors']}")
+        if s["with_errors"]:
+            out.append(f"  animals with a node predicted on a neighbour: {s['on_neighbour']} of {s['with_errors']}; "
+                       f"with a left/right swap: {s['swapped']} of {s['with_errors']}")
     e = t["explained"]
     if e:
-        out.append(f"Explained {e['count']} misread animals; {e['fixed']} fixed by a minimal edit.")
+        out.append(f"Explained {e['count']} animals with prediction errors; {e['fixed']} fixed by a minimal edit.")
         if e["fixed"]:
             out.append(f"  edit: median {e['median_edit']:.1f} grey levels RMS "
                        f"in the crop window; first fix at median step {e['median_fix_step']:.0f}")
@@ -192,9 +250,9 @@ def _num(x, nd=2):
 
 
 def _nodes_of(row):
-    """[[node, px off, cause, read on], ...], worst first."""
-    nodes = [[k, _num(v.get("px"), 1), v.get("cause"), v.get("read_on")]
-             for k, v in (row.get("misread_nodes") or {}).items()]
+    """[[node, px off, cause, predicted on], ...], worst first."""
+    nodes = [[k, _num(v.get("px"), 1), v.get("cause"), v.get("predicted_on")]
+             for k, v in (row.get("node_errors") or {}).items()]
     return sorted(nodes, key=lambda n: -(n[1] if n[1] is not None else math.inf))
 
 
@@ -209,7 +267,7 @@ def _card(rep, row, groups, out):
     if row is not None:
         nodes = _nodes_of(row)
     else:  # a report without a scan row: what it says itself
-        nodes = [[k, None, None, v] for k, v in (rep.get("misread_on_real_frame") or {}).items()]
+        nodes = [[k, None, None, v] for k, v in (rep.get("predicted_on_real_frame") or {}).items()]
     near = sorted((rep.get("change") or {}).get("target_by_node", {}).items(), key=lambda kv: -kv[1])[:3]
     size = png_size(out / "explained" / rep["_dir"] / "explain.png")
     return {
@@ -224,7 +282,8 @@ def _card(rep, row, groups, out):
         "as": [_num(area[k], 4) for k in REGIONS] if area else None,
         "max": _num(row["max_px"], 1) if row else None,
         "med": _num(row["median_px"], 1) if row else None,
-        "bar": _num(row["bar_px"], 1) if row else _num((rep.get("correct_bar_px") or {}).get("node"), 1),
+        "threshold": (_num(row["error_threshold_px"], 1) if row
+                      else _num((rep.get("error_threshold_px") or {}).get("node"), 1)),
         "after": _num(max(after), 1) if after else None,
         "nodes": nodes,
         "near": [[k, _num(v, 3)] for k, v in near],
@@ -233,25 +292,27 @@ def _card(rep, row, groups, out):
 
 
 def _miss(row, groups):
-    """A misread animal with no explanation in explained/."""
+    """An animal with prediction errors and no explanation in explained/."""
     return {
         "n": row_name(row),
         "s": row["split"],
         "g": groups.get(row["video_index"]) if groups else None,
         "max": _num(row["max_px"], 1),
-        "bar": _num(row["bar_px"], 1),
+        "threshold": _num(row["error_threshold_px"], 1),
         "nodes": _nodes_of(row),
-        "why": "not detected" if not _finite(row["max_px"]) else "not explained",
+        "why": "missed detection" if not _finite(row["max_px"]) else "not explained",
     }
 
 
 def browser_data(out, rows, reports, groups=None, group_label="group"):
     """Everything the page shows, as one JSON-ready dict."""
     out = Path(out)
+    rows = [normalize_row(r) for r in rows]
+    reports = [normalize_report(r) for r in reports]
     by_name = {row_name(r): r for r in rows}
     cards = [_card(rep, by_name.get(rep["_dir"]), groups, out) for rep in reports]
     done = {rep["_dir"] for rep in reports}
-    missing = [_miss(r, groups) for r in rows if r["misread"] and row_name(r) not in done]
+    missing = [_miss(r, groups) for r in rows if r["has_errors"] and row_name(r) not in done]
 
     def clean(x):  # JSON.parse refuses NaN
         if isinstance(x, float) and not math.isfinite(x):
@@ -279,7 +340,7 @@ def write_browser(out, rows, reports, groups=None, group_label="group"):
     out = Path(out)
     data = browser_data(out, rows, reports, groups, group_label)
     blob = json.dumps(data, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
-    page = (PAGE.replace("__TITLE__", html.escape(f"Misreads: {data['run']}"))
+    page = (PAGE.replace("__TITLE__", html.escape(f"Prediction errors: {data['run']}"))
             .replace("__DATA__", blob))
     path = out / "sweep_browser.html"
     path.write_text(page, encoding="utf-8")
@@ -287,42 +348,64 @@ def write_browser(out, rows, reports, groups=None, group_label="group"):
 
 
 def self_test():
-    """Build a made-up sweep in a temporary folder and check the tally and the page."""
+    """Build a made-up sweep in a temporary folder and check the tally and the page,
+    and that a sweep written in the old field names and cause codes reads the same."""
     import re
     import tempfile
 
-    def row(vi, frame, a, split, misread, nodes, max_px=30.0):
+    def row(vi, frame, a, split, has_errors, nodes, max_px=30.0):
         return {"video_index": vi, "video": "v.mp4", "camera": f"cam{vi}", "frame": frame, "animal": a,
                 "split": split, "name": f"v{vi}_f{frame}_a{a}", "median_px": 3.0, "max_px": max_px,
-                "bar_px": 12.0, "misread": misread,
-                "misread_nodes": {k: {"px": px, "cause": c, "read_on": on} for k, px, c, on in nodes}}
+                "error_threshold_px": 12.0, "has_errors": has_errors,
+                "node_errors": {k: {"px": px, "cause": c, "predicted_on": on} for k, px, c, on in nodes}}
 
     rows = [
-        row(0, 1, 0, "held-out", True, [("Ear_L", 30.0, "neighbour_same", "animal 1's Ear_L (2.0 px)"),
+        row(0, 1, 0, "held-out", True, [("Ear_L", 30.0, "neighbour_same_node", "animal 1's Ear_L (2.0 px)"),
                                         ("Nose", 14.0, "background", None)]),
         row(0, 1, 1, "held-out", False, []),
         row(1, 5, 0, "held-out", True, [("Tail_0", 25.0, "swap", "its own Tail_1 (3.0 px)")]),
-        row(1, 6, 0, "training", True, [("Nose", math.nan, "not_read", None)], max_px=math.nan),
-        row(2, 9, 1, "training", True, [("Ear_R", 40.0, "own_other", "its own Nose (4.0 px)")]),
+        row(1, 6, 0, "training", True, [("Nose", math.nan, "not_predicted", None)], max_px=math.nan),
+        row(2, 9, 1, "training", True, [("Ear_R", 40.0, "own_node", "its own Nose (4.0 px)"),
+                                        ("Ear_L", 20.0, "neighbour_other_node", "animal 0's Nose (2.0 px)"),
+                                        ("Tail_0", 13.0, "localization", "its own Tail_0 (1.0 px)")]),
     ]
+    assert {n["cause"] for r in rows for n in r["node_errors"].values()} == set(CAUSES) == set(CAUSES_SHORT)
 
-    def report(name, fixed, rms, edit, area):
+    def report(name, fixed, rms, edit, area, old=False):
         regions = lambda t, n, b: {"animal 0 (target)": t, "animal 1": n, "background": b}
-        return {"_dir": name, "title": name, "target": 0, "fixed_at_step": fixed, "kept_change_rms": rms,
-                "change": {"by_region": regions(*edit), "window_by_region": regions(*area),
-                           "target_by_node": {"Ear_L": 0.6, "Nose": 0.4}},
-                "error_after_px": [[2.0, math.nan, 5.0], [1.0, 1.0, 1.0]]}
+        rep = {"_dir": name, "title": name, "target": 0, "fixed_at_step": fixed, "kept_change_rms": rms,
+               "change": {"by_region": regions(*edit), "window_by_region": regions(*area),
+                          "target_by_node": {"Ear_L": 0.6, "Nose": 0.4}},
+               "error_after_px": [[2.0, math.nan, 5.0], [1.0, 1.0, 1.0]]}
+        on, threshold = {"Ear_L": "animal 1's Ear_L (2.0 px)"}, {"median": None, "node": 12.0}
+        if old:  # report.json as sweeps before the prediction-error names wrote it
+            rep.update(correct_bar_px=threshold, misread_on_real_frame=on,
+                       history=[{"step": 0, "worst_node": "Ear_L", "worst_node_read_on": on["Ear_L"]}])
+        else:
+            rep.update(error_threshold_px=threshold, predicted_on_real_frame=on,
+                       history=[{"step": 0, "worst_node": "Ear_L", "worst_node_predicted_on": on["Ear_L"]}])
+        return rep
 
-    reports = [report("v0_f1_a0", 30, 6.4, (0.4, 0.3, 0.3), (0.2, 0.1, 0.7)),
-               report("v1_f5_a0", None, 9.0, (0.5, 0.1, 0.4), (0.2, 0.2, 0.6))]
+    def reports_of(old=False):
+        return [report("v0_f1_a0", 30, 6.4, (0.4, 0.3, 0.3), (0.2, 0.1, 0.7), old),
+                report("v1_f5_a0", None, 9.0, (0.5, 0.1, 0.4), (0.2, 0.2, 0.6), old),
+                # No scan row: the card reads what its report says.
+                report("v3_f2_a0", None, 7.0, (0.6, 0.2, 0.2), (0.3, 0.3, 0.4), old)]
+
+    reports = reports_of()
     text = tally_text(rows, reports)
     want = [
-        "held-out frames: 2 of 3 animals misread (66.7%), 3 misread nodes",
-        "   33.3%    1  on a neighbour's same body part",
-        "  animals with a node read on a neighbour: 1 of 2; with a left/right swap: 1 of 2",
-        "training frames: 2 of 2 animals misread (100.0%), 2 misread nodes",
-        "  not detected at all (no reading, so not explained): 1 of 2",
-        "Explained 2 misread animals; 1 fixed by a minimal edit.",
+        "held-out frames: 2 of 3 animals with prediction errors (66.7%), 3 node errors",
+        "   33.3%    1  jumped to a neighbour's same node",
+        "  animals with a node predicted on a neighbour: 1 of 2; with a left/right swap: 1 of 2",
+        "training frames: 2 of 2 animals with prediction errors (100.0%), 4 node errors",
+        "   25.0%    1  jumped to a neighbour's other node",
+        "   25.0%    1  jumped to another of its own nodes",
+        "   25.0%    1  localization error (near its own label, just over the error threshold)",
+        "   25.0%    1  node not predicted",
+        "  missed detection (no instance predicted, so not explained): 1 of 2",
+        "  animals with a node predicted on a neighbour: 1 of 2; with a left/right swap: 0 of 2",
+        "Explained 3 animals with prediction errors; 1 fixed by a minimal edit.",
         "  edit: median 6.4 grey levels RMS in the crop window; first fix at median step 30",
         "  where the edit went (mean over fixed animals): target 40%, neighbours 30%, background 30%",
         "  edit per area, median over animals (1 = no more than an even spread): target 2.0x, neighbours 3.0x, "
@@ -332,6 +415,34 @@ def self_test():
     for line in want:
         assert line in text.splitlines(), f"missing from the summary: {line!r}\n{text}"
 
+    # The same sweep in the names scan.json and report.json had before: old field
+    # names (misread, misread_nodes, bar_px, read_on, correct_bar_px,
+    # misread_on_real_frame) and old cause codes, written out by hand.
+    def old_row(vi, frame, a, split, misread, nodes, max_px=30.0):
+        return {"video_index": vi, "video": "v.mp4", "camera": f"cam{vi}", "frame": frame, "animal": a,
+                "split": split, "name": f"v{vi}_f{frame}_a{a}", "median_px": 3.0, "max_px": max_px,
+                "bar_px": 12.0, "misread": misread,
+                "misread_nodes": {k: {"px": px, "cause": c, "read_on": on} for k, px, c, on in nodes}}
+
+    old_rows = [
+        old_row(0, 1, 0, "held-out", True, [("Ear_L", 30.0, "neighbour_same", "animal 1's Ear_L (2.0 px)"),
+                                            ("Nose", 14.0, "background", None)]),
+        old_row(0, 1, 1, "held-out", False, []),
+        old_row(1, 5, 0, "held-out", True, [("Tail_0", 25.0, "swap", "its own Tail_1 (3.0 px)")]),
+        old_row(1, 6, 0, "training", True, [("Nose", math.nan, "not_read", None)], max_px=math.nan),
+        old_row(2, 9, 1, "training", True, [("Ear_R", 40.0, "own_other", "its own Nose (4.0 px)"),
+                                            ("Ear_L", 20.0, "neighbour_other", "animal 0's Nose (2.0 px)"),
+                                            ("Tail_0", 13.0, "imprecise", "its own Tail_0 (1.0 px)")]),
+    ]
+    old_reports = reports_of(old=True)
+    same = lambda a, b: json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    assert {n["cause"] for r in old_rows for n in r["misread_nodes"].values()} >= set(OLD_CAUSES)
+    assert all(same(normalize_row(o), r) for o, r in zip(old_rows, rows)), "an old row reads as its new one"
+    assert all(same(normalize_row(r), r) for r in rows), "a current row reads as itself"
+    assert all(same(normalize_report(o), r) for o, r in zip(old_reports, reports)), "an old report reads as new"
+    assert same(tally(old_rows, old_reports), tally(rows, reports))
+    assert tally_text(old_rows, old_reports) == text
+
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "run"
         (out / "explained" / "v0_f1_a0").mkdir(parents=True)
@@ -339,21 +450,37 @@ def self_test():
         (out / "explained" / "v0_f1_a0" / "explain.png").write_bytes(
             b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + struct.pack(">II", 1276, 420))
         groups = {0: "projA", 1: "projB</script>"}
-        page = write_browser(out, rows, reports, groups, "project").read_text()
-        blob = re.search(r'<script id="data" type="application/json">(.*?)</script>', page, re.S).group(1)
+
+        def page_data(rows, reports):
+            page = write_browser(out, rows, reports, groups, "project").read_text()
+            blob = re.search(r'<script id="data" type="application/json">(.*?)</script>', page, re.S).group(1)
+            return page, blob, json.loads(blob)
+
+        page, blob, data = page_data(rows, reports)
         assert "</script" not in blob.lower(), "the data block must not close its own script tag"
-        data = json.loads(blob)
-        assert [c["n"] for c in data["cards"]] == ["v0_f1_a0", "v1_f5_a0"]
-        c0, c1 = data["cards"]
+        assert [c["n"] for c in data["cards"]] == ["v0_f1_a0", "v1_f5_a0", "v3_f2_a0"]
+        c0, c1, c2 = data["cards"]
         assert c0["wh"] == [1276, 420] and c1["wh"] is None
         assert c0["g"] == "projA" and c1["g"] == "projB</script>" and c0["s"] == "held-out"
         assert c0["fixed"] and not c1["fixed"] and c0["after"] == 5.0
         assert c0["es"] == [0.4, 0.3, 0.3] and c0["as"] == [0.2, 0.1, 0.7]
-        assert c0["nodes"][0][:3] == ["Ear_L", 30.0, "neighbour_same"]
-        assert {m["n"]: m["why"] for m in data["missing"]} == {"v1_f6_a0": "not detected", "v2_f9_a1": "not explained"}
+        assert c0["nodes"][0] == ["Ear_L", 30.0, "neighbour_same_node", "animal 1's Ear_L (2.0 px)"]
+        assert c0["threshold"] == 12.0
+        assert c2["s"] == "unknown" and c2["threshold"] == 12.0
+        assert c2["nodes"] == [["Ear_L", None, None, "animal 1's Ear_L (2.0 px)"]]
+        assert {m["n"]: m["why"] for m in data["missing"]} == {"v1_f6_a0": "missed detection",
+                                                               "v2_f9_a1": "not explained"}
         assert data["tally"] == json.loads(json.dumps(data["tally"])), "no NaN may reach the page"
         assert "base64" not in page and "http://" not in page and "https://" not in page, "the page loads nothing"
         assert re.search(r'"explained/" \+ encodeURIComponent', page), "pictures by relative path"
+        assert not re.search(r"misread|\bread on\b|\bbar px\b|imprecise", page, re.I), "the page's words are current"
+
+        # The page from the old-name sweep shows the same, in the new cause codes.
+        _, old_blob, old_data = page_data(old_rows, old_reports)
+        old_data.pop("generated"), data.pop("generated")
+        assert same(old_data, data), "an old-name sweep's page shows what the new-name sweep's does"
+        for code in OLD_CAUSES:
+            assert f'"{code}"' not in old_blob, f"old cause code {code} reached the page"
     print("sleap_sweep_browser self-test: OK")
 
 
@@ -436,11 +563,11 @@ details > summary { cursor: pointer; }
 <h1 id="title"></h1>
 <p class="sub" id="sub"></p>
 <div class="summary" id="summary"></div>
-<h2>Explained misread animals</h2>
+<h2>Explained animals with prediction errors</h2>
 <div class="controls" id="controls"></div>
 <div class="cards" id="cards"></div>
-<h2 id="missingHead">Misread but not explained</h2>
-<p class="note">Not detected: the models found no animal there, so there is no reading to explain.
+<h2 id="missingHead">Prediction errors not explained</h2>
+<p class="note">Missed detection: no instance predicted there, so there is nothing to explain.
 Not explained: outside the <code>--explain-limit</code> sample, another <code>--split</code>, or the explanation failed.</p>
 <div class="panel" id="missing"></div>
 </main>
@@ -465,9 +592,9 @@ function el(tag, attrs = {}, ...kids) {
 const fileUrl = (dir, f) => "explained/" + encodeURIComponent(dir) + "/" + f;
 
 // ---- header and summary (the numbers of sweep_summary.txt) ----
-document.getElementById("title").textContent = "Misread animals — " + D.run;
+document.getElementById("title").textContent = "Prediction errors — " + D.run;
 document.getElementById("sub").append(
-  `${int(D.cards.length)} explained, ${int(D.missing.length)} misread but not explained. Generated ${D.generated}. `,
+  `${int(D.cards.length)} explained, ${int(D.missing.length)} with prediction errors but not explained. Generated ${D.generated}. `,
   el("a", { href: "sweep_summary.txt", text: "sweep_summary.txt" }));
 
 (function summary() {
@@ -479,20 +606,20 @@ document.getElementById("sub").append(
     const row = (label, f) => t.append(el("tr", {}, el("td", { text: label }),
       ...S.map((s) => el("td", { class: "num", text: f(s) }))));
     row("animals", (s) => int(s.animals));
-    row("misread", (s) => `${int(s.misread)} (${fmt(100 * s.misread / s.animals)}%)`);
-    row("misread nodes", (s) => int(s.nodes));
+    row("with prediction errors", (s) => `${int(s.with_errors)} (${fmt(100 * s.with_errors / s.animals)}%)`);
+    row("node errors", (s) => int(s.nodes));
     for (const [c, text] of Object.entries(D.causes)) {
       if (!S.some((s) => s.causes[c])) continue;
       row("  " + text, (s) => s.causes[c] ? `${int(s.causes[c])} (${fmt(100 * s.causes[c] / s.nodes)}%)` : "—");
     }
-    row("not detected at all", (s) => `${int(s.not_detected)} of ${int(s.misread)}`);
-    row("animals with a node on a neighbour", (s) => `${int(s.on_neighbour)} of ${int(s.misread)}`);
-    row("animals with a left/right swap", (s) => `${int(s.swapped)} of ${int(s.misread)}`);
+    row("missed detection", (s) => `${int(s.missed_detection)} of ${int(s.with_errors)}`);
+    row("animals with a node predicted on a neighbour", (s) => `${int(s.on_neighbour)} of ${int(s.with_errors)}`);
+    row("animals with a left/right swap", (s) => `${int(s.swapped)} of ${int(s.with_errors)}`);
     for (const tr of t.querySelectorAll("tr")) {
       const first = tr.firstChild;
       if (first && first.textContent.startsWith("  ")) { first.style.paddingLeft = "24px"; first.textContent = first.textContent.trim(); }
     }
-    box.append(el("div", { class: "panel" }, el("h3", { text: "Misreads by split" }), t));
+    box.append(el("div", { class: "panel" }, el("h3", { text: "Prediction errors by split" }), t));
   }
   const E = D.tally.explained;
   if (E) {
@@ -587,11 +714,11 @@ function nodeTable(nodes) {
   if (!nodes.length) return el("p", { class: "note", text: "No node list in the scan." });
   const t = el("table", { class: "nodes" });
   t.append(el("tr", {}, el("th", { text: "node" }), el("th", { class: "num", text: "px off" }),
-    el("th", { text: "cause" }), el("th", { text: "read on" })));
+    el("th", { text: "cause" }), el("th", { text: "predicted on" })));
   for (const [node, px, cause, on] of nodes) t.append(el("tr", {},
     el("td", { text: node }), el("td", { class: "num", text: fmt(px) }),
     el("td", { text: cause ? (D.causesShort[cause] || cause) : "—" }),
-    el("td", { text: on || (cause === "not_read" ? "—" : "no labelled node") })));
+    el("td", { text: on || (cause === "not_predicted" ? "—" : "no labelled node") })));
   return t;
 }
 function card(c) {
@@ -607,14 +734,14 @@ function card(c) {
     width: c.wh ? c.wh[0] : null, height: c.wh ? c.wh[1] : null });
   const imgLink = el("a", { href: fileUrl(c.n, "explain.png"), target: "_blank", rel: "noopener" }, img);
   const legend = el("div", { class: "legend",
-    text: "Left: hand labels (green) and readings (magenta), arrows from each misread node's label to where it was read. Middle: the minimally edited frame, read again. Right: the change ×4 (target green, animals a node was read on cyan)." });
+    text: "Left: hand labels (green) and readings (magenta), arrows from the label of each node error to where it was predicted. Middle: the minimally edited frame, read again. Right: the change ×4 (target green, animals a node was predicted on cyan)." });
 
   const kv = el("dl", { class: "kv" });
   const add = (k, v) => kv.append(el("dt", { text: k }), el("dd", { text: v }));
   add(c.fixed ? "edit" : "edit (got to)", `${fmt(c.edit)} grey levels`);
   add("worst node", `${fmt(c.max)} px` + (c.after != null ? ` → ${fmt(c.after)} px` : ""));
   add("median node", `${fmt(c.med)} px`);
-  add("bar", `${fmt(c.bar)} px`);
+  add("error threshold", `${fmt(c.threshold)} px`);
   if (c.near.length) add("edit on target near", c.near.map(([k, v]) => `${k} ${pct(v)}`).join(", "));
 
   const shares = el("div");
@@ -629,7 +756,7 @@ function card(c) {
     shares.append(bars, t);
   } else shares.append(el("p", { class: "note", text: "No change recorded." }));
 
-  const nodes = el("div", {}, el("h4", { text: "Misread nodes on the real frame" }), nodeTable(c.nodes));
+  const nodes = el("div", {}, el("h4", { text: "Node errors on the real frame" }), nodeTable(c.nodes));
   const files = el("div", { class: "files" }, ...["explain.png", "edited.png", "summary.txt", "report.json"]
     .map((f) => el("a", { href: fileUrl(c.n, f), target: "_blank", rel: "noopener", text: f })));
   return el("article", { class: "card", id: "a-" + c.n }, head, imgLink, legend,
@@ -658,17 +785,17 @@ function render() {
   document.getElementById("count").textContent = `${int(shown.length)} of ${int(D.cards.length)} explained`;
 
   const miss = D.missing.filter(keep).sort((a, b) => (b.max ?? Infinity) - (a.max ?? Infinity) || a.n.localeCompare(b.n));
-  document.getElementById("missingHead").textContent = `Misread but not explained (${int(miss.length)} of ${int(D.missing.length)})`;
+  document.getElementById("missingHead").textContent = `Prediction errors not explained (${int(miss.length)} of ${int(D.missing.length)})`;
   const mb = document.getElementById("missing");
-  if (!miss.length) { mb.replaceChildren(el("p", { class: "empty", text: D.missing.length ? "None match these filters." : "None: every misread animal was explained." })); return; }
+  if (!miss.length) { mb.replaceChildren(el("p", { class: "empty", text: D.missing.length ? "None match these filters." : "None: every animal with prediction errors was explained." })); return; }
   const t = el("table", { class: "missing" });
   t.append(el("tr", {}, el("th", { text: "animal" }), el("th", { text: "split" }),
     D.groupLabel ? el("th", { text: D.groupLabel }) : null, el("th", { text: "why" }),
-    el("th", { class: "num", text: "worst px" }), el("th", { class: "num", text: "bar px" }), el("th", { text: "misread nodes (cause, read on)" })));
+    el("th", { class: "num", text: "worst px" }), el("th", { class: "num", text: "error threshold px" }), el("th", { text: "node errors (cause, predicted on)" })));
   for (const a of miss) t.append(el("tr", {},
     el("td", { text: a.n }), el("td", { text: a.s }), D.groupLabel ? el("td", { text: a.g ?? "—" }) : null,
-    el("td", { text: a.why }), el("td", { class: "num", text: fmt(a.max) }), el("td", { class: "num", text: fmt(a.bar) }),
-    el("td", { text: a.why === "not detected" ? "—" : a.nodes.map(([n, px, c, on]) =>
+    el("td", { text: a.why }), el("td", { class: "num", text: fmt(a.max) }), el("td", { class: "num", text: fmt(a.threshold) }),
+    el("td", { text: a.why === "missed detection" ? "—" : a.nodes.map(([n, px, c, on]) =>
       `${n} ${fmt(px)} px (${D.causesShort[c] || c}${on ? ", " + on : ""})`).join("; ") })));
   mb.replaceChildren(t);
 }

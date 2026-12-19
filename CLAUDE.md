@@ -381,7 +381,7 @@ node tests/e2e/<name>.mjs           # one Playwright file on its own
 
 `scripts/json_to_slp.py`, `scripts/json_to_h5.py` (JSON export → `.slp`/HDF5; need h5py, numpy). `scripts/validate_slp_sleap_compat.py` asserts LUCID `.slp` files load in SLEAP (`--compare`, `--metadata-roundtrip`); run with `uv run --with sleap-io --with numpy --with h5py python …`.
 
-`scripts/sleap_backward.py`, `sleap_explain_error.py`, `sleap_negatives_compare.py` and `sleap_sweep_browser.py` are SLEAP-model research tools (run a model pair backward, explain misreads, compare negative-frame training). They use no LUC3D code; run them with sleap-nn's Python and read each file's header for usage.
+`scripts/sleap_backward.py`, `sleap_explain_error.py`, `sleap_negatives_compare.py` and `sleap_sweep_browser.py` are SLEAP-model research tools (run a model pair backward, explain prediction errors, compare negative-frame training). They use no LUC3D code; run them with sleap-nn's Python and read each file's header for usage.
 
 `scripts/train_image_model.py` trains a rig's own image model for the image ID-switch check from tracked per-camera `.slp` files (SLEAP tracker or LUCID's By Cam export) and writes a model package (`scripts/make_image_model_package.py` writes its manifest). Label-free: positives = the same track 1–10 s apart, negatives = other animals on the same frame; `--contact` (off by default: it cost accuracy on SLAP) also cuts tracks at contacts. Its crop cutter ports the app's `cropGeometry` / `cutCrop` (≥ 6 body points, L ≥ 15 px, hull + L/4, other hulls removed): keep the two in step. Needs a CUDA GPU (torch, transformers, sleap-io, av, opencv-python, onnx; onnxruntime checks the export). `--self-test` checks the stretch logic with numpy only.
 

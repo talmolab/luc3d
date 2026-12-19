@@ -32,58 +32,72 @@ Usage:
         --instance  models/yyy.centered_instance.n=100 \\
         --slp labels.slp --video-index 3 --frame 926 --video cam4.mp4 --out explain/
 
-It also says, straight from the real frame, WHERE each misread node was read:
-on another labeled animal's body part ("animal 2's Shoulder_left, 7.2 px"), on
-the animal's own opposite side (a left/right swap), or on no labeled node.
+It also says, straight from the real frame, WHERE each node error (a node
+farther than the error threshold from its label) was predicted: on another
+labeled animal's body part ("animal 2's Shoulder_left, 7.2 px"), on the
+animal's own opposite side (a left/right swap), or on no labeled node.
 
-"Read correctly" means every node within the worst node error the model makes on
-the frame's OTHER animals (at least 10 px), held for --stable readings in a row:
+"Read correctly" means no node error: every node within the error threshold, by
+default the worst node error the model makes on the frame's OTHER animals (at
+least 10 px), held for --stable readings in a row:
 a node with two competing peaks flips between them, and one lucky reading is not
 a fix. After the fix, a shrink phase raises the sparsity weight and keeps the
 smallest edit that still reads correctly.
 
 Outputs, in --out:
     explain.png    the crop window: before (labels green, reading magenta, yellow
-                   arrows from each misread node's label to where it was read),
-                   after the edit, and where the change went (the target green,
-                   animals a node was read on cyan)
+                   arrows from the label of each node error to where it was
+                   predicted), after the edit, and where the change went (the
+                   target green, animals a node was predicted on cyan)
     edited.png     the edited frame
     summary.txt    the explanation as printed
-    report.json    per-node errors before/after, where each misread node was read,
-                   the change split by region and by node, and every reading
+    report.json    per-node errors before/after, where each node error was
+                   predicted (predicted_on_real_frame), the error threshold
+                   (error_threshold_px), the change split by region and by node,
+                   and every reading
 
 Every labeled frame at once (--sweep): reads all hand-labeled frames of --slp,
-marks each animal misread or not, tallies what each misread node was read on
-(a neighbour's same or other body part, its own mirror node, another of its own
-nodes, the background, or nothing), split into frames held out of training (in
-no model's labels_gt.val split) and training frames, then explains every
-misread animal into OUT/explained/<camera>_f<frame>_a<animal>/. In a sweep,
-"read correctly" is every node within 10% of the animal's labeled span (at
-least 10 px), not the single-frame rule: two animals misread together would set
-each other's bar. Split over a Slurm array with --shard K/N, then --summarize:
+marks whether each animal has prediction errors, tallies what each node error
+was predicted on (a neighbour's same or other node, its own mirror node,
+another of its own nodes, the background, or nothing: node not predicted),
+split into frames held out of training (in no model's labels_gt.val split) and
+training frames, then explains every animal with prediction errors into
+OUT/explained/<camera>_f<frame>_a<animal>/. In a sweep the error threshold is
+10% of the animal's labeled span (at least 10 px) for every node, not the
+single-frame rule: two animals with prediction errors together would set each
+other's threshold. Split over a Slurm array with --shard K/N, then --summarize:
 
     $PY scripts/sleap_explain_error.py --centroid ... --instance ... --slp labels.slp \
         --sweep --video-root /path/to/recording --shard $SLURM_ARRAY_TASK_ID/$N --out sweep/
     $PY scripts/sleap_explain_error.py --summarize --out sweep/
 
 On CUDA a sweep edits 8 animals at a time (--batch; 1 = one after another), each
-with its own random views, readings and phases. On 8 misread mice it took 240 s
-one at a time and 156 s all at once on an L40S, with the same results except on
-one borderline mouse that is fixed in some runs and not others either way.
+with its own random views, readings and phases. On 8 mice with prediction errors
+it took 240 s one at a time and 156 s all at once on an L40S, with the same
+results except on one borderline mouse that is fixed in some runs and not
+others either way.
 
-Sweep outputs, in --out: scan.json (every animal's errors and misread nodes),
-sweep_summary.txt (the tally), sweep_browser.html (below), explained/ (one
-folder per misread animal), and with --sheet sweep_sheet.png (every explained
-animal in one PNG: 13,000 px tall for 113 animals, so no longer the default).
+Sweep outputs, in --out: scan.json, sweep_summary.txt (the tally),
+sweep_browser.html (below), explained/ (one folder per animal with prediction
+errors), and with --sheet sweep_sheet.png (every explained animal in one PNG:
+13,000 px tall for 113 animals, so no longer the default). scan.json is one row
+per hand-labeled animal: video_index, video, camera, frame, animal, split, name,
+median_px, max_px (NaN: missed detection, no instance predicted),
+error_threshold_px, has_errors, and node_errors {node: {px, cause,
+predicted_on}}, where predicted_on is e.g. "animal 2's Ear_L (5.4 px)", "its own
+Neck (10.2 px)" or null, and cause is one of sleap_sweep_browser.CAUSES:
+neighbour_same_node, neighbour_other_node, swap, own_node, localization,
+background, not_predicted. Sweeps written before these names (misread,
+misread_nodes, bar_px, read_on and the older cause codes) are still read.
 
 sweep_browser.html browses every explained animal: the summary's numbers as
 tables, then one card per animal (its explain.png, fixed or not, the edit in
 grey levels, the edit's split between target, neighbours and background next
-to the share of the crop window each covers, its misread nodes with what each
-was read on), filtered by split, fixed, cause and --groups, sorted by the
-neighbours' share, the edit or the worst node; then the misread animals with
-no explanation (not detected, or outside --explain-limit). It is one file
-(scripts/sleap_sweep_browser.py) with no server or CDN: pictures load by
+to the share of the crop window each covers, its node errors with what each
+was predicted on), filtered by split, fixed, cause and --groups, sorted by the
+neighbours' share, the edit or the worst node; then the animals with prediction
+errors and no explanation (missed detection, or outside --explain-limit). It is
+one file (scripts/sleap_sweep_browser.py) with no server or CDN: pictures load by
 relative path from explained/, so open it where it was written, e.g. straight
 from the file share. --summarize rewrites it in seconds without a GPU or the
 models, e.g. with a group per video (a JSON list indexed by video_index):
@@ -95,10 +109,10 @@ The summary sets where the edit went against how much of the crop window each
 region covers (an evenly spread edit lands in those shares). Every other animal
 keeps its labels as a target, so part of an edit on a neighbour can be there to
 improve the neighbour's own reading; --target-only drops that pull. On the DPBox
-top labels (20 held-out frames, 31 misread mice) neighbours covered 13-14% of the
-window and took 45% of the edit, 31% with --target-only; but --target-only let 14
-neighbours get worse to fix the target (0 without it), so it is a check, not
-the default. The same sweep with sleap-nn 0.3.5 (crops no longer a pixel short)
+top labels (20 held-out frames, 31 mice with prediction errors) neighbours
+covered 13-14% of the window and took 45% of the edit, 31% with --target-only;
+but --target-only let 14 neighbours get worse to fix the target (0 without it),
+so it is a check, not the default. The same sweep with sleap-nn 0.3.5 (crops no longer a pixel short)
 gave the same counts and shares; readings moved by a median of 0.01 px.
 
 A .pkg.slp is read from its own images (no --video-root), its videos told apart by
@@ -107,7 +121,7 @@ package, --scan-training N reads only N sampled training frames and
 --explain-limit N explains a seeded sample. On a second pair (top-view models
 trained on a 30,869-frame merged package, 318 held-out frames) neighbours took 28%
 of the edit against 12% of the window, 93 of 110 fixed mice above their share; its
-training frames were misread as often as held-out ones (26% vs 25%).
+training frames had prediction errors as often as held-out ones (26% vs 25%).
 
 Requires: sleap-nn (torch, sleap-io, opencv come with it); read-backs checked
 node for node against `sleap-nn predict` 0.3.5.
@@ -165,11 +179,12 @@ def correctness_bar(err_before, target, args):
 
     By default: no node worse than the worst node the model reads on the OTHER
     labeled animals of this same frame (at least 10 px), and no median
-    requirement. What is being explained is a GROSS error — a node read on the
-    wrong body part — so "fixed" means no node is grossly wrong any more. A median
-    bar taken from the neighbours asked the hardest animal on the frame, the
-    occluded one, to beat the second-hardest on precision: on Camera4_topR frame
-    926 it hovered 0.05 px above that bar for 250 steps with every node in place.
+    requirement. What is being explained is a GROSS error — a node predicted on
+    the wrong body part — so "fixed" means no node is grossly wrong any more. A
+    median threshold taken from the neighbours asked the hardest animal on the
+    frame, the occluded one, to beat the second-hardest on precision: on
+    Camera4_topR frame 926 it hovered 0.05 px above that threshold for 250 steps
+    with every node in place.
     """
     others = np.delete(err_before, target, axis=0)
     worst = max(10.0, float(np.nanmax(others))) if others.size else 10.0
@@ -179,7 +194,7 @@ def correctness_bar(err_before, target, args):
 
 def read_on(read_xy, labels, near_px):
     """(animal, node, px) of the labeled node nearest `read_xy`, or None if none is
-    within `near_px` (or the node was not read)."""
+    within `near_px` (or the node was not predicted)."""
     if not np.isfinite(read_xy).all():
         return None
     d = np.linalg.norm(labels - read_xy, axis=-1)
@@ -192,10 +207,11 @@ def read_on(read_xy, labels, near_px):
 
 
 def where_read(read_xy, labels, target, node_names, near_px):
-    """Name the labeled node a misread node was read on, if any is within `near_px`.
+    """Name the labeled node a node error was predicted on, if any is within `near_px`.
 
     Returns e.g. "animal 0's Shoulder_left (6.1 px)", "its own Haunch_left (3.0 px)",
-    or None when the read position is near no labeled node (background).
+    or None when the predicted position is near no labeled node (background).
+    scan.json's predicted_on; LUC3D's reader parses this text, so keep its form.
     """
     hit = read_on(read_xy, labels, near_px)
     if hit is None:
@@ -206,18 +222,18 @@ def where_read(read_xy, labels, target, node_names, near_px):
 
 
 def cause_of(k, read_xy, labels, target, mirror, near_px):
-    """Which of CAUSES node `k` of `target` falls under, read at `read_xy`."""
+    """Which of CAUSES node `k` of `target` falls under, predicted at `read_xy`."""
     if not np.isfinite(read_xy).all():
-        return "not_read"
+        return "not_predicted"
     hit = read_on(read_xy, labels, near_px)
     if hit is None:
         return "background"
     a, j, _ = hit
     if a != target:
-        return "neighbour_same" if j == k else "neighbour_other"
+        return "neighbour_same_node" if j == k else "neighbour_other_node"
     if j == k:
-        return "imprecise"
-    return "swap" if mirror.get(k) == j else "own_other"
+        return "localization"
+    return "swap" if mirror.get(k) == j else "own_node"
 
 
 def mirror_map(slp_path, node_names):
@@ -369,7 +385,8 @@ class EditRun:
                 "step": step,
                 "phase": "find" if self.fixed_at is None else "shrink",
                 "worst_node": pair.node_names[worst],
-                "worst_node_read_on": where_read(read[target, worst], self.labels, target, pair.node_names, args.near),
+                "worst_node_predicted_on": where_read(read[target, worst], self.labels, target, pair.node_names,
+                                                      args.near),
                 "sparsity": self.sparsity,
                 "change_rms": rms,
                 "reads_correctly": bool(ok),
@@ -432,9 +449,10 @@ def explain_sheet(before, after, change, labels, pred_before, pred_after, target
                   crop_hw, edges, misread, captors, gain=4, tile=420):
     """before | after | where the change went, each cropped to the target's window.
 
-    `misread` lists the target's misread node indices: panel 1 draws an arrow from
-    each one's label to where it was read. `captors` are the other animals a node
-    was read on: panel 3 draws them in cyan, the target green, the rest grey.
+    `misread` lists the indices of the target's node errors: panel 1 draws an arrow
+    from each one's label to where it was predicted. `captors` are the other animals
+    a node was predicted on: panel 3 draws them in cyan, the target green, the rest
+    grey.
     """
     h, w = crop_hw
     cx, cy = int(round(window_c[0])), int(round(window_c[1]))
@@ -494,11 +512,12 @@ def parse_args(argv=None):
     ap.add_argument("--video", help="the video's file, if the path stored in the .slp is stale")
     ap.add_argument("--animal", type=int, help="which labeled animal to explain (default: the worst read)")
     ap.add_argument("--max-node", type=float,
-                    help="'reads correctly': every node within this many px of its label "
-                    "(default: the worst node the model reads on the frame's other animals, at least 10)")
+                    help="the error threshold, px: a node farther than this from its label is a node error "
+                    "(default: the worst node the model predicts on the frame's other animals, at least 10; "
+                    "with --sweep, 10%% of the animal's labeled span, at least 10)")
     ap.add_argument("--max-median", type=float, help="... and the median node error within this (default: no limit)")
     ap.add_argument("--near", type=float, default=12.0,
-                    help="a misread node within this many px of a labeled node is reported as read on it")
+                    help="a node error within this many px of a labeled node is reported as predicted on it")
     ap.add_argument("--sparsity", type=float, default=1.0, help="weight on the mean |change| in the window")
     ap.add_argument("--tv", type=float, default=0.05, help="weight on the total variation of the change")
     ap.add_argument("--max-steps", type=int, default=400, help="give up finding a fix after this many steps")
@@ -519,17 +538,18 @@ def parse_args(argv=None):
     ap.add_argument("--out", required=True)
     g = ap.add_argument_group("sweep: every labeled frame")
     g.add_argument("--sweep", action="store_true",
-                   help="read every hand-labeled frame of --slp, tally where misread nodes were read, "
-                   "then explain each misread animal into OUT/explained/")
+                   help="read every hand-labeled frame of --slp, tally where node errors were predicted, "
+                   "then explain each animal with prediction errors into OUT/explained/")
     g.add_argument("--video-root", help="find each video by its file name under this folder")
     g.add_argument("--split", choices=("held-out", "training", "all"), default="all",
-                   help="which misread animals to explain (held-out = in no model's training set)")
+                   help="which animals with prediction errors to explain (held-out = in no model's training set)")
     g.add_argument("--scan-only", action="store_true", help="only read the frames and tally; explain nothing")
     g.add_argument("--scan-training", type=int, metavar="N",
                    help="read every held-out frame but only a seeded sample of N training frames")
     g.add_argument("--explain-limit", type=int, metavar="N",
-                   help="explain a seeded random sample of N misread animals, not all of them")
-    g.add_argument("--shard", metavar="K/N", help="explain only every N-th misread animal from K (one per GPU)")
+                   help="explain a seeded random sample of N animals with prediction errors, not all of them")
+    g.add_argument("--shard", metavar="K/N",
+                   help="explain only every N-th animal with prediction errors from K (one per GPU)")
     g.add_argument("--batch", type=int, default=0,
                    help="edit up to this many animals at once, one pass through the networks for "
                    f"all of them (a finished edit makes room for the next); 0 = {sb.CUDA_BATCH} on "
@@ -566,10 +586,12 @@ def parse_args(argv=None):
 
 
 def explain_one(pair, args, device, frame_u8, poses, target, bar, out, title, say):
-    """Explain why animal `target` of one frame is misread; write `out`/; return the report.
+    """Explain why animal `target` of one frame has prediction errors; write `out`/;
+    return the report.
 
     `frame_u8` (1, C, H, W) uint8 on `device`; `poses` the frame's hand labels
-    (n, K, 2); `bar` (max median px, max node px) is what "read correctly" means.
+    (n, K, 2); `bar` (max median px, max node px) is the error threshold, what
+    "read correctly" means.
     """
     st = explain_start(pair, args, device, frame_u8, poses, target, bar, out, title, say)
     with sb.fast_forward(pair, device, args.precision):
@@ -597,7 +619,7 @@ def _explain_start(pair, args, device, frame_u8, poses, target, bar, out, title,
             f"lowest node score {np.nanmin(scores_before[a]):.2f}")
     say(f"Explaining animal {target}: correct means every node within {bar[1]:.2f} px of its label"
         + (f" and median <= {bar[0]:.2f} px" if np.isfinite(bar[0]) else "") + ".")
-    say("On the real frame, its misread nodes were read on:")
+    say("On the real frame, its node errors were predicted on:")
     for k, name in enumerate(pair.node_names):
         if np.isfinite(err_before[target, k]) and err_before[target, k] > bar[1]:
             on = where_read(pred_before[target, k], labels, target, pair.node_names, args.near)
@@ -676,12 +698,12 @@ def _explain_finish(pair, st):
     flips = {}
     for h in history:
         if h["target_max_px"] > bar[1]:
-            key = (h["worst_node"], h["worst_node_read_on"] or "background")
+            key = (h["worst_node"], h["worst_node_predicted_on"] or "background")
             flips[key] = flips.get(key, 0) + 1
     if flips:
         say("During the edit, the readings that failed failed on:")
         for (node, on), n in sorted(flips.items(), key=lambda kv: -kv[1])[:4]:
-            say(f"  {node} read on {on}: {n} reading(s)")
+            say(f"  {node} predicted on {on}: {n} reading(s)")
     say("Where the change went:")
     for k, v in sorted(where["by_region"].items(), key=lambda kv: -kv[1]):
         say(f"  {k:20s} {100 * v:5.1f}%")
@@ -695,13 +717,13 @@ def _explain_finish(pair, st):
         "title": title, "target": target,
         "fixed_at_step": fixed_at, "kept_step": kept["step"], "kept_change_rms": kept["change_rms"],
         "edit_seconds": round(edit_seconds, 1),
-        "correct_bar_px": {"median": bar[0] if np.isfinite(bar[0]) else None, "node": bar[1]},
+        "error_threshold_px": {"median": bar[0] if np.isfinite(bar[0]) else None, "node": bar[1]},
         "history": history,
         "error_before_px": nan_none(err_before), "error_after_px": nan_none(err_after),
         "scores_before": nan_none(scores_before), "scores_after": nan_none(scores_after),
         "read_before": nan_none(pred_before), "read_after": nan_none(pred_after),
         "labels": nan_none(labels), "change": where,
-        "misread_on_real_frame": {
+        "predicted_on_real_frame": {
             name: where_read(pred_before[target, k], labels, target, pair.node_names, args.near)
             for k, name in enumerate(pair.node_names)
             if np.isfinite(err_before[target, k]) and err_before[target, k] > bar[1]
@@ -846,12 +868,12 @@ def held_out_frames(model_dirs):
 
 
 def sweep_bar(pose, args):
-    """'Read correctly' in a sweep: every node within --max-node px, by default 10%
-    of the animal's own labeled span (12 px for a 119 px mouse), at least 10 px.
+    """The error threshold in a sweep: --max-node px, by default 10% of the
+    animal's own labeled span (12 px for a 119 px mouse), at least 10 px.
 
     Not the single-frame rule (the worst node on the frame's other animals): two
-    animals misread together, as a chimera's pair usually is, would each set the
-    other's bar high enough to pass.
+    animals with prediction errors together, as a chimera's pair usually is, would
+    each set the other's threshold high enough to pass.
     """
     if args.max_node is not None:
         node = args.max_node
@@ -905,26 +927,27 @@ def scan(pair, args, device, mirror):
                 "frame": int(lf.frame_idx), "animal": a, "split": split,
                 "name": f"v{vi}_f{lf.frame_idx}_a{a}" if by_index else f"{cams[vi]}_f{lf.frame_idx}_a{a}",
                 "median_px": float(np.nanmedian(err[a])), "max_px": float(np.nanmax(err[a])),
-                "bar_px": bar[1], "misread": not reads_correctly(err[a], bar),
-                "misread_nodes": {pair.node_names[k]: {
+                "error_threshold_px": bar[1], "has_errors": not reads_correctly(err[a], bar),
+                "node_errors": {pair.node_names[k]: {
                     "px": float(err[a, k]),
                     "cause": cause_of(k, read[a, k], poses, a, mirror, args.near),
-                    "read_on": where_read(read[a, k], poses, a, pair.node_names, args.near),
+                    "predicted_on": where_read(read[a, k], poses, a, pair.node_names, args.near),
                 } for k in bad},
             })
         print(f"  {name} frame {lf.frame_idx} ({split}): "
-              f"{sum(r['misread'] for r in rows[-len(poses):])} of {len(poses)} misread")
+              f"{sum(r['has_errors'] for r in rows[-len(poses):])} of {len(poses)} with prediction errors")
     return rows, readers
 
 
 def sweep(pair, args, device):
-    """--sweep: read every labeled frame, then explain every misread animal."""
+    """--sweep: read every labeled frame, then explain every animal with prediction errors."""
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     mirror = mirror_map(args.slp, pair.node_names)
     scan_file = out / "scan.json"
     if scan_file.exists() and not args.redo:
-        rows = json.loads(scan_file.read_text())
+        # An older sweep's scan.json has the old field names and cause codes.
+        rows = [browser.normalize_row(r) for r in json.loads(scan_file.read_text())]
         readers = {}
         print(f"Using the scan in {scan_file} ({len(rows)} animals)")
     else:
@@ -932,7 +955,7 @@ def sweep(pair, args, device):
         rows, readers = scan(pair, args, device, mirror)
         if not args.shard or args.shard.startswith("0/"):
             scan_file.write_text(json.dumps(rows, indent=1))
-    todo = [r for r in rows if r["misread"] and (args.split == "all" or r["split"] == args.split)]
+    todo = [r for r in rows if r["has_errors"] and (args.split == "all" or r["split"] == args.split)]
     if args.explain_limit is not None and len(todo) > args.explain_limit:
         # A seeded sample, the same for every shard.
         pick = np.random.default_rng(args.seed).permutation(len(todo))[: args.explain_limit]
@@ -954,7 +977,8 @@ def sweep(pair, args, device):
                 print(f"[{i + 1}/{len(todo)}] {name}: already explained")
                 continue
             if not np.isfinite(r["max_px"]):
-                print(f"[{i + 1}/{len(todo)}] {name}: not detected at all, so there is no reading to explain")
+                print(f"[{i + 1}/{len(todo)}] {name}: missed detection (no instance predicted), "
+                      "so there is nothing to explain")
                 continue
             print(f"[{i + 1}/{len(todo)}] {name} ({r['split']}, max {r['max_px']:.0f} px)")
             vi = r["video_index"]
