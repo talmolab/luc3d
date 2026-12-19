@@ -1,7 +1,7 @@
 /**
- * ui/model-check-highlight.js — marks the selected Model Check entry in its
- * camera's view: a box around the hand-labelled animal the model misread, a ring
- * on each misread node, and, where the node was read on another labelled node, a
+ * ui/model-check-highlight.js — marks the selected prediction error in its
+ * camera's view: a box around the hand-labelled animal with prediction errors, a
+ * ring on each node error, and, where the node was predicted on another labelled node, a
  * dashed line to that node (and a thin box around the neighbour it belongs to).
  *
  * Each ring carries its node's name; the overlay's own node names are left out
@@ -28,9 +28,9 @@
  * so the panel can drop what it worked out for that frame's rows.
  */
 
-import { state } from './app-state.js?v=0e200fbec7ed';
-import { makeVideoToCanvasTransform } from './overlays.js?v=0e200fbec7ed';
-import { spreadLabels } from '../import-export/model-check.js?v=0e200fbec7ed';
+import { state } from './app-state.js?v=43e1c317bcd9';
+import { makeVideoToCanvasTransform } from './overlays.js?v=43e1c317bcd9';
+import { spreadLabels } from '../import-export/model-check.js?v=43e1c317bcd9';
 
 var _target = null;     // {session, camera, frame, label, locate: () => {target, nodes, others} | null, onLocated?}
 var _raf = 0;
@@ -40,7 +40,7 @@ var _canvases = new WeakMap();
 var _drawn = null;      // {canvas, sig} — what is on screen
 var _lastSig = '';
 
-/** Colours: the misread animal (orange), its misread nodes (red), the neighbours they were read on (grey). */
+/** Colours: the animal with errors (orange), its node errors (red), the neighbours they were predicted on (grey). */
 export var MODEL_CHECK_COLORS = Object.freeze({ animal: '255, 140, 40', node: '255, 70, 60', other: '220, 220, 220' });
 
 /**
@@ -62,7 +62,7 @@ export function setModelCheckHighlight(target) {
 /**
  * True while `view` draws the selected entry's frame and the animal is there to
  * mark: ui/rendering.js then leaves out the overlay's node names (user and
- * reprojected) on that view for that draw, so the rings name the misread parts
+ * reprojected) on that view for that draw, so the rings name the node errors
  * and nothing else does. Every other view and frame keeps the Visibility
  * settings; nothing is written to them.
  */
@@ -254,7 +254,7 @@ function paint(v, c, loc) {
         ctx.lineWidth = 2 * s; ctx.strokeStyle = 'rgb(' + MODEL_CHECK_COLORS.node + ')';
         ctx.beginPath(); ctx.arc(cp.x, cp.y, r, 0, 2 * Math.PI); ctx.stroke();
     });
-    // The names, in a column beside the animals, each joined to its ring: misread parts
+    // The names, in a column beside the animals, each joined to its ring: node errors
     // cluster, so names written beside their rings covered each other and the boxes.
     if (rings.length && area) {
         var lfs = Math.round(fs * 0.9), gapX = 16 * s, lineH = lfs + 7 * s;

@@ -6,41 +6,41 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=0e200fbec7ed';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=0e200fbec7ed';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=0e200fbec7ed';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=43e1c317bcd9';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=43e1c317bcd9';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=43e1c317bcd9';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=0e200fbec7ed';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=0e200fbec7ed';
-import { drawFrameOverlays } from './overlays.js?v=0e200fbec7ed';
-import { syncViewLegends } from './view-legend.js?v=0e200fbec7ed';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=0e200fbec7ed';
+} from '../pose/triangulation.js?v=43e1c317bcd9';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=43e1c317bcd9';
+import { drawFrameOverlays } from './overlays.js?v=43e1c317bcd9';
+import { syncViewLegends } from './view-legend.js?v=43e1c317bcd9';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=43e1c317bcd9';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=0e200fbec7ed';
-import { drawAnimalOutlines } from './animal-outlines.js?v=0e200fbec7ed';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=43e1c317bcd9';
+import { drawAnimalOutlines } from './animal-outlines.js?v=43e1c317bcd9';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=0e200fbec7ed';
-import { syncTailMarkField } from './tail-mark-field.js?v=0e200fbec7ed';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=0e200fbec7ed';
-import { syncDragMagnifierFrame } from './drag-magnifier.js?v=0e200fbec7ed';
-import { syncSmoothingButton } from './smoothing-button.js?v=0e200fbec7ed';
-import { syncRunButtons } from './run-buttons.js?v=0e200fbec7ed';
+import { syncAnimalCountField } from './animal-count-field.js?v=43e1c317bcd9';
+import { syncTailMarkField } from './tail-mark-field.js?v=43e1c317bcd9';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=43e1c317bcd9';
+import { syncDragMagnifierFrame } from './drag-magnifier.js?v=43e1c317bcd9';
+import { syncSmoothingButton } from './smoothing-button.js?v=43e1c317bcd9';
+import { syncRunButtons } from './run-buttons.js?v=43e1c317bcd9';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=0e200fbec7ed';
-import { updateFrameInfo } from './info-panel.js?v=0e200fbec7ed';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=0e200fbec7ed';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=43e1c317bcd9';
+import { updateFrameInfo } from './info-panel.js?v=43e1c317bcd9';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=43e1c317bcd9';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=0e200fbec7ed';
-import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js?v=0e200fbec7ed';
+} from './frame-counters.js?v=43e1c317bcd9';
+import { modelCheckQuietsLabels, modelCheckBeforeDraw, modelCheckViewTransformed } from './model-check-highlight.js?v=43e1c317bcd9';
 
 // ============================================
 // Reproj/Error visibility
@@ -420,7 +420,7 @@ var _coverRedrawPending = false;
  * redraws it at the new scale before the same paint).
  */
 export function noteOverlayViewTransform(view) {
-    // The Model Check mark's canvas follows the zoom's scale (it repaints once, only on its own view and frame).
+    // The prediction error mark's canvas follows the zoom's scale (it repaints once, only on its own view and frame).
     modelCheckViewTransformed(view);
     if (!view || !view.overlayCanvas || !videoController) return;
     var plan = view._overlayPlan;
@@ -531,7 +531,7 @@ export function drawAllOverlays(frameIdx, viewFrames, opts) {
         finishEditGroup();
     }
 
-    // The Model Check mark reads the instances afresh for this draw (an edit, a
+    // The prediction error mark reads the instances afresh for this draw (an edit, a
     // lazy frame arriving) and repaints once after it, on its own frame only.
     modelCheckBeforeDraw(frameIdx);
 
@@ -769,7 +769,7 @@ export function drawAllOverlays(frameIdx, viewFrames, opts) {
             }
         }
 
-        // The selected Model Check entry's view and frame: no node names but the mark's own.
+        // The selected prediction error's view and frame: no node names but the mark's own.
         var quietLabels = modelCheckQuietsLabels(view, vFrameGroup ? vFrameGroup.frameIdx : frameIdx);
 
         // A windowed canvas is drawn through a transform from the full virtual

@@ -8,9 +8,9 @@
  * Dependencies: mp4box.all.min.js (MP4Box)
  */
 
-import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=0e200fbec7ed';
-import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=0e200fbec7ed';
-import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=0e200fbec7ed';
+import { shouldIgnoreShortcut } from '../ui/keyboard-target.js?v=43e1c317bcd9';
+import { diagnoseUnplayableVideo } from './video-codec-diagnosis.js?v=43e1c317bcd9';
+import { readBlobRange, guardedRangeSource, createReadWatch, isWatchedReadFailure, FILE_RECHECK_MS } from './cold-read-guard.js?v=43e1c317bcd9';
 
 // ---------------------------------------------------------------------------
 // Logging helper
@@ -5649,7 +5649,7 @@ export class VideoController {
 
     /**
      * Zoom `view` so the VIDEO-pixel rectangle (x0, y0)–(x1, y1) fills its
-     * cell, centred, as a box zoom drawn around it would (the Model Check
+     * cell, centred, as a box zoom drawn around it would (the Prediction Errors
      * review frames the animal it selects). Returns false when the view is not
      * laid out yet.
      */

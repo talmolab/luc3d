@@ -12,22 +12,22 @@
  */
 
 import { Camera, Skeleton, Instance, Identity,
-         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=0e200fbec7ed';
-import { validateSkeletonCompatibility } from './slp-merge.js?v=0e200fbec7ed';
-import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=0e200fbec7ed';
-import { createProgressPacer } from '../ui/loading-overlay.js?v=0e200fbec7ed';
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=0e200fbec7ed';
-import { guardH5Status } from '../loading/h5-status-guard.js?v=0e200fbec7ed';
+         toBoxedPoints3d, hasPoint3d, points3dNodeCount } from '../pose/pose-data.js?v=43e1c317bcd9';
+import { validateSkeletonCompatibility } from './slp-merge.js?v=43e1c317bcd9';
+import { getOrComputeReprojectedInstance, sweepLazyFrameWindows, reprojectPointsCamera } from '../pose/triangulation.js?v=43e1c317bcd9';
+import { createProgressPacer } from '../ui/loading-overlay.js?v=43e1c317bcd9';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=43e1c317bcd9';
+import { guardH5Status } from '../loading/h5-status-guard.js?v=43e1c317bcd9';
 
 // Moved to DOM-free modules (shared with the command-line LUCID), re-exported
 // here for existing callers: the `.slp` readers and point matchers
 // (./slp-read.js), the calibration parsers (./calibration-parse.js), and the
 // save's Labels builders (./slp-labels-build.js).
-export { parseSlpH5, parseSlpWithRawFallback, parseSlpViaSleapIO, instancePointsMatch, instanceMatchesPoints } from './slp-read.js?v=0e200fbec7ed';
-import { parseSlpH5 } from './slp-read.js?v=0e200fbec7ed';
-export { parseCalibrationTOML, parseCalibrationJSON } from './calibration-parse.js?v=0e200fbec7ed';
-import { parseCalibrationTOML, parseCalibrationJSON, quoteTOMLString } from './calibration-parse.js?v=0e200fbec7ed';
-export { makePooledSioInstances, buildSlpLabelsAllViews } from './slp-labels-build.js?v=0e200fbec7ed';
+export { parseSlpH5, parseSlpWithRawFallback, parseSlpViaSleapIO, instancePointsMatch, instanceMatchesPoints } from './slp-read.js?v=43e1c317bcd9';
+import { parseSlpH5 } from './slp-read.js?v=43e1c317bcd9';
+export { parseCalibrationTOML, parseCalibrationJSON } from './calibration-parse.js?v=43e1c317bcd9';
+import { parseCalibrationTOML, parseCalibrationJSON, quoteTOMLString } from './calibration-parse.js?v=43e1c317bcd9';
+export { makePooledSioInstances, buildSlpLabelsAllViews } from './slp-labels-build.js?v=43e1c317bcd9';
 
 // ============================================
 // Generic file picker
@@ -472,7 +472,7 @@ export function buildSlpExportData(session, views, videoFiles) {
                         x: hasPt ? inst.getX(n) : NaN,
                         y: hasPt ? inst.getY(n) : NaN,
                         visible: hasPt && !inst.isOccluded(n),
-                        complete: hasPt,
+                        complete: hasPt && !untouched(inst, n),
                     };
                     if (isUser) {
                         points.push(entry);
@@ -927,7 +927,7 @@ export function buildPerCameraSlpJson(session, cameraName, reprojAsUser, videoFi
                     x: hasPt ? inst.getX(n) : null,
                     y: hasPt ? inst.getY(n) : null,
                     visible: hasPt && !inst.isOccluded(n),
-                    complete: hasPt,
+                    complete: hasPt && !untouched(inst, n),
                 };
                 if (isUser) {
                     points.push(entry);
@@ -1365,6 +1365,14 @@ export function buildSlpLabels(session, cameraName, reprojAsUser, videoFileInfo,
  *   (`Instance.pointScore`); the lazy writer passes one that reads the store.
  * @returns {Array} Point array
  */
+/**
+ * Is node `k` of `inst` one the user has not touched (`Instance.isUntouched`)?
+ * A save writes it `complete = 0`, as SLEAP 1.6.5 does.
+ */
+function untouched(inst, k) {
+    return typeof inst.isUntouched === 'function' && inst.isUntouched(k);
+}
+
 export function _buildSioPoints(inst, numNodes, perPointScore, nodeOrder, nodeScore) {
     // nodeOrder: optional. When set, nodeOrder[canonicalIdx] = this instance's
     // local point index, so points stored in a session's own skeleton node
@@ -1405,10 +1413,10 @@ export function _buildSioPoints(inst, numNodes, perPointScore, nodeOrder, nodeSc
             // positioned and flagged occluded. Writing NaN here (the old
             // behavior) discarded the position, so an occluded node reloaded as
             // null and vanished from the skeleton (SLP round-trip occlusion loss).
-            entry = { xy: [inst.getX(src), inst.getY(src)], visible: false, complete: true };
+            entry = { xy: [inst.getX(src), inst.getY(src)], visible: false, complete: !untouched(inst, src) };
         } else {
             var occ = inst.isOccluded(src);
-            entry = { xy: [inst.getX(src), inst.getY(src)], visible: !occ, complete: true };
+            entry = { xy: [inst.getX(src), inst.getY(src)], visible: !occ, complete: !untouched(inst, src) };
         }
         if (perPointScore != null) {
             var own = (nodeScore && src != null) ? nodeScore(src) : NaN;
@@ -2511,7 +2519,7 @@ var ROWS_WORKER_QUEUE = 8;
  * every pending and later call.
  */
 function _startRowsWorker(shell) {
-    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=0e200fbec7ed', document.baseURI), { type: 'module' });
+    var w = new Worker(new URL('import-export/slp-rows-worker.js?v=43e1c317bcd9', document.baseURI), { type: 'module' });
     var h = { failed: null, inFlight: 0, waiters: [] };
     var readyFns, doneFns;
     h.ready = new Promise(function (res, rej) { readyFns = [res, rej]; });

@@ -47,7 +47,7 @@ const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fa
 
 const EXPECTED = [
     ['tabInstances', 'Instances'], ['tabVisibility', 'Visibility'], ['tabIdSwitches', 'ID Switches'],
-    ['tabOutlines', 'Outlines'], ['tabModelCheck', 'Misreads'], ['tabVideos', 'Videos'], ['tabSuggestions', 'Suggestions'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
+    ['tabOutlines', 'Outlines'], ['tabModelCheck', 'Pred. Errors'], ['tabVideos', 'Videos'], ['tabSuggestions', 'Suggestions'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
     ['tabMemory', 'Memory'],
 ];
 // First path of the Lucide glyph each panel must show. Instances/Visibility/

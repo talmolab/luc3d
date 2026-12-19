@@ -17,7 +17,7 @@
 // add/update its entry here so the Settings panel stays complete and truthful.
 // (See CLAUDE.md.)
 
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=0e200fbec7ed';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=43e1c317bcd9';
 
 const STORAGE_KEY = 'lucid.settings.v1';
 
@@ -53,9 +53,9 @@ const ACTION_CATALOG = [
     { id: 'firstLastFrame', label: 'First / Last frame', category: 'Navigation', binding: 'Home / End', editable: false, dispatched: false },
     { id: 'playPause', label: 'Play / Pause', category: 'Navigation', binding: 'Space', editable: false, dispatched: false },
     { id: 'gotoFrame', label: 'Go to frame number', category: 'Navigation', binding: 'Mod+Shift+J', editable: false, dispatched: false },
-    // ui/model-check-panel.js: the Model Check tab's entries (File ▸ Load Model Check…).
-    { id: 'modelCheckNext', label: 'Next Model Check entry', category: 'Navigation', binding: 'm', editable: true, dispatched: true },
-    { id: 'modelCheckPrev', label: 'Previous Model Check entry', category: 'Navigation', binding: 'Shift+m', editable: true, dispatched: true },
+    // ui/model-check-panel.js: the Prediction Errors tab's entries (File ▸ Load Prediction Error Report…).
+    { id: 'modelCheckNext', label: 'Next prediction error', category: 'Navigation', binding: 'm', editable: true, dispatched: true },
+    { id: 'modelCheckPrev', label: 'Previous prediction error', category: 'Navigation', binding: 'Shift+m', editable: true, dispatched: true },
     // Suggestions panel (ui/suggestions-panel.js). sleap-app uses Space /
     // Shift+Space, which is Play / Pause here.
     { id: 'nextSuggestion', label: 'Next suggestion', category: 'Navigation', binding: '.', editable: true, dispatched: true },
@@ -86,6 +86,11 @@ const ACTION_CATALOG = [
     // As in SLEAP 1.6.5 (ui/pose-copy.js): Ctrl+click, Cmd+click on a Mac,
     // where Ctrl+click is the right-click that hides / shows a node.
     { id: 'copyPose', label: 'Copy the pose under the cursor (drag to place it)', category: 'Editing', binding: 'Mod+Click', editable: false, dispatched: false },
+    // As in SLEAP 1.6.5 (pose/pose-done.js): Shift+click on a node or its
+    // name marks every node of a user pose touched (green names, saved as
+    // `complete`). Cmd/Ctrl+Z right after undoes only that.
+    { id: 'markPoseDone', label: 'Mark the pose done (every node touched)', category: 'Editing', binding: 'Shift+Click', editable: false, dispatched: false },
+    { id: 'undoMarkPoseDone', label: 'Undo the last Shift+click mark-done', category: 'Editing', binding: 'Mod+Z', editable: true, dispatched: true },
 
     // --- Selection (as in SLEAP 1.6.5; ui/pose-pick.js) ---
     // In the view under the pointer, else the active one: N picks the Nth pose

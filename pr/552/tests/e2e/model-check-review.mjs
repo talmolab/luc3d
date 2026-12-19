@@ -1,27 +1,29 @@
 /**
- * model-check-review.mjs — File ▸ Load Model Check… and the Model Check tab
+ * model-check-review.mjs — File ▸ Load Prediction Error Report… and the Prediction Errors tab
  * (ui/model-check-panel.js, ui/model-check-highlight.js), in the real app.
  *
  * Fixture: tests/fixtures/sleap-multiview/multiview.slp (8 cameras, 3 frames, 2
  * hand-labelled animals) opened through Load SLP, with a view per camera (no
- * video), and tests/fixtures/model-check/scan.json (make_fixture.py): a model
- * check of that file whose distances come from its own labels. Six misread
- * animals: top f1 a1 (Ear_L read on animal 0's Ear_L + Nose on the background),
- * side f2 a0 (Nose on its own Head), mid f0 a1 (never detected), back f0 a0 (a
+ * video), and tests/fixtures/model-check/scan.json (make_fixture.py): a
+ * prediction error report of that file whose distances come from its own labels.
+ * Six animals with prediction errors: top f1 a1 (Ear_L predicted on animal 0's
+ * Ear_L + Nose on the background), side f2 a0 (Nose on its own Head), mid f0 a1
+ * (missed detection), back f0 a0 (a
  * distance its labels do not fit) and two on Camera0_mid, which the project has
  * not got. Asserted:
  *  1. The menu item picks the file; the status line and the tab report 42 of 44
  *     rows matched (8 cameras by video file name) and name the 2 that are not.
- *  2. The list holds the misread animals, worst first (never detected first).
+ *  2. The list holds the animals with prediction errors, worst first (missed
+ *     detection first).
  *  3. M / Shift+M step through it (wrapping); an entry goes to its frame, solos
- *     its camera in single-view mode, lists each misread node with what it was
- *     read on, and says how its animal was matched: top f1 a1 verified by node
+ *     its camera in single-view mode, lists each node error with what it was
+ *     predicted on, and says how its animal was matched: top f1 a1 verified by node
  *     positions; back f0 a0 not matched (labels do not fit); mid f0 a1 by file
  *     order only.
  *  4. The selected animal is marked on its view's own canvas, around that
  *     animal and not the other; leaving the frame clears it. The view zooms in
- *     on it and the neighbour it was read on (unless Zoom in is off), and the
- *     overlay names no node there (the rings name the misread ones).
+ *     on it and the neighbour it was predicted on (unless Zoom in is off), and
+ *     the overlay names no node there (the rings name the node errors).
  *  5. Split and cause filters narrow the list and are kept in localStorage.
  *  6. Loading changes nothing in the project (not marked unsaved).
  *  7. A camera more than one project camera fits is asked about; Esc cancels
@@ -158,7 +160,7 @@ try {
     const eagerOrder = await fileOrder();
     check(eagerOrder.users > 0 && eagerOrder.tagged === eagerOrder.users,
         `every hand-labelled instance knows its row in the file (${eagerOrder.tagged} of ${eagerOrder.users})`);
-    check(await page.evaluate(() => document.getElementById('modelCheckPanel').innerText.includes('No model check loaded')),
+    check(await page.evaluate(() => document.getElementById('modelCheckPanel').innerText.includes('No prediction error report loaded')),
         'the tab says nothing is loaded yet');
 
     // ---- 1. the menu item and the report
@@ -170,15 +172,15 @@ try {
     const chooser = page.waitForEvent('filechooser');
     await page.evaluate(() => document.getElementById('menuLoadModelCheck').click());
     await (await chooser).setFiles(SCAN_PATH);
-    await page.waitForFunction(() => /Model check:/.test(document.getElementById('statusText').textContent), null, { timeout: 10000 });
-    check(/42 of 44 rows matched to the project, 2 not; 6 misread animals/.test(await status()), 'status line reports matched and not', await status());
-    check(await page.evaluate(async () => (await import('/ui/panel-rail.js')).isPanelOnScreen('tabModelCheck')), 'the Model Check panel opens');
+    await page.waitForFunction(() => /Prediction error report:/.test(document.getElementById('statusText').textContent), null, { timeout: 10000 });
+    check(/42 of 44 rows matched to the project, 2 not; 6 animals with prediction errors/.test(await status()), 'status line reports matched and not', await status());
+    check(await page.evaluate(async () => (await import('/ui/panel-rail.js')).isPanelOnScreen('tabModelCheck')), 'the Prediction Errors panel opens');
     let text = await panelText();
     check(/Matched 42 of 44 rows to the project \(8 cameras by video file name\)/.test(text), 'the tab says how the cameras matched', text.slice(0, 400));
     check(await page.evaluate(() => /Camera0_mid.*2 rows: no camera named Camera0_mid and no video named Camera0_mid\.mp4/
         .test(document.querySelector('.model-check-unmatched').textContent)), 'the unmatched camera is named, with why');
-    check(/held-out:\s*4 of 4 animals misread/i.test(text) && /training:\s*2 of 40 animals misread/i.test(text), 'per-split counts');
-    check(await page.evaluate(() => !window.__lucid.state.isDirty), 'loading the check leaves the project unchanged (not unsaved)');
+    check(/held-out:\s*4 of 4 animals with prediction errors/i.test(text) && /training:\s*2 of 40 animals with prediction errors/i.test(text), 'per-split counts');
+    check(await page.evaluate(() => !window.__lucid.state.isDirty), 'loading the report leaves the project unchanged (not unsaved)');
     const panesLoaded = await panes();
     check(panesBefore.viewport3d && !panesLoaded.viewport3d && !panesLoaded.timeline,
         'loading hides the 3D viewer and the Timeline, for the video', { panesBefore, panesLoaded });
@@ -186,7 +188,7 @@ try {
     // ---- 2. worst first
     let e = await entries();
     check(e.map(x => x.where.replace(/\s+/g, ' ')).join(' | ') === 'mid · frame 1 | back · frame 1 | top · frame 2 | Camera0_mid · frame 1 | Camera0_mid · frame 1 | side · frame 3',
-        'misread animals only, never-detected first, then worst error', e.map(x => x.where));
+        'animals with prediction errors only, missed detection first, then worst error', e.map(x => x.where));
 
     // ---- 3. stepping with the keyboard
     await page.mouse.click(500, 400);                       // focus the app, not a select
@@ -195,8 +197,8 @@ try {
     e = await entries();
     check(e[0].cur && await frame() === 0, 'M selects the first entry and goes to its frame');
     text = await panelText();
-    check(/Matched in file order \(no distance to check it against\)/.test(text) && /found no animal here/.test(text),
-        'a never-detected animal: matched by file order only, and says there is no reading', text.slice(-600));
+    check(/Matched in file order \(no distance to check it against\)/.test(text) && /Missed detection: the model predicted no instance here/.test(text),
+        'a missed detection: matched by file order only, and says there is no prediction', text.slice(-600));
     await page.keyboard.press('m'); await page.waitForTimeout(300);
     e = await entries();
     check(e[1].cur && e[1].status === 'status-unmatched', 'M: the next entry; labels that do not fit its distances are not matched');
@@ -206,8 +208,8 @@ try {
     e = await entries();
     check(e[2].cur && e[2].status === 'status-verified' && await frame() === 1, 'top frame 2: verified, on frame index 1');
     text = await panelText();
-    check(/Ear_L read on animal 0 \(track_0\)'s Ear_L/.test(text), "names the neighbour the node was read on, with its project name", text.slice(-700));
-    check(/Nose read on the background/.test(text), 'a background read');
+    check(/Ear_L predicted on animal 0 \(track_0\)'s Ear_L/.test(text), "names the neighbour the node was predicted on, with its project name", text.slice(-700));
+    check(/Nose predicted on the background/.test(text), 'a background prediction');
     check(/node positions agree \(1 distance checked\)/.test(text), 'says how many distances were checked');
     check(/animal 1 · track_1/.test(e[2].who), 'which mouse: the sweep index and its project name', e[2].who);
     await page.waitForTimeout(200);
@@ -216,8 +218,8 @@ try {
     check(m1.length === 1 && m1[0].view === 'top', 'the mark is on the camera of the entry only', m1.map(m => m.view));
     // The mark covers animal 1 (the target, with its label above) and reaches animal 0's Ear_L (the dashed line + its box).
     check(m1.length === 1 && boxes.length === 2 && m1[0].box[2] >= boxes[1][2] && m1[0].box[0] <= boxes[1][0] + 1,
-        'it surrounds the misread animal', { mark: m1[0] && m1[0].box, boxes });
-    // Zoom in: the view frames the animal and the one its Ear_L was read on, both whole on screen.
+        'it surrounds the animal with errors', { mark: m1[0] && m1[0].box, boxes });
+    // Zoom in: the view frames the animal and the one its Ear_L was predicted on, both whole on screen.
     const zoomOf = (cam) => page.evaluate((cam) => { const v = window.__lucid.state.views.find(w => w.name === cam); return v.zoom ? v.zoom.scale : 1; }, cam);
     const onScreen = (cam, B) => page.evaluate(([cam, B]) => {
         const v = window.__lucid.state.views.find(w => w.name === cam);
@@ -233,8 +235,8 @@ try {
     check((await mark()).length === 0, 'leaving the frame clears the mark');
     await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(300);
     check((await mark()).length === 1, 'coming back redraws it');
-    // Node names: the overlay names no node on the entry's view and frame (the rings name the misread
-    // ones); the other views keep the Visibility setting (user label size 12 by default).
+    // Node names: the overlay names no node on the entry's view and frame (the rings name the node
+    // errors); the other views keep the Visibility setting (user label size 12 by default).
     const overlayNames = () => page.evaluate(async () => {
         const AS = window.__lucid, names = AS.state.session.skeleton.nodes.map(n => n.name || n);
         const seen = new Map(), orig = CanvasRenderingContext2D.prototype.fillText;
@@ -285,7 +287,7 @@ try {
     await page.selectOption('#modelCheckSplit', 'all');
     await page.selectOption('#modelCheckCause', 'background');
     e = await entries();
-    check(e.length === 1 && /top/.test(e[0].where), 'cause filter: the background read', e);
+    check(e.length === 1 && /top/.test(e[0].where), 'cause filter: the background prediction', e);
     check(await page.evaluate(() => JSON.parse(localStorage.getItem('modelCheckFilter')).cause) === 'background', 'filters are browser-local');
     await page.selectOption('#modelCheckCause', 'all');
 
@@ -298,7 +300,7 @@ try {
     check(odd !== SCAN, 'variant fixture built');
     let pending = page.evaluate(async (t) => (await import('/ui/model-check-panel.js')).loadModelCheckText(t, 'odd.json'), odd);
     await page.waitForSelector('.model-check-ask', { timeout: 5000 });
-    check(/top's video in the project is min_session_top\.mp4, the check read renamed-top\.mp4/.test(await page.textContent('.model-check-ask')),
+    check(/top's video in the project is min_session_top\.mp4, the report has renamed-top\.mp4/.test(await page.textContent('.model-check-ask')),
         'the question says why it asks');
     await page.keyboard.press('Escape');
     check(await pending === null && !(await page.$('.model-check-ask')), 'Esc cancels the load');
@@ -311,7 +313,7 @@ try {
 
     // ---- 9. close
     await page.click('#modelCheckClose');
-    check(/No model check loaded/.test(await panelText()), 'Close forgets the check');
+    check(/No prediction error report loaded/.test(await panelText()), 'Close forgets the report');
     check((await mark()).length === 0, 'and clears the mark');
     const panesClosed = await panes();
     check(panesClosed.viewport3d === panesBefore.viewport3d && panesClosed.timeline === panesBefore.timeline,

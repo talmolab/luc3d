@@ -5,7 +5,7 @@
  * Draws pose overlays on transparent canvas elements that sit on top of video canvases.
  */
 
-import { labelCornerOffsets } from './node-label-hits.js?v=0e200fbec7ed';
+import { labelCornerOffsets } from './node-label-hits.js?v=43e1c317bcd9';
 
 // SLEAP default "alphabet" palette — 26 visually distinct colors (Green-Armytage)
 // Red entries removed: red is reserved exclusively for ReprojectedInstances.
@@ -1243,8 +1243,9 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
     // poses and the drag preview, so no node, of this pose or another, covers
     // a name. Without it they are painted here, as before.
     const nameAvoid = Array.isArray(options.nameLayer) ? (options.nameLayer.avoid || null) : null;
-    // The selected pose's names take a light tint of its colour (`nameColor`),
-    // every other name is white.
+    // A user pose's names say what the user did to each node (`nodeNameStyle`,
+    // as SLEAP 1.6.5 colours them); any other pose's (a reprojection) are
+    // white, the selected one's a light tint of its colour (`nameColor`).
     const nameColor = options.nameColor || '#ffffff';
     if (nameAvoid) {
         registerPoseObstacles(nameAvoid, instance, canvasPoints, showEdges ? skeleton.edges : null,
@@ -1266,15 +1267,16 @@ export function drawSkeleton(ctx, instance, skeleton, options) {
             var isNulled = nulledNodes && nulledNodes.has(li);
             var node = skeleton.nodes ? skeleton.nodes[li] : undefined;
             var name = typeof node === 'string' ? node : (node && node.name ? node.name : 'node_' + li);
+            var nameStyle = nodeNameStyle(instance, li, isNulled, nameColor);
+            ctx.font = nameStyle.font + ' ' + fontSize + 'px sans-serif';
             var labelOff = placeNodeName(nameAvoid, instance, li, canvasPoints, skeleton, name, fontSize, ctx,
                 labelRotationDeg, nodeNameClearance(nodeSize, fontSize));
-            if (isNulled) {
+            ctx.fillStyle = nameStyle.color;
+            if (nameStyle.hidden) {
                 ctx.globalAlpha = 0.4 * labelAlpha;
-                ctx.fillStyle = '#888888';
                 ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
             } else {
                 ctx.globalAlpha = labelAlpha;
-                ctx.fillStyle = nameColor;
                 ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
             }
             // Offsets are relative to the node inside the upright frame, so the
@@ -2398,16 +2400,17 @@ export function drawUnlinkedInstances(ctx, unlinkedInstances, skeleton, options)
                     var isLabelNulled = nulledNodes && nulledNodes.has(li);
                     var node2 = skeleton.nodes ? skeleton.nodes[li] : undefined;
                     var lname = typeof node2 === 'string' ? node2 : (node2 && node2.name ? node2.name : 'node_' + li);
+                    var ulStyle = nodeNameStyle(instance, li, isLabelNulled, ulNameColor);
+                    ctx.font = ulStyle.font + ' ' + fontSize + 'px sans-serif';
                     var labelOff2 = placeNodeName(ulAvoid, instance, li, canvasPoints, skeleton, lname,
                                                   fontSize, ctx, labelRotationDeg,
                                                   nodeNameClearance(instNodeSize, fontSize));
-                    if (isLabelNulled) {
+                    ctx.fillStyle = ulStyle.color;
+                    if (ulStyle.hidden) {
                         ctx.globalAlpha = 0.4 * ulNameAlpha;
-                        ctx.fillStyle = '#888888';
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.4)';
                     } else {
                         ctx.globalAlpha = ulNameAlpha;
-                        ctx.fillStyle = ulNameColor;
                         ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
                     }
                     beginUprightFrame(ctx, uprightRad, lp.x, lp.y);
@@ -2519,9 +2522,43 @@ export const DIMMED_POSE_ALPHA = 0.4;
 export const DIMMED_NAME_ALPHA = 0.6;
 
 /**
- * The selected pose's node names: a light tint of its colour (`hex` 60 % of
- * the way to white), with the same dark outline as every name, where every
- * other name is white.
+ * Node-name colours of a user pose, SLEAP 1.6.5's (`QtNodeLabel`): a node the
+ * user has touched, one not yet touched, and one hidden.
+ */
+export const NODE_NAME_TOUCHED = '#50c29f';     // QColor(80, 194, 159)
+export const NODE_NAME_UNTOUCHED = '#e82d20';   // QColor(232, 45, 32)
+export const NODE_NAME_HIDDEN = '#808080';      // QColor(128, 128, 128)
+
+/**
+ * How node `k`'s name is painted: `{ color, font, hidden }` (`font` is the
+ * weight and style before the size; `hidden` paints it faint). SLEAP 1.6.5's
+ * `QtNodeLabel.adjustStyle` for a user pose: hidden (nulled, or placed and not
+ * visible) grey bold italic, else not yet touched (`Instance.isUntouched`) red,
+ * else touched green bold. The selection does not change it, as in SLEAP,
+ * where a dashed box marks the selected pose. Any other pose (a reprojection;
+ * a prediction shows no names, as in SLEAP) keeps `otherColor`, its hidden
+ * nodes grey.
+ * @param {Instance} instance @param {number} k @param {boolean} nulled
+ * @param {string} otherColor
+ */
+export function nodeNameStyle(instance, k, nulled, otherColor) {
+    if (instance && instance.type === 'user') {
+        if (nulled || (typeof instance.isOccluded === 'function' && instance.isOccluded(k))) {
+            return { color: NODE_NAME_HIDDEN, font: 'italic bold', hidden: true };
+        }
+        if (typeof instance.isUntouched === 'function' && instance.isUntouched(k)) {
+            return { color: NODE_NAME_UNTOUCHED, font: 'normal', hidden: false };
+        }
+        return { color: NODE_NAME_TOUCHED, font: 'bold', hidden: false };
+    }
+    if (nulled) return { color: '#888888', font: 'bold', hidden: true };
+    return { color: otherColor, font: 'bold', hidden: false };
+}
+
+/**
+ * A selected reprojection's node names: a light tint of its colour (`hex` 60 %
+ * of the way to white), with the same dark outline as every name, where every
+ * other reprojection's are white. A user pose's names follow `nodeNameStyle`.
  */
 export function selectedNameColor(hex) {
     return brightenColor(hex, 0.6);
@@ -3247,8 +3284,9 @@ export function drawFrameOverlays(ctx, viewName, frameGroup, instanceGroups, ses
             var parentGroup = instToGroup.get(inst);
             var baseColor = parentGroup ? getGroupColor(parentGroup, session, colorByIdentity, _frameIdx, viewName) : getInstanceColor(inst, session, viewName, colorByIdentity, _frameIdx);
             // A selected pose keeps its colours, as in SLEAP 1.6.5; the
-            // selection box (step 5) marks it, the other poses are dimmed and
-            // its names take a tint of its colour.
+            // selection box (step 5) marks it and the other poses are dimmed.
+            // Its names, like every user pose's, say which nodes the user has
+            // touched (`nodeNameStyle`); its names are placed first.
             var userSelected = !selectedReprojected && selectedInstanceGroup &&
                 selectedInstanceGroup.getInstance &&
                 selectedInstanceGroup.getInstance(viewName) === inst;

@@ -1,15 +1,18 @@
 /**
- * import-export/model-check.js — a model check (`scan.json`, written by
- * `scripts/sleap_explain_error.py --sweep`) read and matched to the open project.
+ * import-export/model-check.js — a prediction error report (`scan.json`, written
+ * by `scripts/sleap_explain_error.py --sweep`) read and matched to the open project.
  * DOM-free and import-free, so the parsing and matching are unit-tested in Node
  * (`tests/test-model-check.mjs`); the tab is `ui/model-check-panel.js`.
  *
- * The file is a list of rows, one per hand-labelled animal the sweep read:
+ * The file is a list of rows, one per hand-labelled animal the sweep predicted:
  * `video_index`, `video` (file name), `camera` (the video's parent folder),
  * `frame`, `animal` (its index among the frame's user instances, in file order),
- * `split`, `median_px`, `max_px` (NaN: never detected), `bar_px`, `misread`,
- * optional `name`, and `misread_nodes: {node: {px, cause, read_on}}`, where
- * `read_on` is "animal 2's Ear_L (5.4 px)", "its own Neck (10.2 px)" or null.
+ * `split`, `median_px`, `max_px` (NaN: missed detection), `error_threshold_px`,
+ * `has_errors`, optional `name`, and `node_errors: {node: {px, cause,
+ * predicted_on}}`, where `predicted_on` is "animal 2's Ear_L (5.4 px)", "its own
+ * Neck (10.2 px)" or null. Reports written before the rename say `bar_px`,
+ * `misread`, `misread_nodes`, `read_on` and the old cause codes
+ * (`LEGACY_CAUSES`); they read the same.
  * Python's json writes NaN as a bare `NaN`, which JSON.parse refuses, so the
  * reader turns bare NaN / Infinity into null first and reads null as NaN.
  *
@@ -20,34 +23,43 @@
  *    name (campy writes every video as `0.mp4`) never matches on its own.
  * 2. A row's `animal` to an instance (`matchAnimals`): the camera-frame's user
  *    instances in file order, as the sweep counted them, then checked against
- *    node positions. The file gives no positions, but each `read_on` does give a
- *    distance: node k was read `px` from its own label and `d` from the label it
+ *    node positions. The file gives no positions, but each `predicted_on` gives a
+ *    distance: node k was predicted `px` from its own label and `d` from the label it
  *    names, so by the triangle inequality the two labels are between `px - d`
  *    and `px + d` apart. When file order fails that check, the instances that
  *    pass it are searched; a row is matched only when exactly one fits.
  */
 
-/** What each cause means, as the sweep's tally says it (lower case, after "read on"). */
+/** What each cause means, as the sweep's tally says it (lower case, after "predicted on"). */
 export var CAUSE_TEXT = Object.freeze({
-    neighbour_same: "a neighbour's same body part",
-    neighbour_other: "a neighbour's other body part",
+    neighbour_same_node: "a neighbour's same node",
+    neighbour_other_node: "a neighbour's other node",
     swap: 'its own mirror node (left/right swap)',
-    own_other: 'another of its own nodes',
-    imprecise: 'near its own label, just past the bar',
+    own_node: 'another of its own nodes',
+    localization: 'near its own label, just over the error threshold',
     background: 'no labelled node (background)',
-    not_read: 'not read at all',
+    not_predicted: 'not predicted at all',
 });
 
-/** Short names for the cause filter, in the sweep's order; `not_detected` = the animal was never found. */
+/** Short names for the cause filter, in the sweep's order; `missed_detection` = no instance predicted. */
 export var CAUSE_LABELS = Object.freeze({
-    neighbour_same: 'Neighbour, same part',
-    neighbour_other: 'Neighbour, other part',
+    neighbour_same_node: 'Jumped to neighbour (same node)',
+    neighbour_other_node: 'Jumped to neighbour (other node)',
     swap: 'Left/right swap',
-    own_other: 'Own other part',
-    imprecise: 'Imprecise',
+    own_node: 'Jumped to own node',
+    localization: 'Localization error',
     background: 'Background',
-    not_read: 'Not read',
-    not_detected: 'Not detected',
+    not_predicted: 'Node not predicted',
+    missed_detection: 'Missed detection',
+});
+
+/** Cause codes of reports written before the rename -> today's. */
+export var LEGACY_CAUSES = Object.freeze({
+    neighbour_same: 'neighbour_same_node',
+    neighbour_other: 'neighbour_other_node',
+    own_other: 'own_node',
+    imprecise: 'localization',
+    not_read: 'not_predicted',
 });
 
 export var SPLITS = Object.freeze(['held-out', 'training', 'unknown']);
@@ -55,7 +67,7 @@ export var SPLITS = Object.freeze(['held-out', 'training', 'unknown']);
 /** A video name too generic to identify a camera on its own (campy: `0.mp4`). */
 export var GENERIC_VIDEO_NAME = /^\d+\.[A-Za-z0-9]+$/;
 
-/** Slack on the distance checks, px: `read_on` distances are printed to 0.1 px. */
+/** Slack on the distance checks, px: `predicted_on` distances are printed to 0.1 px. */
 export var DISTANCE_TOLERANCE = 0.1;
 
 /** Above this many instances on a camera-frame, no search past file order. */
@@ -95,11 +107,11 @@ function num(x) { return typeof x === 'number' && isFinite(x) ? x : NaN; }
 function int(x) { return typeof x === 'number' && Number.isInteger(x) ? x : NaN; }
 
 /**
- * `read_on` text -> {own, animal, node, px}, or null (background, or a text
- * this reader does not know).
+ * `predicted_on` text -> {own, animal, node, px}, or null (background, or a
+ * text this reader does not know).
  * @param {?string} text - "animal 2's Ear_L (5.4 px)" | "its own Neck (10.2 px)"
  */
-export function parseReadOn(text) {
+export function parsePredictedOn(text) {
     if (typeof text !== 'string') return null;
     var m = /^(?:its own|animal (\d+)'s) (.+) \((-?[\d.]+) px\)$/.exec(text.trim());
     if (!m) return null;
@@ -111,16 +123,20 @@ function normalizeRow(r) {
     var frame = int(r.frame), animal = int(r.animal);
     if (typeof r.video !== 'string' || !(frame >= 0) || !(animal >= 0)) return null;
     var nodes = [];
-    var mn = r.misread_nodes && typeof r.misread_nodes === 'object' ? r.misread_nodes : {};
+    // Today's field names first, then those of reports written before the rename.
+    var ne = 'node_errors' in r ? r.node_errors : r.misread_nodes;
+    var mn = ne && typeof ne === 'object' ? ne : {};
     Object.keys(mn).forEach(function (name) {
         var v = mn[name] || {};
-        var readOn = typeof v.read_on === 'string' ? v.read_on : null;
+        var on = 'predicted_on' in v ? v.predicted_on : v.read_on;
+        var predictedOn = typeof on === 'string' ? on : null;
+        var cause = typeof v.cause === 'string' ? v.cause : 'unknown';
         nodes.push({
             node: name,
             px: num(v.px),
-            cause: typeof v.cause === 'string' ? v.cause : 'unknown',
-            readOn: readOn,
-            ref: parseReadOn(readOn),
+            cause: LEGACY_CAUSES[cause] || cause,
+            predictedOn: predictedOn,
+            ref: parsePredictedOn(predictedOn),
         });
     });
     nodes.sort(function (a, b) { return (isFinite(b.px) ? b.px : Infinity) - (isFinite(a.px) ? a.px : Infinity) || 0; });
@@ -135,8 +151,9 @@ function normalizeRow(r) {
         name: typeof r.name === 'string' ? r.name : null,
         medianPx: num(r.median_px),
         maxPx: maxPx,
-        barPx: num(r.bar_px),
-        misread: typeof r.misread === 'boolean' ? r.misread : (nodes.length > 0 || !isFinite(maxPx)),
+        errorThresholdPx: num('error_threshold_px' in r ? r.error_threshold_px : r.bar_px),
+        hasErrors: typeof r.has_errors === 'boolean' ? r.has_errors
+            : typeof r.misread === 'boolean' ? r.misread : (nodes.length > 0 || !isFinite(maxPx)),
         nodes: nodes,
     };
 }
@@ -153,7 +170,7 @@ export function parseModelCheck(text) {
     try { data = JSON.parse(jsonWithoutNaN(String(text))); }
     catch (e) { throw new Error('This is not a JSON file (' + e.message + ')'); }
     if (data && !Array.isArray(data) && Array.isArray(data.rows)) data = data.rows;
-    if (!Array.isArray(data)) throw new Error('This is not a model check: scan.json is a list of rows, one per hand-labelled animal');
+    if (!Array.isArray(data)) throw new Error('This is not a prediction error report: scan.json is a list of rows, one per hand-labelled animal');
     var rows = [], skipped = 0;
     data.forEach(function (r) { var n = normalizeRow(r); if (n) rows.push(n); else skipped++; });
     if (!rows.length) throw new Error('No rows with a video, frame and animal in this file');
@@ -165,7 +182,7 @@ export function rowKey(row) {
     return row.videoIndex + '|' + row.video + '|' + row.camera + '|' + row.frame + '|' + row.animal;
 }
 
-/** The scan camera a row was read on. */
+/** The scan camera a row was predicted on. */
 export function scanCameraKey(row) {
     return row.videoIndex + '|' + row.video + '|' + row.camera;
 }
@@ -232,11 +249,11 @@ export function matchScanCameras(scanCams, projectCams) {
             return;
         }
         // One camera of that name. If the project knows its video and it is
-        // another distinctive file, the check may have read another recording.
+        // another distinctive file, the report may be of another recording.
         var known = (byCam[0].videos || []).filter(function (n) { return n && !GENERIC_VIDEO_NAME.test(n); });
         if (distinctive && known.length) {
             out.set(s.key, { status: 'ambiguous', cam: null, candidates: byCam, how: 'camera',
-                reason: s.camera + "'s video in the project is " + known[0] + ', the check read ' + s.video });
+                reason: s.camera + "'s video in the project is " + known[0] + ', the report has ' + s.video });
             return;
         }
         out.set(s.key, { status: 'matched', cam: byCam[0], candidates: byCam, how: 'camera', reason: '' });
@@ -244,28 +261,28 @@ export function matchScanCameras(scanCams, projectCams) {
     return out;
 }
 
-/** Every cause a row's misread nodes show; `not_detected` for an animal never found. */
+/** Every cause a row's node errors show; `missed_detection` when no instance was predicted. */
 export function rowCauses(row) {
     var s = new Set();
-    if (!isFinite(row.maxPx)) s.add('not_detected');
+    if (!isFinite(row.maxPx)) s.add('missed_detection');
     row.nodes.forEach(function (n) { s.add(n.cause); });
     return s;
 }
 
-/** The worst error, for sorting: an animal never detected is the worst. */
+/** The worst error, for sorting: a missed detection is the worst. */
 export function worstPx(row) {
     return isFinite(row.maxPx) ? row.maxPx : Infinity;
 }
 
 /**
- * The misread rows to list, filtered and sorted worst first (ties: camera, frame, animal).
+ * The rows with prediction errors to list, filtered and sorted worst first (ties: camera, frame, animal).
  * @param {Object[]} rows
  * @param {{split?: string, cause?: string}} [filter] - 'all' or missing = no filter
  */
 export function reviewEntries(rows, filter) {
     var f = filter || {};
     return rows.filter(function (r) {
-        if (!r.misread) return false;
+        if (!r.hasErrors) return false;
         if (f.split && f.split !== 'all' && r.split !== f.split) return false;
         if (f.cause && f.cause !== 'all' && !rowCauses(r).has(f.cause)) return false;
         return true;
@@ -281,23 +298,23 @@ export function formatPx(px) {
 }
 
 /**
- * One misread node in words: "Ear_L read on animal 2's Ear_L".
+ * One node error in words: "Ear_L predicted on animal 2's Ear_L".
  * @param {Object} n - a row's `nodes` entry
  * @param {(b: number) => ?string} [animalName] - a name for animal b (e.g. its
  *   identity in the project), shown after the sweep's index
  */
 export function describeNode(n, animalName) {
     var ref = n.ref;
-    if (n.cause === 'not_read') return n.node + ' not read';
-    if (n.cause === 'imprecise') return n.node + ' read near its own label, just past the bar';
-    if (!ref) return n.node + ' read on ' + (n.readOn || 'the background');
-    if (ref.own) return n.node + ' read on its own ' + ref.node;
+    if (n.cause === 'not_predicted') return n.node + ' not predicted';
+    if (n.cause === 'localization') return n.node + ' predicted near its own label, just over the error threshold';
+    if (!ref) return n.node + ' predicted on ' + (n.predictedOn || 'the background');
+    if (ref.own) return n.node + ' predicted on its own ' + ref.node;
     var nm = animalName ? animalName(ref.animal) : null;
-    return n.node + ' read on animal ' + ref.animal + (nm ? ' (' + nm + ')' : '') + "'s " + ref.node;
+    return n.node + ' predicted on animal ' + ref.animal + (nm ? ' (' + nm + ')' : '') + "'s " + ref.node;
 }
 
 /**
- * The checks one row's misread nodes allow: each node must be labelled on the
+ * The checks one row's node errors allow: each node must be labelled on the
  * animal, a named node on the animal it names, and the two labels must be
  * between `px - d` and `px + d` apart (`dist` checks).
  */
@@ -308,7 +325,7 @@ export function rowConstraints(row) {
         var ref = n.ref;
         if (!ref || !isFinite(n.px) || !isFinite(ref.px)) return;
         var b = ref.own ? row.animal : ref.animal;
-        if (b === row.animal && ref.node === n.node) return;          // read on its own label: no distance
+        if (b === row.animal && ref.node === n.node) return;          // predicted on its own label: no distance
         out.push({ a: b, k: ref.node });
         out.push({ a: row.animal, k: n.node, b: b, j: ref.node,
             lo: Math.max(0, n.px - ref.px) - DISTANCE_TOLERANCE, hi: n.px + ref.px + DISTANCE_TOLERANCE });
@@ -336,15 +353,15 @@ function passes(c, map, instances) {
 }
 
 /**
- * Match each misread row of ONE camera-frame to an instance.
+ * Match each row with prediction errors of ONE camera-frame to an instance.
  *
- * @param {Object[]} frameRows - every scan row of the camera-frame (misread or
+ * @param {Object[]} frameRows - every scan row of the camera-frame (with errors or
  *   not: their count is how many hand-labelled animals the sweep saw there)
  * @param {Array<{points: Object<string, number[]>}>} instances - the project's
  *   hand-labelled instances of that camera-frame, in file order as far as the
  *   project knows it; `points[nodeName] = [x, y]` for each labelled node
  * @returns {Map<number, {index, status, reason, checks}>} by `animal`, for the
- *   misread rows: `index` into `instances` or -1; `status` 'verified' (file order,
+ *   rows with errors: `index` into `instances` or -1; `status` 'verified' (file order,
  *   node positions agree), 'order' (file order; the row gives no distance to
  *   check), 'positions' (the only instance whose nodes fit, not file order's), or
  *   'unmatched'; `checks` = how many distances were checked.
@@ -362,7 +379,7 @@ export function matchAnimals(frameRows, instances) {
     var counted = frameRows.reduce(function (m, r) { return Math.max(m, r.animal + 1); }, frameRows.length);
     var M = instances.length;
     frameRows.forEach(function (row) {
-        if (!row.misread) return;
+        if (!row.hasErrors) return;
         var cons = rowConstraints(row);
         var dists = cons.filter(function (c) { return c.b != null; }).length;
         var res = { index: -1, status: 'unmatched', reason: '', checks: dists };
@@ -437,7 +454,7 @@ export var MODEL_CHECK_MIN_FRAME_PX = 240;
 
 /**
  * The region to zoom to for a located entry: the animal and the animals its
- * nodes were read on, with a margin of 60% of the larger animal side, at least
+ * nodes were predicted on, with a margin of 60% of the larger animal side, at least
  * MODEL_CHECK_MIN_FRAME_PX square, centred on them; null without a box.
  */
 export function frameRegion(boxes) {

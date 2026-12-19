@@ -1,8 +1,8 @@
 /**
  * _real-model-check.mjs — investigation tool, not an assertion: load a real
- * project .slp (no video) and a real model check (scan.json) the way the Model
- * Check tab does, and print how its rows matched: cameras, then each misread
- * animal's instance (verified / file order / by positions / not matched, and why).
+ * project .slp (no video) and a real prediction error report (scan.json) the
+ * way the Prediction Errors tab does, and print how its rows matched: cameras,
+ * then each animal with prediction errors: its instance (verified / file order / by positions / not matched, and why).
  *
  * Run:
  *   SLP=/path/labels.slp SCAN=/path/scan.json node tests/e2e/_real-model-check.mjs
