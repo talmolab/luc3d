@@ -1837,8 +1837,12 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
     - **A pose with no raw track** (per-camera predictions made without a
       tracker, luc3d #623) has no `frameIdentityMap` key, so `remapInstance`
       takes its identity from its group (`instanceToIdentity`); on a lazy
-      session its store row gets the same through `rowClaim`. Without this,
-      Propagate IDs → Tracks left every such pose trackless. Guarded by the
+      session its store row gets the same through `rowClaim`. And since Track
+      All writes no map entry for it, `identityTrackPlan()` also counts a
+      group's identity wherever that identity decides a member's track (no raw
+      track, or no usable map entry; map first, as everywhere). Without this,
+      Propagate IDs → Tracks left every such pose trackless, or made no track
+      at all. Guarded by the
       `poses with no raw track` block in `tests/test-pose-data.js`, the
       trackless case in `tests/test-lazy-reopen.js` and section 10 of
       `tests/test-cli-track.mjs`.

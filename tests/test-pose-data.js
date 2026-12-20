@@ -834,6 +834,27 @@
             assertEqual(session.getFrameIdentityValue(7, 'cam0', tA), idA.id, "the identity map keys Alice under her new track");
             assertEqual(session.getFrameIdentityValue(7, 'cam1', tB), idB.id, "the identity map keys Bob under his new track");
         });
+
+        it('identityTrackPlan: a group identity counts only where it decides a member\'s track', function () {
+            const session = buildSession();
+            const idA = session.addIdentity('Alice');
+            const idStale = session.addIdentity('Stale');
+            // A tracked group whose stale identity the per-frame map overrides on
+            // every member (a single-view switch rewrites only the map): no track for it.
+            const a0 = new Instance([[0, 0]], 0, 'predicted', 0.9);
+            const a1 = new Instance([[1, 0]], 0, 'predicted', 0.9);
+            const fg = new FrameGroup(3);
+            fg.addInstance('cam0', a0); fg.addInstance('cam1', a1);
+            session.frameGroups.set(3, fg);
+            const g = new InstanceGroup(1, idStale.id); g.instances.set('cam0', a0); g.instances.set('cam1', a1);
+            session.instanceGroups.set(3, [g]);
+            session.setFrameIdentity(3, 'cam0', 0, idA.id);
+            session.setFrameIdentity(3, 'cam1', 0, idA.id);
+            assertDeepEqual(session.identityTrackPlan().names, ['Alice'], 'the overridden group identity makes no track');
+            // Once one member has no usable entry, the group decides it: its identity is used.
+            session.setFrameIdentity(3, 'cam1', 0, -1);
+            assertDeepEqual(session.identityTrackPlan().names, ['Alice', 'Stale'], 'the group identity decides the marked member');
+        });
     });
 
     describe('Session.propagateIdentitiesToTracks — whole-project correctness under lazy eviction', function () {
