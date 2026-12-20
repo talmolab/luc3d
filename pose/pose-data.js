@@ -2496,6 +2496,12 @@ export class Session {
                 if (id != null && id >= 0 && idToTrackIdx.has(id)) ni = idToTrackIdx.get(id);
                 // No identity (including explicit "no identity") → trackless
                 // (null). No dedicated "No ID" track is created.
+            } else if (instanceToIdentity.has(inst)) {
+                // A pose with no raw track (per-camera predictions made without
+                // a tracker, luc3d #623) has no frameIdentityMap key at all:
+                // its group is the only place its identity is.
+                var gid = instanceToIdentity.get(inst);
+                if (idToTrackIdx.has(gid)) ni = idToTrackIdx.get(gid);
             }
             if (inst.trackIdx !== ni) { inst.trackIdx = ni; changed++; }
         }

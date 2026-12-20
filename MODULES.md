@@ -1834,6 +1834,14 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
       `swapIdentitiesForwardInCamera` rewrites ONLY the map — group-first would
       resurrect the stale group identity and put the SAME ID on both animals on
       the switch frame.
+    - **A pose with no raw track** (per-camera predictions made without a
+      tracker, luc3d #623) has no `frameIdentityMap` key, so `remapInstance`
+      takes its identity from its group (`instanceToIdentity`); on a lazy
+      session its store row gets the same through `rowClaim`. Without this,
+      Propagate IDs → Tracks left every such pose trackless. Guarded by the
+      `poses with no raw track` block in `tests/test-pose-data.js`, the
+      trackless case in `tests/test-lazy-reopen.js` and section 10 of
+      `tests/test-cli-track.mjs`.
     - **`remapInstance` runs once per instance** (a `remapped` Set): an object
       shared by the step-3 and step-3b walks must not be remapped twice, since
       the second pass would look its rewritten `trackIdx` up in the old map and
@@ -2475,7 +2483,10 @@ the windowed path hands `onProgress` to `sweepLazyFrameWindows`.
 `commitTrackedFrame` persists, per frame, one `InstanceGroup` per live target
 (with `identityId` + `points3d`), maps each target's stable trackId to a session
 `Identity`, writes `setFrameIdentity`, and promotes unlinked members into the
-linked pool.
+linked pool. A member with no raw track (`trackIdx` null) gets no
+`setFrameIdentity` and no collision check: it has no (frame, camera, track) key,
+and two such poses on one camera are not a raw-track collision (luc3d #623;
+`tests/test-tracker-collision-guard.mjs`).
 
 **The group's 3D comes from its members only** (`membersPoints3d`,
 `pose/cross-view-tracker.js`). The members are the target's detections from THIS

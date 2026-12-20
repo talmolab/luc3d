@@ -217,6 +217,11 @@ export function commitTrackedFrame(session, trk, frameIdx, trackToIdentity, iden
                 fg.addInstance(camName, inst);          // promote into the linked pool
                 fg.removeUnlinkedById(det.unlinkedId);
             }
+            // A pose with no raw track (per-camera predictions made without a
+            // tracker) has no (frame, camera, track) key: nothing to write, and
+            // two such poses are not a collision (luc3d #623). Its group holds
+            // its identity.
+            if (inst.trackIdx == null || inst.trackIdx < 0) continue;
             var collisionKey = camName + ':' + inst.trackIdx;
             var priorIdentity = writtenThisFrame.get(collisionKey);
             if (priorIdentity != null && priorIdentity !== identityId) {
