@@ -23,6 +23,8 @@
  *  9. --ids-to-tracks (Tracks > Propagate IDs -> Tracks): one track per
  *     identity, every grouped pose on its identity's track, ungrouped poses
  *     trackless, and nothing else in the file changes.
+ * 10. the same on per-camera files whose poses have no track (sleap-nn predict
+ *     without --tracking, luc3d #623), with no [commitTrackedFrame] warning.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -224,6 +226,46 @@ try {
     check(r.status === 0 && /^tracks track_0,track_1,track_2$/m.test((await digestSlp(path.join(tmp, 't2.slp'))).text),
         'with --no-triangulate too (straight after Track All)');
     check(/--ids-to-tracks/.test(run(['--help']).stdout), '--help lists it');
+
+    console.log('-- 10. --ids-to-tracks on per-camera files with no tracks (luc3d #623) --');
+    // sleap-nn's `predict` without `--tracking`: no pose has a track. Track All still
+    // gives the groups identities; Propagate IDs -> Tracks must put every grouped pose
+    // on its identity's track, and Track All must not read "no track" as one shared track.
+    const tlDir = path.join(tmp, 'rec-trackless');
+    const tlScene = await writeCliScene(tlDir, { frames: 400, trackless: true });
+    const tlCams = tlScene.cameras.map(c => path.join(tlDir, c, c + '.predictions.slp'));
+    r = run(['--slp', ...tlCams, '--calibration', path.join(tlDir, 'calibration.toml'), '--num-animals', '3',
+        '--ids-to-tracks', '--out', path.join(tmp, 'tl.slp')]);
+    check(r.status === 0, 'exit 0', r.stderr.slice(-400));
+    check(/Track All: 3 identities/.test(r.stderr), 'Track All finds 3 identities');
+    check(!/\[commitTrackedFrame\]/.test(r.stderr), 'no [commitTrackedFrame] warning: two trackless poses share no track',
+        (r.stderr.match(/^.*\[commitTrackedFrame\].*$/m) || [''])[0].slice(0, 300));
+    const tlChanged = /Propagate IDs -> Tracks: 3 tracks \(track_0, track_1, track_2\), ([\d,]+) poses changed track/.exec(r.stderr);
+    check(tlChanged && Number(tlChanged[1].replace(/,/g, '')) > 0, 'poses moved onto the identities\' tracks: ' +
+        ((r.stderr.match(/Propagate IDs.*$/m) || [''])[0]));
+    const tl = await digestSlp(path.join(tmp, 'tl.slp'));
+    check(/^tracks track_0,track_1,track_2$/m.test(tl.text), 'the saved track list is one track per identity');
+    const tlIdTrack = new Map();
+    let tlGroups = 0, tlBad = 0, tlUngroupedWithTrack = 0;
+    for (const line of tl.text.split('\n')) {
+        const g = /^ {2}G (\S+) \S+ \{(.*)\} /.exec(line);
+        if (g) {
+            tlGroups++;
+            const tr = new Set(tracksIn(g[2]));
+            const only = tr.size === 1 ? [...tr][0] : null;
+            if (only == null || only === 'null') { tlBad++; continue; }
+            if (!tlIdTrack.has(g[1])) tlIdTrack.set(g[1], new Set());
+            tlIdTrack.get(g[1]).add(only);
+        }
+        const u = /^ {2}U (.*)$/.exec(line);
+        if (u && u[1]) for (const tr of tracksIn(u[1])) if (tr !== 'null') tlUngroupedWithTrack++;
+    }
+    const tlPairs = [...tlIdTrack].map(([id, s]) => id + '->' + [...s].join('|')).sort();
+    check(tlGroups > 0 && tlBad === 0, 'every grouped pose is saved on its group\'s track (' + tlGroups + ' groups, ' +
+        tlBad + ' mixed or trackless)');
+    check(tlPairs.length === 3 && [...tlIdTrack.values()].every(s => s.size === 1) && new Set(tlPairs.map(p => p.split('->')[1])).size === 3,
+        'each identity has its own track in every frame: ' + tlPairs.join(', '));
+    check(tlUngroupedWithTrack === 0, 'poses in no group stay trackless');
 } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
 }
