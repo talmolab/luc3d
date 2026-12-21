@@ -148,6 +148,30 @@ group('commitTrackedFrame — no collision, unchanged behavior');
     eq(session.getFrameIdentityValue(0, 'cam2', 4), idT2, 'target2 cam2 entry correct');
 }
 
+group('commitTrackedFrame — poses with no raw track (luc3d #623)');
+{
+    // sleap-nn's `predict` without `--tracking` writes per-camera poses with NO
+    // track. Two animals on one camera then both have trackIdx null, which is no
+    // shared per-camera key: no collision to report, and no frameIdentityMap entry
+    // to write (there is no (frame, camera, track) key for such a pose).
+    const session = buildSession();
+    const target1 = { trackId: 'T1', detsByCam: new Map([['cam0', fakeDet(0, null)], ['cam1', fakeDet(0, null)]]) };
+    const target2 = { trackId: 'T2', detsByCam: new Map([['cam0', fakeDet(0, null)], ['cam2', fakeDet(0, null)]]) };
+    const trk = { targets: [target1, target2] };
+    const trackToIdentity = new Map();
+    const warned = [], origWarn = console.warn;
+    console.warn = function () { warned.push(Array.prototype.join.call(arguments, ' ')); };
+    try { commitTrackedFrame(session, trk, 0, trackToIdentity); } finally { console.warn = origWarn; }
+
+    eq(warned.filter(w => w.indexOf('[commitTrackedFrame]') >= 0).length, 0,
+        'no [commitTrackedFrame] collision warning for two trackless poses on one camera');
+    eq(session.frameIdentityMap.size, 0, 'no frameIdentityMap entry is written under a null track');
+    const groups = session.instanceGroups.get(0) || [];
+    eq(groups.length, 2, 'both groups were created');
+    ok(groups[0].identityId != null && groups[1].identityId != null && groups[0].identityId !== groups[1].identityId,
+        'each group has its own identity');
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) {
     console.error('\nFailures:');

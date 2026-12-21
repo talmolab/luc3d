@@ -2234,8 +2234,9 @@ export class Session {
     /**
      * The tracks that "Propagate IDs → Tracks" would make: one per identity
      * assigned anywhere in the project, in identities-array order so the indices
-     * are stable. Reads `frameIdentityMap`, which is whole-project and never
-     * evicted. The SLP exporters use the same plan, so an export writes the same
+     * are stable. Reads `frameIdentityMap` and `instanceGroups`, both
+     * whole-project and never evicted (a group counts where its identity
+     * decides a member's track: no raw track, or no usable map entry). The SLP exporters use the same plan, so an export writes the same
      * tracks whether or not the command was run. Changes nothing.
      *
      * @returns {{names: string[], idToTrackIdx: Map<number, number>}} `names` is
@@ -2245,6 +2246,26 @@ export class Session {
         var usedSet = new Set();
         for (var idVal of this.frameIdentityMap.values()) {
             if (idVal != null && idVal >= 0) usedSet.add(idVal);
+        }
+        // A group's identity is also used wherever it is what decides a
+        // member's track: the member has no raw track (per-camera predictions
+        // made without a tracker, which Track All writes no map entry for,
+        // luc3d #623), or the map has no usable entry for it (absent, or the
+        // -1 collision marker). Same precedence as `remapInstance` and
+        // `getGroupColor`: the map first, the group as the fallback, so a
+        // group identity the map overrides on every member adds no track.
+        for (var [frameIdxU, groupsU] of this.instanceGroups) {
+            for (var gu = 0; gu < groupsU.length; gu++) {
+                var gid = groupsU[gu].identityId;
+                if (gid == null || gid < 0 || usedSet.has(gid)) continue;
+                for (var [camU, instU] of groupsU[gu].instances) {
+                    var trkU = instU ? instU.trackIdx : null;
+                    if (trkU == null || trkU < 0 || this.getIdentityIdForTrack(camU, trkU, frameIdxU) == null) {
+                        usedSet.add(gid);
+                        break;
+                    }
+                }
+            }
         }
         var names = [];
         var idToTrackIdx = new Map();
@@ -2496,6 +2517,12 @@ export class Session {
                 if (id != null && id >= 0 && idToTrackIdx.has(id)) ni = idToTrackIdx.get(id);
                 // No identity (including explicit "no identity") → trackless
                 // (null). No dedicated "No ID" track is created.
+            } else if (instanceToIdentity.has(inst)) {
+                // A pose with no raw track (per-camera predictions made without
+                // a tracker, luc3d #623) has no frameIdentityMap key at all:
+                // its group is the only place its identity is.
+                var gid = instanceToIdentity.get(inst);
+                if (idToTrackIdx.has(gid)) ni = idToTrackIdx.get(gid);
             }
             if (inst.trackIdx !== ni) { inst.trackIdx = ni; changed++; }
         }
