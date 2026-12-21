@@ -18,7 +18,8 @@
  * opts: `frames` (600), `seed` (7), `sizeSkeleton` (false): a skeleton named
  * with the body-size check's nodes (pose/id-switch-check.js SIZE_BONES) instead
  * of the demo mouse's, so Track All's ID-switch check by body size can run.
- * Without it the output is unchanged.
+ * Without it the output is unchanged. `trackless` (false): no pose has a track
+ * and the files list none, as sleap-nn's `predict` writes without `--tracking`.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -104,7 +105,7 @@ export async function writeCliScene(dir, opts) {
         // This camera's own track numbering: its first-seen order of the scene's ids.
         const order = [];
         for (let f = 0; f < N; f++) for (const d of obs[f].get(cam.name)) if (order.indexOf(d.track) < 0) order.push(d.track);
-        const tracks = order.map((_, i) => new SIO.Track('track_' + i));
+        const tracks = opts.trackless ? [] : order.map((_, i) => new SIO.Track('track_' + i));
         const video = new SIO.Video({ filename: cam.name + '.mp4', backendMetadata: { type: 'MediaVideo', shape: [21, 1024, 1280, 3] }, openBackend: false });
         video.shape = [21, 1024, 1280, 3];
         const lfs = [];
@@ -113,7 +114,7 @@ export async function writeCliScene(dir, opts) {
             if (!list.length) continue;
             const insts = list.map(d => new SIO.PredictedInstance({
                 points: d.pts.map(p => p ? [p[0], p[1], p[2]] : [NaN, NaN, NaN]),
-                skeleton: sioSkel, track: tracks[order.indexOf(d.track)], score: d.score,
+                skeleton: sioSkel, track: opts.trackless ? null : tracks[order.indexOf(d.track)], score: d.score,
             }));
             lfs.push(new SIO.LabeledFrame({ video, frameIdx: f, instances: insts }));
         }

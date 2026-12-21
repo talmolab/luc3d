@@ -20,10 +20,10 @@
  *             pose/detection-filter-stats.js, ui/settings.js
  */
 
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=e46258d3b65c';
-import { InstanceGroup, pooledPoints3d } from './pose-data.js?v=e46258d3b65c';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=e46258d3b65c';
-import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js?v=e46258d3b65c';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=9ebcf3f92dbb';
+import { InstanceGroup, pooledPoints3d } from './pose-data.js?v=9ebcf3f92dbb';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=9ebcf3f92dbb';
+import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js?v=9ebcf3f92dbb';
 
 // User-editable tracking thresholds for the current run (Tracking Wizard),
 // snapshotted at the start of a run. null ⇒ read live defaults.
@@ -217,6 +217,11 @@ export function commitTrackedFrame(session, trk, frameIdx, trackToIdentity, iden
                 fg.addInstance(camName, inst);          // promote into the linked pool
                 fg.removeUnlinkedById(det.unlinkedId);
             }
+            // A pose with no raw track (per-camera predictions made without a
+            // tracker) has no (frame, camera, track) key: nothing to write, and
+            // two such poses are not a collision (luc3d #623). Its group holds
+            // its identity.
+            if (inst.trackIdx == null || inst.trackIdx < 0) continue;
             var collisionKey = camName + ':' + inst.trackIdx;
             var priorIdentity = writtenThisFrame.get(collisionKey);
             if (priorIdentity != null && priorIdentity !== identityId) {

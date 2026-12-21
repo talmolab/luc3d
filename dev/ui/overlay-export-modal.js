@@ -24,24 +24,24 @@
 
 // Pinned to 6.6.1 — keep in sync with the dockview.css pin in index.html and the
 // import in ui/sessions-panes.js (see CLAUDE.md › Dependencies).
-import { noteProgress } from './progress-delta.js?v=e46258d3b65c';
+import { noteProgress } from './progress-delta.js?v=9ebcf3f92dbb';
 import { DockviewComponent, themeDark } from 'https://cdn.jsdelivr.net/npm/dockview-core@6.6.1/+esm';
 
-import { state, videoController, getActiveSession } from './app-state.js?v=e46258d3b65c';
-import { Viewport3D } from './viewport3d.js?v=e46258d3b65c';
-import { applyShownFrames } from './view-frame-3d.js?v=e46258d3b65c';
+import { state, videoController, getActiveSession } from './app-state.js?v=9ebcf3f92dbb';
+import { Viewport3D } from './viewport3d.js?v=9ebcf3f92dbb';
+import { applyShownFrames } from './view-frame-3d.js?v=9ebcf3f92dbb';
 import {
     drawFrameOverlays, drawLegend, drawViewNameLabel, getTrackColor, getGroupColor,
     TRAIL_SHADES, DEFAULT_TRAIL_SHADE, trailShadeFor,
-} from './overlays.js?v=e46258d3b65c';
-import { getVisibilitySettings, fillLazyReprojections } from './rendering.js?v=e46258d3b65c';
+} from './overlays.js?v=9ebcf3f92dbb';
+import { getVisibilitySettings, fillLazyReprojections } from './rendering.js?v=9ebcf3f92dbb';
 import {
     getInstanceGroupsForFrame,
     ensureLazyFrameData,
     ensureLazyTrailWindow,
     sessionHasCalibration,
-} from '../pose/triangulation.js?v=e46258d3b65c';
-import { setStatus } from '../import-export/save-load.js?v=e46258d3b65c';
+} from '../pose/triangulation.js?v=9ebcf3f92dbb';
+import { setStatus } from '../import-export/save-load.js?v=9ebcf3f92dbb';
 
 import {
     TILE_3D, RES_PRESETS, RES_CUSTOM, MAX_OUT_DIM,
@@ -51,16 +51,16 @@ import {
     defaultOverlayExportSettings, applyStoredSettings, saveOverlayExportSettings,
     overlayOptionsFrom, seedLayoutPlan,
     distributeAxisSizes, SASH_SHARE_FAR,
-} from './overlay-export-layout.js?v=e46258d3b65c';
-import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=e46258d3b65c';
-import { fileSystemAccessHint } from './browser-hints.js?v=e46258d3b65c';
+} from './overlay-export-layout.js?v=9ebcf3f92dbb';
+import { createMp4Writer, videoEncodingAvailable } from './video-encode.js?v=9ebcf3f92dbb';
+import { fileSystemAccessHint } from './browser-hints.js?v=9ebcf3f92dbb';
 // The main window's per-camera display settings. `ui/video-filters.js` imports NO
 // project modules, so this adds no cycle — and going through the SAME
 // `buildVideoFilter` the live canvases use is what stops the export drifting from
 // what the user sees (`applyVideoFilters` in ui/sessions-panes.js).
 import {
     buildVideoFilter, getSessionBrightness, getSessionContrast, getSessionRotation,
-} from './video-filters.js?v=e46258d3b65c';
+} from './video-filters.js?v=9ebcf3f92dbb';
 
 // Re-exported so callers/tests have one import site for the feature.
 export { TILE_3D };
