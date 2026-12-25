@@ -33,7 +33,7 @@ const FIX = path.join(__dirname, 'fixtures', 'campy-align');
 let passed = 0, failed = 0;
 const check = (ok, msg) => { console.log((ok ? '  ✓ ' : '  ✗ ') + msg); if (ok) passed++; else failed++; };
 const same = (got, want, msg) => check(JSON.stringify(got) === JSON.stringify(want),
-    msg + (JSON.stringify(got) === JSON.stringify(want) ? '' : `\n      got  ${JSON.stringify(got)}\n      want ${JSON.stringify(want)}`));
+    msg + (JSON.stringify(got) === JSON.stringify(want) ? '' : ` — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`));
 
 /** A recording's files as a folder picker gives them (reversed: no order is promised). */
 function picked(name, keep = () => true) {
