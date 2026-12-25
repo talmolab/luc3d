@@ -15,7 +15,8 @@
  *  4. Delete, and a project left with none.
  *  5. Nothing may cost the save: a full storage, a copy that never finishes, and a browser
  *     without the storage each leave the file saved and say why no version was kept.
- *  6. The browser's room runs out with older versions there: the oldest makes way.
+ *  6. The browser's room runs out with older versions there: the oldest makes way. Room for
+ *     the copy but not for the save as well: the copy goes, and the save is done again.
  *  7. A project with no save target (opened as a folder): Chrome empties the picked file
  *     before the page hears of it, and its version is kept all the same. Another file picked,
  *     or a cancel, keeps nothing. A save that then fails says where the emptied file's
@@ -310,6 +311,37 @@ try {
     const refused = await third(single.usage + 1.5e6);
     check(/^Saved .*not kept: the browser has no room for it$/.test(refused.status), 'with only the newest there, the save goes through and says the browser has no room', refused.status);
     check(refused.list[0].versions.length === 1 && refused.list[0].versions[0].id === single.id && refused.stored.length === 1, 'the newest is kept, and no part of a copy is left', refused);
+
+    const both = await (async () => {
+        await setQuota(null);
+        const usage = await page.evaluate(async () => {   // two versions again, and the padded file
+            T.ruin(4); await T.save();
+            await window.__e.pad();
+            return { usage: (await navigator.storage.estimate()).usage, versions: (await T.list(window.__e.h))[0].versions, size: (await FileSystemFileHandle.prototype.getFile.call(window.__e.h)).size };
+        });
+        await setQuota(usage.usage + usage.size + 10000);   // the new file is 28 KB
+        const r = await page.evaluate(async (stored) => {
+            const h = window.__e.h, open = FileSystemFileHandle.prototype.createWritable;
+            const seen = { tries: 0 };
+            // Hold the save until the copy has claimed its room, as a real project's would be.
+            h.createWritable = async function () {
+                if (++seen.tries === 1) while ((await T.stored()).length <= stored) await new Promise((r) => setTimeout(r, 10));
+                await new Promise((r) => setTimeout(r, 100));
+                return open.call(h);
+            };
+            T.ruin(5);
+            const status = await T.save();
+            delete h.createWritable;
+            const { parseSlpViaSleapIO } = await import('/import-export/file-io.js');
+            const slp = await parseSlpViaSleapIO(await h.getFile(), () => {});
+            return { status, tries: seen.tries, x: slp.frames[0].instances[0].points[0][0], stored: await T.stored(), list: await T.list(h), dirty: __lucid.state.isDirty };
+        }, usage.versions.length);
+        await setQuota(null);
+        return { ...r, before: usage };
+    })();
+    check(both.x === 5 && !both.dirty && both.tries === 2, 'room for the copy but not for both: the save is done again without it', both);
+    check(/^Saved .*not kept: there was no room for both files$/.test(both.status), 'and says so', both.status);
+    check(both.stored.length === both.list[0].versions.length && both.list[0].versions[0].id === both.before.versions[0].id, 'the copy is cleared away, and the newest version is still there', both);
 
     console.log('7. No save target yet');
     const onDisk = path.join(tmp, 'folder.slp');

@@ -9,7 +9,8 @@
  *
  * A save must not fail or wait because of any of this. `startKeeping` returns at once and
  * never throws; the save asks `settle()` just before it replaces the file, which waits
- * `GRACE_MS` at most; and `commit()` returns the words for the status when nothing was kept.
+ * `GRACE_MS` at most; `commit()` returns the words for the status when nothing was kept; and
+ * a save that runs out of room has the copy `makeWay()` and tries again (`isRoomError`).
  *
  * No page code: the rules at the top run in Node (`tests/test-older-saves.mjs`).
  *
@@ -102,6 +103,11 @@ export function browserTooOld(userAgent) {
     return !!m && Number(m[1]) < OLDEST_CHROMIUM;
 }
 
+/** Whether a save failed for want of room, which the copy of the earlier version also takes. */
+export function isRoomError(err) {
+    return !!err && (err.name === 'QuotaExceededError' || /quota|no space|lack of room/i.test(err.message || ''));
+}
+
 /** Why a version was not kept, for the status after "Saved (… MB)". */
 export function notKeptNote(reason) {
     return '. The earlier version was not kept: ' + reason;
@@ -159,14 +165,16 @@ function exclusively(work) {
     return navigator.locks ? navigator.locks.request(DATABASE, work) : work();
 }
 
-async function folder() {
-    return (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create: true });
+async function folder(create = true) {
+    return (await navigator.storage.getDirectory()).getDirectoryHandle(DIRECTORY, { create });
 }
 
 const fileName = (id) => id + '.slp';
 
+/** @returns {Promise<boolean>} false while something still has it open (else `tidy` gets it later) */
 async function removeFile(id) {
-    try { await (await folder()).removeEntry(fileName(id)); } catch (err) { /* gone, or in use: swept later */ }
+    try { await (await folder(false)).removeEntry(fileName(id)); } catch (err) { return !!err && err.name === 'NotFoundError'; }
+    return true;
 }
 
 /** Take versions out of the index, then their files; a project with none left goes too. */
@@ -237,7 +245,7 @@ function whyNotCopied(answer) {
 export function startKeeping(getFile, handle, deps) {
     const { copy = copyInWorker, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = deps || {};
     const id = now() + '-' + Math.random().toString(16).slice(2, 10);
-    let file = null, running = null, stopped = false;
+    let file = null, running = null, stopped = false, tookRoom = false;
     // What came of it: `kept` (a copy to list), or `reason` (say so), or neither (nothing to keep).
     let outcome = null;
 
@@ -254,6 +262,7 @@ export function startKeeping(getFile, handle, deps) {
         if (handle && !roomFor(versions, project ? project.id : null, file.size)) return { reason: NO_ROOM_LIMIT };
         for (let attempt = 0; ; attempt++) {
             if (stopped) return {};
+            tookRoom = true;
             running = copy(file, id);
             const answer = await running.promise;
             if (answer.bytes === file.size) return { kept: true };
@@ -263,6 +272,11 @@ export function startKeeping(getFile, handle, deps) {
             await exclusively(() => dropVersions(drop.map((v) => v.id)));
         }
     })().catch((err) => ({ reason: (err && err.message) || String(err) }));
+
+    /** Clear the copy away. A stopped worker lets go of its file a moment later. */
+    async function removed() {
+        for (let i = 0; tookRoom && i < 20 && !(await removeFile(id)); i++) await sleep(100);
+    }
 
     const keeper = {
         /** After the save picker: is `picked` the file being copied, emptied by the picker? */
@@ -284,9 +298,20 @@ export function startKeeping(getFile, handle, deps) {
         abandon() {
             stopped = true;
             if (running) running.stop();
-            // The worker's hold on the file ends a moment after it does.
-            copying.then(() => removeFile(id));
-            sleep(1000).then(() => removeFile(id));
+            return removed();
+        },
+        /**
+         * The save ran out of room. Give up the copy, and as much again of the oldest
+         * versions: the work being saved counts for more.
+         * @returns {Promise<boolean>} whether that can have helped, and the save should try again
+         */
+        async makeWay() {
+            if (!tookRoom) return false;
+            await keeper.abandon();
+            const { versions } = await readIndex();
+            const drop = versionsToMakeRoom(versions, file.size, versions.reduce((s, v) => s + v.bytes, 0)) || [];
+            await exclusively(() => dropVersions(drop.map((v) => v.id)));
+            return true;
         },
         /**
          * The file is replaced: list the copy, and let go of what the rule no longer keeps.

@@ -19,7 +19,11 @@ self.onmessage = async (event) => {
     try {
         folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(directory, { create: true });
         access = await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
-        for (let at = 0; at < file.size;) {
+        // Claim the room first: without it, fail now, not after taking the last of what the
+        // save itself needs.
+        access.truncate(file.size);
+        let at = 0;
+        while (at < file.size) {
             reading = true;
             // Guarded: a file in a cloud-synced folder can read as zeros while it downloads.
             const bytes = await readBlobRange(file, at, Math.min(at + CHUNK_BYTES, file.size));
@@ -30,9 +34,8 @@ self.onmessage = async (event) => {
             at += written;
         }
         access.flush();
-        const bytes = access.getSize();
         access.close();
-        self.postMessage({ bytes });
+        self.postMessage({ bytes: at });
     } catch (err) {
         try { if (access) access.close(); } catch (e) { /* closed already */ }
         try { if (folder) await folder.removeEntry(name); } catch (e) { /* never made */ }

@@ -10,7 +10,7 @@
  *  6. The browsers it is not tried in: Chromium before 156 can crash on it.
  */
 import {
-    versionsToDrop, versionsToMakeRoom, versionLabel, notKeptNote, browserTooOld, KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, FILE_LIMIT,
+    versionsToDrop, versionsToMakeRoom, versionLabel, notKeptNote, browserTooOld, isRoomError, KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, FILE_LIMIT,
 } from '../import-export/older-saves.js';
 
 let passed = 0, failed = 0;
@@ -89,6 +89,8 @@ console.log('\n5. Names');
     check(plain(versionLabel(at(21, 17, 31), now)) === 'Mon, Dec 21, 5:31 PM', 'this year', versionLabel(at(21, 17, 31), now));
     check(plain(versionLabel(new Date(2025, 11, 24, 17, 31).getTime(), now)) === 'Wed, Dec 24, 2025, 5:31 PM', 'another year');
     check(plain(versionLabel(new Date(2026, 11, 31, 20).getTime(), new Date(2027, 0, 1, 8).getTime())) === 'Yesterday, 8:00 PM', 'yesterday over New Year');
+    check(isRoomError(new DOMException('x', 'QuotaExceededError')) && isRoomError(new Error('could not write the temporary copy of the file, perhaps for lack of room (wrote 0)')), 'a save without room is told apart');
+    check(!isRoomError(new Error('the file has moved')) && !isRoomError(new DOMException('x', 'NotAllowedError')) && !isRoomError(null), 'from one that failed otherwise');
     check(/^\. The earlier version was not kept: x$/.test(notKeptNote('x')), 'the status note follows "Saved (… MB)"');
 }
 

@@ -65,7 +65,7 @@ import { fileSystemAccessHint } from '../ui/browser-hints.js';
 import { readImagesFromSavedFile } from './slp-import.js';
 import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js';
 import { saveStartFolder } from '../loading/recording-folder.js';
-import { startKeeping } from './older-saves.js';
+import { startKeeping, isRoomError, notKeptNote } from './older-saves.js';
 import { setPageDirty, setPageProject } from '../ui/page-title.js';
 
 /**
@@ -1471,6 +1471,12 @@ async function writeProjectToHandle(handle, title, opts) {
                 '. The save dialog had already emptied ' + handle.name + '; what it held is in File ▸ Older Saves…';
         } else if (older) {
             older.abandon();   // the file is still there itself
+            // The copy may have taken the room the save needed: once more, without it.
+            if (isRoomError(err) && await older.makeWay().catch(function () { return false; })) {
+                var again = await writeProjectToHandle(handle, title, Object.assign({}, opts, { keepOlder: false }));
+                again.olderNote = notKeptNote('there was no room for both files');
+                return again;
+            }
         }
         throw err;
     }
