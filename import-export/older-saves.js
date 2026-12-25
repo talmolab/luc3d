@@ -67,7 +67,8 @@ export function versionsToDrop(versions) {
 
 /**
  * Which versions go, oldest first, so that `need` more bytes fit under `limit`. A project's
- * newest never goes. Null when that is not enough.
+ * newest never goes, so all that may go can still be too little.
+ * @returns {{drop: Array<Object>, enough: boolean}}
  */
 export function versionsToMakeRoom(versions, need, limit) {
     const newest = new Map();
@@ -75,7 +76,7 @@ export function versionsToMakeRoom(versions, need, limit) {
         const n = newest.get(v.projectId);
         if (!n || v.keptAt > n.keptAt) newest.set(v.projectId, v);
     }
-    let over = versions.reduce((sum, v) => sum + v.bytes, 0) + need - limit;
+    let over = totalBytes(versions) + need - limit;
     const drop = [];
     for (const v of [...versions].sort((a, b) => a.savedAt - b.savedAt || a.keptAt - b.keptAt)) {
         if (over <= 0) break;
@@ -83,7 +84,11 @@ export function versionsToMakeRoom(versions, need, limit) {
         drop.push(v);
         over -= v.bytes;
     }
-    return over > 0 ? null : drop;
+    return { drop, enough: over <= 0 };
+}
+
+function totalBytes(versions) {
+    return versions.reduce((sum, v) => sum + v.bytes, 0);
 }
 
 /** "Today, 9:02 AM", "Yesterday, 5:31 PM", "Mon, Dec 21, 5:31 PM"; with the year when it is another. */
@@ -267,9 +272,9 @@ export function startKeeping(getFile, handle, deps) {
             const answer = await running.promise;
             if (answer.bytes === file.size) return { kept: true };
             // The browser's own limit, which it does not tell: make the room this copy needs, once.
-            const drop = answer.full && attempt === 0 ? versionsToMakeRoom(versions, file.size, versions.reduce((s, v) => s + v.bytes, 0)) : null;
-            if (!drop || drop.length === 0) return { reason: whyNotCopied(answer) };
-            await exclusively(() => dropVersions(drop.map((v) => v.id)));
+            const room = versionsToMakeRoom(versions, file.size, totalBytes(versions));
+            if (!answer.full || attempt > 0 || !room.enough) return { reason: whyNotCopied(answer) };
+            await exclusively(() => dropVersions(room.drop.map((v) => v.id)));
         }
     })().catch((err) => ({ reason: (err && err.message) || String(err) }));
 
@@ -309,7 +314,7 @@ export function startKeeping(getFile, handle, deps) {
             if (!tookRoom) return false;
             await keeper.abandon();
             const { versions } = await readIndex();
-            const drop = versionsToMakeRoom(versions, file.size, versions.reduce((s, v) => s + v.bytes, 0)) || [];
+            const { drop } = versionsToMakeRoom(versions, file.size, totalBytes(versions));
             await exclusively(() => dropVersions(drop.map((v) => v.id)));
             return true;
         },
@@ -338,7 +343,7 @@ export function startKeeping(getFile, handle, deps) {
 /** Whether a new version of `projectId` can fit, once every older one that may go has gone. */
 function roomFor(versions, projectId, bytes) {
     const others = versions.filter((v) => v.projectId !== projectId);
-    return versionsToMakeRoom(others, bytes, TOTAL_LIMIT) !== null;
+    return versionsToMakeRoom(others, bytes, TOTAL_LIMIT).enough;
 }
 
 async function listCopy(handle, copy) {
@@ -353,7 +358,7 @@ async function listCopy(handle, copy) {
     const mine = [...versions.filter((v) => v.projectId === project.id), version];
     const drop = versionsToDrop(mine);
     const left = [...versions, version].filter((v) => !drop.includes(v));
-    await dropVersions([...drop, ...versionsToMakeRoom(left, 0, TOTAL_LIMIT) || []].map((v) => v.id));
+    await dropVersions([...drop, ...versionsToMakeRoom(left, 0, TOTAL_LIMIT).drop].map((v) => v.id));
     // Ask the browser not to clear this when the disk is nearly full. Chrome decides without asking.
     if (navigator.storage.persist) navigator.storage.persist().catch(() => {});
     return '';
@@ -377,7 +382,7 @@ export async function listOlderSaves(openHandle) {
         versions: versions.filter((v) => v.projectId === p.id).sort((a, b) => b.savedAt - a.savedAt || b.keptAt - a.keptAt),
     }));
     list.sort((a, b) => b.open - a.open || b.versions[0].savedAt - a.versions[0].savedAt);
-    return { projects: list, bytes: versions.reduce((sum, v) => sum + v.bytes, 0) };
+    return { projects: list, bytes: totalBytes(versions) };
 }
 
 /** A kept version as a File called `name`, as the project's own file is. */

@@ -287,16 +287,15 @@ try {
         return { one, two, versions: (await T.list(h))[0].versions, usage: (await navigator.storage.estimate()).usage };
     });
     check(full.versions.length === 2 && full.versions.every((v) => v.bytes > 3e6), 'two large versions kept while there is room', full);
-    // Room for the next save's own files (3 MB of padding, twice for its swap file), not for a third copy.
-    const third = async (quota) => {
-        await page.evaluate(() => window.__e.pad());
+    // Room for the next save's own file (28 KB, and its swap file), not for another 3 MB copy.
+    const saveWithin = async (quota) => {
         await setQuota(quota);
         const r = await page.evaluate(async () => { T.ruin(3); const status = await T.save(); return { status, list: await T.list(window.__e.h), stored: await T.stored() }; });
         await setQuota(null);
         return r;
     };
     const base = await page.evaluate(async () => { await window.__e.pad(); return (await navigator.storage.estimate()).usage; });
-    const swapped = await third(base + 1.5e6);
+    const swapped = await saveWithin(base + 1.5e6);
     const ids = swapped.list[0].versions.map((v) => v.id);
     check(/^Saved \([\d.]+ MB\)$/.test(swapped.status), 'the third save goes through', swapped.status);
     check(ids.length === 2 && ids.includes(full.versions[0].id) && !ids.includes(full.versions[1].id), 'the oldest version made way for the new one', { ids, before: full.versions });
@@ -308,7 +307,7 @@ try {
         await window.__e.pad();
         return { id: l[0].id, usage: (await navigator.storage.estimate()).usage };
     });
-    const refused = await third(single.usage + 1.5e6);
+    const refused = await saveWithin(single.usage + 1.5e6);
     check(/^Saved .*not kept: the browser has no room for it$/.test(refused.status), 'with only the newest there, the save goes through and says the browser has no room', refused.status);
     check(refused.list[0].versions.length === 1 && refused.list[0].versions[0].id === single.id && refused.stored.length === 1, 'the newest is kept, and no part of a copy is left', refused);
 

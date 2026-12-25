@@ -71,11 +71,11 @@ console.log('\n4. Room');
     const b1 = version(at(2, 9), at(2, 10), { projectId: 'b', bytes: 200 });
     const b2 = version(at(3, 9), at(3, 10), { projectId: 'b', bytes: 100 });
     const all = [a2, b1, a1, b2];
-    check(eq(versionsToMakeRoom(all, 0, 1000), []), 'exactly full: nothing goes');
-    check(eq(versionsToMakeRoom(all, 1, 1000), [a1]), 'one byte over: the oldest goes');
-    check(eq(versionsToMakeRoom(all, 401, 1000), [a1, b1]), 'then the next oldest, in the other project');
-    check(eq(versionsToMakeRoom(all, 600, 1000), [a1, b1]), 'down to each project\'s newest');
-    check(versionsToMakeRoom(all, 601, 1000) === null, 'which never go: there is no room');
+    check(eq(versionsToMakeRoom(all, 0, 1000), { drop: [], enough: true }), 'exactly full: nothing goes');
+    check(eq(versionsToMakeRoom(all, 1, 1000), { drop: [a1], enough: true }), 'one byte over: the oldest goes');
+    check(eq(versionsToMakeRoom(all, 401, 1000), { drop: [a1, b1], enough: true }), 'then the next oldest, in the other project');
+    check(eq(versionsToMakeRoom(all, 600, 1000), { drop: [a1, b1], enough: true }), 'down to each project\'s newest');
+    check(eq(versionsToMakeRoom(all, 601, 1000), { drop: [a1, b1], enough: false }), 'which never go: all that may go is not enough');
     check(eq(all, [a2, b1, a1, b2]), 'the list it was given is unchanged');
     check(FILE_LIMIT <= TOTAL_LIMIT, 'the largest file that is copied fits');
 }
