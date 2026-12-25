@@ -3948,7 +3948,8 @@ button.tri-dropdown-item > *,
 }
 
 /* ---- Suggestions panel (ui/suggestions-panel.js) ----
-   sleap-app's Suggestions panel; the table is grouped by camera view. */
+   sleap-app's Suggestions panel; the table is grouped by camera view. The rows of the
+   Reprojection error method have a table of their own above it (`.sugg-err-table`). */
 #tabSuggestions [hidden] {
   display: none;
 }
@@ -4000,6 +4001,15 @@ button.tri-dropdown-item > *,
 .sugg-num {
   width: 64px;
   font-variant-numeric: tabular-nums;
+}
+
+.sugg-method-row .sugg-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.sugg-cutoff {
+  width: 72px;
 }
 
 .sugg-toggle {
@@ -4127,6 +4137,40 @@ button.tri-dropdown-item > *,
 
 .sugg-table tr.sugg-group.sugg-current td {
   background: var(--accent-dim);
+}
+
+.sugg-err-table {
+  margin-bottom: 8px;
+}
+
+.sugg-err-table .sugg-dot {
+  float: left;
+  margin-top: 3px;
+}
+
+.sugg-err-table td.sugg-err-view {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sugg-off-by {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sugg-off-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sugg-off-px {
+  flex: none;
+  font-weight: 600;
 }
 
 .sugg-caret {
