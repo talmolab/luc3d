@@ -26,11 +26,11 @@
 // Not in Defining Plane Mode's toolbar lock: it is a setting a run reads when
 // it starts, not an action on annotation.
 
-import { state } from './app-state.js?v=68e9c60ccb88';
-import { setStatus } from '../import-export/save-load.js?v=68e9c60ccb88';
+import { state } from './app-state.js?v=430269d5867a';
+import { setStatus } from '../import-export/save-load.js?v=430269d5867a';
 import {
     getTrackerNumAnimals, setTrackerNumAnimals, onTrackerNumAnimalsChange,
-} from '../pose/tracker.js?v=68e9c60ccb88';
+} from '../pose/tracker.js?v=430269d5867a';
 
 // What the field last showed, so a redraw with nothing new is a no-op.
 var _shownSession;

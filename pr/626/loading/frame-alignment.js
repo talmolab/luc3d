@@ -28,7 +28,7 @@
 // set count, or whose videos all say one nominal rate (a recorder's raw chunk
 // files can: the one session above reads 25 fps in all of them). DOM-free, so Node tests and the command line load it.
 
-import { parseCampyJson } from './campy-session.js?v=68e9c60ccb88';
+import { parseCampyJson } from './campy-session.js?v=430269d5867a';
 
 /** Rates further apart than this fraction, and by this many frames, are not one clock's. */
 export var RATE_FRACTION = 2e-5;

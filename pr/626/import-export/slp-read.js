@@ -12,8 +12,8 @@
  * Depends on: (sleap-io.js on globalThis.SleapIO), loading/slp-import-worker.js,
  *   loading/slp-format-check.js, import-export/detection-labels.js
  */
-import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=68e9c60ccb88';
-import { typedFileLabels } from './detection-labels.js?v=68e9c60ccb88';
+import { isNewerSlpFormatError } from '../loading/slp-format-check.js?v=430269d5867a';
+import { typedFileLabels } from './detection-labels.js?v=430269d5867a';
 
 var _baseURI = null;
 
@@ -92,7 +92,7 @@ async function rawWorkerCanStandIn(file) {
     var h5;
     try {
         h5 = await globalThis.SleapIO.openH5Worker(file, {
-            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=68e9c60ccb88', appBaseURI()).href,
+            h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=430269d5867a', appBaseURI()).href,
         });
     } catch (e) {
         return false;
@@ -187,7 +187,7 @@ export async function parseSlpViaSleapIO(file, onProgress, opts) {
         // Point the reader's importScripts I/O worker at LUCID's LOCAL h5wasm IIFE
         // (0.10.3) so it doesn't fetch h5wasm from a CDN. document.baseURI (appBaseURI()) keeps
         // this correct on sub-path deployments (GitHub Pages /luc3d/...).
-        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=68e9c60ccb88', appBaseURI()).href,
+        h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js?v=430269d5867a', appBaseURI()).href,
         onProgress: function (n, total, message) {
             report((message || ('Reading SLP ' + n + '/' + total)) + '...');
         },
