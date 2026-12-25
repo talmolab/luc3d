@@ -50,6 +50,8 @@ import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary
 import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js';
 import { collapseViewport3D } from '../ui/panel-visibility.js';
 import { noteTrackRun } from './run-state.js';
+import { noteTrackerIdentities, identitiesToAskAbout } from './hand-identities.js';
+import { askReplaceIdentities } from '../ui/replace-identities-modal.js';
 import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js';
 import { resolveIdentityCues } from './identity-cues.js';
 import { createTailMarkReader } from '../ui/tail-mark-reader.js';
@@ -1236,6 +1238,7 @@ export async function trackCurrentFrame() {
     // rewritten, so the project no longer matches its file — see the matching
     // call in runTrackingPass for why this is unconditional.
     markDirty();
+    noteTrackerIdentities(session, false);
     try {
         // Single-frame pass (births only — no cross-frame history). Populates
         // identities + per-frame map + InstanceGroups for this frame;
@@ -1339,7 +1342,7 @@ export function findMatchForSelected() {
  *   clamped to the project extent and reversed input is normalized. The Track
  *   Frame Range modal uses `end` to park the viewer on the last tracked frame.
  */
-async function runTrackingPass(range) {
+async function runTrackingPass(range, askFirst) {
     var bail = { ok: false, start: null, end: null, identities: 0, frames: 0 };
     var isRange = !!range;
     var label = isRange ? 'TrackRange' : 'TrackAll';           // console prefix
@@ -1394,6 +1397,17 @@ async function runTrackingPass(range) {
     if (!hasFrames) {
         setStatus('No frames to track', 'error');
         return bail;
+    }
+
+    // Track All clears every identity and group, so ask before it replaces any a
+    // person changed, or may have (pose/hand-identities.js). Nothing has been
+    // touched yet, so stopping here leaves the project as it was.
+    var toLose = !isRange && askFirst ? identitiesToAskAbout(session) : null;
+    if (toLose) {
+        var choice = await askReplaceIdentities(toLose);
+        // The menu's own item: its dialog lives in ui/track-range-modal.js, which imports this module.
+        if (choice === 'range') document.getElementById('tbTrackFrameRange').click();
+        if (choice !== 'replace') return bail;
     }
 
     // Ask for the number of animals, with the node weights for review. Track
@@ -1491,6 +1505,7 @@ async function runTrackingPass(range) {
     } else {
         clearTrackingState(session);
     }
+    noteTrackerIdentities(session, !isRange);
 
     var stageOpts = { step: STEPS, steps: STEPS };
     showLoadingProgress('Assigning identities', 0, totalFrameCount, Object.assign({ title: human }, stageOpts));   // the card's title, kept to hideLoading
@@ -1529,6 +1544,7 @@ async function runTrackingPass(range) {
         hideLoading();
         // Track All only: a range is a targeted re-run, whose labels stay what the range's tracker gave.
         var tailMarks = !isRange && (session.tailMarkedIdentity || session.identityMarks) ? await runTailMarkPass(session) : null;
+        if (tailMarks) noteTrackerIdentities(session, true);   // the pass swaps identities as a person does
         // The run's product is identities, so show them (#242): switch Color
         // from Tracks to ID. Only when it assigned any — otherwise there is
         // nothing new to look at. Recolors 3D, the timeline and the
@@ -1656,6 +1672,16 @@ export async function trackFrameRange(startFrame, endFrame) {
     return runTrackingPass({ start: startFrame, end: endFrame });
 }
 
+/**
+ * Track All as the toolbar button, its menu item and the shortcut run it: with a
+ * question first when it would replace identities a person changed. `trackAll`
+ * never asks: it is for scripts, benches and tests, which nobody is there to
+ * answer.
+ */
+export async function trackAllAsking() {
+    return runTrackingPass(null, true);
+}
+
 // Wire up tracker buttons
 (function () {
     var btnTrackFrame = document.getElementById('tbTrackFrame');
@@ -1663,7 +1689,7 @@ export async function trackFrameRange(startFrame, endFrame) {
     var btnCancel = document.getElementById('trackerCancel');
 
     if (btnTrackFrame) btnTrackFrame.addEventListener('click', trackCurrentFrame);
-    if (btnTrackAll) btnTrackAll.addEventListener('click', trackAll);
+    if (btnTrackAll) btnTrackAll.addEventListener('click', trackAllAsking);
     if (btnCancel) btnCancel.addEventListener('click', function () {
         if (trackerWorker) trackerWorker.postMessage({ type: 'cancel' });
     });

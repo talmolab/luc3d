@@ -57,7 +57,7 @@ import { OnDemandVideoDecoder, VideoController } from '../loading/video.js';
 import { loadDemoProject } from '../loading/demo-project.js';
 
 // Pass 3i-1: tracker functions moved out of app.js.
-import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js';
+import { trackCurrentFrame, trackAllAsking, findMatchForSelected } from '../pose/tracker.js';
 // The toolbar's Animals field, beside Track Frame / Track All.
 import { wireAnimalCountField } from './animal-count-field.js';
 import { wireTailMarkField } from './tail-mark-field.js';
@@ -243,6 +243,7 @@ function showRenameModal(kind) {
             var oldIdName = idObj.name;
             if (newName === oldIdName) { close(); return; }
             idObj.name = newName;
+            state.session.noteHandIdentityChange();
             renameHiddenIdentity(state.session, oldIdName, newName);
             setStatus('Renamed identity to: ' + newName, 'success');
         }
@@ -339,6 +340,7 @@ function showCreateModal(kind) {
                 setStatus('Identity "' + name + '" already exists', 'warning'); return;
             }
             state.session.addIdentity(name);
+            state.session.noteHandIdentityChange();
             setStatus('Created identity: ' + name, 'success');
         }
         drawAllOverlays(state.currentFrame);
@@ -1817,6 +1819,7 @@ export function unlinkGroup(group) {
 
     var trackName = state.session.tracks[group.identityId] || 'Track ' + group.identityId;
     state.session.unlinkGroup(frameIdx, group);
+    state.session.noteHandIdentityChange();
     purgeTriangulationDataForGroup(frameIdx, group);
     setStatus('Unlinked ' + trackName, 'success');
 
@@ -2471,7 +2474,7 @@ export function setupUI() {
             ' node' + (res.count === 1 ? '' : 's') + ' untouched again', 'success');
     });
     setHandler('trackFrame', function () { trackCurrentFrame(); });
-    setHandler('trackAll', function () { trackAll(); });
+    setHandler('trackAll', function () { trackAllAsking(); });
     setHandler('findMatch', function () {
         if (interactionManager && (interactionManager.selectedUnlinked || interactionManager.selectedInstanceGroup)) {
             findMatchForSelected();
