@@ -65,7 +65,7 @@ import { fileSystemAccessHint } from '../ui/browser-hints.js';
 import { readImagesFromSavedFile } from './slp-import.js';
 import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js';
 import { saveStartFolder } from '../loading/recording-folder.js';
-import { startKeeping, isRoomError, notKeptNote, olderSavesRoomNote, releaseOpenVersion } from './older-saves.js';
+import { startKeeping, readyCopyWorker, isRoomError, notKeptNote, olderSavesRoomNote, releaseOpenVersion } from './older-saves.js';
 import { setPageDirty, setPageProject } from '../ui/page-title.js';
 
 /**
@@ -1349,6 +1349,7 @@ export async function quickSave(previousFile) {
         setStatus('Saving...', 'warning');
         var written = await writeProjectToHandle(state.slpFileHandle, 'Save', { readImagesBack: true, keepOlder: true, older: older });
         state.projectOrigin = null;   // what it was opened from may be gone; its handle is known now
+        readyCopyWorker();            // for the next save
         var bytesWritten = written.bytesWritten;
         var notes = written.imagesNote + imagesLeftOutNote() + written.olderNote;
         state.isSaving = false;
@@ -1370,6 +1371,16 @@ export async function quickSave(previousFile) {
         console.error('Quick save failed:', err);
         setStatus('Save failed: ' + err.message + ((err && err.olderNote) || ''), 'error');
     }
+}
+
+/**
+ * For a loader that replaces the open project: the `.slp` it read. A Save may replace that
+ * file, and keeps it first (older-saves.js).
+ * @param {File} file
+ */
+export function noteProjectOrigin(file) {
+    state.projectOrigin = { file: file, handle: null };
+    readyCopyWorker();
 }
 
 /**

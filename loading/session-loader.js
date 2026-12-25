@@ -104,7 +104,7 @@ import { projectFolderStart } from './folder-picker-start.js';
 
 // Status UI moved to import-export/save-load.js in Pass 3c-1.
 import {
-    setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad,
+    setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad, noteProjectOrigin,
 } from '../import-export/save-load.js';
 import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js';
 
@@ -2590,7 +2590,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         if (folderTrackSlots) remapFrameIdentityTrackSlots(sessLucid, folderTrackSlots);
         var startsProject = state.sessions.length === 0;
         if (startsProject) resetPlaneState();
-        if (startsProject) { setPageProject(folderName); state.projectOrigin = { file: slpFile, handle: null }; }
+        if (startsProject) { setPageProject(folderName); noteProjectOrigin(slpFile); }
         readVisibilityMetadata(session, sessLucid);
         readOutlineFlagsMetadata(session, sessLucid);   // flags on bad outlines
         readSmoothingMetadata(session, sessLucid);   // Temporal Smoothing's last run
@@ -3224,7 +3224,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // Save writes back to THIS file (when opened with its handle), never
         // the replaced project's.
         state.slpFileHandle = (opts && opts.fileHandle) || null;
-        state.projectOrigin = { file: slpFile, handle: null };
+        noteProjectOrigin(slpFile);
         state.session = null;
         state.views = [];
         closeEmbeddedFrames(state);

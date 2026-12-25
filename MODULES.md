@@ -19609,6 +19609,11 @@ room (`isRoomError`) calls `makeWay()`, which gives up only the copy, and tries 
 held any. It never deletes an older version for that: the room may be short on another disk.
 The status then says what they take (`olderSavesRoomNote`), for the person to decide.
 
+**The copy worker is started before a save needs it** (`readyCopyWorker`: when a project opens,
+`noteProjectOrigin` in `save-load.js`, and after each Save) and kept for the next one. Started at
+the save, its script had to come over the network first, and a small project was saved before a
+slow connection delivered it, so nothing was kept.
+
 **An open version stays.** `holdOpenVersion` holds a Web Lock while the project read from a
 version is open, since its images may still be read from it; `dropVersions` skips a held one in
 every tab. `releaseOpenVersion` after a Save, whose images then come from the saved file.
@@ -19625,7 +19630,7 @@ whether that was the file picked: the same entry, or without a handle, the same 
 longer readable. Another existing file picked there is not kept: nothing of it is left to copy.
 
 **Key exports.** `startKeeping`; `listOlderSaves(openHandle)`, `readOlderSave(version, name)`,
-`deleteOlderSave(version)` (false when it is open); `holdOpenVersion`, `releaseOpenVersion`; the rules `versionsToDrop`, `versionsToMakeRoom`, `versionLabel`,
+`deleteOlderSave(version)` (false when it is open); `readyCopyWorker`; `holdOpenVersion`, `releaseOpenVersion`; the rules `versionsToDrop`, `versionsToMakeRoom`, `versionLabel`,
 `dayOf`, `sizeText`, `isRoomError`, `notKeptNote` and the constants above (pure, run in Node).
 
 **Imports from project modules.** None. Spawns `./older-saves-worker.js` via `new Worker(new URL(...))`.
@@ -19649,7 +19654,8 @@ storage (Chromium can return -8 instead of throwing). A failed copy removes its 
 
 ### import-export/save-load.js
 
-**Older saves.** `quickSave` keeps the file it replaces (`./older-saves.js`): the copy starts in
+**Older saves.** `noteProjectOrigin(file)` is for a loader that replaces the open project: the `.slp` it
+read. `quickSave` keeps the file it replaces (`./older-saves.js`): the copy starts in
 `writeProjectToHandle` (`keepOlder`), or before the save picker opens when there is no save
 target (`startKeepingOpened`), is settled just before the writable's `close()`, and listed
 after the images are read back. When a save fails after the picker emptied the file, the copy
