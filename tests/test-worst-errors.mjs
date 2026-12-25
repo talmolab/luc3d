@@ -75,7 +75,7 @@ function makeSession(frames) {
     s.pose = (f, a, cam) => s.at(f, a).getInstance(cam);
     s.shift = (f, a, cam, node, dx) => {
         const inst = s.pose(f, a, cam), k = NODES.indexOf(node);
-        inst.setPoint(k, [inst.getX(k) + dx, inst.getY(k)]);
+        inst.setPoint(k, inst.getX(k) + dx, inst.getY(k));
     };
     return s;
 }

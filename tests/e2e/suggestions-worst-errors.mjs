@@ -81,7 +81,7 @@ try {
                 const rng = mulberry32(5);
                 const s = new pd.Session(cams, new pd.Skeleton('sk', NODES.slice(), NODES.slice(1).map((_, i) => [i, i + 1])), ['t0', 't1'], 'S');
                 const ids = [s.addIdentity('mouse_a'), s.addIdentity('mouse_b')];
-                const wrong = { '210|0|5|c0': 160, '120|0|0|c1': 120, '300|1|1|c3': 80 };
+                const wrong = { '240|0|5|c0': 160, '120|0|0|c1': 120, '300|1|1|c3': 80 };
                 for (let f = 0; f < FRAMES; f++) {
                     const fg = new pd.FrameGroup(f);
                     s.addFrameGroup(fg);
@@ -159,7 +159,7 @@ try {
     };
     const blur = () => page.evaluate(() => document.activeElement && document.activeElement.blur());
     const places = (p) => p.errors.map(e => [e.frame, e.camera, e.name]);
-    const TAIL = [210, 'c0', 'mouse_a TailTip'], NOSE = [120, 'c1', 'mouse_a Nose'], EAR = [300, 'c3', 'mouse_b Ear'];
+    const TAIL = [240, 'c0', 'mouse_a TailTip'], NOSE = [120, 'c1', 'mouse_a Nose'], EAR = [300, 'c3', 'mouse_b Ear'];
     const MINE = [['c0', 10], ['c1', 120]];
 
     console.log('\n-- 1. the controls, and no 3D --');
@@ -238,7 +238,7 @@ try {
                 if (process.env.SHOT && kind === 'lazy') await page.screenshot({ path: process.env.SHOT });
             }
         }
-        check(eq(walk.slice(0, 3), [[210, 'c0'], [120, 'c1'], [300, 'c3']]), '"." goes worst first, from camera to camera', walk);
+        check(eq(walk.slice(0, 3), [[240, 'c0'], [120, 'c1'], [300, 'c3']]), '"." goes worst first, from camera to camera', walk);
         check(MINE.some(m => m[0] === walk[3][1] && m[1] === walk[3][0]), 'then on to the user\'s own', walk);
 
         console.log(`\n-- 5. Leave out the tail (${kind}) --`);
