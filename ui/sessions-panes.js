@@ -41,8 +41,9 @@ import {
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
-    updateTotalFrames, withOutOfStep,
+    updateTotalFrames,
 } from '../loading/session-loader.js';
+import { withOutOfStep } from '../loading/frame-alignment.js';
 import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js';
 import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js';
 import { moveKeptSuggestions } from '../import-export/kept-suggestions.js';

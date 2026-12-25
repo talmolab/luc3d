@@ -15622,26 +15622,29 @@ first; a view one of them speaks for is not asked about by the next:
 2. `frametimes.npy` per camera (no alignment.json), only one with as many frames as
    the camera's video: older campy overwrote it for each recording of a folder.
 3. The videos' own frame rates: > 0.002 % and > 3 frames apart (`RATE_FRACTION`,
-   `RATE_FRAMES`). On 936 sessions of a 5-camera rig whose videos hold each camera's
-   real rate, cameras in step were at most 0.0005 % apart and the one session that
-   lost frames 0.29 %.
+   `RATE_FRAMES`). On a 5-camera rig whose per-camera videos hold each camera's real
+   rate, cameras in step were at most 0.0005 % apart and the one session that lost
+   frames 0.29 % (936 sessions, the rates its recorder keeps beside the videos; that
+   session's mp4s say the same).
 4. The counts, only > 5 % and > 3 s apart ("may be"). **Never warn on a plain
    difference:** 1,001 of 1,010 sessions of that rig have one and only one lost a frame
    (cameras stop up to 516 frames, 1.3 %, apart).
-Not seen: a loss in a recording with none of these whose cameras stop at a set count.
+Not seen: a loss in a recording with none of these whose cameras stop at a set count, or
+whose videos all say one nominal rate (that rig's raw chunk files say 25 fps).
 
 **Key exports.** `findFrameTimingFiles(files)` / `frameTimingFilesAmong(files)` (what
 a folder prompt must pass on with the videos), `readFrameTiming(files, readBytes)` →
 what `session.frameTiming` holds, `findViewsOutOfStep(videos, timing)` → `[{name,
 kind, …}]|null` (`session.outOfStep`; `videos` null = the command line, alignment.json
 only), `outOfStepText(item)`, `outOfStepNote(items)` (at most three names),
+`withOutOfStep(message, kind, session, named?)` (a load's status with it),
 `parseFrameTimes`, `summarizeFrameTimes`.
 
 **Dependencies.** `parseCampyJson` (`loading/campy-session.js`). DOM-free.
 **Imported by.** `loading/session-loader.js` (`adoptFrameTiming` reads the files before
 `updateTotalFrames`; `updateTotalFrames` compares, so every load and session switch
-does; `withOutOfStep` adds it to a load's status), `import-export/slp-import.js`,
-`ui/recording-info.js`, `cli/frame-timing.mjs`.
+does), `import-export/slp-import.js`, `ui/recording-info.js`, `ui/sessions-panes.js`,
+`cli/frame-timing.mjs`.
 
 **Tests.** `tests/test-frame-alignment.mjs`, `tests/e2e/views-out-of-step.mjs`; fixture
 `tests/fixtures/campy-align/` (`make_fixture.py` runs campy's real campy-align).

@@ -23,7 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
     findFrameTimingFiles, frameTimingFilesAmong, parseFrameTimes, summarizeFrameTimes, readFrameTiming,
-    findViewsOutOfStep, outOfStepNote,
+    findViewsOutOfStep, outOfStepNote, withOutOfStep,
 } from '../loading/frame-alignment.js';
 import { outOfStepBesideSlps } from '../cli/frame-timing.mjs';
 
@@ -69,8 +69,8 @@ console.log('\n1. campy-align\'s files: frames lost partway');
     same(await noteFor(picked('lost', f => f !== 'aligned.csv'), three), 'views out of step: Camera1 lost 3 frames', 'without aligned.csv: how many, not where');
     same(await noteFor(picked('in-step'), [video('in-step', 'Camera0', 240), video('in-step', 'Camera1', 235)]), '',
         'the trigger paused for every camera and one stopped 5 frames early: nothing to say');
-    same(await noteFor(picked('lost'), [video('lost', 'Camera0', 240), video('lost', 'Camera1', 400), video('lost', 'Camera2', 240)]), '',
-        'a video of another length is not the one these times are of');
+    same(await noteFor(picked('lost'), [video('lost', 'Camera0', 240), video('lost', 'Camera1', 250), video('lost', 'Camera2', 240)]), '',
+        'a video of another length (4 % longer) is not the one these times are of');
 }
 
 console.log('\n2. A late start, a rate of its own');
@@ -94,13 +94,13 @@ console.log('\n3. frametimes.npy alone');
         'views out of step: Camera1 lost 3 frames, the first after frame 59', 'the same answer as campy-align\'s');
     same(await noteFor(picked('in-step', only), [video('in-step', 'Camera0', 240), video('in-step', 'Camera1', 235)]), '', 'a shared pause is no loss');
     same(await noteFor(picked('own-rate', only), [video('own-rate', 'Camera0', 250), video('own-rate', 'Camera1', 169)]),
-        'views out of step: Camera1 ran at 40.6 fps, the others at 60 fps', 'a rate of its own');
+        'views out of step: Camera1 ran at 40.6 fps, the others at 59.99 fps', 'a rate of its own');
     // Another rig: 8 cameras at 40 fps, one at 27.09, and a first interval of 1.2 s in all of them (older campy).
     const run = (period, n) => Array.from({ length: n }, (_, i) => i ? 1.2182 + (i - 1) * period : 0);
     const files = [0, 1, 2, 3].map(c => timesFile('old', 'Camera' + c, c === 1 ? run(0.036914, 983) : run(0.025026, 1450)));
     same(await noteFor(files, [0, 1, 2, 3].map(c => video('old', 'Camera' + c, c === 1 ? 983 : 1450))),
         'views out of step: Camera1 ran at 27.09 fps, the others at 39.96 fps', 'older campy\'s files');
-    same(await noteFor(files, [0, 1, 2, 3].map(c => video('old', 'Camera' + c, c === 1 ? 1600 : 1452))), '',
+    same(await noteFor(files, [0, 1, 2, 3].map(c => video('old', 'Camera' + c, c === 1 ? 1500 : 1452))), '',
         'the folder\'s other videos, which these times are not of');
     // Frames timed late by the computer, the next ones on time: no loss.
     const late = run(0.02, 500).map((t, i) => i % 50 === 7 ? t + 0.019 : t);
@@ -115,9 +115,11 @@ console.log('\n4. The videos alone, on real recordings\' numbers');
 {
     // 18 March 2026, a 5-camera rig (4 recorded): two cameras lost 526 and 412 frames.
     const rates = (rows) => rows.map(([n, fps], i) => video('', 'cam' + (i + 1), n, n / fps));
-    same(await noteFor([], rates([[180057, 150.1064], [179542, 149.6679], [179657, 149.7626], [180058, 150.1066]])),
-        'views out of step: cam2 has about 526 frames fewer than the others for the same time; cam3 has about 412 frames fewer than the others for the same time',
-        'the two cameras, by the number their frame index gives');
+    const lost = findViewsOutOfStep(rates([[180057, 150.1064], [179542, 149.6679], [179657, 149.7626], [180058, 150.1066]]), null);
+    same(lost.map(i => i.name + ' ' + i.kind), ['cam2 fewer', 'cam3 fewer'], 'the two cameras');
+    check(Math.abs(lost[0].frames - 526) <= 1 && Math.abs(lost[1].frames - 412) <= 1,
+        `within a frame of what their frame index gives, 526 and 412 (${lost.map(i => i.frames.toFixed(1))}: the clocks differ by up to 5 millionths)`);
+    same(outOfStepNote(lost.slice(0, 1)), 'views out of step: cam2 has about 526 frames fewer than the others for the same time', 'in words');
     same(await noteFor([], rates([[135037, 150.1057], [135311, 150.1055], [135307, 150.1057], [135311, 150.1053], [135037, 150.106]])), '',
         '274 frames apart, none lost: the cameras stopped apart');
     same(await noteFor([], rates([[540452, 150.1046], [540450, 150.1044], [540451, 150.1046], [540299, 150.1042], [540451, 150.1049]])), '',
@@ -142,8 +144,13 @@ console.log('\n5. What is not said');
         'views out of step: C1 lost 1 frame after frame 10; C2 lost 1 frame after frame 10; C3 lost 1 frame after frame 10; and 2 more views', 'at most three by name');
 }
 
-console.log('\n6. Finding the files; the command line');
+console.log('\n6. Finding the files; the status; the command line');
 {
+    const s = { name: 'day 2', outOfStep: [{ name: 'A', kind: 'late', frames: 1 }] };
+    same([withOutOfStep('Loaded', 'success', s), withOutOfStep('Loaded 2', 'error', s, true), withOutOfStep('Loaded', 'success', { outOfStep: null }), withOutOfStep('x', 'info', null)],
+        [{ message: 'Loaded — views out of step: A starts 1 frame after the others', kind: 'warning' },
+            { message: 'Loaded 2 — day 2: views out of step: A starts 1 frame after the others', kind: 'error' },
+            { message: 'Loaded', kind: 'success' }, { message: 'x', kind: 'info' }], 'a load\'s status');
     const all = picked('lost').concat(picked('in-step').map(f => ({ ...f, webkitRelativePath: 'lost/old/' + f.webkitRelativePath })));
     const found = findFrameTimingFiles(all);
     check(found.alignment.webkitRelativePath === 'lost/alignment.json' && found.cameras.length === 3, 'the shallowest alignment.json, and its own cameras');

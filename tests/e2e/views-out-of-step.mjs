@@ -20,6 +20,9 @@
  *  4. Two sessions open: switching to the one out of step says so, switching
  *     away does not, and the section follows.
  *  5. Nothing of it is saved: the project's bytes do not hold the finding.
+ *  6. File ▸ Load Videos, plain files: said from the videos.
+ *  7. Load Multi-Session (its directory picker stubbed with these folders): the
+ *     final status names the open session and its camera.
  *
  * Run: node tests/e2e/views-out-of-step.mjs
  */
@@ -181,6 +184,58 @@ try {
     await switchTo(1);
     r = await inspect();
     check(/^Switched to [^—]*$/.test(r.status) && r.hidden, `and back: ${r.status}`);
+
+    console.log('\n6. File ▸ Load Videos');
+    await resetApp();
+    const plain = [];
+    for (const [name, n, fps] of [['CamA', 240, 60], ['CamB', 200, 50], ['CamC', 240, 60]]) {
+        plain.push(path.join(tmpRoot, name + '.mp4'));
+        fs.writeFileSync(plain[plain.length - 1], await video(n, fps));
+    }
+    pick(plain);
+    await page.evaluate(async () => { await (await import('/loading/session-loader.js')).handleLoadVideos(); });
+    r = await inspect();
+    check(/^Loaded 3 video\(s\), 3 views active — views out of step: CamB ran at 50 fps, the others at 60 fps$/.test(r.status) && /warning/.test(r.dot),
+        `status bar: ${r.status}`);
+
+    console.log('\n7. Load Multi-Session');
+    await resetApp();
+    const tree = async (name, fixture, cams) => {
+        const dir = await recording(name, fixture, cams), files = [];
+        (function walk(d, rel) {
+            for (const f of fs.readdirSync(d)) {
+                const p = path.join(d, f);
+                if (fs.statSync(p).isDirectory()) walk(p, rel.concat(f));
+                else files.push([rel.concat(f), fs.readFileSync(p).toString('base64')]);
+            }
+        })(dir, []);
+        return [name, files];
+    };
+    const sessions = [await tree('s1', 'lost', lostCams), await tree('s2', 'in-step', { Camera0: [240, 60], Camera1: [235, 60] })];
+    await page.evaluate(async (sessions) => {
+        const dir = (name) => ({
+            kind: 'directory', name, children: new Map(),
+            [Symbol.asyncIterator]: async function* () { yield* this.children; },
+        });
+        const root = dir('parent');
+        for (const [name, files] of sessions) {
+            const top = dir(name); root.children.set(name, top);
+            for (const [rel, b64] of files) {
+                let at = top;
+                for (const part of rel.slice(0, -1)) { if (!at.children.has(part)) at.children.set(part, dir(part)); at = at.children.get(part); }
+                const base = rel[rel.length - 1], bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+                at.children.set(base, { kind: 'file', name: base, getFile: async () => new File([bytes], base) });
+            }
+        }
+        window.showDirectoryPicker = async () => root;
+        window.__multi = (await import('/loading/session-loader.js')).handleLoadMultiSession();
+    }, sessions);
+    await page.waitForSelector('#msSkelSkip', { timeout: 30000 });
+    await page.evaluate(() => window.__multi);
+    await page.click('#msSkelSkip');
+    await page.waitForFunction(() => /^Loaded 2 sessions/.test(document.getElementById('statusText').textContent), null, { timeout: 10000 }).catch(() => {});
+    r = await inspect();
+    check(r.status === 'Loaded 2 sessions — s1: views out of step: ' + LOST && /warning/.test(r.dot) && !r.hidden, `status bar: ${r.status}`);
 } finally {
     if (browser) await browser.close();
     server.kill();

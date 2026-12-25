@@ -100,7 +100,7 @@ import {
     withCampyWarnings, findCampyManifestFiles,
 } from './campy-session.js';
 import {
-    frameTimingFilesAmong, readFrameTiming, findViewsOutOfStep, outOfStepText, outOfStepNote,
+    frameTimingFilesAmong, readFrameTiming, findViewsOutOfStep, outOfStepText, withOutOfStep,
 } from './frame-alignment.js';
 import { renderRecordingInfo } from '../ui/recording-info.js';
 import { readBlobArrayBuffer } from './cold-read-guard.js';
@@ -1602,12 +1602,6 @@ export async function adoptFrameTiming(session, files) {
     if (session && files) session.frameTiming = await readFrameTiming(files, readBlobArrayBuffer);
 }
 
-/** A load's status with the out-of-step warning added: 'success' becomes 'warning'. */
-export function withOutOfStep(message, kind, session) {
-    var note = outOfStepNote(session && session.outOfStep);
-    return note ? { message: message + ' — ' + note, kind: kind === 'error' ? 'error' : 'warning' } : { message: message, kind: kind };
-}
-
 /**
  * Read a campy recording's manifests (session.json and campy-live-session*.json,
  * `loading/campy-session.js`) from a picked folder's files onto
@@ -1929,7 +1923,7 @@ export async function handleLoadMultiSession() {
         var noteCalibrations = function () {
             noteSessionCalibrationDivergence(state.sessions);
             // The open session's views; the others are compared when they are opened (switchSession).
-            var stepped = withOutOfStep(sessionsStatus, sessionsKind, state.session);
+            var stepped = withOutOfStep(sessionsStatus, sessionsKind, state.session, true);
             // Last, so the skeleton steps' own status can't replace it.
             if (stepped.kind !== 'success') setStatus(stepped.message, stepped.kind);
         };
