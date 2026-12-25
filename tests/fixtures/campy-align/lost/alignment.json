@@ -1,0 +1,65 @@
+{
+  "trigger_period_s": 0.01666925001249997,
+  "trigger_rate_hz": 59.99070139629066,
+  "ready_before_trigger": null,
+  "ready_before_trigger_from": null,
+  "starts_from": "Camera0",
+  "trigger_pauses": [
+    {
+      "first_trigger": 120,
+      "triggers": 10,
+      "seconds": 0.166693,
+      "at_s": 1.983641
+    }
+  ],
+  "cameras": {
+    "Camera0": {
+      "make": "flir",
+      "frames": 240,
+      "warnings": [],
+      "aligned": true,
+      "first_trigger": 1.0,
+      "last_trigger": 250.0,
+      "start_trigger": 1,
+      "start_from": "arrival times",
+      "start_unsure": false,
+      "period_ms_own_clock": 16.6695,
+      "triggers_without_frame": 10,
+      "dropped_by_campy": 0,
+      "in_trigger_pauses": 10,
+      "missed_by_camera": 0
+    },
+    "Camera1": {
+      "make": "flir",
+      "frames": 237,
+      "warnings": [],
+      "aligned": true,
+      "first_trigger": 1.0,
+      "last_trigger": 250.0,
+      "start_trigger": 1,
+      "start_from": "arrival times",
+      "start_unsure": false,
+      "period_ms_own_clock": 16.6685,
+      "triggers_without_frame": 13,
+      "dropped_by_campy": 2,
+      "in_trigger_pauses": 10,
+      "missed_by_camera": 1
+    },
+    "Camera2": {
+      "make": "flir",
+      "frames": 240,
+      "warnings": [],
+      "aligned": true,
+      "first_trigger": 1.0,
+      "last_trigger": 250.0,
+      "start_trigger": 1,
+      "start_from": "arrival times",
+      "start_unsure": false,
+      "period_ms_own_clock": 16.66925,
+      "triggers_without_frame": 10,
+      "dropped_by_campy": 0,
+      "in_trigger_pauses": 10,
+      "missed_by_camera": 0
+    }
+  }
+}

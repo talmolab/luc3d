@@ -28,8 +28,9 @@ import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder,
     folderPickerStartFor, showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells, rebuildVideoController,
-    isCalibrationVideoFile, adoptCampyRecording,
+    isCalibrationVideoFile, adoptCampyRecording, adoptFrameTiming,
 } from '../loading/session-loader.js';
+import { outOfStepNote } from '../loading/frame-alignment.js';
 import { setPageProject } from '../ui/page-title.js';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
@@ -555,6 +556,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 // browser listed the folder in decided which one loaded.
                 var slpCampy = await adoptCampyRecording(session, videoFiles,
                     { calibrationNames: cameraNames });
+                await adoptFrameTiming(session, videoFiles);
                 if (slpCampy) {
                     var campyOwnFiles = new Set();
                     slpCampy.cameras.forEach(function (c) {
@@ -947,6 +949,9 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             if (state.sessions.indexOf(u.session) < 0) return;
             loadWarn.push(state.sessions.length > 1 ? u.session.name + ': ' + u.text : u.text);
         });
+        // Views whose frame numbers do not match (the open session's: the others' videos are not decoded).
+        var stepNote = outOfStepNote(state.session && state.session.outOfStep);
+        if (stepNote) loadWarn.push(state.sessions.length > 1 ? state.session.name + ': ' + stepNote : stepNote);
         // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
         state.sessions.forEach(function (cs) {
             var cageNote = provenanceCageNote(cs, state.sessions.length > 1);

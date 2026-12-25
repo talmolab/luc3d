@@ -99,6 +99,10 @@ import {
     compareCampyCameraNames, compareCalibrationSha256, sha256Hex, frameRatesDisagree,
     withCampyWarnings, findCampyManifestFiles,
 } from './campy-session.js';
+import {
+    frameTimingFilesAmong, readFrameTiming, findViewsOutOfStep, outOfStepText, outOfStepNote,
+} from './frame-alignment.js';
+import { renderRecordingInfo } from '../ui/recording-info.js';
 import { readBlobArrayBuffer } from './cold-read-guard.js';
 import { projectFolderStart } from './folder-picker-start.js';
 
@@ -502,7 +506,8 @@ export async function handleLoadVideos() {
         } else if (failedVideos.length > 0) {
             setStatus('Loaded ' + state.views.length + ' view(s), ' + failedVideos.length + ' failed: ' + failedVideos.join('; '), 'warning');
         } else {
-            setStatus('Loaded ' + files.length + ' video(s), ' + state.views.length + ' views active', 'success');
+            var videosStatus = withOutOfStep('Loaded ' + files.length + ' video(s), ' + state.views.length + ' views active', 'success', state.session);
+            setStatus(videosStatus.message, videosStatus.kind);
         }
         noteUnplayableVideos(codecFailures, files.length);
     } catch (err) {
@@ -681,7 +686,7 @@ export function sessionFolderVideos(allFiles) {
         if (parts.length < 2) continue;
         if (isVideoFileName(parts[parts.length - 1]) && !isCalibrationVideoFile(file)) videos.push(file);
     }
-    return videos.length ? videos.concat(campyManifestsAmong(allFiles)) : [];
+    return videos.length ? videos.concat(campyManifestsAmong(allFiles), frameTimingFilesAmong(allFiles)) : [];
 }
 
 /**
@@ -754,7 +759,7 @@ export async function pickParentDirectoryForSessions(sessionNames) {
             // ...except a campy recording's manifests (session.json,
             // campy-live-session*.json), kept for adoptCampyRecording.
             var isCampyManifest = parts.length === 3
-                && (parts[2] === 'session.json' || /^campy-live-session.*\.json$/.test(parts[2]));
+                && (parts[2] === 'session.json' || parts[2] === 'alignment.json' || /^campy-live-session.*\.json$/.test(parts[2]));
             if (parts.length < 4 && !isCampyManifest) continue;
             // Skip per-camera calibration clips (back/calibration_images/...).
             if (isCalibrationVideoFile(allFiles[i])) continue;
@@ -837,7 +842,9 @@ export async function pickParentDirectoryForSessions(sessionNames) {
             });
             // A campy recording's manifests sit at the session root; keep them
             // for adoptCampyRecording (callers' video filters drop them).
-            matched.set(sessName, files.concat(campyManifestsAmong(allFiles)));
+            // So is campy-align's alignment.json (its camera files are among `files`).
+            matched.set(sessName, files.concat(campyManifestsAmong(allFiles),
+                frameTimingFilesAmong(allFiles).filter(function (f) { return files.indexOf(f) < 0; })));
         }
     }
 
@@ -1557,6 +1564,48 @@ export function updateTotalFrames() {
             timeline.setTotalFrames(1);
         }
     }
+    checkViewsInStep();
+}
+
+/**
+ * Compare the open session's views (`loading/frame-alignment.js`): is a frame
+ * number the same moment in each? Sets `session.outOfStep`, which the load's
+ * status (`withOutOfStep`) and the Session tab's Recording section show. Run
+ * from `updateTotalFrames`, which every load and session switch ends in.
+ */
+function checkViewsInStep() {
+    var session = state.session;
+    if (!session) return;
+    var videos = [];
+    state.views.forEach(function (view) {
+        var d = view.decoder, track = d && d.videoTrack;
+        // Images inside a .slp are the labelled frames only, and a video whose
+        // table was not read ('html5') has a guessed frame count.
+        if (!track || !d.samples || track.codec === 'embedded' || track.codec === 'html5') return;
+        var vf = state.videoFiles.find(function (v) { return v.decoder === d; });
+        videos.push({
+            name: view.name, path: (vf && vf.videoPath) || '', frames: d.samples.length,
+            seconds: track.duration > 0 && track.timescale > 0 ? track.duration / track.timescale : null,
+        });
+    });
+    session.outOfStep = findViewsOutOfStep(videos, session.frameTiming || null);
+    if (session.outOfStep) console.warn('[frame-alignment] ' + session.name + ': ' + session.outOfStep.map(outOfStepText).join('; '));
+    renderRecordingInfo(session);
+}
+
+/**
+ * Read campy's timing files (alignment.json, else each camera's
+ * frametimes.npy) from a picked folder onto `session.frameTiming`, for
+ * `checkViewsInStep`. Call before `updateTotalFrames`. In memory only.
+ */
+export async function adoptFrameTiming(session, files) {
+    if (session && files) session.frameTiming = await readFrameTiming(files, readBlobArrayBuffer);
+}
+
+/** A load's status with the out-of-step warning added: 'success' becomes 'warning'. */
+export function withOutOfStep(message, kind, session) {
+    var note = outOfStepNote(session && session.outOfStep);
+    return note ? { message: message + ' — ' + note, kind: kind === 'error' ? 'error' : 'warning' } : { message: message, kind: kind };
 }
 
 /**
@@ -1879,8 +1928,10 @@ export async function handleLoadMultiSession() {
         // modals, and the user answers whichever is on top.
         var noteCalibrations = function () {
             noteSessionCalibrationDivergence(state.sessions);
+            // The open session's views; the others are compared when they are opened (switchSession).
+            var stepped = withOutOfStep(sessionsStatus, sessionsKind, state.session);
             // Last, so the skeleton steps' own status can't replace it.
-            if (sessionsKind !== 'success') setStatus(sessionsStatus, sessionsKind);
+            if (stepped.kind !== 'success') setStatus(stepped.message, stepped.kind);
         };
 
         if (state.sessions.length > 1) {
@@ -2790,6 +2841,7 @@ export async function handleLoadSessionFolderSingleSlp() {
                 calibrationNames: cameras.map(function (c) { return c.name; }),
             });
         }
+        await adoptFrameTiming(session, allFiles);
         // The arena's floor and walls, when campy saved a cage beside this calibration.
         await adoptCampyCage(session, hasCalibration && _calibPick ? _calibPick.cage : null);
 
@@ -2878,6 +2930,7 @@ export async function handleLoadSessionFolderSingleSlp() {
             if (finalKind === 'success') finalKind = 'warning';
         }
         var campyFinal = withCampyWarnings(finalMsg, finalKind, session.campyRecording);
+        campyFinal = withOutOfStep(campyFinal.message, campyFinal.kind, session);
         campyFinal = withCompactNote(campyFinal.message, campyFinal.kind, session);
         setStatus(campyFinal.message, campyFinal.kind);
         noteUnplayableVideos(codecFailures, videoFiles.length);
@@ -2931,6 +2984,7 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
     // A campy recording folder: its session.json (frame rate, camera order,
     // the video campy wrote for each camera). Null otherwise.
     var campyRec = await adoptCampyRecording(session, picked, { calibrationNames: camNames });
+    await adoptFrameTiming(session, picked);
 
     // Filter to real session videos and match each to a camera.
     var vidExts = ['.mp4', '.avi', '.mov', '.mkv', '.webm'];
@@ -3485,6 +3539,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
                 + session.instanceGroups.size.toLocaleString('en-US')
                 + ' grouped frames, ' + state.views.length + ' videos'
                 + (lazyOutsideNote ? ' — ' + lazyOutsideNote : ''), lazyOutsideNote ? 'warning' : 'success', session.campyRecording);
+            lazyStatus = withOutOfStep(lazyStatus.message, lazyStatus.kind, session);
             lazyStatus = withCompactNote(lazyStatus.message, lazyStatus.kind, session);
             setStatus(lazyStatus.message, lazyStatus.kind);
         } else {
@@ -3499,6 +3554,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
                 + session.cameras.length + (session.cameras.length === 1 ? ' video, ' : ' videos, ')
                 + loader.nFrames.toLocaleString('en-US') + (loader.nFrames === 1 ? ' frame' : ' frames')
                 + (videosAttached ? '' : '. File → Load Videos to show images.'), 'success', session.campyRecording);
+            plainStatus = withOutOfStep(plainStatus.message, plainStatus.kind, session);
             setStatus(plainStatus.message, plainStatus.kind);
         }
     } catch (err) {
@@ -4609,6 +4665,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                 calibrationNames: hasCalibration ? cameras.map(function (c) { return c.name; }) : null,
             });
         }
+        if (state.session) await adoptFrameTiming(state.session, allFiles);
         // The arena's floor and walls, when campy saved a cage beside this calibration.
         if (state.session) await adoptCampyCage(state.session, hasCalibration ? scan.calibCage : null);
 
@@ -4745,6 +4802,7 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             if (statusKind === 'success') statusKind = 'warning';
         }
         var campyStatus = withCampyWarnings(statusMsg, statusKind, state.session && state.session.campyRecording);
+        campyStatus = withOutOfStep(campyStatus.message, campyStatus.kind, state.session);
         var done = ended(true, campyStatus.message, campyStatus.kind, false,
             { slpFailures: slpFailures, refusedNote: refusedNote || '' });
         noteUnplayableVideos(videoFailures, nVideosToLoad);
