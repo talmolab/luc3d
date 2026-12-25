@@ -28,7 +28,7 @@
 // set count, or whose videos all say one nominal rate (a recorder's raw chunk
 // files can: the one session above reads 25 fps in all of them). DOM-free, so Node tests and the command line load it.
 
-import { parseCampyJson } from './campy-session.js?v=bb3f4b078e90';
+import { parseCampyJson } from './campy-session.js?v=68e9c60ccb88';
 
 /** Rates further apart than this fraction, and by this many frames, are not one clock's. */
 export var RATE_FRACTION = 2e-5;
@@ -258,7 +258,9 @@ function fromAlignment(cameras, timing, items) {
 }
 
 function fromFrameTimes(cameras, items) {
-    var period = commonValue(cameras.map(function (c) { return c.period; }), 1e-3);
+    // With two cameras nothing here says which one follows the trigger. The slower is named:
+    // a camera that can't keep up is the likelier fault.
+    var period = commonValue(cameras.map(function (c) { return c.period; }), 1e-3, true);
     var inTime = cameras.filter(function (c) { return Math.abs(c.period / period - 1) <= 1e-3; });
     cameras.forEach(function (c) {
         if (inTime.indexOf(c) < 0) {
