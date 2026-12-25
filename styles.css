@@ -1838,6 +1838,47 @@ button.tri-dropdown-item > *,
   color: var(--warning-color, #f0b429);
 }
 
+/* File > Older Saves (ui/older-saves-modal.js). The dialog itself is the one scroller. */
+.multi-frame-modal.older-saves-modal {
+  width: 620px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+.older-saves-project {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 14px 0 4px;
+  overflow-wrap: anywhere;
+}
+.older-saves-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border-color);
+  font-size: 13px;
+}
+.older-saves-when {
+  flex: 1 1 auto;
+}
+.older-saves-size,
+.older-saves-used {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.older-saves-row button {
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+.older-saves-modal .modal-actions {
+  align-items: center;
+}
+.older-saves-used {
+  margin-right: auto;
+}
+
 /* Track All / Track Frame's first-use dialog (ui/track-setup-modal.js), and
    Track Frame Range (ui/track-range-modal.js), which shows the same weight grid:
    the animal count, then the node weights in the Tracking Wizard's own rows,

@@ -49,6 +49,7 @@ export const state = {
     frameWorkers: [],           // Workers reading embedded images from the open .slp (closeEmbeddedFrames)
     embeddedImagesLeftOut: 0,   // Videos with images in the opened .slp that no session holds: a save leaves them out, so that file is not the save target
     slpFileHandle: null,        // FileSystemFileHandle for quick save
+    projectFile: null,          // the File the project was opened from, until a Save: kept as an older save if the save picker empties it (older-saves.js)
     isDirty: false,             // true when unsaved annotation changes exist
     isSaving: false,            // true while save is in progress
 };
