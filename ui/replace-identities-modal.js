@@ -22,7 +22,7 @@ import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys
 var NAMES_SHOWN = 6;
 
 /**
- * @param {{changes: number, sinceTracking: boolean, names: string[]}} work `identitiesToAskAbout`
+ * @param {{changes: number, sinceTracking: boolean, names: string[], reviewed: number}} work `identitiesToAskAbout`
  * @returns {Promise<'stop'|'range'|'replace'>}
  */
 export function askReplaceIdentities(work) {
@@ -58,7 +58,8 @@ export function askReplaceIdentities(work) {
         }
         var list = add(card, 'ul', '', 'replace-identities-list');
         add(list, 'li', 'Replaced, with no undo: every identity' + (names ? ' (' + names + ')' : '') +
-            ', every group and its 3D.');
+            ', every group and its 3D' + (work.reviewed ? ', and the ID Switches tab’s list (' +
+                work.reviewed.toLocaleString('en-US') + ' ticked)' : '') + '.');
         add(list, 'li', 'Kept: the 2D poses and the tracks.');
         add(card, 'p', 'Frame range… tracks only the frames you choose and leaves the other frames’ identities alone. ' +
             'To be able to go back, stop and save a copy first (File ▸ Save As).', 'replace-identities-tip');

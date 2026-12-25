@@ -227,28 +227,27 @@ try {
     }, 'by hand once');
     await asks('Delete Identity', async () => { await menu('menuDeleteIdentity'); await page.click('#deleteApply'); }, 'by hand once');
     await asks('Ungroup (Shift+U)', async () => { await pick(1); await key('Shift+U'); }, 'by hand once');
-    /** Click the first node of the Nth pose (left to right) on frame 31 in one view. */
-    const clickNode = async (view, n) => {
-        const [x, y] = await page.evaluate(({ view, n }) => {
-            const st = window.__lucid.state, fg = st.session.frameGroups.get(st.currentFrame);
-            const all = (fg.instances.get(view) || []).concat((fg.unlinkedInstances.get(view) || []).map(u => u.instance));
-            const inst = all.sort((a, b) => a.getX(0) - b.getX(0))[n];
-            const v = st.views.find(v => v.name === view), q = (v.canvas || v.overlayCanvas).getBoundingClientRect();
+    /** Click the first node of the c1 member of the group being edited; again, once it is out, to put it back. */
+    const clickMember = async () => {
+        const [x, y] = await page.evaluate(async () => {
+            const im = (await import('/ui/app-state.js')).interactionManager;
+            const inst = window.__member = im.editGroupTarget.getInstance('c1') || window.__member;
+            const v = window.__lucid.state.views.find(v => v.name === 'c1'), q = (v.canvas || v.overlayCanvas).getBoundingClientRect();
             return [q.left + inst.getX(0) * q.width / v.videoWidth, q.top + inst.getY(0) * q.height / v.videoHeight];
-        }, { view, n });
+        });
         await page.mouse.click(x, y);
         await page.waitForTimeout(100);
     };
     await asks('Edit Group, one view taken out', async () => {
         await pick(1); await menu('tbEditGroup');
-        await clickNode('c1', 0);
+        await clickMember();
         await page.click('#editGroupContinue');
     }, 'by hand once');
     await asks('...and put back', async () => {
         await pick(1); await menu('tbEditGroup');
-        await clickNode('c1', 0);
+        await clickMember();
         const without = await ids();
-        await clickNode('c1', 0);
+        await clickMember();
         check(await ids() !== without, 'Edit Group, precondition: the second click put the pose back');
         await page.click('#editGroupContinue');
         await menu('menuRenameIdentity'); await page.fill('#renameNameInput', 'resident'); await page.click('#renameApply');
@@ -267,6 +266,22 @@ try {
         await pick(1); await key('Alt+Digit2'); await goTo(40); await pick(1); await key('Alt+Digit1');
     }, 'by hand 2 times');
     await asks('a swap taken back', async () => { await pick(1); await key('Alt+Digit2'); await key('Alt+Digit1'); }, null);
+
+    await startOver();
+    await goTo(30); await pick(1); await key('Alt+Digit2');
+    await page.evaluate(async () => {
+        await (await import('/pose/tracker.js')).trackFrameRange(30, 59);
+    });
+    await goTo(30); await pick(1); await key('Alt+Digit2');
+    check(await press() === 'question', 'a swap, that stretch tracked again, the same swap again: asks');
+    await key('Escape');
+    await page.evaluate(() => {
+        window.__lucid.state.session._idSwitch = { results: {}, reviewed: new Set(['size:30:id_0:id_1']), fixes: [] };
+    });
+    await press();
+    const goes = await page.evaluate(sel => document.querySelector(sel + ' li').textContent, MODAL);
+    check(/, and the ID Switches tab’s list \(1 ticked\)\.$/.test(goes), 'rows ticked in the ID Switches tab are named among what goes: ' + goes);
+    await key('Escape');
 
     console.log('6. a script');
     await goTo(30); await pick(1); await key('Alt+Digit2');

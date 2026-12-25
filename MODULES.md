@@ -3223,19 +3223,21 @@ word.** `unlinkGroup` does not count: deleting a pose or a track calls it too.
 Neither the loaders nor Triangulate All's regrouping use any of these.
 
 - One action is one change: calls in the same task count once.
-- The same swap again is that swap taken back (an undone fix, Alt+2 then Alt+1).
+- The same swap again is that swap taken back (an undone fix, Alt+2 then Alt+1),
+  unless a tracking run came in between: then it corrects that run's result.
 - Not counted, as Track All keeps them: 2D edits, deleted poses, track edits.
 
 **What it cannot tell.** Who set the identities that came with a project: neither
 a `.slp` nor the project JSON says. Those ask once, saying so, until a whole run
-replaces them. A file's groups with no identities at all do not ask. A change on
+replaces them. A file's groups with no identities at all do not ask, nor do rows
+ticked in the ID Switches tab on their own (the question names them when asked). A change on
 frames that were tracked again since (a range, This frame), and an Edit Group
 that was then cancelled, still count.
 
 **Exports.** `noteTrackerIdentities(session, wholeSession)` (a run is about to
 write: a whole one starts the count again; one frame or a range only when there
 was no identity and no change), `identitiesToAskAbout(session)` →
-`{changes, sinceTracking, names}` or null.
+`{changes, sinceTracking, names, reviewed}` or null.
 
 **Used by.** `pose/tracker.js`. **Tests:** `tests/test-hand-identities.mjs` (on
 the tracker's own output), `tests/e2e/track-all-asks-first.mjs`,
@@ -12818,7 +12820,7 @@ Enter's repeats press nothing. Stop and Frame range… give keyboard focus back
 (`returnFocusTo`); Replace keeps only the place (`returnPlaceTo`), as the run
 starts. A second call while it is open answers `'stop'`.
 
-**Exports.** `askReplaceIdentities({changes, sinceTracking, names})` →
+**Exports.** `askReplaceIdentities({changes, sinceTracking, names, reviewed})` →
 `Promise<'stop'|'range'|'replace'>`.
 
 **Dependencies.** `ui/toolbar-menu-keys.js`. **Used by.** `pose/tracker.js`.
