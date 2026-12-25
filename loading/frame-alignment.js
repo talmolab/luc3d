@@ -258,7 +258,8 @@ function fromAlignment(cameras, timing, items) {
 }
 
 function fromFrameTimes(cameras, items) {
-    // Of two cameras the faster one keeps the trigger: a camera falls behind it, never ahead.
+    // With two cameras nothing here says which one follows the trigger. The slower is named:
+    // a camera that can't keep up is the likelier fault.
     var period = commonValue(cameras.map(function (c) { return c.period; }), 1e-3, true);
     var inTime = cameras.filter(function (c) { return Math.abs(c.period / period - 1) <= 1e-3; });
     cameras.forEach(function (c) {
