@@ -7,9 +7,10 @@
  *  3. A replaced file with an old date (a restored backup) still counts as the last save.
  *  4. Room: the oldest go first, over all projects, and never a project's newest.
  *  5. What a version is called.
+ *  6. The browsers it is not tried in: Chromium before 156 can crash on it.
  */
 import {
-    versionsToDrop, versionsToMakeRoom, versionLabel, notKeptNote, KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, FILE_LIMIT,
+    versionsToDrop, versionsToMakeRoom, versionLabel, notKeptNote, browserTooOld, KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, FILE_LIMIT,
 } from '../import-export/older-saves.js';
 
 let passed = 0, failed = 0;
@@ -89,6 +90,15 @@ console.log('\n5. Names');
     check(plain(versionLabel(new Date(2025, 11, 24, 17, 31).getTime(), now)) === 'Wed, Dec 24, 2025, 5:31 PM', 'another year');
     check(plain(versionLabel(new Date(2026, 11, 31, 20).getTime(), new Date(2027, 0, 1, 8).getTime())) === 'Yesterday, 8:00 PM', 'yesterday over New Year');
     check(/^\. The earlier version was not kept: x$/.test(notKeptNote('x')), 'the status note follows "Saved (… MB)"');
+}
+
+console.log('\n6. Browsers');
+{
+    const ua = (v) => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) ' + v + ' Safari/537.36';
+    check(browserTooOld(ua('Chrome/153.0.0.0')) && browserTooOld(ua('Chrome/155.0.0.0')) && browserTooOld(ua('HeadlessChrome/99.0.0.0')) === browserTooOld(ua('Chrome/99.0.0.0')), 'Chrome before 156, headless too');
+    check(browserTooOld(ua('Chrome/153.0.0.0') + ' Edg/153.0.0.0'), 'Edge before 156');
+    check(!browserTooOld(ua('Chrome/156.0.0.0')) && !browserTooOld(ua('Chrome/1000.0.0.0')), '156 and later are not');
+    check(!browserTooOld('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0') && !browserTooOld(undefined), 'nor are other browsers');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -21,7 +21,10 @@
  *     or a cancel, keeps nothing. A save that then fails says where the emptied file's
  *     contents are.
  *  8. The wait for a copy is GRACE_MS at most, on a clock the test holds.
+ *  9. A Chromium that could crash on this (before 156) is left alone: saved, and it says why.
  *  Nothing is left in the storage but the versions listed.
+ *
+ * Needs Chromium 156: Playwright's own build where it is that new, else installed Chrome.
  *
  * Run: node tests/e2e/older-saves.mjs   (SHOT=<dir> also writes pictures of the dialog)
  */
@@ -39,6 +42,15 @@ let browser;
 const stall = setTimeout(() => { console.log('  ✗ hung'); process.exit(1); }, 240000);
 try {
     browser = await launchBrowser();
+    if (parseInt(browser.version(), 10) < 156) {
+        await browser.close();
+        browser = await launchBrowser({ channel: 'chrome' }).catch(() => null);
+        if (!browser || parseInt(browser.version(), 10) < 156) {
+            console.log('  SKIP all: needs Chromium 156 or later, and installed Chrome is ' + (browser ? browser.version() : 'missing'));
+            if (browser) await browser.close();
+            process.exit(0);
+        }
+    }
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(30000);
@@ -367,6 +379,23 @@ try {
     });
     check(waits.early.settled >= 200 && waits.early.settled < waits.GRACE_MS && !waits.early.stopped, 'a copy nearly done is waited for', waits);
     check(waits.late.settled >= waits.GRACE_MS && waits.late.settled <= waits.GRACE_MS + 50 && waits.late.stopped, 'one that is not is given up after GRACE_MS', waits);
+
+    console.log('9. A browser too old for it');
+    const old = await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36' });
+    const oldPage = await old.newPage();
+    await oldPage.goto(server.url + '/index.html');
+    await oldPage.waitForFunction(() => window.SleapIO && window.h5wasm && window.__lucid);
+    await oldPage.evaluate(helpers);
+    const tooOld = await oldPage.evaluate(async () => {
+        await T.build();
+        const h = await T.handle('a', 'project.slp');
+        await T.save(h); T.ruin(1);
+        const status = await T.save();
+        return { status, stored: await T.stored(), databases: (await indexedDB.databases()).map((d) => d.name), dirty: __lucid.state.isDirty };
+    });
+    check(/^Saved .*not kept: that needs Chrome or Edge 156 or later$/.test(tooOld.status) && !tooOld.dirty, 'saved, and it says what is needed', tooOld);
+    check(tooOld.stored.length === 0 && !tooOld.databases.includes('lucid-older-saves'), 'and no handle was stored', tooOld);
+    await old.close();
 
     check(errors.length === 0, 'no page errors', errors);
 } catch (err) {

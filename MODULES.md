@@ -19606,6 +19606,9 @@ Its keeper: `settle()` just before the file is replaced (waits `GRACE_MS` at mos
 the copy up), `commit(handle)` after (lists the copy, applies the rule, and returns the words
 for the status when nothing was kept), `abandon()` when the save fails.
 
+**Chromium before 156 keeps nothing** (`browserTooOld`, `OLDEST_CHROMIUM`): in 153, storing a
+file handle in IndexedDB from an incognito window takes the whole browser down.
+
 **The save picker empties the picked file** before the page hears of it (Chrome). A project
 with no save target (opened as a folder, or after Save As) is therefore copied from the File
 it was opened from (`state.projectFile`) from the moment the picker opens, and

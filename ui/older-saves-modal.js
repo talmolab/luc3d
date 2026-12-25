@@ -13,7 +13,8 @@
 import { state } from './app-state.js';
 import { handleLoadProject, markDirty, setStatus } from '../import-export/save-load.js';
 import {
-    listOlderSaves, readOlderSave, deleteOlderSave, versionLabel, KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT,
+    listOlderSaves, readOlderSave, deleteOlderSave, versionLabel, browserTooOld,
+    KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, OLDEST_CHROMIUM,
 } from '../import-export/older-saves.js';
 
 /** The version the open project was read from: its images may still come from it. */
@@ -155,8 +156,9 @@ export async function showOlderSavesModal() {
         list.textContent = '';
         used.textContent = found.bytes > 0 ? 'Using ' + sizeText(found.bytes) + ' of at most ' + TOTAL_LIMIT / 1e9 + ' GB' : '';
         if (found.projects.length === 0) {
-            add(list, 'p', 'older-saves-empty', window.showSaveFilePicker
-                ? 'None yet. The first one is kept the next time you save over a project file.'
+            add(list, 'p', 'older-saves-empty', browserTooOld(navigator.userAgent)
+                ? 'None. Keeping them needs Chrome or Edge ' + OLDEST_CHROMIUM + ' or later.'
+                : window.showSaveFilePicker ? 'None yet. The first one is kept the next time you save over a project file.'
                 : 'None. This browser downloads a new file at each save, so your older saves are in your downloads folder.');
         }
         found.projects.forEach(function (project) {

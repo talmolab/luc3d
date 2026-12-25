@@ -25,6 +25,13 @@ export const FILE_LIMIT = 5e9;
 /** The longest a save waits for a copy that is not finished. */
 export const GRACE_MS = 500;
 
+/**
+ * Chromium 153 goes down, all of it, when an incognito window stores a file handle in
+ * IndexedDB, which is how a project is recognised here. 156 and 159 do not (each tried on
+ * macOS, as is the crash). A page can't tell that it is incognito, so older ones keep nothing.
+ */
+export const OLDEST_CHROMIUM = 156;
+
 const DIRECTORY = 'older-saves';
 const DATABASE = 'lucid-older-saves';
 /** A copy with no entry in the index is left from a crash once it is this old. */
@@ -87,6 +94,12 @@ export function versionLabel(ms, now) {
     const opts = { weekday: 'short', month: 'short', day: 'numeric' };
     if (d.getFullYear() !== today.getFullYear()) opts.year = 'numeric';
     return d.toLocaleDateString('en-US', opts) + ', ' + time;
+}
+
+/** Whether this browser could crash on what keeping a version needs (`OLDEST_CHROMIUM`). */
+export function browserTooOld(userAgent) {
+    const m = /Chrom(?:e|ium)\/(\d+)/.exec(userAgent || '');
+    return !!m && Number(m[1]) < OLDEST_CHROMIUM;
 }
 
 /** Why a version was not kept, for the status after "Saved (… MB)". */
@@ -231,6 +244,7 @@ export function startKeeping(getFile, handle, deps) {
     const copying = (async () => {
         file = await getFile();
         if (!file || !(file.size > 0)) return {};
+        if (browserTooOld(navigator.userAgent)) return { reason: 'that needs Chrome or Edge ' + OLDEST_CHROMIUM + ' or later' };
         if (file.size > FILE_LIMIT) return { reason: 'it is larger than ' + FILE_LIMIT / 1e9 + ' GB' };
         await exclusively(() => tidy(now()));
         const { versions, projects } = await readIndex();
