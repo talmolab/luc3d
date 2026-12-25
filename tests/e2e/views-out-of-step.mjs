@@ -86,7 +86,8 @@ try {
         const s = window.__lucid.state, sec = document.getElementById('recordingInfoSection');
         const found = sec.querySelector('.recording-out-of-step');
         return {
-            views: s.views.map(v => v.name + ':' + v.decoder.samples.length).join(' '), total: s.totalFrames,
+            // Sorted: without a calibration the views come in the order the browser lists the folder.
+            views: s.views.map(v => v.name + ':' + v.decoder.samples.length).sort().join(' '), total: s.totalFrames,
             status: document.getElementById('statusText').textContent, dot: document.getElementById('statusDot').className,
             hidden: sec.hidden, found: found && found.textContent, rows: sec.querySelectorAll('.recording-row').length,
         };
@@ -122,11 +123,16 @@ try {
             cams.map(c => ({ name: c.name, assignedCamera: c.name, videoPath: c.name + '/0.mp4' })))));
     }));
 
+    // Single-SLP mode finds a recording's videos through campy's session.json.
+    const sessionJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'tests', 'fixtures', 'campy-recording', 'session.json'), 'utf8'));
+    sessionJson.cameras = [0, 1, 2].map(i => ({ ...sessionJson.cameras[0], index: i, name: 'Camera' + i, folder: 'Camera' + i, video: `Camera${i}/0.mp4` }));
+    sessionJson.config.effective.frameRate.value = 60;
+
     const lostCams = { Camera0: [240, 60], Camera1: [237, 60], Camera2: [240, 60] };
     console.log('\n1. A camera that lost 3 frames partway');
     const loads = [
         ['Load Session Folder', {}, loadPerCamera],
-        ['single-SLP mode', { 'project.slp': slp }, async (dir) => {
+        ['single-SLP mode', { 'project.slp': slp, 'session.json': JSON.stringify(sessionJson) }, async (dir) => {
             pick(dir);
             await page.evaluate(async () => { await (await import('/loading/session-loader.js')).handleLoadSessionFolderSingleSlp(); });
         }],
@@ -138,7 +144,8 @@ try {
         await load(await recording('lost' + i, 'lost', lostCams, extra));
         const r = await inspect();
         check(r.status.includes('views out of step: ' + LOST) && /warning/.test(r.dot), `${label}: ${r.status}`);
-        check(!r.hidden && r.found && r.found.includes(LOST) && r.found.includes('LUC3D does not correct it') && r.rows === 0, '  and the Recording section says it');
+        check(!r.hidden && r.found && r.found.includes(LOST) && r.found.includes('LUC3D does not correct it')
+            && (r.rows > 0) === ('session.json' in extra), '  and the Recording section says it, above what session.json gives');
         check(r.views === 'Camera0:240 Camera1:237 Camera2:240' && r.total === 240, `  the views are as before (${r.views})`);
     }
     const shown = await page.evaluate(async () => {
