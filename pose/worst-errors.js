@@ -299,14 +299,16 @@ export function findWorstErrors(session, opts) {
 
 /**
  * What a listed place reads NOW: the worst node of its animal in its camera on its frame.
- * It drops once the node is moved to where the 3D says, whatever the list was made from.
+ * It drops as the node is moved to where the 3D says, whatever the list was made from.
+ * `stale`: the group was edited and its 3D not solved since, so the mistake is still in
+ * the 3D and the true distance is known only after it is triangulated.
  *
  * An animal the session no longer has (its identity was removed, or a file edited
  * elsewhere numbers them differently) gives the worst of any animal there instead.
  *
  * @param {Session} session
  * @param {{camera: string, frameIdx: number, animal: number, leaveOutTail: boolean}} place
- * @returns {{px: number, node: string, animal: number}|null} null when the animal has no
+ * @returns {{px: number, node: string, animal: number, stale: boolean}|null} null when the animal has no
  *   pose with 3D there any more
  */
 export function placeErrorNow(session, place) {
@@ -316,7 +318,9 @@ export function placeErrorNow(session, place) {
     groups.forEach(function (g) {
         if (known && animalOf(g) !== place.animal) return;
         var r = reader.read(place.frameIdx, g, place.camera);
-        if (r.px >= 0 && !(best && r.px <= best.px)) best = { px: r.px, node: reader.nodeNames[r.node], animal: animalOf(g) };
+        if (r.px >= 0 && !(best && r.px <= best.px)) {
+            best = { px: r.px, node: reader.nodeNames[r.node], animal: animalOf(g), stale: !!g.dirty };
+        }
     });
     return best;
 }

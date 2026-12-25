@@ -68,6 +68,7 @@ const TAB = 'tabSuggestions';
 const ERROR_METHOD = 'reprojection_error';
 const ERROR_INFO = 'Lists the places where a node is furthest from where the 3D of all cameras puts it, '
     + 'worst first: one row per animal, however long the mistake lasts. Needs 3D (Triangulate All).';
+const STALE_NOTE = 'Edited since its 3D was solved: triangulate the frame (t) for the true distance';
 /** The longest the run holds the page before it lets it paint and take keys, ms. */
 const ERROR_SLICE_MS = 100;
 
@@ -256,7 +257,7 @@ function sayErrorRow(row) {
     const e = rowError(row);
     setStatus('Place ' + at.toLocaleString('en-US') + ' of ' + rows.length.toLocaleString('en-US') + ', frame '
         + formatFrameNumber(row.frameIdx + 1) + ' in ' + row.camera + ': '
-        + (e ? errorName(e) + ' is ' + pxText(e.px) + ' off its 3D' : 'no pose with 3D there any more'), 'info');
+        + (e ? errorName(e) + ' is ' + pxText(e.px) + ' off its 3D' + (e.stale ? '. ' + STALE_NOTE : '') : 'no pose with 3D there any more'), 'info');
 }
 
 /** The rows in display order: the error rows, then every view's, focused view first. */
@@ -808,7 +809,9 @@ function renderErrorRows(rows, labeled, cur) {
         const cell = el('div', { className: 'sugg-off-by' });
         if (e) {
             cell.appendChild(el('span', { className: 'sugg-off-name', text: errorName(e), title: errorName(e) }));
-            cell.appendChild(el('span', { className: 'sugg-off-px mono', text: pxText(e.px) }));
+            cell.appendChild(el('span', e.stale
+                ? { className: 'sugg-off-px sugg-off-stale mono', text: pxText(e.px), title: STALE_NOTE }
+                : { className: 'sugg-off-px mono', text: pxText(e.px) }));
         } else {
             cell.appendChild(el('span', { className: 'sugg-off-name', text: '--', title: 'No pose with 3D there any more' }));
         }
