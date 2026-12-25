@@ -25,9 +25,10 @@
 //     count hides a loss.
 //
 // Not seen: a loss in a recording without any of these whose cameras stop at a
-// set count. DOM-free, so Node tests and the command line load it.
+// set count, or whose videos all say one nominal rate (a recorder's raw chunk
+// files can: the one session above reads 25 fps in all of them). DOM-free, so Node tests and the command line load it.
 
-import { parseCampyJson } from './campy-session.js?v=4dfe1f29fd52';
+import { parseCampyJson } from './campy-session.js?v=bb3f4b078e90';
 
 /** Rates further apart than this fraction, and by this many frames, are not one clock's. */
 export var RATE_FRACTION = 2e-5;
@@ -380,4 +381,15 @@ export function outOfStepNote(items) {
     return (sure ? 'views out of step: ' : 'views may be out of step: ')
         + items.slice(0, 3).map(outOfStepText).join('; ')
         + (items.length > 3 ? '; and ' + plural(items.length - 3, 'more view') : '');
+}
+
+/**
+ * A load's status with the warning added: 'success' (or 'info') becomes
+ * 'warning', 'error' stays. `named` puts the session's name before it, where
+ * the message is about several.
+ */
+export function withOutOfStep(message, kind, session, named) {
+    var note = outOfStepNote(session && session.outOfStep);
+    if (!note) return { message: message, kind: kind };
+    return { message: message + ' — ' + (named ? session.name + ': ' : '') + note, kind: kind === 'error' ? 'error' : 'warning' };
 }
