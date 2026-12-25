@@ -21,7 +21,7 @@
  * Node-order code here touches the file's rows in memory only. It never writes a file.
  */
 
-import { validateSkeletonCompatibility } from '../import-export/slp-merge.js?v=f6ef376dbec0';
+import { validateSkeletonCompatibility } from '../import-export/slp-merge.js?v=9ea7bce7d769';
 
 function nodeSetKey(skeleton) {
     return JSON.stringify(skeleton.nodes.slice().sort());

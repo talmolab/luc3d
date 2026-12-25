@@ -439,10 +439,14 @@ try {
         const h = await T.handle('a', 'project.slp');
         await T.save(h); T.ruin(1);
         const status = await T.save();
-        return { status, stored: await T.stored(), databases: (await indexedDB.databases()).map((d) => d.name), dirty: __lucid.state.isDirty };
+        const dirty = __lucid.state.isDirty;
+        h.createWritable = async () => { throw new DOMException('no room', 'QuotaExceededError'); };
+        const full = await T.save();
+        return { status, full, stored: await T.stored(), databases: (await indexedDB.databases()).map((d) => d.name), dirty };
     });
     check(/^Saved .*not kept: that needs Chrome or Edge 156 or later$/.test(tooOld.status) && !tooOld.dirty, 'saved, and it says what is needed', tooOld);
     check(tooOld.stored.length === 0 && !tooOld.databases.includes('lucid-older-saves'), 'and no handle was stored', tooOld);
+    check(tooOld.full === 'Save failed: no room', 'a save without room there says only that, and makes no database for it', tooOld);
     await old.close();
 
     console.log('10. Opened without leave to write');

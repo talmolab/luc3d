@@ -269,7 +269,7 @@ async function tidy(now) {
 
 /** Copy `file` in a worker. `{ promise, stop }`; the promise resolves to the worker's answer. */
 function copyInWorker(file, id) {
-    const worker = new Worker(new URL('./older-saves-worker.js?v=f6ef376dbec0', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./older-saves-worker.js?v=9ea7bce7d769', import.meta.url), { type: 'module' });
     const promise = new Promise((resolve) => {
         worker.onmessage = (e) => resolve(e.data);
         worker.onerror = (e) => resolve({ error: e.message || 'its worker did not start' });
@@ -453,6 +453,8 @@ export async function deleteOlderSave(version) {
 /** For a save that found no room: what the older saves take, if any. Empty when none, or unknown. */
 export async function olderSavesRoomNote() {
     try {
+        // Only an index that is there: opening it makes one, and there is no room.
+        if (!(await indexedDB.databases()).some((d) => d.name === DATABASE)) return '';
         const bytes = totalBytes((await readIndex()).versions);
         return bytes > 0 ? '. If this computer\'s disk is full: older saves take ' + sizeText(bytes) + ' of it, and File ▸ Older Saves… can delete some' : '';
     } catch (err) {
