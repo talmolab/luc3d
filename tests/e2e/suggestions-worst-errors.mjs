@@ -2,7 +2,7 @@
  * suggestions-worst-errors.mjs — the Suggestions panel's Reprojection error method
  * (`pose/worst-errors.js`, `ui/suggestions-panel.js`) in the real app.
  *
- * Fixture: four cameras, two tracked animals, 400 frames at 100 fps, 2D within ±0.4 px of
+ * Fixture: four cameras, two tracked animals, 400 frames at 100 fps, 2D within ±1.5 px of
  * a known 3D, triangulated by the app. Three 2D nodes are then in the wrong place, in
  * three cameras: TailTip by 160 px, Nose by 120, Ear by 80. Two suggestions are the
  * user's own, one of them on the very view and frame of the Nose.
@@ -17,7 +17,7 @@
  *  6. Save and reopen: the same rows, still the method's, reading the same px; the file
  *     has an integer group for them, which Python sleap-io keeps through its own save.
  *  7. The Nose dragged to where it belongs: its Off by drops at once and says the 3D is
- *     from before the edit; "t" solves the frame and it reads under 2 px. Generate again
+ *     from before the edit; "t" solves the frame and it reads as low as any. Generate again
  *     no longer lists it. The Ear, on a frame nobody opened, still is.
  *
  * Run: node tests/e2e/suggestions-worst-errors.mjs   (SHOT=<file.png> keeps a picture)
@@ -67,7 +67,10 @@ try {
             const h = Math.hypot(z[0], z[1]), x = [-z[1] / h, z[0] / h, 0];
             const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
             const t = [x, y, z].map(r => 600 * (r[0] * z[0] + r[1] * z[1] + r[2] * z[2]));
-            return new pd.Camera(name, [[900, 0, 640], [0, 910, 512], [0, 0, 1]], [-0.19, 0.02, 0.001, -0.002, 0.01], [x, y, z], t, [1280, 1024]);
+            // As a rotation vector, which Python sleap-io wants: axis from the matrix's skew part.
+            const c = Math.acos((x[0] + y[1] + z[2] - 1) / 2), q = c / (2 * Math.sin(c));
+            const rvec = [(z[1] - y[2]) * q, (x[2] - z[0]) * q, (y[0] - x[1]) * q];
+            return new pd.Camera(name, [[900, 0, 640], [0, 910, 512], [0, 0, 1]], [-0.19, 0.02, 0.001, -0.002, 0.01], rvec, t, [1280, 1024]);
         };
         const cams = CAMS.map(camera);
         const T = window.__we = {
@@ -90,7 +93,7 @@ try {
                         CAMS.forEach(cam => {
                             const inst = new pd.Instance(NODES.map((_, k) => {
                                 const p = T.truth(f, a, k, cam);
-                                return [p[0] + 0.8 * (rng() - 0.5), p[1] + 0.8 * (rng() - 0.5) + (wrong[[f, a, k, cam].join('|')] || 0)];
+                                return [p[0] + 3 * (rng() - 0.5), p[1] + 3 * (rng() - 0.5) + (wrong[[f, a, k, cam].join('|')] || 0)];
                             }), a, 'predicted', 0.9);
                             g.addInstance(cam, inst);
                             fg.addInstance(cam, inst);
@@ -215,7 +218,7 @@ try {
         await page.evaluate(() => { window.__we.bytes = window.__we.first; });
         await load(kind);
         p = await panel();
-        check(p.lazy === (kind === 'lazy') && eq(p.mine, MINE) && !p.errors.length, `opened ${kind}ly, with the user's two suggestions`, p);
+        check(p.lazy === (kind === 'lazy') && eq(p.mine, MINE) && !p.errors.length, `opened ${kind === 'lazy' ? 'lazily' : 'eagerly'}, with the user's two suggestions`, p);
         const residentBefore = p.resident;
         p = await generate();
         check(eq(places(p), [TAIL, NOSE, EAR]), 'the three places, worst first, whatever the camera', p.errors);
@@ -293,7 +296,8 @@ print(json.dumps([[json.loads(x) for x in h5py.File(d + "/" + n, "r")["suggestio
         await page.keyboard.press('t');
         await page.waitForTimeout(300);
         p = await panel();
-        check(p.errors[0].px < 2 && !p.errors[0].stale, '"t" solves the frame: under 2 px', p.errors);
+        // A pane's screen pixel is about 3 video px, so a drag lands a few px off.
+        check(p.errors[0].px < 6 && !p.errors[0].stale, '"t" solves the frame: a few px', p.errors);
         p = await generate();
         check(!p.errors.some(e => e.frame === 120) && p.errors.some(e => e.frame === 300) && eq(p.mine, MINE),
             'Generate again: its row is gone, the Ear\'s and the user\'s are not', p);

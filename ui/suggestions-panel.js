@@ -653,7 +653,7 @@ function build(pane) {
     const listSec = el('div', { className: 'info-section sugg-list' });
     els.errTable = el('table', { className: 'data-table sugg-table sugg-err-table', id: 'suggErrTable' });
     els.errTable.appendChild(el('colgroup', null, [
-        el('col', { style: 'width:74px' }), el('col', { style: 'width:30%' }), el('col'),
+        el('col', { style: 'width:62px' }), el('col', { style: 'width:26%' }), el('col'),
     ]));
     els.errTable.appendChild(el('thead', null, [el('tr', null, [
         el('th', { className: 'sugg-r', text: 'Frame' }),
@@ -808,7 +808,7 @@ function renderErrorRows(rows, labeled, cur) {
         const off = el('td', { className: 'sugg-off' });
         const cell = el('div', { className: 'sugg-off-by' });
         if (e) {
-            cell.appendChild(el('span', { className: 'sugg-off-name', text: errorName(e), title: errorName(e) }));
+            cell.appendChild(el('span', { className: 'sugg-off-name', text: errorName(e) }));
             cell.appendChild(el('span', e.stale
                 ? { className: 'sugg-off-px sugg-off-stale mono', text: pxText(e.px), title: STALE_NOTE }
                 : { className: 'sugg-off-px mono', text: pxText(e.px) }));

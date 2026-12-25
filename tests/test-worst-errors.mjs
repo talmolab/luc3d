@@ -118,16 +118,24 @@ console.log('\n1. Planted errors come out first, worst first, at their camera an
 
 console.log('\n2. A long identity swap is one row per animal');
 {
-    const s = makeSession(1500);
-    for (let f = 300; f < 1200; f++) {
-        const a = s.at(f, 0), b = s.at(f, 1), keep = a.getInstance('c2');
-        a.instances.set('c2', b.getInstance('c2'));
-        b.instances.set('c2', keep);
-    }
-    const r = list(s);
+    const s = makeSession(2000);
+    const swap = (from, to) => {
+        for (let f = from; f < to; f++) {
+            const a = s.at(f, 0), b = s.at(f, 1), keep = a.getInstance('c2');
+            a.instances.set('c2', b.getInstance('c2'));
+            b.instances.set('c2', keep);
+        }
+    };
+    swap(300, 1200);
+    let r = list(s);
     check(r.places.length === 2 && eq(r.places.map(p => p.animal).sort(), [0, 1]) && r.places.every(p => p.camera === 'c2'),
         '9 s of swapped poses in one camera: two rows, one per animal', brief(r));
-    check(r.places.every(p => p.first === 300 && p.last === 1199), 'each covers the whole swap', r.places);
+    check(r.places.length === 2 && r.places.every(p => p.first === 300 && p.last === 1199), 'each covers the whole swap', r.places);
+    // The limit of a cut-off from the median: with most of the recording wrong, wrong is normal.
+    swap(1200, 1500);
+    r = list(s);
+    check(r.places.length === 0 && r.cutoff > 100 && list(s, { cutoff: 20 }).places.length === 2,
+        'a swap over 60 % of the recording needs a cut-off in px', r);
 }
 
 console.log('\n3. Runs: one row per animal, gaps under 1 s joined');
@@ -217,9 +225,9 @@ console.log('\n9. A lazy project: released members are read from the store');
     const s = makeSession(300);
     s.shift(80, 0, 'c2', 'Nose', 70);
     s.shift(150, 1, 'c0', 'Trunk', 55);
-    s.shift(210, 1, 'c3', 'Ear', 65);     // a pose the file's user hid that node of
+    s.shift(290, 1, 'c3', 'Ear', 65);     // a pose the file's user hid that node of
     s.shift(260, 0, 'c1', 'Ear', 45);     // edited since: the member holds it, the store does not
-    const want = brief(list(s)).filter(p => p[0] !== 210);
+    const want = brief(list(s)).filter(p => p[0] !== 290);
     // One store per camera, its node order NOT the session's (an edited skeleton).
     const order = [2, 0, 1, 5, 4, 3], loader = new SioLazyLoader();
     for (const cam of CAMS) {
@@ -228,7 +236,7 @@ console.log('\n9. A lazy project: released members are read from the store');
             rowMap.set(f, f);
             i0.push(2 * f); i1.push(2 * f + 2);
             for (let a = 0; a < 2; a++) {
-                const m = s.pose(f, a, cam), user = cam === 'c3' && f === 210 && a === 1;
+                const m = s.pose(f, a, cam), user = cam === 'c3' && f === 290 && a === 1;
                 const was = f === 260 && a === 0 && cam === 'c1' ? 45 : 0;
                 p0.push(x.length);
                 type.push(user ? 0 : 1);
