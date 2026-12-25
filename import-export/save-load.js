@@ -65,7 +65,7 @@ import { fileSystemAccessHint } from '../ui/browser-hints.js';
 import { readImagesFromSavedFile } from './slp-import.js';
 import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js';
 import { saveStartFolder } from '../loading/recording-folder.js';
-import { startKeeping, isRoomError, notKeptNote } from './older-saves.js';
+import { startKeeping, isRoomError, notKeptNote, olderSavesRoomNote, releaseOpenVersion } from './older-saves.js';
 import { setPageDirty, setPageProject } from '../ui/page-title.js';
 
 /**
@@ -1332,9 +1332,7 @@ export async function quickSave(previousFile) {
             } catch (pickErr) {
                 if (older) older.abandon();
                 // Save As let go of its file: the next Save's picker can still empty it.
-                if (previousFile && previousFile.kind === 'file') {
-                    try { state.projectFile = await previousFile.getFile(); } catch (e) { state.projectFile = null; }
-                }
+                if (previousFile && previousFile.kind === 'file') state.projectOrigin = { file: null, handle: previousFile };
                 if (pickErr.name === 'AbortError') {
                     setStatus('Save cancelled', 'warning');
                     return;
@@ -1350,7 +1348,7 @@ export async function quickSave(previousFile) {
         state.isSaving = true;
         setStatus('Saving...', 'warning');
         var written = await writeProjectToHandle(state.slpFileHandle, 'Save', { readImagesBack: true, keepOlder: true, older: older });
-        state.projectFile = null;   // what it was opened from may be gone; its handle is known now
+        state.projectOrigin = null;   // what it was opened from may be gone; its handle is known now
         var bytesWritten = written.bytesWritten;
         var notes = written.imagesNote + imagesLeftOutNote() + written.olderNote;
         state.isSaving = false;
@@ -1381,11 +1379,13 @@ export async function quickSave(previousFile) {
  */
 function startKeepingOpened(previousFile) {
     // Only a real handle: a caller wired as an event listener passes an Event.
-    if (previousFile && previousFile.kind === 'file' && typeof previousFile.getFile === 'function') {
-        return startKeeping(function () { return previousFile.getFile(); }, null);
-    }
-    var opened = state.projectFile;
-    return opened ? startKeeping(async function () { return opened; }, null) : null;
+    var origin = previousFile && previousFile.kind === 'file' ? { handle: previousFile } : state.projectOrigin;
+    if (!origin) return null;
+    // By its handle where there is one: an older save that is open was read from its copy,
+    // and it is the project's own file that the picker may empty.
+    return origin.handle
+        ? startKeeping(function () { return origin.handle.getFile(); }, null, { origin: origin.handle })
+        : startKeeping(async function () { return origin.file; }, null);
 }
 
 /**
@@ -1478,10 +1478,12 @@ async function writeProjectToHandle(handle, title, opts) {
                 return again;
             }
         }
+        if (isRoomError(err)) err.olderNote = (err.olderNote || '') + await olderSavesRoomNote();
         throw err;
     }
     var imagesNote = images.length > 0 && opts && opts.readImagesBack ? await readImagesFromSaved(handle, images) : '';
-    // After the images are read back: this can delete older saves, and they may be coming from one.
+    // After the images are read back: they may have been coming from an older save, which can go now.
+    if (opts && opts.readImagesBack) await releaseOpenVersion();
     var olderNote = older ? await older.commit(handle) : '';
     return { bytesWritten: bytesWritten, imagesNote: imagesNote, olderNote: olderNote };
 }

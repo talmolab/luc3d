@@ -2590,7 +2590,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         if (folderTrackSlots) remapFrameIdentityTrackSlots(sessLucid, folderTrackSlots);
         var startsProject = state.sessions.length === 0;
         if (startsProject) resetPlaneState();
-        if (startsProject) { setPageProject(folderName); state.projectFile = slpFile; }
+        if (startsProject) { setPageProject(folderName); state.projectOrigin = { file: slpFile, handle: null }; }
         readVisibilityMetadata(session, sessLucid);
         readOutlineFlagsMetadata(session, sessLucid);   // flags on bad outlines
         readSmoothingMetadata(session, sessLucid);   // Temporal Smoothing's last run
@@ -3224,7 +3224,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // Save writes back to THIS file (when opened with its handle), never
         // the replaced project's.
         state.slpFileHandle = (opts && opts.fileHandle) || null;
-        state.projectFile = slpFile;
+        state.projectOrigin = { file: slpFile, handle: null };
         state.session = null;
         state.views = [];
         closeEmbeddedFrames(state);

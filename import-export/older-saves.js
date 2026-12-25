@@ -10,7 +10,9 @@
  * A save must not fail or wait because of any of this. `startKeeping` returns at once and
  * never throws; the save asks `settle()` just before it replaces the file, which waits
  * `GRACE_MS` at most; `commit()` returns the words for the status when nothing was kept; and
- * a save that runs out of room has the copy `makeWay()` and tries again (`isRoomError`).
+ * a save that runs out of room has the copy `makeWay()` and tries again (`isRoomError`). It
+ * never deletes an older version for that: the room may be short on another disk, where that
+ * would help nothing.
  *
  * No page code: the rules at the top run in Node (`tests/test-older-saves.mjs`).
  *
@@ -89,6 +91,13 @@ export function versionsToMakeRoom(versions, need, limit) {
 
 function totalBytes(versions) {
     return versions.reduce((sum, v) => sum + v.bytes, 0);
+}
+
+export function sizeText(bytes) {
+    const mb = bytes / 1048576;
+    if (mb >= 1000) return (bytes / 1e9).toFixed(1) + ' GB';
+    if (mb >= 10) return Math.round(mb).toLocaleString('en-US') + ' MB';
+    return mb >= 1 ? mb.toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
 }
 
 /** "Today, 9:02 AM", "Yesterday, 5:31 PM", "Mon, Dec 21, 5:31 PM"; with the year when it is another. */
@@ -182,15 +191,54 @@ async function removeFile(id) {
     return true;
 }
 
-/** Take versions out of the index, then their files; a project with none left goes too. */
-async function dropVersions(ids) {
-    if (ids.length === 0) return;
+const openLock = (id) => DATABASE + ' ' + id;
+let open = null;
+
+/**
+ * Hold a version while the project read from it is open, in every tab: its images may still be
+ * read from it. Until `releaseOpenVersion` (that project was saved) or the next version held.
+ */
+export async function holdOpenVersion(version) {
+    await releaseOpenVersion();
+    if (!navigator.locks) return;
+    let release;
+    const until = new Promise((resolve) => { release = resolve; });
+    await new Promise((held) => {
+        const ended = navigator.locks.request(openLock(version.id), { mode: 'shared' }, () => { held(); return until; });
+        open = { release, ended: ended.catch(held) };
+    });
+}
+
+export async function releaseOpenVersion() {
+    const was = open;
+    open = null;
+    if (!was) return;
+    was.release();
+    await was.ended;
+}
+
+/** Those of `ids` that no tab has open. */
+async function notOpen(ids) {
+    if (!navigator.locks || ids.length === 0) return ids;
+    const held = new Set((await navigator.locks.query()).held.map((l) => l.name));
+    return ids.filter((id) => !held.has(openLock(id)));
+}
+
+/**
+ * Take versions out of the index, then their files; a project with none left goes too. One
+ * that is open stays, and goes with a later save.
+ * @returns {Promise<number>} how many went
+ */
+async function dropVersions(all) {
+    const ids = await notOpen(all);
+    if (ids.length === 0) return 0;
     await inIndex('readwrite', async (versions, projects) => {
         for (const id of ids) versions.delete(id);
         const left = new Set((await request(versions.getAll())).map((v) => v.projectId));
         for (const p of await request(projects.getAll())) if (!left.has(p.id)) projects.delete(p.id);
     });
     for (const id of ids) await removeFile(id);
+    return ids.length;
 }
 
 async function projectOf(projects, handle) {
@@ -245,17 +293,19 @@ function whyNotCopied(answer) {
  *   open. Chrome empties the picked file before the page hears of it, so a project with no
  *   save target yet has to be copied from the File it was opened from, on the chance that
  *   the same file is picked (`wasReplacedBy`).
- * @param {{copy?: function, sleep?: function, now?: function}} [deps] - tests
+ * @param {{origin?: FileSystemFileHandle, copy?: function, sleep?: function, now?: function}} [opts]
+ *   `origin`: with no `handle`, the file being copied, to know it again when it is picked.
+ *   The rest stand in for the worker and the clock (tests).
  */
-export function startKeeping(getFile, handle, deps) {
-    const { copy = copyInWorker, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = deps || {};
+export function startKeeping(getFile, handle, opts) {
+    const { origin = null, copy = copyInWorker, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = opts || {};
     const id = now() + '-' + Math.random().toString(16).slice(2, 10);
-    let file = null, running = null, stopped = false, tookRoom = false;
+    let file = null, running = null, stopped = false, holdsRoom = false;
     // What came of it: `kept` (a copy to list), or `reason` (say so), or neither (nothing to keep).
     let outcome = null;
 
     const copying = (async () => {
-        file = await getFile();
+        try { file = await getFile(); } catch (err) { return { reason: 'it could not be read (' + err.message + ')' }; }
         if (!file || !(file.size > 0)) return {};
         if (browserTooOld(navigator.userAgent)) return { reason: 'that needs Chrome or Edge ' + OLDEST_CHROMIUM + ' or later' };
         if (file.size > FILE_LIMIT) return { reason: 'it is larger than ' + FILE_LIMIT / 1e9 + ' GB' };
@@ -267,25 +317,33 @@ export function startKeeping(getFile, handle, deps) {
         if (handle && !roomFor(versions, project ? project.id : null, file.size)) return { reason: NO_ROOM_LIMIT };
         for (let attempt = 0; ; attempt++) {
             if (stopped) return {};
-            tookRoom = true;
+            holdsRoom = true;
             running = copy(file, id);
             const answer = await running.promise;
+            holdsRoom = answer.bytes === file.size;   // a failed copy has cleared itself away
             if (answer.bytes === file.size) return { kept: true };
             // The browser's own limit, which it does not tell: make the room this copy needs, once.
             const room = versionsToMakeRoom(versions, file.size, totalBytes(versions));
             if (!answer.full || attempt > 0 || !room.enough) return { reason: whyNotCopied(answer) };
-            await exclusively(() => dropVersions(room.drop.map((v) => v.id)));
+            if (await exclusively(() => dropVersions(room.drop.map((v) => v.id))) === 0) return { reason: whyNotCopied(answer) };
         }
     })().catch((err) => ({ reason: (err && err.message) || String(err) }));
 
     /** Clear the copy away. A stopped worker lets go of its file a moment later. */
     async function removed() {
-        for (let i = 0; tookRoom && i < 20 && !(await removeFile(id)); i++) await sleep(100);
+        for (let i = 0; holdsRoom && i < 20; i++) {
+            if (await removeFile(id)) holdsRoom = false;
+            else await sleep(100);
+        }
     }
 
     const keeper = {
         /** After the save picker: is `picked` the file being copied, emptied by the picker? */
         async wasReplacedBy(picked) {
+            // Also when it could not be read: then `commit` says that it was not kept.
+            if (origin) {
+                try { return await origin.isSameEntry(picked); } catch (err) { return false; }
+            }
             try { if (!file) file = await getFile(); } catch (err) { return false; }
             if (!file || file.name !== picked.name) return false;
             // Read directly, not through the guard, whose retries would hold the save for seconds.
@@ -306,17 +364,13 @@ export function startKeeping(getFile, handle, deps) {
             return removed();
         },
         /**
-         * The save ran out of room. Give up the copy, and as much again of the oldest
-         * versions: the work being saved counts for more.
-         * @returns {Promise<boolean>} whether that can have helped, and the save should try again
+         * The save ran out of room: give up the copy.
+         * @returns {Promise<boolean>} whether it held any, so that the save should try again
          */
         async makeWay() {
-            if (!tookRoom) return false;
+            const held = holdsRoom;
             await keeper.abandon();
-            const { versions } = await readIndex();
-            const { drop } = versionsToMakeRoom(versions, file.size, totalBytes(versions));
-            await exclusively(() => dropVersions(drop.map((v) => v.id)));
-            return true;
+            return held && !holdsRoom;
         },
         /**
          * The file is replaced: list the copy, and let go of what the rule no longer keeps.
@@ -391,6 +445,17 @@ export async function readOlderSave(version, name) {
     return new File([file], name, { type: file.type, lastModified: version.savedAt });
 }
 
-export function deleteOlderSave(version) {
-    return exclusively(() => dropVersions([version.id]));
+/** @returns {Promise<boolean>} false when it is open, here or in another tab */
+export async function deleteOlderSave(version) {
+    return await exclusively(() => dropVersions([version.id])) === 1;
+}
+
+/** For a save that found no room: what the older saves take, if any. Empty when none, or unknown. */
+export async function olderSavesRoomNote() {
+    try {
+        const bytes = totalBytes((await readIndex()).versions);
+        return bytes > 0 ? '. If this computer\'s disk is full: older saves take ' + sizeText(bytes) + ' of it, and File ▸ Older Saves… can delete some' : '';
+    } catch (err) {
+        return '';
+    }
 }

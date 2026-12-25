@@ -13,19 +13,12 @@
 import { state } from './app-state.js';
 import { handleLoadProject, markDirty, setStatus } from '../import-export/save-load.js';
 import {
-    listOlderSaves, readOlderSave, deleteOlderSave, versionLabel, browserTooOld,
+    listOlderSaves, readOlderSave, deleteOlderSave, holdOpenVersion, releaseOpenVersion, versionLabel, sizeText, browserTooOld,
     KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, OLDEST_CHROMIUM,
 } from '../import-export/older-saves.js';
 
 /** The version the open project was read from: its images may still come from it. */
 var opened = { id: null, file: null };
-
-function sizeText(bytes) {
-    var mb = bytes / 1048576;
-    if (mb >= 1000) return (bytes / 1e9).toFixed(1) + ' GB';
-    if (mb >= 10) return Math.round(mb).toLocaleString('en-US') + ' MB';
-    return mb >= 1 ? mb.toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
-}
 
 /** "project (Dec 24, 5.31 PM).slp": a colon is not allowed in a file name on Windows. */
 function copyName(project, version) {
@@ -54,6 +47,7 @@ async function writableHandle(project) {
  */
 export async function openOlderSave(project, version) {
     var when = versionLabel(version.savedAt, Date.now());
+    var own = state.slpFileHandle;
     var handle = await writableHandle(project);
     var file = await readOlderSave(version, project.name);
     var result = await handleLoadProject(file, handle);
@@ -61,6 +55,9 @@ export async function openOlderSave(project, version) {
     // As the File menu does: images no session holds would go with the next save.
     if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;
     opened = { id: version.id, file: file };
+    await holdOpenVersion(version);
+    // With no save target, the next Save asks where, and this project's own file may be picked.
+    state.projectOrigin = { file: file, handle: project.open ? own : project.handle };
     markDirty();
     setStatus('Opened ' + project.name + ' as saved ' + when + '. The file itself has not changed: ' +
         (state.slpFileHandle ? 'Save puts this version back, and keeps the one it replaces.' : 'Save asks where to write this version.'), 'success');
@@ -188,11 +185,13 @@ export async function showOlderSavesModal() {
                 button('Save a Copy…', 'Write this version to a file you choose', async function () {
                     setStatus(await copyOut(project, version), 'success');
                 });
-                var inUse = opened.id === version.id && state.projectFile === opened.file;
+                var inUse = opened.id === version.id && !!state.projectOrigin && state.projectOrigin.file === opened.file;
                 var del = button('Delete', inUse ? 'This version is open' : 'Delete this version for good', async function () {
                     if (!confirm('Delete the version of ' + project.name + ' saved ' + when + '? This cannot be undone.')) return;
-                    await deleteOlderSave(version);
+                    if (opened.id === version.id) await releaseOpenVersion();   // another project was opened since
+                    var gone = await deleteOlderSave(version);
                     await refresh();
+                    if (!gone) throw new Error('That version is open in another tab.');
                 });
                 del.disabled = inUse;
             });

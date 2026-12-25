@@ -19604,20 +19604,29 @@ tries again.
 **It never costs the save.** `startKeeping(getFile, handle)` returns at once and never throws.
 Its keeper: `settle()` just before the file is replaced (waits `GRACE_MS` at most, then gives
 the copy up), `commit(handle)` after (lists the copy, applies the rule, and returns the words
-for the status when nothing was kept), `abandon()` when the save fails.
+for the status when nothing was kept), `abandon()` when the save fails. A save that ran out of
+room (`isRoomError`) calls `makeWay()`, which gives up only the copy, and tries again when it
+held any. It never deletes an older version for that: the room may be short on another disk.
+The status then says what they take (`olderSavesRoomNote`), for the person to decide.
+
+**An open version stays.** `holdOpenVersion` holds a Web Lock while the project read from a
+version is open, since its images may still be read from it; `dropVersions` skips a held one in
+every tab. `releaseOpenVersion` after a Save, whose images then come from the saved file.
 
 **Chromium before 156 keeps nothing** (`browserTooOld`, `OLDEST_CHROMIUM`): in 153, storing a
 file handle in IndexedDB from an incognito window takes the whole browser down.
 
 **The save picker empties the picked file** before the page hears of it (Chrome). A project
-with no save target (opened as a folder, or after Save As) is therefore copied from the File
-it was opened from (`state.projectFile`) from the moment the picker opens, and
-`wasReplacedBy(picked)` says whether that was the file picked: it has the same name and can no
-longer be read. Another existing file picked there is not kept: nothing of it is left to copy.
+with no save target is therefore copied from the moment the picker opens, from
+`state.projectOrigin`: `file`, the File it was read from (opened as a folder), or `handle`, its
+own file when that is known (after a cancelled Save As, or an older save opened without leave
+to write: `file` is then the copy, not what the picker empties). `wasReplacedBy(picked)` says
+whether that was the file picked: the same entry, or without a handle, the same name and no
+longer readable. Another existing file picked there is not kept: nothing of it is left to copy.
 
 **Key exports.** `startKeeping`; `listOlderSaves(openHandle)`, `readOlderSave(version, name)`,
-`deleteOlderSave(version)`; the rules `versionsToDrop`, `versionsToMakeRoom`, `versionLabel`,
-`dayOf`, `notKeptNote` and the constants above (pure, run in Node).
+`deleteOlderSave(version)` (false when it is open); `holdOpenVersion`, `releaseOpenVersion`; the rules `versionsToDrop`, `versionsToMakeRoom`, `versionLabel`,
+`dayOf`, `sizeText`, `isRoomError`, `notKeptNote` and the constants above (pure, run in Node).
 
 **Imports from project modules.** None. Spawns `./older-saves-worker.js` via `new Worker(new URL(...))`.
 

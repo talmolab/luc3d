@@ -16,13 +16,17 @@
  *  5. Nothing may cost the save: a full storage, a copy that never finishes, and a browser
  *     without the storage each leave the file saved and say why no version was kept.
  *  6. The browser's room runs out with older versions there: the oldest makes way. Room for
- *     the copy but not for the save as well: the copy goes, and the save is done again.
+ *     the copy but not for the save as well: the copy goes, and the save is done again. A save
+ *     that finds no room either way (another disk is full) fails, and costs no older version.
  *  7. A project with no save target (opened as a folder): Chrome empties the picked file
  *     before the page hears of it, and its version is kept all the same. Another file picked,
  *     or a cancel, keeps nothing. A save that then fails says where the emptied file's
  *     contents are.
  *  8. The wait for a copy is GRACE_MS at most, on a clock the test holds.
  *  9. A Chromium that could crash on this (before 156) is left alone: saved, and it says why.
+ * 10. A version opened without leave to write to the project's file, then saved over that
+ *     file: what it held is kept, or the status says that it could not be. No other tab can
+ *     delete a version while it is open.
  *  Nothing is left in the storage but the versions listed.
  *
  * Needs Chromium 156: Playwright's own build where it is that new, else installed Chrome.
@@ -340,7 +344,20 @@ try {
     })();
     check(both.x === 5 && !both.dirty && both.tries === 2, 'room for the copy but not for both: the save is done again without it', both);
     check(/^Saved .*not kept: there was no room for both files$/.test(both.status), 'and says so', both.status);
-    check(both.stored.length === both.list[0].versions.length && both.list[0].versions[0].id === both.before.versions[0].id, 'the copy is cleared away, and the newest version is still there', both);
+    const idsOf = (list) => list[0].versions.map((v) => v.id);
+    check(both.stored.length === 2 && JSON.stringify(idsOf(both.list)) === JSON.stringify(both.before.versions.map((v) => v.id)), 'the copy is cleared away, and no older version went for it', both);
+    const usb = await page.evaluate(async () => {   // the project is on a full disk of its own
+        const h = window.__e.h, before = await T.list(h), sha = await T.sha(await FileSystemFileHandle.prototype.getFile.call(h));
+        let tries = 0;
+        h.createWritable = async () => { tries++; await new Promise((r) => setTimeout(r, 300)); throw new DOMException('No space available for this operation', 'QuotaExceededError'); };
+        T.ruin(6);
+        __lucid.state.isDirty = true;
+        const status = await T.save();
+        delete h.createWritable;
+        return { status, tries, before, after: await T.list(h), stored: await T.stored(), same: sha === await T.sha(await h.getFile()), dirty: __lucid.state.isDirty };
+    });
+    check(usb.tries === 2 && usb.same && usb.dirty && JSON.stringify(idsOf(usb.after)) === JSON.stringify(idsOf(usb.before)) && usb.stored.length === 2, 'no room either way: the save fails, the file and every older version are as they were', usb);
+    check(/^Save failed: No space available for this operation\. If this computer's disk is full: older saves take [\d.]+ MB of it, and File ▸ Older Saves… can delete some$/.test(usb.status), 'and it says what the older saves take', usb.status);
 
     console.log('7. No save target yet');
     const onDisk = path.join(tmp, 'folder.slp');
@@ -427,6 +444,59 @@ try {
     check(/^Saved .*not kept: that needs Chrome or Edge 156 or later$/.test(tooOld.status) && !tooOld.dirty, 'saved, and it says what is needed', tooOld);
     check(tooOld.stored.length === 0 && !tooOld.databases.includes('lucid-older-saves'), 'and no handle was stored', tooOld);
     await old.close();
+
+    console.log('10. Opened without leave to write');
+    const other2 = await context.newPage();
+    await other2.goto(server.url + '/index.html');
+    const deniedSave = async (canRead) => {
+        const folder = 'k-' + canRead;
+        const disk = await page.evaluate(async (folder) => {
+            await T.wipe();
+            await T.build();
+            const h = await T.handle(folder, 'project.slp');
+            await T.save(h);
+            T.ruin(8);
+            await T.save();
+            Object.assign(__lucid.state, { slpFileHandle: null, projectOrigin: null, isDirty: false });
+            FileSystemHandle.prototype.__q = FileSystemHandle.prototype.queryPermission;
+            FileSystemHandle.prototype.__r = FileSystemHandle.prototype.requestPermission;
+            FileSystemHandle.prototype.queryPermission = async () => 'prompt';
+            FileSystemHandle.prototype.requestPermission = async () => 'denied';
+            return T.sha(await h.getFile());
+        }, folder);
+        await menu();
+        await page.locator('.older-saves-row').first().getByRole('button', { name: /^Open/ }).click();
+        await skipVideos();
+        await page.waitForFunction(() => /^Opened project\.slp as saved/.test(T.status()));
+        const opened = await page.evaluate(async () => ({ status: T.status(), target: __lucid.state.slpFileHandle, id: (await T.list(null))[0].versions[0].id }));
+        const elsewhere = await other2.evaluate(async (id) => (await import('/import-export/older-saves.js')).deleteOlderSave({ id }), opened.id);
+        const saved = await page.evaluate(async ([canRead, folder]) => {
+            const proto = FileSystemFileHandle.prototype, getFile = proto.getFile;
+            if (!canRead) proto.getFile = async function () { if (this.name === 'project.slp') throw new DOMException('not allowed', 'NotAllowedError'); return getFile.call(this); };
+            const h = await T.handle(folder, 'project.slp');
+            window.showSaveFilePicker = async () => {
+                await new Promise((r) => setTimeout(r, 300));
+                proto.getFile = getFile;                                   // picking a file gives leave to read it
+                const w = await h.createWritable(); await w.close();   // and Chrome has emptied it
+                return h;
+            };
+            const status = await T.save();
+            proto.getFile = getFile;
+            FileSystemHandle.prototype.queryPermission = FileSystemHandle.prototype.__q;
+            FileSystemHandle.prototype.requestPermission = FileSystemHandle.prototype.__r;
+            const list = await T.list(h);
+            const { readOlderSave } = await import('/import-export/older-saves.js');
+            return { status, shas: await Promise.all(list[0].versions.map(async (v) => T.sha(await readOlderSave(v, 'x.slp')))), stored: await T.stored() };
+        }, [canRead, folder]);
+        return { disk, opened, elsewhere, saved };
+    };
+    const denied = await deniedSave(true);
+    check(denied.opened.target === null && /Save asks where to write this version\.$/.test(denied.opened.status), 'it opens, and Save will ask where', denied.opened);
+    check(denied.elsewhere === false, 'another tab cannot delete the version while it is open', denied);
+    check(/^Saved \([\d.]+ MB\)$/.test(denied.saved.status) && denied.saved.shas.length === 2 && denied.saved.shas.includes(denied.disk), 'saved over the project\'s own file: what it held is kept', denied);
+    const blind = await deniedSave(false);
+    check(/^Saved .*not kept: it could not be read \(not allowed\)$/.test(blind.saved.status) && !blind.saved.shas.includes(blind.disk) && blind.saved.stored.length === 1, 'and when it could not even be read, the status says that it was not kept', blind);
+    await other2.close();
 
     check(errors.length === 0, 'no page errors', errors);
 } catch (err) {
