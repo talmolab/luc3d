@@ -27,7 +27,13 @@
  * 10. A version opened without leave to write to the project's file, then saved over that
  *     file: what it held is kept, or the status says that it could not be. No other tab can
  *     delete a version while it is open.
+ * 11. The copy worker is there before the save needs it: its script comes over the network,
+ *     and a small project is saved before a slow connection has delivered it. One request per
+ *     page, none at a save, and versions are kept with the connection gone.
  *  Nothing is left in the storage but the versions listed.
+ *
+ * The app waits GRACE_MS for a copy; a busy CI machine can need longer for any copy at all, so
+ * the sections that are not about that wait give it 20 s.
  *
  * Needs Chromium 156: Playwright's own build where it is that new, else installed Chrome.
  *
@@ -66,7 +72,19 @@ try {
     page.on('dialog', (d) => { asked.push(d.message()); return answer ? d.accept() : d.dismiss(); });
 
     const helpers = () => {
+        window.__lucidOlderSavesGraceMs = 20000;
+        // Copies the worker has finished, for the steps that must come after one.
+        let copies = 0;
+        const post = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (m) {
+            if (m && m.directory === 'older-saves') this.addEventListener('message', () => { copies++; }, { once: true });
+            return post.apply(this, arguments);
+        };
+        const until = async (ready) => { for (let i = 0; i < 1000 && !(await ready()); i++) await new Promise((r) => setTimeout(r, 10)); };
         window.T = {
+            until,
+            /** Call it before the copy starts; what it returns waits for that copy to finish. */
+            nextCopy() { const before = copies; return () => until(() => copies > before); },
             root: () => navigator.storage.getDirectory(),
             async handle(folder, name) {
                 const dir = await (await T.root()).getDirectoryHandle(folder, { create: true });
@@ -261,11 +279,20 @@ try {
         const h = await T.handle('d' + Math.random(), 'project.slp');
         await T.save(h);
         T.ruin(7);
-        const real = { Worker: window.Worker, dir: StorageManager.prototype.getDirectory };
-        if (spoil === 'stuck') window.Worker = function (url, o) { return /older-saves/.test(url) ? { postMessage() {}, terminate() { window.__stopped = true; } } : new real.Worker(url, o); };
+        const real = { post: Worker.prototype.postMessage, stop: Worker.prototype.terminate, dir: StorageManager.prototype.getDirectory };
+        if (spoil === 'stuck') {
+            delete window.__lucidOlderSavesGraceMs;   // the app's own wait
+            const deaf = new Set();
+            Worker.prototype.postMessage = function (m) { if (m && m.directory === 'older-saves') deaf.add(this); else real.post.apply(this, arguments); };
+            Worker.prototype.terminate = function () { if (deaf.has(this)) window.__stopped = true; return real.stop.call(this); };
+        }
         if (spoil === 'none') StorageManager.prototype.getDirectory = async () => { throw new DOMException('no private storage here', 'SecurityError'); };
         let status;
-        try { status = await T.save(); } finally { window.Worker = real.Worker; StorageManager.prototype.getDirectory = real.dir; }
+        try { status = await T.save(); } finally {
+            Object.assign(Worker.prototype, { postMessage: real.post, terminate: real.stop });
+            StorageManager.prototype.getDirectory = real.dir;
+            window.__lucidOlderSavesGraceMs = 20000;
+        }
         const { parseSlpViaSleapIO } = await import('/import-export/file-io.js');
         const slp = await parseSlpViaSleapIO(await h.getFile(), () => {});
         const x = slp.frames[0].instances[0].points[0][0];
@@ -349,7 +376,8 @@ try {
     const usb = await page.evaluate(async () => {   // the project is on a full disk of its own
         const h = window.__e.h, before = await T.list(h), sha = await T.sha(await FileSystemFileHandle.prototype.getFile.call(h));
         let tries = 0;
-        h.createWritable = async () => { tries++; await new Promise((r) => setTimeout(r, 300)); throw new DOMException('No space available for this operation', 'QuotaExceededError'); };
+        const copied = T.nextCopy();
+        h.createWritable = async () => { tries++; await copied(); throw new DOMException('No space available for this operation', 'QuotaExceededError'); };
         T.ruin(6);
         __lucid.state.isDirty = true;
         const status = await T.save();
@@ -375,15 +403,16 @@ try {
             await window.__loading;
             const noTarget = __lucid.state.slpFileHandle === null;
             const picked = await T.handle('g-' + what, what === 'other' ? 'new.slp' : 'folder.slp');
+            const copied = T.nextCopy();
             window.showSaveFilePicker = async () => {
-                await new Promise((r) => setTimeout(r, 300));   // a person takes longer
+                await copied();   // a person takes longer
                 if (what === 'cancel') throw new DOMException('cancelled', 'AbortError');
                 if (what !== 'other') await window.emptyOnDisk();
                 if (what === 'fails') picked.createWritable = async () => { throw new Error('the disk is gone'); };
                 return picked;
             };
             const status = await T.save();
-            await new Promise((r) => setTimeout(r, 1200));   // an abandoned copy is cleared a second later
+            if (what === 'other' || what === 'cancel') await T.until(async () => (await T.stored()).length === 0);   // cleared away after the save
             const list = await T.list(picked);
             let sha = null;
             if (list[0]) { const { readOlderSave } = await import('/import-export/older-saves.js'); sha = await T.sha(await readOlderSave(list[0].versions[0], 'x.slp')); }
@@ -406,6 +435,7 @@ try {
 
     console.log('8. The wait, on a held clock');
     const waits = await page.evaluate(async () => {
+        delete window.__lucidOlderSavesGraceMs;
         const { startKeeping, GRACE_MS } = await import('/import-export/older-saves.js');
         const h = await T.handle('h', 'project.slp');
         const w = await h.createWritable(); await w.write('0123456789'); await w.close();
@@ -478,8 +508,9 @@ try {
             const proto = FileSystemFileHandle.prototype, getFile = proto.getFile;
             if (!canRead) proto.getFile = async function () { if (this.name === 'project.slp') throw new DOMException('not allowed', 'NotAllowedError'); return getFile.call(this); };
             const h = await T.handle(folder, 'project.slp');
+            const copied = T.nextCopy();
             window.showSaveFilePicker = async () => {
-                await new Promise((r) => setTimeout(r, 300));
+                if (canRead) await copied();
                 proto.getFile = getFile;                                   // picking a file gives leave to read it
                 const w = await h.createWritable(); await w.close();   // and Chrome has emptied it
                 return h;
@@ -501,6 +532,25 @@ try {
     const blind = await deniedSave(false);
     check(/^Saved .*not kept: it could not be read \(not allowed\)$/.test(blind.saved.status) && !blind.saved.shas.includes(blind.disk) && blind.saved.stored.length === 1, 'and when it could not even be read, the status says that it was not kept', blind);
     await other2.close();
+
+    console.log('11. A slow connection');
+    const far = await browser.newContext();
+    const farPage = await far.newPage();
+    let asks = 0;
+    await far.route('**/older-saves-worker.js', async (route) => { asks++; await new Promise((r) => setTimeout(r, 1000)); await route.continue(); });
+    await farPage.goto(server.url + '/index.html');
+    await farPage.waitForFunction(() => window.SleapIO && window.h5wasm && window.__lucid);
+    await farPage.evaluate(helpers);
+    const arrived = farPage.waitForResponse(/older-saves-worker\.js/);
+    await farPage.evaluate(async () => { await T.build(); window.__far = await T.handle('a', 'project.slp'); await T.save(__far); });
+    await arrived;
+    const atOpen = asks;
+    const slow = await farPage.evaluate(async () => { T.ruin(1); return { status: await T.save(), n: (await T.list(__far))[0].versions.length }; });
+    check(atOpen === 1 && asks === 1 && slow.n === 1 && /^Saved \([\d.]+ MB\)$/.test(slow.status), 'the worker was asked for before the save that needs it, and not again', { atOpen, asks, slow });
+    await far.setOffline(true);
+    const offline = await farPage.evaluate(async () => { T.ruin(2); return { status: await T.save(), n: (await T.list(__far))[0].versions.length }; });
+    check(asks === 1 && offline.n === 2 && /^Saved \([\d.]+ MB\)$/.test(offline.status), 'with the connection gone, the next version is kept as well', { asks, offline });
+    await far.close();
 
     check(errors.length === 0, 'no page errors', errors);
 } catch (err) {

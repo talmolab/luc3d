@@ -267,14 +267,38 @@ async function tidy(now) {
 // Keeping the file a save replaces
 // ============================================
 
-/** Copy `file` in a worker. `{ promise, stop }`; the promise resolves to the worker's answer. */
+/** A started worker waiting for its next copy. */
+let idle = null;
+
+function startWorker() {
+    const worker = new Worker(new URL('./older-saves-worker.js?v=34f7d556e21f', import.meta.url), { type: 'module' });
+    worker.onerror = () => { if (idle === worker) idle = null; };   // never came up: the next copy starts its own
+    return worker;
+}
+
+/**
+ * Have the worker ready before a save needs it. Its script comes over the network, and a small
+ * project is saved before a slow connection has delivered it: that save would keep nothing.
+ */
+export function readyCopyWorker() {
+    if (!idle && typeof Worker !== 'undefined' && !browserTooOld(navigator.userAgent)) idle = startWorker();
+}
+
+/** Copy `file` in the worker. `{ promise, stop }`; the promise resolves to the worker's answer. */
 function copyInWorker(file, id) {
-    const worker = new Worker(new URL('./older-saves-worker.js?v=9ea7bce7d769', import.meta.url), { type: 'module' });
+    const worker = idle || startWorker();
+    idle = null;
     const promise = new Promise((resolve) => {
         worker.onmessage = (e) => resolve(e.data);
-        worker.onerror = (e) => resolve({ error: e.message || 'its worker did not start' });
+        worker.onerror = (e) => {
+            worker.terminate();
+            resolve({ error: e.message || 'its worker did not start', broken: true });
+        };
     });
-    promise.then(() => worker.terminate());
+    promise.then((answer) => {
+        if (answer.broken || idle) worker.terminate();
+        else idle = worker;
+    });
     worker.postMessage({ file, directory: DIRECTORY, name: fileName(id) });
     return { promise, stop: () => worker.terminate() };
 }
@@ -352,7 +376,8 @@ export function startKeeping(getFile, handle, opts) {
         },
         /** Just before the file is replaced: from here on it can no longer be read. */
         async settle() {
-            outcome = await Promise.race([copying, sleep(GRACE_MS).then(() => null)]);
+            // `__lucidOlderSavesGraceMs` (tests only): on a busy machine even a small copy can take longer.
+            outcome = await Promise.race([copying, sleep(globalThis.__lucidOlderSavesGraceMs || GRACE_MS).then(() => null)]);
             if (outcome) return;
             outcome = { reason: 'copying it took longer than the save' };
             keeper.abandon();
