@@ -19,27 +19,27 @@ import {
     InstanceGroup, Session,
     asPoints3d, points3dNodeCount, someValidPoint3d, lazyPlaceholderXY, pooledPoints3d,
     markPoints3dFromFile,
-} from '../pose/pose-data.js?v=106fb77f328b';
-import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js?v=106fb77f328b';
-import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion, fileNulledNodes } from './import-track-resolve.js?v=106fb77f328b';
-import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=106fb77f328b';
-import { readVisibilityMetadata } from './visibility-metadata.js?v=106fb77f328b';
-import { readPlaneMetadata, planeMetadataConflict } from './plane-metadata.js?v=106fb77f328b';
-import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=106fb77f328b';
-import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=106fb77f328b';
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=106fb77f328b';
-import { remapTrackIdx } from '../loading/track-union.js?v=106fb77f328b';
-import { adoptTypedLabels, adoptIdentityMetadata } from './detection-labels.js?v=106fb77f328b';
+} from '../pose/pose-data.js?v=c7221ad463bb';
+import { parseSlpH5, parseSlpWithRawFallback, instanceMatchesPoints } from './slp-read.js?v=c7221ad463bb';
+import { resolveImportTrackIdx, remapGlobalTrackToSession, nulledNodesFromOcclusion, fileNulledNodes } from './import-track-resolve.js?v=c7221ad463bb';
+import { adoptSmoothingSource, readSmoothingMetadata } from './smoothing-metadata.js?v=c7221ad463bb';
+import { readVisibilityMetadata } from './visibility-metadata.js?v=c7221ad463bb';
+import { readPlaneMetadata, planeMetadataConflict } from './plane-metadata.js?v=c7221ad463bb';
+import { readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c7221ad463bb';
+import { stampFrameIdentitiesFromGroups, readFrameIdentityMetadata } from './frame-identity-metadata.js?v=c7221ad463bb';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=c7221ad463bb';
+import { remapTrackIdx } from '../loading/track-union.js?v=c7221ad463bb';
+import { adoptTypedLabels, adoptIdentityMetadata } from './detection-labels.js?v=c7221ad463bb';
 import { reconcileSessionIdentities, typedSessionGroups, applyMovedGroupIdentities,
-         reconcileSessionTracks, remapFrameIdentityTrackSlots } from './file-edits.js?v=106fb77f328b';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=106fb77f328b';
+         reconcileSessionTracks, remapFrameIdentityTrackSlots } from './file-edits.js?v=c7221ad463bb';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=c7221ad463bb';
 import { sessionSkeletonEntry, fileSkeletons, noteVideoReaders, keepOutsideFrames, keepOtherSkeletonFrames,
          ownVideoOfColumnar, ownVideoOfFrames, keepOutsideColumnarFrames, keepCameraOtherSkeletonFrames,
-         groupLinksPoseNotShown, keepGroupAside, untouchedOfRow } from './outside-frames.js?v=106fb77f328b';
-import { videosClaimedBy } from './slp-merge.js?v=106fb77f328b';
-import { keepSuggestions } from './kept-suggestions.js?v=106fb77f328b';
-import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js?v=106fb77f328b';
-import { adoptProvenanceCage } from '../pose/cage-mirrors.js?v=106fb77f328b';
+         groupLinksPoseNotShown, keepGroupAside, untouchedOfRow } from './outside-frames.js?v=c7221ad463bb';
+import { videosClaimedBy } from './slp-merge.js?v=c7221ad463bb';
+import { keepSuggestions } from './kept-suggestions.js?v=c7221ad463bb';
+import { chooseFolderSkeleton, cameraSkeletonFit } from '../loading/folder-skeleton.js?v=c7221ad463bb';
+import { adoptProvenanceCage } from '../pose/cage-mirrors.js?v=c7221ad463bb';
 
 /**
  * SLP import parse dispatcher (PR 5.1). Routes real `.slp` files through

@@ -30,7 +30,7 @@ export function isMarkDoneClick(e) {
  * What an edit of `inst` would change: where each node is, which are hidden or
  * occluded, and its type. Compared at undo time, so an undo never applies to a
  * pose edited after it was marked done.
- * @param {import('./pose-data.js?v=106fb77f328b').Instance} inst
+ * @param {import('./pose-data.js?v=c7221ad463bb').Instance} inst
  * @returns {string}
  */
 export function poseEditSignature(inst) {
@@ -51,7 +51,7 @@ export function poseEditSignature(inst) {
 /**
  * Mark every node of a user pose touched (Shift+click).
  *
- * @param {import('./pose-data.js?v=106fb77f328b').Instance} inst
+ * @param {import('./pose-data.js?v=c7221ad463bb').Instance} inst
  * @returns {{instance: object, before: number[], signature: string}|null}
  *   the undo record, or null when nothing changed: not a user pose (a
  *   prediction or a reprojection is left alone, as SLEAP leaves a

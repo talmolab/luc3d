@@ -38,7 +38,7 @@
  * byte-identically (`tests/e2e/save-golden-digest.mjs`).
  */
 
-import { keptVideoOf, headerVideoOfKept } from './outside-frames.js?v=106fb77f328b';
+import { keptVideoOf, headerVideoOfKept } from './outside-frames.js?v=c7221ad463bb';
 
 // Rows of one file sit on the sessions that read their videos. This puts them back in
 // the file's order at save, and rows of a file added later after them.

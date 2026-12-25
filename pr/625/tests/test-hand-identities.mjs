@@ -128,7 +128,9 @@ console.log('-- 4. identities no run here made; one frame and a range --');
     file.handIdentity = predictions().handIdentity;
     file.identities[0].name = 'resident';
     let a = ask(file);
-    check(a && a.changes === 0 && a.names.join() === 'resident,id_1', 'asks, with no count, and names them', a);
+    check(a && a.changes === 0 && a.names.join() === 'resident,id_1' && a.reviewed === 0, 'asks, with no count, and names them', a);
+    file._idSwitch = { results: {}, reviewed: new Set(['size:50:id_0:id_1', 'size:90:id_0:id_1']), fixes: [] };
+    check(ask(file).reviewed === 2, 'and says how many rows are ticked in the ID Switches tab', ask(file));
     noteTrackerIdentities(file, false);
     check(ask(file) !== null, 'tracking one frame or a range leaves the others: still asks');
     trackAll(file);
@@ -142,6 +144,9 @@ console.log('-- 4. identities no run here made; one frame and a range --');
     fresh.swapIdentitiesForward(1, 0, 1);
     noteTrackerIdentities(fresh, false);
     check(ask(fresh).changes === 1, 'a swap, then another range: the swap still counts', ask(fresh));
+    await nextAction();
+    fresh.swapIdentitiesForward(1, 0, 1);
+    check(ask(fresh) && ask(fresh).changes === 2, 'the same swap after that range corrects its result: it counts, and takes nothing back', ask(fresh));
 }
 {
     const s = predictions();                                   // grouped by hand before any tracking
