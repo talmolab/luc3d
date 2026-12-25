@@ -106,6 +106,9 @@ every group with the Refined method.
   more of tracking and a skeleton with the size nodes; otherwise, without `--fps`,
   or with `--no-size-check` or the setting off, it is skipped, and the CLI says why.
 - **Not run:** the ID-switch check by images. It needs the videos.
+- **Views out of step:** with per-camera files in a campy recording folder, the CLI
+  reads campy's `alignment.json` there and warns when a camera lost frames, started
+  late or ran at its own rate, as the app does on a load. It tracks them all the same.
 - **Memory:** the CLI loads everything at once (the app switches to its lazy,
   windowed mode above 150 MB of `.slp`; Node has no 4 GB tab limit). An
   18,058-frame, 8-camera, 3-mouse session (170 MB of predictions) peaked at
