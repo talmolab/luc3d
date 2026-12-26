@@ -2280,7 +2280,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                         } else {
                             // "(none)": a trackless row's identity lives on the
                             // instance (luc3d #201); a tracked row's in the map.
-                            if (inst.trackIdx == null) inst.identityId = null;
+                            if (inst.trackIdx == null) { inst.identityId = null; state.session.noteHandIdentityChange(); }
                             else state.session.clearTrackIdentity(inst.trackIdx, camNameForId);
                             markDirty();
                         }
