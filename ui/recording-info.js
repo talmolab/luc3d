@@ -2,10 +2,12 @@
  * ui/recording-info.js — the Session tab's "Recording" section: what a campy
  * recording's session.json says about it.
  *
- * Shown only for a session loaded from a campy recording folder
+ * Shown for a session loaded from a campy recording folder
  * (`session.campyRecording`, read by `adoptCampyRecording` in
- * `loading/session-loader.js` from `loading/campy-session.js`); hidden for
- * every other session. It lists the recording's status (in the warning colour
+ * `loading/session-loader.js` from `loading/campy-session.js`), and for any
+ * session whose views do not show the same moment at the same frame number
+ * (`session.outOfStep`, `loading/frame-alignment.js`), which it lists first;
+ * hidden for every other session. It lists the recording's status (in the warning colour
  * unless "complete"), the experiment's name, animal IDs, notes and other
  * fields, the notes added afterwards, the frame rate and where it came from,
  * campy's version and start time, each camera's serial and video, and whether
@@ -20,6 +22,7 @@
 import {
     describeCampyStatus, calibrationMismatchText,
 } from '../loading/campy-session.js';
+import { outOfStepText } from '../loading/frame-alignment.js';
 import { persistSectionState } from './section-state.js';
 import { setInfoTip } from './info-tip.js';
 // Only read inside a function body, so the import cycle through the info
@@ -27,6 +30,11 @@ import { setInfoTip } from './info-tip.js';
 import { ICON_INFO } from './plane-definition.js';
 
 export const RECORDING_SECTION_ID = 'recordingInfoSection';
+/** Under the views `findViewsOutOfStep` names: what it means and what to do. */
+export const OUT_OF_STEP_TEXT =
+    'The same frame number is another moment in this view than in the others, so 3D made with it ' +
+    'is wrong. LUC3D does not correct it: leave the camera out of tracking and triangulation, or ' +
+    'line the videos up first.';
 const RECORDING_SECTIONS_KEY = 'recordingSectionOpen';
 
 export const ANIMAL_IDS_INFO =
@@ -83,13 +91,20 @@ export function renderRecordingInfo(session) {
     if (!section) return;
     const body = document.getElementById('recordingInfoBody');
     const rec = session && session.campyRecording;
-    if (!rec) {
+    const outOfStep = session && session.outOfStep;
+    if (!rec && !outOfStep) {
         section.hidden = true;
         if (body) body.textContent = '';
         return;
     }
     section.hidden = false;
     body.textContent = '';
+
+    if (outOfStep) {
+        const b = block(body, 'Views out of step', outOfStep.map(outOfStepText).join('\n'), 'recording-warn recording-out-of-step');
+        b.appendChild(el('div', 'recording-block-text', OUT_OF_STEP_TEXT));
+    }
+    if (!rec) return;
 
     const st = describeCampyStatus(rec);
     row(body, 'Status', st.label, st.ok ? '' : 'recording-warn');

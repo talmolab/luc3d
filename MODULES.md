@@ -14593,7 +14593,9 @@ lazy warning with a resident negative control, and the no-dialog gate.
 
 **Purpose.** The Session tab's **Recording** section (`#recordingInfoSection`,
 a `<details>` under Session Info): a campy recording's `session.campyRecording`
-(`loading/campy-session.js`). Hidden for any other session. Rows: status (the
+(`loading/campy-session.js`), and first, for any session, the views whose frame
+numbers do not match (`session.outOfStep`, `loading/frame-alignment.js`). Hidden for a
+session with neither. Rows: status (the
 warning colour unless `complete`, with a plain explanation), experiment, animal
 IDs (with an ⓘ saying they are not LUC3D's identities), notes, other fields,
 annotations with their times, frame rate (and what the video says when it
@@ -14605,11 +14607,11 @@ session.json and the calibration, and a Camera / Serial / Video table.
 browser-local), `renderRecordingInfo(session)` (called by `updateInfoPanel`),
 `formatCampyTime`, `RECORDING_SECTION_ID`, `ANIMAL_IDS_INFO`.
 
-**Dependencies.** `loading/campy-session.js`, `ui/section-state.js`,
+**Dependencies.** `loading/campy-session.js`, `loading/frame-alignment.js`, `ui/section-state.js`,
 `ui/info-tip.js`, `ICON_INFO` from `ui/plane-definition.js` (read only inside a
 function, so the cycle through the info panel is hoist-safe).
 
-**Tests.** `tests/e2e/campy-session-folder.mjs`.
+**Tests.** `tests/e2e/campy-session-folder.mjs`, `tests/e2e/views-out-of-step.mjs`.
 
 ### ui/figure-try-controls.js
 
@@ -15681,6 +15683,48 @@ the wording (`LUCID local patch (luc3d newer-format)`), and
 `import-export/slp-import.js`, `loading/session-loader.js`, `ui/ui-wiring.js`.
 
 **Tests.** `tests/test-slp-format-check.mjs`, `tests/e2e/slp-newer-format.mjs`.
+
+### loading/frame-alignment.js
+
+**Purpose.** Whether a frame number is the same moment in every view, and the
+warning when it is not. LUC3D hands every view the same frame number, so a camera
+that lost frames partway, started late or ran at a rate of its own shows (and
+triangulates) another moment from there on. This module only finds such views and
+words it: **no frame number changes and nothing is saved**. Its evidence, surest
+first; a view one of them speaks for is not asked about by the next:
+1. campy's `alignment.json` (campy-align), with the camera's `aligned.csv` for where
+   the first loss is. Triggers the pause of every camera covers are no loss.
+   campy-align calls a camera that ran at its own rate aligned with 0 missed and says
+   so only in a warning, so that warning is read (> 20 % irregular steps).
+2. `frametimes.npy` per camera (no alignment.json), only one with as many frames as
+   the camera's video: older campy overwrote it for each recording of a folder.
+3. The videos' own frame rates: > 0.002 % and > 3 frames apart (`RATE_FRACTION`,
+   `RATE_FRAMES`). On a 5-camera rig whose per-camera videos hold each camera's real
+   rate, cameras in step were at most 0.0005 % apart and the one session that lost
+   frames 0.29 % (936 sessions, the rates its recorder keeps beside the videos; that
+   session's mp4s say the same).
+4. The counts, only > 5 % and > 3 s apart ("may be"). **Never warn on a plain
+   difference:** 1,001 of 1,010 sessions of that rig have one and only one lost a frame
+   (cameras stop up to 516 frames, 1.3 %, apart).
+Not seen: a loss in a recording with none of these whose cameras stop at a set count, or
+whose videos all say one nominal rate (that rig's raw chunk files say 25 fps).
+
+**Key exports.** `findFrameTimingFiles(files)` / `frameTimingFilesAmong(files)` (what
+a folder prompt must pass on with the videos), `readFrameTiming(files, readBytes)` →
+what `session.frameTiming` holds, `findViewsOutOfStep(videos, timing)` → `[{name,
+kind, …}]|null` (`session.outOfStep`; `videos` null = the command line, alignment.json
+only), `outOfStepText(item)`, `outOfStepNote(items)` (at most three names),
+`withOutOfStep(message, kind, session, named?)` (a load's status with it),
+`parseFrameTimes`, `summarizeFrameTimes`.
+
+**Dependencies.** `parseCampyJson` (`loading/campy-session.js`). DOM-free.
+**Imported by.** `loading/session-loader.js` (`adoptFrameTiming` reads the files before
+`updateTotalFrames`; `updateTotalFrames` compares, so every load and session switch
+does), `import-export/slp-import.js`, `ui/recording-info.js`, `ui/sessions-panes.js`,
+`cli/frame-timing.mjs`.
+
+**Tests.** `tests/test-frame-alignment.mjs`, `tests/e2e/views-out-of-step.mjs`; fixture
+`tests/fixtures/campy-align/` (`make_fixture.py` runs campy's real campy-align).
 
 ### loading/campy-session.js
 
@@ -20508,6 +20552,13 @@ assigned it changes nothing, and the CLI says so). `--settings` takes the app's 
 **Imports.** `./node-resolve.mjs`, `./node-platform.mjs`, and the DOM-free app
 modules above. **Tests.** `tests/test-cli-track.mjs`, `tests/e2e/cli-parity.mjs`,
 `tests/e2e/_real-cli-parity.mjs` (real data).
+
+### cli/frame-timing.mjs
+
+**Purpose.** `outOfStepBesideSlps(files)`: the app's out-of-step warning
+(`loading/frame-alignment.js`) for per-camera `.slp` files, from the campy
+`alignment.json` in the recording folder above them. `cli/track.mjs` logs it before
+it reads the files. **Tests.** `tests/test-frame-alignment.mjs` §6.
 
 ### cli/node-platform.mjs
 

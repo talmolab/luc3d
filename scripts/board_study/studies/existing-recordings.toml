@@ -56,7 +56,7 @@ board = "calibio-300x200-coarse"
 path = "/path/to/rig8b-start"
 stride = 4
 reference = "calibration.toml"
-# Camera1 has fewer frames than the others (1036 / 986 vs 1527 / 1453): dropped frames, so its frame numbers do not match
+# Camera1 has fewer frames than the others (1036 / 986 vs 1527 / 1453): it ran at its own 27 fps, not the trigger's 40, so its frame numbers do not match
 cameras = ["Camera0", "Camera2", "Camera3", "Camera4", "Camera5", "Camera6", "Camera7"]
 
 [[take]]
@@ -67,7 +67,7 @@ board = "calibio-300x200-coarse"
 path = "/path/to/rig8b-end"
 stride = 4
 reference = "calibration.toml"
-# Camera1 has fewer frames than the others (1036 / 986 vs 1527 / 1453): dropped frames, so its frame numbers do not match
+# Camera1 has fewer frames than the others (1036 / 986 vs 1527 / 1453): it ran at its own 27 fps, not the trigger's 40, so its frame numbers do not match
 cameras = ["Camera0", "Camera2", "Camera3", "Camera4", "Camera5", "Camera6", "Camera7"]
 
 [[take]]
