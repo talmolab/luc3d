@@ -1894,6 +1894,22 @@ button.tri-dropdown-item > *,
   box-sizing: border-box;
 }
 
+/* Track All's question before it replaces identities (ui/replace-identities-modal.js) */
+.multi-frame-modal .replace-identities-list {
+  margin: 0 0 16px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.multi-frame-modal p.replace-identities-tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* Continue stays in view while the card scrolls (as in the Track All summary). */
 .track-setup-modal .modal-actions,
 .track-range-modal .modal-actions {
