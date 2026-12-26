@@ -15,7 +15,8 @@
  *     Target "Current video" + Replace re-generates that view only (the others
  *     keep theirs); Add over all views skips frames already suggested.
  *  4. Labeled: the group header and the footer count user-labeled rows.
- *  5. Prev / Next and the `,` / `.` shortcuts walk the rows in display order,
+ *  5. Prev / Next and the `,` / `.` shortcuts walk every row of every view once,
+ *     in the session's view order, before they start over; they
  *     seek the row's view and frame, select it, and open its group; a row
  *     click does the same; a group header folds.
  *  6. Add current frame, Remove, Clear all (its dialog closes on Esc).
@@ -234,13 +235,35 @@ try {
     await page.keyboard.press(',');
     p = await page.evaluate(() => window.__sg.panel());
     check(p.frame === secondBack[1], '"," is Prev', p.frame);
-    // From the first row, Prev wraps to the last row of the last group (side).
+    // From back's first row, Prev goes to the last row of the view before it (side).
     await page.keyboard.press(',');
     await page.keyboard.press(',');
     p = await page.evaluate(() => window.__sg.panel());
     const lastSide = p.list.filter(s => s[0] === 'side').slice(-1)[0];
-    check(p.view === 'side' && p.frame === lastSide[1], 'Prev from the first row wraps to the last (side)', { view: p.view, frame: p.frame });
+    check(p.view === 'side' && p.frame === lastSide[1], 'Prev from back\'s first row: the last row of side, the view before it', { view: p.view, frame: p.frame });
     check(order(p)[0] === 'side' && p.groups[0].open, 'the view it lands in is now current: its group comes first, open', p.groups);
+    // All 30 rows, from side's last one: Next reaches the other two views and comes
+    // back round, though each step focuses (and lists first) the view it lands in.
+    const byView = CAMS.flatMap(c => p.list.filter(s => s[0] === c)).map(s => s[0] + ':' + s[1]);
+    const press = async (key, n) => {
+        const seen = [];
+        for (let i = 0; i < n; i++) {
+            await page.keyboard.press(key);
+            const q = await page.evaluate(() => window.__sg.panel());
+            const sel = q.rows.filter(r => r.selected);
+            const ok = sel.length === 1 && sel[0].camera === q.view && sel[0].frame === q.frame
+                && q.groups[0].camera === q.view && q.groups[0].open;
+            seen.push(ok ? q.view + ':' + q.frame : 'not selected, first and open: ' + q.view + ':' + q.frame);
+        }
+        return seen;
+    };
+    const at = byView.indexOf('side:' + lastSide[1]);
+    const round = byView.slice(at + 1).concat(byView.slice(0, at + 1));
+    const nextSeen = await press('.', 30);
+    check(eq(nextSeen, round), 'Next 30 times: every row of the three views once, back to the start', nextSeen);
+    const prevSeen = await press(',', 30);
+    check(eq(prevSeen, round.slice(0, -1).reverse().concat(round.slice(-1))), 'Prev 30 times: the same backwards', prevSeen);
+    p = await page.evaluate(() => window.__sg.panel());
     // A row click in another group.
     if (p.groups.find(g => g.camera === 'top').open) await page.click('#suggTable tr.sugg-group[data-camera="top"]');
     await page.click('#suggTable tr.sugg-group[data-camera="top"]');

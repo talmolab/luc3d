@@ -16,7 +16,9 @@
  * input.
  *
  * The panel lists suggestions grouped by view, the focused view first
- * (`groupSuggestionsByView`); Prev / Next walk that order (`stepSuggestion`).
+ * (`groupSuggestionsByView`). Prev / Next (`stepSuggestion`) walk the session's
+ * own view order instead (`suggestionWalk`): a step focuses the view it lands in,
+ * so the order on screen changes under it.
  *
  * Imports nothing.
  */
@@ -222,17 +224,35 @@ export function groupSuggestionsByView(list, cameraOrder, current) {
 }
 
 /**
+ * The rows Prev / Next walk: every view's, the views in `cameraOrder` (then any
+ * the session no longer has) whichever is focused, or a step, which focuses the
+ * view it lands in, would go back and forth between two views and never reach a
+ * third. A row the list holds twice is walked once, or Next would stay on it.
+ *
+ * @param {Array<{camera: string, frameIdx: number}>} list
+ * @param {string[]} cameraOrder
+ * @returns {Array<{camera: string, frameIdx: number}>}
+ */
+export function suggestionWalk(list, cameraOrder) {
+    var rows = [];
+    groupSuggestionsByView(list, cameraOrder, null).forEach(function (g) { rows = rows.concat(g.rows); });
+    return mergeSuggestions([], rows);
+}
+
+/**
  * Prev / Next (sleap-app `goToSuggestionOffset`): the row `delta` away from
- * the selected row in `rows` (display order), else from the row on screen
- * (`here`), else the first (Next) or last (Prev) row. Wraps at the ends.
+ * the selected row in `rows` (`suggestionWalk`), else from the row on screen
+ * (`here`). With neither, Next goes to `first` (the panel's top row; default
+ * the first of `rows`) and Prev to the row before it. Wraps at the ends.
  *
  * @param {Array<{camera: string, frameIdx: number}>} rows
  * @param {{camera: string, frameIdx: number}|null} selected
  * @param {{camera: string, frameIdx: number}|null} here
  * @param {1|-1} delta
+ * @param {{camera: string, frameIdx: number}} [first]
  * @returns {{camera: string, frameIdx: number}|null}
  */
-export function stepSuggestion(rows, selected, here, delta) {
+export function stepSuggestion(rows, selected, here, delta, first) {
     var n = rows.length;
     if (n === 0) return null;
     var find = function (t) {
@@ -242,6 +262,9 @@ export function stepSuggestion(rows, selected, here, delta) {
     };
     var pos = find(selected);
     if (pos === -1) pos = find(here);
-    var next = pos === -1 ? (delta > 0 ? 0 : n - 1) : (pos + delta + n) % n;
-    return rows[next];
+    if (pos === -1) {
+        pos = Math.max(0, find(first));
+        if (delta > 0) return rows[pos];
+    }
+    return rows[(pos + delta + n) % n];
 }

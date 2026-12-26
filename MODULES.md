@@ -4851,8 +4851,11 @@ range, existing, rng)`, `frameChunkFrames(nFrames, from, to)`,
 `mergeSuggestions`, `shuffleSuggestions`, `removeUnlabeledSuggestions`,
 `removeSuggestion`, `labeledSummary(list, isLabeled)` (`{labeled, total, pct}`),
 `groupSuggestionsByView(list, cameraOrder, current)` (focused view first, then
-the session's order, then views it no longer has), `stepSuggestion(rows,
-selected, here, delta)` (Prev / Next, wraps).
+the session's order, then views it no longer has), `suggestionWalk(list,
+cameraOrder)` (the rows Prev / Next walk: views in the session's order whichever is
+focused, since a step focuses the view it lands in; a repeated row once),
+`stepSuggestion(rows, selected, here, delta, first)` (Prev / Next, wraps; `first`:
+where Next starts with nothing selected).
 
 **Imports from project modules.** None.
 
@@ -15225,7 +15228,8 @@ session" or "Current video <camera>" (the focused view,
 `interactionManager.lastInteractedView`), and the table is grouped by view in
 collapsible groups (header: camera, labeled count and bar), the focused view's
 group first, tagged "current" and opened by itself; Prev / Next walk the groups
-in that order and open the one they land in. Table columns include a Labeled
+in the session's view order (`suggestionWalk`), not that one, and open the one they
+land in. Table columns include a Labeled
 mark (`frameUserCountInView`) and a Score (mean score of the predicted
 instances in that view-frame, resident or `SioLazyLoader.instanceScore`).
 Frame numbers are 1-based. The list is the active session's

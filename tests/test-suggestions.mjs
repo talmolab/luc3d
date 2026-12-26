@@ -12,11 +12,14 @@
  *     the session no longer has; rows keep the list's order.
  *  5. Prev / Next: from the selected row, else the row on screen, else an end;
  *     wraps.
+ *  6. The panel's walk: from any view, Next reaches every row of every view once
+ *     before it starts over, and Prev the same backwards, although each step
+ *     focuses the view it lands in; a row listed twice is walked once.
  */
 import {
     mulberry32, sampleFrames, frameChunkFrames, generateSuggestions, mergeSuggestions,
     shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion, suggestionExists,
-    labeledSummary, groupSuggestionsByView, stepSuggestion, SUGGESTION_METHODS,
+    labeledSummary, groupSuggestionsByView, suggestionWalk, stepSuggestion, SUGGESTION_METHODS,
 } from '../pose/suggestions.js';
 
 let passed = 0, failed = 0;
@@ -103,6 +106,37 @@ console.log('\n5. Prev / Next');
     check(eq(stepSuggestion(rows, { camera: 'x', frameIdx: 0 }, { camera: 'b', frameIdx: 1 }, -1), rows[1]),
         'a stale selection falls back to the row on screen');
     check(stepSuggestion([], null, null, 1) === null, 'no rows: null');
+    check(eq(stepSuggestion(rows, null, null, 1, rows[2]), rows[2]) && eq(stepSuggestion(rows, null, null, -1, rows[2]), rows[1]),
+        'nothing selected, a top row given: Next goes to it, Prev to the row before it');
+}
+
+console.log('\n6. The walk over every view');
+{
+    const views = ['a', 'b', 'c', 'd'];
+    const list = [S('c', 1), S('a', 9), S('a', 2), S('b', 1), S('gone', 3), S('c', 7), S('b', 5)];
+    const inOrder = ['a9', 'a2', 'b1', 'b5', 'c1', 'c7', 'gone3'];
+    const name = r => r.camera + r.frameIdx;
+    // The panel's step: the row it lands on is selected, and its view focused.
+    const walk = (l, start, delta, n) => {
+        let selected = null, focused = start;
+        const out = [];
+        for (let i = 0; i < n; i++) {
+            const top = groupSuggestionsByView(l, views, focused)[0].rows[0];
+            selected = stepSuggestion(suggestionWalk(l, views), selected, { camera: focused, frameIdx: 0 }, delta, top);
+            focused = selected.camera;
+            out.push(name(selected));
+        }
+        return out;
+    };
+    const from = k => inOrder.slice(k).concat(inOrder.slice(0, k));
+    for (const [start, at] of [['a', 0], ['b', 2], ['c', 4], ['d', 0]]) {
+        const next = walk(list, start, 1, 14), prev = walk(list, start, -1, 14);
+        check(eq(next, from(at).concat(from(at))), 'Next from ' + start + ': every row once, then again', next);
+        const back = from(at).reverse();
+        check(eq(prev, back.concat(back)), 'Prev from ' + start + ': the same backwards', prev);
+    }
+    const twice = [S('a', 1), S('a', 1), S('b', 2), S('a', 3), S('b', 2)];
+    check(eq(walk(twice, 'a', 1, 6), ['a1', 'a3', 'b2', 'a1', 'a3', 'b2']), 'a row listed twice does not hold Next', walk(twice, 'a', 1, 6));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
