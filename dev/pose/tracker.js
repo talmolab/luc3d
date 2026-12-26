@@ -16,43 +16,45 @@ import {
     reprojectPoints,
     computeInstanceDistanceTo,
     hungarianAlgorithm
-} from './triangulation.js?v=9ebcf3f92dbb';
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=9ebcf3f92dbb';
-import { points3dNodeCount, hasPoint3d, readPoint3d } from './pose-data.js?v=9ebcf3f92dbb';
+} from './triangulation.js?v=5bec574053e6';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=5bec574053e6';
+import { points3dNodeCount, hasPoint3d, readPoint3d } from './pose-data.js?v=5bec574053e6';
 // The tracking pass itself (DOM-free, shared with the command-line LUCID).
 import {
     thr, snapshotTrackingThresholds, computeMaxInstancesPerView, buildTrackerDetections,
     commitTrackedFrame, createTrackerRun, stepTrackerFrame, clearTrackingState,
     trackableFrameBounds, clearTrackingStateInRange,
-} from './track-all-core.js?v=9ebcf3f92dbb';
+} from './track-all-core.js?v=5bec574053e6';
 export { commitTrackedFrame, trackableFrameBounds };
 
 // Pass 3i-1: tracker UI/integration (was in app.js)
-import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js?v=9ebcf3f92dbb';
+import { state, interactionManager, timeline, viewport3d, getActiveSession } from '../ui/app-state.js?v=5bec574053e6';
 import {
     getNodeWeightArray, getNodeWeight, updateNodeWeights, getTrackingThreshold,
     isCameraTracked, getTrackingThresholdDefs, updateTrackingThresholds,
-} from '../ui/settings.js?v=9ebcf3f92dbb';
-import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js?v=9ebcf3f92dbb';
-import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js?v=9ebcf3f92dbb';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js?v=9ebcf3f92dbb';
-import { startTrackerWorker } from './tracker-pool.js?v=9ebcf3f92dbb';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=9ebcf3f92dbb';
-import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js?v=9ebcf3f92dbb';
-import { hasRealCalibration } from './placeholder-cameras.js?v=9ebcf3f92dbb';
-import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js?v=9ebcf3f92dbb';
-import { updateInfoPanel } from '../ui/info-panel.js?v=9ebcf3f92dbb';
-import { setColorByIdentity } from '../ui/color-by.js?v=9ebcf3f92dbb';
-import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js?v=9ebcf3f92dbb';
-import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js?v=9ebcf3f92dbb';
-import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js?v=9ebcf3f92dbb';
-import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js?v=9ebcf3f92dbb';
-import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=9ebcf3f92dbb';
-import { collapseViewport3D } from '../ui/panel-visibility.js?v=9ebcf3f92dbb';
-import { noteTrackRun } from './run-state.js?v=9ebcf3f92dbb';
-import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js?v=9ebcf3f92dbb';
-import { resolveIdentityCues } from './identity-cues.js?v=9ebcf3f92dbb';
-import { createTailMarkReader } from '../ui/tail-mark-reader.js?v=9ebcf3f92dbb';
+} from '../ui/settings.js?v=5bec574053e6';
+import { showTrackSetupModal, IMAGE_CHECK_IDS } from '../ui/track-setup-modal.js?v=5bec574053e6';
+import { markDirty, setStatus, hideLoading } from '../import-export/save-load.js?v=5bec574053e6';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu, idleWhile, busyDuring } from '../ui/loading-overlay.js?v=5bec574053e6';
+import { startTrackerWorker } from './tracker-pool.js?v=5bec574053e6';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=5bec574053e6';
+import { loadAllLazyFrames, sweepLazyFrameWindows, showCalibrationRequiredPopup } from './triangulation.js?v=5bec574053e6';
+import { hasRealCalibration } from './placeholder-cameras.js?v=5bec574053e6';
+import { drawAllOverlays, holdOverlayDraws, showPredictedOnly, PREDICTED_ONLY_NOTE } from '../ui/rendering.js?v=5bec574053e6';
+import { updateInfoPanel } from '../ui/info-panel.js?v=5bec574053e6';
+import { setColorByIdentity } from '../ui/color-by.js?v=5bec574053e6';
+import { setTrailSeconds, trailSecondsName, TRACK_ALL_TRAIL_SECONDS } from '../ui/trail-presets.js?v=5bec574053e6';
+import { runIdSwitchChecks, clearIdSwitchResults } from '../ui/id-switch-modal.js?v=5bec574053e6';
+import { summarizeTrackedIdentities, describeSwitchCheck, describeTailMarks } from '../ui/track-summary.js?v=5bec574053e6';
+import { showTrackSummaryModal, rememberTrackSummary } from '../ui/track-summary-modal.js?v=5bec574053e6';
+import { collapseTimeline, getTimelineDisplayMode, setTimelineDisplayMode } from '../ui/timeline-controller.js?v=5bec574053e6';
+import { collapseViewport3D } from '../ui/panel-visibility.js?v=5bec574053e6';
+import { noteTrackRun } from './run-state.js?v=5bec574053e6';
+import { noteTrackerIdentities, identitiesToAskAbout } from './hand-identities.js?v=5bec574053e6';
+import { askReplaceIdentities } from '../ui/replace-identities-modal.js?v=5bec574053e6';
+import { resolveTailMarks, createTailBandCue, TAIL_BAND_READ } from './tail-mark.js?v=5bec574053e6';
+import { resolveIdentityCues } from './identity-cues.js?v=5bec574053e6';
+import { createTailMarkReader } from '../ui/tail-mark-reader.js?v=5bec574053e6';
 
 /**
  * A frame index as the USER sees it: 1-based.
@@ -1236,6 +1238,7 @@ export async function trackCurrentFrame() {
     // rewritten, so the project no longer matches its file — see the matching
     // call in runTrackingPass for why this is unconditional.
     markDirty();
+    noteTrackerIdentities(session, false);
     try {
         // Single-frame pass (births only — no cross-frame history). Populates
         // identities + per-frame map + InstanceGroups for this frame;
@@ -1339,7 +1342,7 @@ export function findMatchForSelected() {
  *   clamped to the project extent and reversed input is normalized. The Track
  *   Frame Range modal uses `end` to park the viewer on the last tracked frame.
  */
-async function runTrackingPass(range) {
+async function runTrackingPass(range, askFirst) {
     var bail = { ok: false, start: null, end: null, identities: 0, frames: 0 };
     var isRange = !!range;
     var label = isRange ? 'TrackRange' : 'TrackAll';           // console prefix
@@ -1394,6 +1397,17 @@ async function runTrackingPass(range) {
     if (!hasFrames) {
         setStatus('No frames to track', 'error');
         return bail;
+    }
+
+    // Track All clears every identity and group, so ask before it replaces any a
+    // person changed, or may have (pose/hand-identities.js). Nothing has been
+    // touched yet, so stopping here leaves the project as it was.
+    var toLose = !isRange && askFirst ? identitiesToAskAbout(session) : null;
+    if (toLose) {
+        var choice = await askReplaceIdentities(toLose);
+        // The menu's own item: its dialog lives in ui/track-range-modal.js, which imports this module.
+        if (choice === 'range') document.getElementById('tbTrackFrameRange').click();
+        if (choice !== 'replace') return bail;
     }
 
     // Ask for the number of animals, with the node weights for review. Track
@@ -1491,6 +1505,7 @@ async function runTrackingPass(range) {
     } else {
         clearTrackingState(session);
     }
+    noteTrackerIdentities(session, !isRange);
 
     var stageOpts = { step: STEPS, steps: STEPS };
     showLoadingProgress('Assigning identities', 0, totalFrameCount, Object.assign({ title: human }, stageOpts));   // the card's title, kept to hideLoading
@@ -1529,6 +1544,7 @@ async function runTrackingPass(range) {
         hideLoading();
         // Track All only: a range is a targeted re-run, whose labels stay what the range's tracker gave.
         var tailMarks = !isRange && (session.tailMarkedIdentity || session.identityMarks) ? await runTailMarkPass(session) : null;
+        if (tailMarks) noteTrackerIdentities(session, true);   // the pass swaps identities as a person does
         // The run's product is identities, so show them (#242): switch Color
         // from Tracks to ID. Only when it assigned any — otherwise there is
         // nothing new to look at. Recolors 3D, the timeline and the
@@ -1656,6 +1672,16 @@ export async function trackFrameRange(startFrame, endFrame) {
     return runTrackingPass({ start: startFrame, end: endFrame });
 }
 
+/**
+ * Track All as the toolbar button, its menu item and the shortcut run it: with a
+ * question first when it would replace identities a person changed. `trackAll`
+ * never asks: it is for scripts, benches and tests, which nobody is there to
+ * answer.
+ */
+export async function trackAllAsking() {
+    return runTrackingPass(null, true);
+}
+
 // Wire up tracker buttons
 (function () {
     var btnTrackFrame = document.getElementById('tbTrackFrame');
@@ -1663,7 +1689,7 @@ export async function trackFrameRange(startFrame, endFrame) {
     var btnCancel = document.getElementById('trackerCancel');
 
     if (btnTrackFrame) btnTrackFrame.addEventListener('click', trackCurrentFrame);
-    if (btnTrackAll) btnTrackAll.addEventListener('click', trackAll);
+    if (btnTrackAll) btnTrackAll.addEventListener('click', trackAllAsking);
     if (btnCancel) btnCancel.addEventListener('click', function () {
         if (trackerWorker) trackerWorker.postMessage({ type: 'cancel' });
     });
