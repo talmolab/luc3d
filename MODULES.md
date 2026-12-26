@@ -1861,6 +1861,9 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
     `tests/test-pose-data.js`.
   - Legacy migration (`migrateGlobalIdentitiesToPerFrame` — converts a
     pre-per-frame project's global map on load).
+  - `noteHandIdentityChange(swap)` / `handIdentity` — counts what a person changed
+    since tracking last ran, for Track All's question (see
+    `pose/hand-identities.js`, which lists the methods that call it).
   - **Group editing.** `createGroupFromUnlinked` — when no identity is passed it
     prefers an identity the members ALREADY read as (first member with one, via
     `getIdentityIdForUnlinkedInstance`), then the first member's track if it has
@@ -2306,7 +2309,12 @@ drifts upward.
   `globalTracker.findMatchesForInstance`, which `CrossViewTracker` does not
   define, so it throws; the source's TODO about `CrossViewTracker` being
   undefined is stale — it is imported now).
-- `trackAll()` — toolbar "Track All" handler (drives `CrossViewTracker`; see
+- `trackAllAsking()` — Track All as the toolbar button, its menu item and the
+  shortcut run it: it asks first when it would replace identities or groups a
+  person changed, or may have (`pose/hand-identities.js`,
+  `ui/replace-identities-modal.js`). `trackAll()` — the same run with no
+  question, for scripts, benches and tests, which nobody is there to answer;
+  never wire it to something a person clicks. Both drive `CrossViewTracker` (see
   "Tracker engine" below). `trackFrameRange(startFrame, endFrame)` — Track Frame
   Range. `trackableFrameBounds(session)` — the session's real frame extent.
 - `commitTrackedFrame`, `runCrossViewTracker`, `runCrossViewTrackerProgress` —
@@ -2374,6 +2382,11 @@ tracked and never fails the run; the status line and summary box say what it did
 - `./cross-view-tracker.js` — `CrossViewTracker`, `Detection`, `membersPoints3d`.
 - `./run-state.js` — `noteTrackRun` (after `trackCurrentFrame`'s and
   `runTrackingPass`'s run): the blue Track button.
+- `./hand-identities.js` — `identitiesToAskAbout` (Track All's question) and
+  `noteTrackerIdentities` (as each run starts writing, and again after the
+  tail-mark pass, which swaps identities with the methods a person's swap uses).
+- `../ui/replace-identities-modal.js` — `askReplaceIdentities`. Its Frame range…
+  answer clicks `#tbTrackFrameRange`: that dialog imports this module.
 - `../ui/app-state.js` — `state`, `interactionManager`, `timeline`,
   `viewport3d`, `getActiveSession`.
 - `../ui/settings.js` — `getNodeWeightArray`, `getNodeWeight`,
@@ -2558,9 +2571,10 @@ changing Tracking Wizard settings without a full pass. Reached from the Track
 Frame split button's hover dropdown via `ui/track-range-modal.js`; **the toolbar
 button itself still tracks the current frame**.
 
-`trackAll` and `trackFrameRange` are both one-liners over a shared
-`runTrackingPass(range)` (`range === null` ⇒ Track All). Three differences,
-all driven by that argument:
+`trackAll`, `trackAllAsking` and `trackFrameRange` are one-liners over a shared
+`runTrackingPass(range, askFirst)` (`range === null` ⇒ Track All). The question
+comes after every bail-out and before the first-use dialog and `markDirty()`, so
+stopping at it changes nothing. Three differences, all driven by `range`:
 
 - **Which frames are swept.** Windowed lazy sessions pass `start`/`end` through
   `sweepTrackAllFrames` into `sweepLazyFrameWindows`; non-lazy sessions filter
@@ -3185,6 +3199,51 @@ passes with 4 label changes over 30 min, each stretch agreeing with per-view ban
 
 **Tests.** `tests/test-tail-mark.mjs`, `tests/e2e/tail-mark-track-all.mjs`. Real data:
 `tests/e2e/_real-tail-marks.mjs`.
+
+### pose/hand-identities.js
+
+**Purpose.** Does this session hold identities or groups a person set or
+corrected, which Track All would replace? Track All starts from nothing
+(`clearTrackingState`) and has no undo, so `trackAllAsking` (`pose/tracker.js`)
+asks first, but only then: people run it over and over while tuning. DOM-free,
+imports nothing.
+
+**How it can tell.** `Session.handIdentity` (`pose/pose-data.js`) counts a
+person's changes since tracking last ran (`noteHandIdentityChange`). The Session
+methods that change identities call it themselves: `swapIdentitiesInRange` (so
+`swapIdentitiesForward` and an ID-switch fix), `swapIdentitiesForwardInCamera`,
+`assignIdentityToGroup`, `propagateIdentity`, `clearTrackIdentity`,
+`propagateTracksToIdentities`, `assignIdentityToUnlinkedTrackless`,
+`createGroupFromUnlinked`, `assignToGroup`. A change made around them calls it at
+its place in the UI: Rename and New Identity, Ungroup (`ui/ui-wiring.js`), Delete
+Identity (`ui/track-identity-ops.js`), Edit Group (`pose/initialization.js`), a
+trackless pose's "(none)" (`ui/info-panel.js`). **A new way to change identities
+or groups by hand must do one or the other, or Track All replaces it with no
+word.** `unlinkGroup` does not count: deleting a pose or a track calls it too.
+Neither the loaders nor Triangulate All's regrouping use any of these.
+
+- One action is one change: calls in the same task count once.
+- The same swap again is that swap taken back (an undone fix, Alt+2 then Alt+1),
+  unless a tracking run came in between: then it corrects that run's result.
+- Not counted, as Track All keeps them: 2D edits, deleted poses, track edits.
+
+**What it cannot tell.** Who set the identities that came with a project: neither
+a `.slp` nor the project JSON says. Those ask once, saying so, until a whole run
+replaces them. A file's groups with no identities at all do not ask, nor do rows
+ticked in the ID Switches tab on their own (the question names them when asked). A change on
+frames that were tracked again since (a range, This frame), and an Edit Group
+that was then cancelled, still count.
+
+**Exports.** `noteTrackerIdentities(session, wholeSession)` (a run is about to
+write: a whole one starts the count again; one frame or a range only when there
+was no identity and no change), `identitiesToAskAbout(session)` →
+`{changes, sinceTracking, names, reviewed}` or null.
+
+**Used by.** `pose/tracker.js`. **Tests:** `tests/test-hand-identities.mjs` (on
+the tracker's own output), `tests/e2e/track-all-asks-first.mjs`,
+`tests/e2e/tail-mark-track-all.mjs` (the tail-mark pass's swaps ask nothing).
+
+---
 
 ### pose/run-state.js
 
@@ -12768,6 +12827,24 @@ dialogs need Esc.
 `../import-export/save-load.js` (`handleLoadProject`, `markDirty`, `setStatus`).
 
 **Imported by.** `ui/ui-wiring.js` (`#menuOlderSaves`). Styles: `.older-saves-*` in `styles.css`.
+
+### ui/replace-identities-modal.js
+
+**Purpose.** Track All's question before it replaces identities a person changed,
+or may have (`identitiesToAskAbout`, `pose/hand-identities.js`): why it asks, what
+goes, what stays, then Stop (focused; Esc and a click beside the card too), Frame
+range… and Replace and track all. Every key ends at the dialog, and a held
+Enter's repeats press nothing. Stop and Frame range… give keyboard focus back
+(`returnFocusTo`); Replace keeps only the place (`returnPlaceTo`), as the run
+starts. A second call while it is open answers `'stop'`.
+
+**Exports.** `askReplaceIdentities({changes, sinceTracking, names, reviewed})` →
+`Promise<'stop'|'range'|'replace'>`.
+
+**Dependencies.** `ui/toolbar-menu-keys.js`. **Used by.** `pose/tracker.js`.
+Covered by `tests/e2e/track-all-asks-first.mjs`.
+
+---
 
 ### ui/track-setup-modal.js
 
