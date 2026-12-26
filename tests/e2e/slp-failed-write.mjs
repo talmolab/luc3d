@@ -422,15 +422,17 @@ try {
         const AS = await import('/ui/app-state.js');
         window.__arm(arm || {});
         const proto = FileSystemWritableFileStream.prototype, abort = proto.abort;
-        let aborted = 0;
+        const handles = FileSystemFileHandle.prototype, open = handles.createWritable;
+        let aborted = 0, opened = 0;
         proto.abort = function () { aborted++; return abort.apply(this, arguments); };
-        try { await sl.quickSave(); } finally { proto.abort = abort; }
+        handles.createWritable = function () { opened++; return open.apply(this, arguments); };
+        try { await sl.quickSave(); } finally { proto.abort = abort; handles.createWritable = open; }
         const fired = window.__fail.fired;
         window.__arm({});
         const bytes = await window.__bytesOf(window.__handle);
         const untouched = bytes.length === window.__original.length && bytes.every((b, i) => b === window.__original[i]);
         const tables = untouched ? null : window.__tablesIn(bytes);
-        return { status: (document.getElementById('statusText') || {}).textContent, dirty: AS.state.isDirty, untouched, fired, aborted, size: bytes.length,
+        return { status: (document.getElementById('statusText') || {}).textContent, dirty: AS.state.isDirty, untouched, fired, aborted, opened, size: bytes.length,
             opens: !!tables && !tables.cantOpen, frames: tables && tables.frames ? tables.frames.length : null, pred: tables && tables.pred_points ? tables.pred_points.length : null };
     }, arm);
 
@@ -458,7 +460,8 @@ try {
         const after = await page.evaluate(() => window.__usage());
         await cdp.send('Storage.overrideQuotaForOrigin', { origin: ORIGIN });
         check(/^Save failed/.test(bad.status) && bad.untouched, `quota, ${how}: "Save failed", the file on disk untouched`, bad);
-        check(bad.aborted === 1 && after <= before, `quota, ${how}: the swap file is discarded, so a full disk isn't left full`, { before, after, aborted: bad.aborted });
+        // Two where Save keeps the file it replaces: it tries again without that copy (older-saves.js).
+        check(bad.opened >= 1 && bad.aborted === bad.opened && after <= before, `quota, ${how}: every swap file is discarded, so a full disk isn't left full`, { before, after, aborted: bad.aborted, opened: bad.opened });
         const good = await fileSave();
         check(/^Saved/.test(good.status) && good.opens, `quota, ${how}: the same Save works with room`, good);
     }

@@ -138,6 +138,16 @@ Rules:
 
 Tests: `test-visibility-metadata.js`, `test-plane-serialization.mjs`, e2e `visibility-settings-roundtrip`, `plane-persistence-roundtrip`, `reopen-folder-session-settings`.
 
+## Older saves (File ▸ Older Saves…)
+
+File ▸ Save keeps the file it replaces, whole, in the browser's private storage (`import-export/older-saves.js`, `ui/older-saves-modal.js`): per project the last 3 and the last of each of the last 5 days, 10 GB for all.
+- **A save never fails or waits because of it** (0.5 s at most, `GRACE_MS`), and its status says when no version was kept, and why.
+- **Any new way to write over the project's own file** goes through `writeProjectToHandle` with `keepOlder`, or that version is lost with no word.
+- **Chrome's save picker empties the picked file before it returns**, so a project with no save target is copied from `state.projectOrigin` while the picker is open. A new project loader that replaces the open project must call `noteProjectOrigin(file)` with the `.slp` it read, which also starts the copy worker: started at the save, a slow connection delivers its script too late.
+- A project is its file handle (`isSameEntry`), never its name. A version is read from the storage while it is open, so nothing may delete it then (`holdOpenVersion`).
+- **A save short of room gives up its own copy only,** never an older version: the full disk may be another one.
+Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
+
 ## Suggestions panel (`suggestions_json`)
 
 The rail's Suggestions panel (`ui/suggestions-panel.js`, logic DOM-free in `pose/suggestions.js`) ports sleap-app's, grouped by camera view: each view is one video, the focused view (`interactionManager.lastInteractedView`) comes first, and Target is All videos in session / Current video (Replace swaps only the Target's views). Frames read 1-based; Prev / Next are `,` / `.` (sleap-app's Space is Play here).
