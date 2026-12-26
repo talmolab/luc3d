@@ -47,7 +47,7 @@ const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fa
 
 const EXPECTED = [
     ['tabInstances', 'Instances'], ['tabVisibility', 'Visibility'], ['tabIdSwitches', 'ID Switches'],
-    ['tabOutlines', 'Outlines'], ['tabVideos', 'Videos'], ['tabSuggestions', 'Suggestions'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
+    ['tabOutlines', 'Outlines'], ['tabModelCheck', 'Pred. Errors'], ['tabVideos', 'Videos'], ['tabSuggestions', 'Suggestions'], ['tabCameras', 'Cameras'], ['tabSkeleton', 'Skeleton'], ['tabSession', 'Session'],
     ['tabMemory', 'Memory'],
 ];
 // First path of the Lucide glyph each panel must show. Instances/Visibility/
@@ -58,6 +58,7 @@ const FIRST_PATH = {
     tabVisibility: 'M2.062 12.348',
     tabIdSwitches: 'M8 3 4 7l4 4',
     tabOutlines: 'M3.704 14.467', // lasso
+    tabModelCheck: 'M3 7V5a2 2 0 0 1', // scan-search
     tabVideos: null, // rect first
     tabSuggestions: 'M15 14c.2-1 .7-1.7 1.5-2.5', // lightbulb
     tabCameras: 'M13.997 4a2 2 0 0 1',
