@@ -18,8 +18,15 @@
  *     order and open the one they land in.
  *   - Replace swaps the Target's views only (sleap-app swaps the whole list),
  *     so "Current video" + Replace leaves the other views' suggestions alone.
- * Methods: Stride, Random, Frame chunk (the ones that need no predictions or
- * image features). Frame numbers are shown 1-based, like the frame readout.
+ * Methods: Stride, Random, Frame chunk (sleap-app's that need no predictions or
+ * image features), and Reprojection error, LUCID's own (`pose/worst-errors.js`): the
+ * places where a pose is furthest from its 3D, worst first over every camera. Its
+ * rows (`isErrorRow`) have a table of their own above the views', with an "Off by"
+ * column (animal, node, px) read from the poses as they are now, so it drops once
+ * the node is fixed. Prev / Next walk them first, in that order. Its Generate
+ * replaces its own earlier rows and no others, so it has no Add / Replace or Target;
+ * it runs only on Generate, in slices under the progress card (Esc cancels).
+ * Frame numbers are shown 1-based, like the frame readout.
  *
  * The list is the active session's `Session.suggestions` (`{camera, frameIdx,
  * group}`), saved in the `.slp` as SLEAP's `suggestions_json`
@@ -45,13 +52,25 @@ import { frameUserCountInView } from './frame-counters.js';
 import { showPlaneDialog } from './plane-dialog.js';
 import { isPlaneModeActive } from './plane-definition.js';
 import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js';
+import { showLoadingProgress, hideLoading, yieldToPaint, createProgressPacer } from './loading-overlay.js';
+import { setInfoTip, ICON_INFO } from './info-tip.js';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
     suggestionExists, labeledSummary, groupSuggestionsByView, stepSuggestion,
+    suggestionKey, sameSuggestion, errorRowGroup, parseErrorRow, isErrorRow, splitErrorRows, replaceErrorRows,
 } from '../pose/suggestions.js';
+import {
+    worstErrorSteps, placeErrorNow, hasTailNodes, DEFAULT_PLACES, AUTO_CUTOFF_FACTOR, NO_ANIMAL,
+} from '../pose/worst-errors.js';
 
 const TAB = 'tabSuggestions';
+const ERROR_METHOD = 'reprojection_error';
+const ERROR_INFO = 'Lists the places where a node is furthest from where the 3D of all cameras puts it, '
+    + 'worst first: one row per animal, however long the mistake lasts. Needs 3D (Triangulate All).';
+const STALE_NOTE = 'Edited since its 3D was solved: triangulate the frame (t) for the true distance';
+/** The longest the run holds the page before it lets it paint and take keys, ms. */
+const ERROR_SLICE_MS = 100;
 
 let _els = null;
 let _seek = null;
@@ -60,17 +79,23 @@ let _focusView = null;
 const _opts = {
     method: 'stride', perVideo: DEFAULT_PER_VIDEO, mode: 'add', target: 'all',
     range: false, rangeFrom: 1, rangeTo: 1000, chunkFrom: 1, chunkTo: 1000,
+    // Reprojection error: `cutoff` null = from the recording (AUTO_CUTOFF_FACTOR x its median).
+    places: DEFAULT_PLACES, cutoff: null, leaveOutTail: false,
 };
-/** The selected row, `{camera, frameIdx}`, or null. */
+/** Session -> the cut-off its last run worked out, shown in the empty field. */
+const _autoCutoff = new WeakMap();
+let _scanning = false;
+/** The selected row, `{camera, frameIdx, group}`, or null. */
 let _selected = null;
-/** Open groups (camera names). */
+/** Open groups (camera names), and the error rows' own. */
 let _open = new Set();
+let _errorsOpen = true;
 /** The focused view and session at the last repaint, to open its group on a change. */
 let _lastCurrent = null;
 let _lastSession = null;
 let _stale = true;
 /**
- * Labeled / score per (camera, frame), so stepping does not re-read every row
+ * Labeled / score / error per row, so stepping does not re-read every row
  * (a store walk each on a lazy project). Kept across a seek, except for the
  * frame now on screen; dropped by a redraw of the SAME frame (an edit, or a
  * bulk operation, which ends by redrawing the frame on screen — the rule the
@@ -138,15 +163,34 @@ function isLabeled(camera, frameIdx) {
     return !!s && frameUserCountInView(s, camera, frameIdx) > 0;
 }
 
-/** `{labeled, score}` for one row, from `_cache` (see there). */
-function rowInfo(camera, frameIdx) {
-    const k = camera + '\u0000' + frameIdx;
+/** `{frameIdx, labeled, score, error}` for one row, from `_cache` (see there). */
+function rowInfo(camera, frameIdx, group) {
+    const k = suggestionKey(camera, frameIdx, group);
     let v = _cache.get(k);
     if (!v) {
-        v = { labeled: isLabeled(camera, frameIdx), score: null };
+        v = { frameIdx: frameIdx, labeled: isLabeled(camera, frameIdx), score: null, error: undefined };
         _cache.set(k, v);
     }
     return v;
+}
+
+/** What an error row reads now: `{px, node, animal}`, or null (`placeErrorNow`). */
+function rowError(r) {
+    const v = rowInfo(r.camera, r.frameIdx, r.group);
+    if (v.error === undefined) {
+        v.error = placeErrorNow(session(), Object.assign({ camera: r.camera, frameIdx: r.frameIdx }, parseErrorRow(r.group)));
+    }
+    return v.error;
+}
+
+/** "id_0 TailTip", or the node alone when its animal has no identity. */
+function errorName(e) {
+    const identity = e.animal === NO_ANIMAL ? null : session().getIdentity(e.animal);
+    return (identity ? identity.name + ' ' : '') + e.node;
+}
+
+function pxText(px) {
+    return px.toLocaleString('en-US', px < 9.95 ? { minimumFractionDigits: 1, maximumFractionDigits: 1 } : { maximumFractionDigits: 0 }) + ' px';
 }
 
 function rowScore(camera, frameIdx) {
@@ -161,9 +205,7 @@ function syncCache(list) {
     if (list !== _cacheList || f === _cacheFrame) {
         _cache = new Map();
     } else {
-        _cache.forEach(function (_, k) {
-            if (Number(k.slice(k.indexOf('\u0000') + 1)) === f) _cache.delete(k);
-        });
+        _cache.forEach(function (v, k) { if (v.frameIdx === f) _cache.delete(k); });
     }
     _cacheList = list;
     _cacheFrame = f;
@@ -199,31 +241,48 @@ function meanScore(camera, frameIdx) {
 
 function seekTo(row) {
     if (!row) return;
-    _selected = { camera: row.camera, frameIdx: row.frameIdx };
-    _open.add(row.camera);
+    _selected = { camera: row.camera, frameIdx: row.frameIdx, group: row.group };
+    if (isErrorRow(row)) _errorsOpen = true; else _open.add(row.camera);
     if (_focusView) _focusView(row.camera);
     if (_seek) _seek(row.frameIdx);
+    if (isErrorRow(row)) sayErrorRow(row);
     refreshSuggestionsPanel({ force: true });
     scrollSelectedIntoView();
 }
 
-/** The rows in display order: every group, focused view first. */
+/** The status line on an error row: which of the list it is, and what is off there. */
+function sayErrorRow(row) {
+    const rows = splitErrorRows(suggestions()).errors;
+    const at = rows.findIndex(function (r) { return sameSuggestion(r, row); }) + 1;
+    const e = rowError(row);
+    setStatus('Place ' + at.toLocaleString('en-US') + ' of ' + rows.length.toLocaleString('en-US') + ', frame '
+        + formatFrameNumber(row.frameIdx + 1) + ' in ' + row.camera + ': '
+        + (e ? errorName(e) + ' is ' + pxText(e.px) + ' off its 3D' + (e.stale ? '. ' + STALE_NOTE : '') : 'no pose with 3D there any more'), 'info');
+}
+
+/** The rows in display order: the error rows, then every view's, focused view first. */
 function displayedRows() {
-    const groups = groupSuggestionsByView(suggestions(), viewNames(), currentViewName());
-    const out = [];
+    const split = splitErrorRows(suggestions());
+    const groups = groupSuggestionsByView(split.others, viewNames(), currentViewName());
+    const out = split.errors;
     groups.forEach(function (g) { g.rows.forEach(function (r) { out.push(r); }); });
     return out;
 }
 
 /**
  * Previous / Next suggested frame (Opt+Shift+← / →, ui/suggested-frame-nav.js) has put
- * `frameIdx` on screen: select the focused view's row there, if it has one, so Prev /
- * Next go on from it; else none is selected and they go on from the row on screen.
+ * `frameIdx` on screen: select the focused view's row there, if it has one, else an
+ * error row there (any view's), so Prev / Next go on from it; else none is selected
+ * and they go on from the row on screen.
  */
 export function selectSuggestionOnScreen(frameIdx) {
     const cur = currentViewName();
-    _selected = suggestionExists(suggestions(), cur, frameIdx) ? { camera: cur, frameIdx: frameIdx } : null;
-    if (_selected) _open.add(cur);
+    if (suggestionExists(suggestions(), cur, frameIdx)) {
+        _selected = { camera: cur, frameIdx: frameIdx };
+        _open.add(cur);
+    } else {
+        _selected = suggestions().find(function (r) { return isErrorRow(r) && r.frameIdx === frameIdx; }) || null;
+    }
     refreshSuggestionsPanel({ force: true });
 }
 
@@ -237,9 +296,80 @@ export function stepSuggestionNav(delta) {
     seekTo(stepSuggestion(rows, _selected, here, delta > 0 ? 1 : -1));
 }
 
+/**
+ * Generate, Reprojection error: list the worst places instead of the ones an earlier
+ * run listed. Every other suggestion stays as it is.
+ */
+async function generateErrorRows(s) {
+    if (_scanning) return;
+    _scanning = true;
+    const leaveOutTail = _opts.leaveOutTail && hasTailNodes(s.skeleton);
+    const card = { title: 'Reprojection error', detail: 'Esc cancels' };
+    const label = 'Comparing 2D with 3D';
+    let stop = false, found = null;
+    const onKey = function (e) { if (e.key === 'Escape') { stop = true; e.preventDefault(); e.stopPropagation(); } };
+    document.addEventListener('keydown', onKey, true);
+    try {
+        showLoadingProgress(label, 0, 1, card);
+        await yieldToPaint();
+        const steps = worstErrorSteps(s, {
+            fps: state.fps, places: _opts.places, cutoff: _opts.cutoff, leaveOutTail: leaveOutTail,
+            range: _opts.range ? { from: _opts.rangeFrom, to: _opts.rangeTo } : null,
+        });
+        const pacer = createProgressPacer(ERROR_SLICE_MS);
+        let step;
+        while (!(step = steps.next()).done && !stop) {
+            if (!pacer.due()) continue;
+            showLoadingProgress(label, step.value.done, step.value.total, card);
+            await pacer.yield();
+        }
+        if (!stop) found = step.value;
+    } catch (e) {
+        console.error('[suggestions] reprojection error:', e);
+        setStatus('Reprojection error failed: ' + (e && e.message || e), 'error');
+        return;
+    } finally {
+        document.removeEventListener('keydown', onKey, true);
+        _scanning = false;
+        hideLoading();
+    }
+    if (stop) { setStatus('Reprojection error cancelled: the suggestions are as they were', 'info'); return; }
+    if (session() !== s) return;
+    if (!found.groups) {
+        setStatus('No 3D points to compare with: run Triangulate All, then Generate again', 'warning');
+        return;
+    }
+    if (_opts.cutoff == null) _autoCutoff.set(s, found.cutoff);
+    const rows = found.places.map(function (p) {
+        return { camera: p.camera, frameIdx: p.frameIdx, group: errorRowGroup(p.animal, leaveOutTail) };
+    });
+    if (rows.length || suggestions().some(isErrorRow)) setSuggestions(replaceErrorRows(suggestions(), rows));
+    _selected = null;
+    _errorsOpen = true;
+    setStatus(errorRunSummary(found), rows.length ? 'success' : 'info');
+    refreshSuggestionsPanel({ force: true });
+}
+
+/** What a run found, and what it could not look at. */
+function errorRunSummary(found) {
+    const n = function (v, one, many) { return v.toLocaleString('en-US') + ' ' + (v === 1 ? one : many); };
+    const over = 'more than ' + pxText(found.cutoff) + ' off' + (_opts.cutoff == null
+        ? ' (' + AUTO_CUTOFF_FACTOR + ' x the median)' : '');
+    const listed = found.places.length;
+    let text = !found.found ? 'No place is ' + over
+        : (listed < found.found ? 'The worst ' + listed.toLocaleString('en-US') + ' of ' : '')
+            + n(found.found, 'place', 'places') + ' ' + over;
+    const without = [];
+    if (found.posesNo3d) without.push(n(found.posesNo3d, 'pose', 'poses'));
+    if (found.nodesNo3d) without.push(n(found.nodesNo3d, 'node', 'nodes'));
+    if (without.length) text += '. Not checked, no 3D: ' + without.join(' and ');
+    return text;
+}
+
 function generate() {
     const s = session();
     if (!s) { setStatus('No session', 'warning'); return; }
+    if (_opts.method === ERROR_METHOD) return generateErrorRows(s);
     const cur = currentViewName();
     const names = _opts.target === 'current' ? (cur ? [cur] : []) : viewNames();
     const views = names.map(function (n) { return { camera: n, nFrames: viewFrameCount(n) }; });
@@ -329,7 +459,7 @@ function removeUnlabeled() {
     const next = removeUnlabeledSuggestions(suggestions(), isLabeled);
     const removed = before - next.length;
     if (removed) setSuggestions(next);
-    if (_selected && !suggestionExists(next, _selected.camera, _selected.frameIdx)) _selected = null;
+    if (_selected && !suggestionExists(next, _selected.camera, _selected.frameIdx, _selected.group)) _selected = null;
     setStatus(removed ? 'Removed ' + removed.toLocaleString('en-US') + ' unlabeled suggestion' + (removed === 1 ? '' : 's')
         : 'No unlabeled suggestions to remove', 'info');
     refreshSuggestionsPanel({ force: true });
@@ -352,7 +482,7 @@ function addCurrentFrame() {
 
 function removeSelected() {
     if (!_selected) return;
-    setSuggestions(removeSuggestion(suggestions(), _selected.camera, _selected.frameIdx));
+    setSuggestions(removeSuggestion(suggestions(), _selected.camera, _selected.frameIdx, _selected.group));
     _selected = null;
     refreshSuggestionsPanel({ force: true });
 }
@@ -419,7 +549,36 @@ function build(pane) {
     });
     els.method.value = _opts.method;
     els.method.addEventListener('change', function () { _opts.method = els.method.value; syncControls(); });
-    top.appendChild(els.method);
+    els.methodInfo = el('button', { className: 'info-tip-btn', id: 'suggMethodInfo', type: 'button' });
+    els.methodInfo.innerHTML = ICON_INFO;
+    setInfoTip(els.methodInfo, ERROR_INFO);
+    top.appendChild(el('div', { className: 'sugg-row sugg-method-row' }, [els.method, els.methodInfo]));
+
+    // Reprojection error: how many places, from how many px, and with the tail or not.
+    els.cutoff = el('input', { type: 'number', id: 'suggErrCutoff', min: '0', step: 'any',
+        'aria-label': 'Cut-off in pixels', className: 'sugg-num sugg-cutoff',
+        title: 'List a place when a node is off by more than this. Empty: ' + AUTO_CUTOFF_FACTOR
+            + " times the recording's median error" });
+    els.cutoff.value = _opts.cutoff == null ? '' : String(_opts.cutoff);
+    els.cutoff.addEventListener('change', function () {
+        const v = parseFloat(els.cutoff.value);
+        _opts.cutoff = v > 0 && Number.isFinite(v) ? v : null;
+        els.cutoff.value = _opts.cutoff == null ? '' : String(v);
+    });
+    els.errRow = el('div', { className: 'sugg-row' }, [
+        el('span', { className: 'sugg-label', text: 'Places' }),
+        numberInput('suggErrPlaces', _opts.places, 'Places to list', function (v) { _opts.places = v; }),
+        el('span', { className: 'sugg-label', text: 'Cut-off' }),
+        els.cutoff,
+        el('span', { className: 'sugg-label', text: 'px' }),
+    ]);
+    top.appendChild(els.errRow);
+    els.noTail = el('input', { type: 'checkbox', id: 'suggErrNoTail' });
+    els.noTail.checked = _opts.leaveOutTail;
+    els.noTail.addEventListener('change', function () { _opts.leaveOutTail = els.noTail.checked; });
+    els.noTailRow = el('label', { className: 'sugg-check', for: 'suggErrNoTail',
+        title: 'Ignore the nodes whose names start with "tail"' }, [els.noTail, 'Leave out the tail']);
+    top.appendChild(els.noTailRow);
 
     els.perRow = el('div', { className: 'sugg-row' }, [
         el('span', { className: 'sugg-label', text: 'Per video' }),
@@ -439,9 +598,10 @@ function build(pane) {
         title: 'Generate adds to the list', onclick: function () { _opts.mode = 'add'; syncControls(); } });
     els.btnReplace = el('button', { className: 'sugg-toggle', id: 'suggModeReplace', type: 'button', text: 'Replace',
         title: 'Generate replaces the list', onclick: function () { _opts.mode = 'replace'; syncControls(); } });
-    top.appendChild(el('div', { className: 'sugg-row' }, [
+    els.modeRow = el('div', { className: 'sugg-row' }, [
         el('span', { className: 'sugg-label', text: 'On Generate' }), els.btnAdd, els.btnReplace,
-    ]));
+    ]);
+    top.appendChild(els.modeRow);
 
     // Target: a radio pair. "Current video" names the focused view.
     const radio = function (value, id) {
@@ -454,14 +614,15 @@ function build(pane) {
     els.targetCurrent = radio('current', 'suggTargetCurrent');
     els.allCount = el('span', { className: 'sugg-hint', id: 'suggTargetAllCount' });
     els.currentName = el('span', { className: 'sugg-cam', id: 'suggTargetCurrentName' });
-    top.appendChild(el('div', { className: 'sugg-row sugg-target', role: 'radiogroup', 'aria-label': 'Target videos' }, [
+    els.targetRow = el('div', { className: 'sugg-row sugg-target', role: 'radiogroup', 'aria-label': 'Target videos' }, [
         el('span', { className: 'sugg-label', text: 'Target' }),
         el('div', { className: 'sugg-radios' }, [
             el('label', { for: 'suggTargetAll' }, [els.targetAll, 'All videos in session ', els.allCount]),
             el('label', { for: 'suggTargetCurrent', title: 'The focused camera view (click a pane to change it)' },
                 [els.targetCurrent, 'Current video ', els.currentName]),
         ]),
-    ]));
+    ]);
+    top.appendChild(els.targetRow);
 
     els.btnAddLabeled = el('button', { className: 'panel-btn', id: 'suggAddLabeled', type: 'button',
         text: 'Add labeled frames', title: 'Add every view-frame with a user instance', onclick: addLabeledFrames });
@@ -488,8 +649,21 @@ function build(pane) {
     top.appendChild(els.btnGenerate);
     pane.appendChild(top);
 
-    // The grouped table.
+    // The error rows' table, then the one grouped by view.
     const listSec = el('div', { className: 'info-section sugg-list' });
+    els.errTable = el('table', { className: 'data-table sugg-table sugg-err-table', id: 'suggErrTable' });
+    els.errTable.appendChild(el('colgroup', null, [
+        el('col', { style: 'width:62px' }), el('col', { style: 'width:26%' }), el('col'),
+    ]));
+    els.errTable.appendChild(el('thead', null, [el('tr', null, [
+        el('th', { className: 'sugg-r', text: 'Frame' }),
+        el('th', { text: 'View' }),
+        el('th', { text: 'Off by', title: 'The worst node of that animal in that view, as the poses are now' }),
+    ])]));
+    els.errBody = el('tbody');
+    els.errTable.appendChild(els.errBody);
+    els.errTable.addEventListener('click', onTableClick);
+    listSec.appendChild(els.errTable);
     els.table = el('table', { className: 'data-table sugg-table', id: 'suggTable' });
     els.table.appendChild(el('colgroup', null, [
         el('col'), el('col', { style: 'width:52px' }), el('col', { style: 'width:62px' }), el('col', { style: 'width:62px' }),
@@ -532,21 +706,32 @@ function onTableClick(e) {
     const head = e.target.closest('tr.sugg-group');
     if (head) {
         const cam = head.dataset.camera;
-        if (_open.has(cam)) _open.delete(cam); else _open.add(cam);
+        if (cam === undefined) _errorsOpen = !_errorsOpen;
+        else if (_open.has(cam)) _open.delete(cam); else _open.add(cam);
         refreshSuggestionsPanel({ force: true });
         return;
     }
     const tr = e.target.closest('tr.sugg-item');
     if (!tr) return;
-    seekTo({ camera: tr.dataset.camera, frameIdx: Number(tr.dataset.frame) });
+    const group = tr.dataset.group;
+    seekTo({ camera: tr.dataset.camera, frameIdx: Number(tr.dataset.frame), group: group === undefined ? undefined : Number(group) });
 }
 
 /** Controls whose state does not depend on the list. */
 function syncControls() {
     if (!_els) return;
     const chunk = _opts.method === 'frame_chunk';
-    _els.perRow.hidden = chunk;
+    const errors = _opts.method === ERROR_METHOD;
+    const s = session();
+    _els.perRow.hidden = chunk || errors;
     _els.chunkRow.hidden = !chunk;
+    _els.modeRow.hidden = errors;
+    _els.targetRow.hidden = errors;
+    _els.methodInfo.hidden = !errors;
+    _els.errRow.hidden = !errors;
+    _els.noTailRow.hidden = !errors || !s || !hasTailNodes(s.skeleton);
+    const auto = s && _autoCutoff.get(s);
+    _els.cutoff.placeholder = auto ? 'auto ' + Math.round(auto).toLocaleString('en-US') : 'auto';
     _els.btnAdd.classList.toggle('on', _opts.mode === 'add');
     _els.btnAdd.setAttribute('aria-pressed', String(_opts.mode === 'add'));
     _els.btnReplace.classList.toggle('on', _opts.mode === 'replace');
@@ -566,7 +751,7 @@ function syncControls() {
 
 function scrollSelectedIntoView() {
     if (!_els) return;
-    const row = _els.tbody.querySelector('tr.selected');
+    const row = _els.errBody.querySelector('tr.selected') || _els.tbody.querySelector('tr.selected');
     if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
 }
 
@@ -575,7 +760,66 @@ function isHere(r, cur) {
 }
 
 function isSelected(r) {
-    return !!_selected && _selected.camera === r.camera && _selected.frameIdx === r.frameIdx;
+    return !!_selected && sameSuggestion(_selected, r);
+}
+
+/** An item row's classes: selected, on screen. */
+function itemClass(r, cur) {
+    return 'sugg-item' + (isSelected(r) ? ' selected' : '') + (isHere(r, cur) ? ' sugg-here' : '');
+}
+
+function labeledDot() { return el('span', { className: 'sugg-dot', title: 'Has user labels' }); }
+
+/** A foldable header row: caret, name, tag, labeled count and bar. */
+function groupHead(props, columns, open, name, tag, sum) {
+    const head = el('tr', Object.assign({ 'aria-expanded': String(open) }, props));
+    const td = el('td', { colspan: String(columns) });
+    td.appendChild(el('span', { className: 'sugg-caret', text: open ? '▾' : '▸' }));
+    td.appendChild(el('span', { className: 'sugg-camname', text: name }));
+    if (tag) td.appendChild(el('span', { className: 'sugg-tag', text: tag }));
+    td.appendChild(el('span', { className: 'sugg-group-count', text:
+        sum.labeled.toLocaleString('en-US') + '/' + sum.total.toLocaleString('en-US') }));
+    const bar = el('div', { className: 'sugg-bar' });
+    const fill = el('i');
+    fill.style.width = (sum.pct || 0).toFixed(1) + '%';
+    bar.appendChild(fill);
+    td.appendChild(bar);
+    head.appendChild(td);
+    return head;
+}
+
+/** The error rows' table: worst first, whatever view each is in. */
+function renderErrorRows(rows, labeled, cur) {
+    _els.errTable.hidden = rows.length === 0;
+    _els.errBody.textContent = '';
+    if (!rows.length) return;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(groupHead({ className: 'sugg-group', title: 'Worst first, over every view' }, 3, _errorsOpen,
+        'Reprojection error', 'worst first', labeledSummary(rows, labeled)));
+    (_errorsOpen ? rows : []).forEach(function (r) {
+        const tr = el('tr', { className: itemClass(r, cur),
+            dataset: { camera: r.camera, frame: String(r.frameIdx), group: String(r.group) } });
+        const frame = el('td', { className: 'sugg-r mono' });
+        if (labeled(r.camera, r.frameIdx)) frame.appendChild(labeledDot());
+        frame.appendChild(document.createTextNode(formatFrameNumber(r.frameIdx + 1)));
+        tr.appendChild(frame);
+        tr.appendChild(el('td', { className: 'sugg-err-view', text: r.camera, title: r.camera }));
+        const e = rowError(r);
+        const off = el('td', { className: 'sugg-off' });
+        const cell = el('div', { className: 'sugg-off-by' });
+        if (e) {
+            cell.appendChild(el('span', { className: 'sugg-off-name', text: errorName(e) }));
+            cell.appendChild(el('span', e.stale
+                ? { className: 'sugg-off-px sugg-off-stale mono', text: pxText(e.px), title: STALE_NOTE }
+                : { className: 'sugg-off-px mono', text: pxText(e.px) }));
+        } else {
+            cell.appendChild(el('span', { className: 'sugg-off-name', text: '--', title: 'No pose with 3D there any more' }));
+        }
+        off.appendChild(cell);
+        tr.appendChild(off);
+        frag.appendChild(tr);
+    });
+    _els.errBody.appendChild(frag);
 }
 
 /** Full repaint of the list, counts and buttons. */
@@ -585,7 +829,7 @@ function render() {
     const s = session();
     if (s !== _lastSession) { _lastSession = s; _selected = null; _open = new Set(); _lastCurrent = null; }
     if (cur !== _lastCurrent) { if (cur) _open.add(cur); _lastCurrent = cur; }
-    if (_selected && !suggestionExists(list, _selected.camera, _selected.frameIdx)) _selected = null;
+    if (_selected && !suggestionExists(list, _selected.camera, _selected.frameIdx, _selected.group)) _selected = null;
     syncControls();
 
     syncCache(list);
@@ -593,37 +837,24 @@ function render() {
     const total = list.length;
     _els.pill.textContent = total.toLocaleString('en-US') + ' suggestion' + (total === 1 ? '' : 's');
 
-    const groups = groupSuggestionsByView(list, viewNames(), cur);
+    const split = splitErrorRows(list);
+    renderErrorRows(split.errors, labeled, cur);
+
+    const groups = groupSuggestionsByView(split.others, viewNames(), cur);
     const frag = document.createDocumentFragment();
     groups.forEach(function (g) {
         const open = _open.has(g.camera);
-        const sum = labeledSummary(g.rows, labeled);
-        const head = el('tr', { className: 'sugg-group' + (g.camera === cur ? ' sugg-current' : ''),
-            dataset: { camera: g.camera }, 'aria-expanded': String(open), title: videoFileName(g.camera) });
-        const td = el('td', { colspan: '4' });
-        td.appendChild(el('span', { className: 'sugg-caret', text: open ? '▾' : '▸' }));
-        td.appendChild(el('span', { className: 'sugg-camname', text: g.camera }));
-        if (g.camera === cur) td.appendChild(el('span', { className: 'sugg-tag', text: 'current' }));
-        td.appendChild(el('span', { className: 'sugg-group-count', text:
-            sum.labeled.toLocaleString('en-US') + '/' + sum.total.toLocaleString('en-US') }));
-        const bar = el('div', { className: 'sugg-bar' });
-        const fill = el('i');
-        fill.style.width = (sum.pct || 0).toFixed(1) + '%';
-        bar.appendChild(fill);
-        td.appendChild(bar);
-        head.appendChild(td);
-        frag.appendChild(head);
+        frag.appendChild(groupHead({ className: 'sugg-group' + (g.camera === cur ? ' sugg-current' : ''),
+            dataset: { camera: g.camera }, title: videoFileName(g.camera) }, 4, open, g.camera,
+        g.camera === cur ? 'current' : '', labeledSummary(g.rows, labeled)));
         if (!open) return;
         g.rows.forEach(function (r) {
             const sc = rowScore(r.camera, r.frameIdx);
-            const cls = ['sugg-item'];
-            if (isSelected(r)) cls.push('selected');
-            if (isHere(r, cur)) cls.push('sugg-here');
-            const tr = el('tr', { className: cls.join(' '), dataset: { camera: r.camera, frame: String(r.frameIdx) } });
+            const tr = el('tr', { className: itemClass(r, cur), dataset: { camera: r.camera, frame: String(r.frameIdx) } });
             tr.appendChild(el('td', { className: 'sugg-r mono', text: formatFrameNumber(r.frameIdx + 1) }));
             tr.appendChild(el('td', { className: 'sugg-r mono sugg-dim', text: String(r.group != null ? r.group : 0) }));
             const lab = el('td', { className: 'sugg-c' });
-            if (labeled(r.camera, r.frameIdx)) lab.appendChild(el('span', { className: 'sugg-dot', title: 'Has user labels' }));
+            if (labeled(r.camera, r.frameIdx)) lab.appendChild(labeledDot());
             tr.appendChild(lab);
             tr.appendChild(el('td', { className: 'sugg-r mono sugg-dim', text: Number.isFinite(sc) ? sc.toFixed(2) : '--' }));
             frag.appendChild(tr);
@@ -631,15 +862,16 @@ function render() {
     });
     _els.tbody.textContent = '';
     _els.tbody.appendChild(frag);
-    _els.table.hidden = total === 0;
+    _els.table.hidden = split.others.length === 0;
     _els.empty.hidden = total > 0;
 
     const all = labeledSummary(list, labeled);
     _els.status.textContent = total
         ? all.labeled.toLocaleString('en-US') + '/' + total.toLocaleString('en-US') + ' labeled (' + all.pct.toFixed(1) + '%)'
         : '';
-    _els.btnShuffle.disabled = total === 0;
-    _els.btnRemoveUnlabeled.disabled = total === 0;
+    // Neither touches the error rows (pose/suggestions.js).
+    _els.btnShuffle.disabled = split.others.length === 0;
+    _els.btnRemoveUnlabeled.disabled = split.others.length === 0;
     _els.btnClear.disabled = total === 0;
     _els.btnRemove.disabled = !_selected;
     _els.btnPrev.disabled = total === 0;
@@ -651,11 +883,11 @@ function render() {
 function moveHighlight() {
     const cur = currentViewName();
     if (cur !== _lastCurrent) { render(); return; }
-    const rows = _els.tbody.querySelectorAll('tr.sugg-item');
-    for (let i = 0; i < rows.length; i++) {
-        const tr = rows[i];
-        tr.classList.toggle('sugg-here', tr.dataset.camera === cur && Number(tr.dataset.frame) === state.currentFrame);
-    }
+    [_els.errBody, _els.tbody].forEach(function (body) {
+        body.querySelectorAll('tr.sugg-item').forEach(function (tr) {
+            tr.classList.toggle('sugg-here', tr.dataset.camera === cur && Number(tr.dataset.frame) === state.currentFrame);
+        });
+    });
 }
 
 /**

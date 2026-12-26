@@ -4841,10 +4841,24 @@ and ordering a session's suggested frames. A suggestion is one (camera view,
 frame) pair, `{camera, frameIdx, group}` (the shape of `Session.suggestions`);
 SLEAP stores it per video, and in LUCID each camera view is one video.
 Ported from sleap-app (`suggestionStrategies.ts`, `suggestionEdits.ts`,
-`seededRng.ts`). Methods: Stride, Random, Frame chunk. Every list function
-returns a new array and never mutates its input.
+`seededRng.ts`). Methods: Stride, Random, Frame chunk, and LUCID's own
+Reprojection error (its places come from `pose/worst-errors.js`). Every list
+function returns a new array and never mutates its input.
+
+**Error rows.** The Reprojection error method's rows are told from all others by
+`group`, the only field `suggestions_json` keeps besides video and frame:
+7,100,000 + the animal's identity id + 1 (7,200,000 when the tail was left out;
++ 0 for no identity). An integer, since SLEAP up to 1.4 shows `group + 1`; SLEAP
+1.6 shows a fixed 0, sleap-app the value, and all of them write it back. They
+share `Session.suggestions` with the user's rows, but are a list of their own: a
+frame may be in both, "already a suggestion" ignores them, and Shuffle, Remove
+unlabeled and the other methods leave them alone.
 
 **Key exports.** `SUGGESTION_METHODS`, `DEFAULT_PER_VIDEO` (20),
+`errorRowGroup(animal, leaveOutTail)` / `parseErrorRow(group)` (`{animal,
+leaveOutTail}`, or null for any other group; takes text too), `isErrorRow`,
+`splitErrorRows(list)` (`{errors, others}`), `replaceErrorRows(list, rows)`,
+`sameSuggestion(a, b)`,
 `mulberry32(seed)`, `suggestionKey`, `sampleFrames(nFrames, perVideo, sampling,
 range, existing, rng)`, `frameChunkFrames(nFrames, from, to)`,
 `generateSuggestions(views, params, existing)`, `suggestionExists`,
@@ -4859,6 +4873,50 @@ selected, here, delta)` (Prev / Next, wraps).
 **Imported by.** `ui/suggestions-panel.js`.
 
 **User-facing features.** Suggestions panel. Tests: `tests/test-suggestions.mjs`.
+
+### pose/worst-errors.js
+
+**Purpose.** The places in a recording where a pose is furthest from its own 3D,
+worst first (Suggestions ▸ Reprojection error). Per group, the worst node's
+distance, over all its cameras, between the 2D and the stored 3D projected into
+that camera (the same number as `reprojectPointCamera`, on flat arrays: 540,000
+groups in 8 cameras). A place is one animal's run of frames above the cut-off,
+gaps under 1 s joined, at its worst frame, camera and node. Nothing is solved and
+no frame is hydrated:
+- 3D from before Temporal Smoothing (`unsmoothedPoints3d`), so smoothing does not
+  rank;
+- 2D from the member, which may hold an edit, else its store row
+  (`SioLazyLoader.storeRowPoints`), node by NAME in the row's skeleton
+  (`storeNodeIndex`), as a skeleton edit re-indexes the session only;
+- a camera the solver left out counts; a nulled node does not, nor one the file's
+  user hid (`visible` on a user row).
+
+The cut-off is 4 x the median of every group's error unless given. What cannot be
+compared is counted: poses in a group without 3D or in no group
+(`SioLazyLoader.shownPoseCount` for frames not resident), and nodes without 3D.
+A group edited since its solve still has the mistake in its 3D (`placeErrorNow`'s
+`stale`).
+
+**Key exports.**
+- `worstErrorSteps(session, {fps, places, cutoff, leaveOutTail, range})` — a
+  generator that yields `{done, total}` every 128 frames and returns `{places,
+  found, cutoff, median, groups, posesNo3d, nodesNo3d}`; `findWorstErrors` runs it
+  straight through.
+- `createErrorReader(session, {leaveOutTail})` — `read(frameIdx, group,
+  onlyCamera)`: one group's worst node now. For other checks to use.
+- `placeErrorNow(session, {camera, frameIdx, animal, leaveOutTail})` — what a
+  listed row reads now (`{px, node, animal, stale}`, or null).
+- `hasTailNodes(skeleton)`, `DEFAULT_PLACES` (50), `AUTO_CUTOFF_FACTOR` (4),
+  `NO_ANIMAL` (-1).
+
+**Imports from project modules.** `./pose-data.js` (`unsmoothedPoints3d`),
+`./id-switch-check.js` (`isTailNode`).
+
+**Imported by.** `ui/suggestions-panel.js`.
+
+**User-facing features.** Suggestions ▸ Reprojection error. Tests:
+`tests/test-worst-errors.mjs`, `tests/e2e/suggestions-worst-errors.mjs`; on a real
+project, `tests/e2e/_real-worst-errors.mjs`.
 
 ### pose/suggested-frames.js
 
@@ -15228,7 +15286,13 @@ group first, tagged "current" and opened by itself; Prev / Next walk the groups
 in that order and open the one they land in. Table columns include a Labeled
 mark (`frameUserCountInView`) and a Score (mean score of the predicted
 instances in that view-frame, resident or `SioLazyLoader.instanceScore`).
-Frame numbers are 1-based. The list is the active session's
+The Reprojection error method (`pose/worst-errors.js`) has its own controls
+(Places, Cut-off, Leave out the tail) and its rows a table of their own above the
+views', worst first over every camera: frame, view, and Off by (animal, node, px)
+read live through `placeErrorNow`, greyed while the frame's 3D is older than an
+edit. Prev / Next walk them first. Its Generate runs `worstErrorSteps` in slices
+of about 100 ms under the progress card (Esc cancels) and replaces its own rows
+only. Frame numbers are 1-based. The list is the active session's
 `Session.suggestions`; every edit calls `markDirty()`; Clear all confirms
 through `showPlaneDialog`.
 
@@ -15239,7 +15303,8 @@ scroller. Seeking and focusing a view are handed in by `setupSuggestionsPanel`.
 `refreshSuggestionsPanel(opts)` (repaint; no-op off screen), `stepSuggestionNav(delta)`
 (the `nextSuggestion` / `prevSuggestion` hot keys, `.` / `,`), `currentViewName()`,
 `selectSuggestionOnScreen(frameIdx)` (after Previous / Next suggested frame: selects the
-focused view's row on that frame, or none, so Prev / Next go on from there).
+focused view's row on that frame, else an error row there, or none, so Prev / Next
+go on from there).
 Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks`
 (`ui/suggested-frame-nav.js`), so the seekbar's ticks follow it.
 
@@ -15249,6 +15314,8 @@ Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks
 `ui/frame-readout.js` (`formatFrameNumber`), `ui/frame-counters.js`
 (`frameUserCountInView`), `ui/plane-dialog.js` (`showPlaneDialog`),
 `pose/suggestions.js` (generation, edit, grouping and step helpers),
+`pose/worst-errors.js` (`worstErrorSteps`, `placeErrorNow`, `hasTailNodes`),
+`ui/loading-overlay.js` (the progress card), `ui/info-tip.js`,
 `ui/suggested-frame-nav.js` (`refreshSuggestedFrameMarks`).
 
 **Imported by.** `pose/initialization.js` (`setupSuggestionsPanel`),
@@ -15256,7 +15323,8 @@ Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks
 `ui/ui-wiring.js` (`stepSuggestionNav`, `selectSuggestionOnScreen`).
 
 **User-facing features.** Suggestions panel and the Next / Previous suggestion
-shortcuts. Tests: `tests/e2e/suggestions-panel.mjs`, `tests/test-suggestions.mjs`.
+shortcuts. Tests: `tests/e2e/suggestions-panel.mjs`,
+`tests/e2e/suggestions-worst-errors.mjs`, `tests/test-suggestions.mjs`.
 
 ### ui/suggested-frame-nav.js
 
@@ -16808,10 +16876,14 @@ if its `nodes` array is replaced or resized or a lookup misses or no longer
 names its node — sleap-io.js's `nodeNames` getter builds a new array per read,
 which was the hottest call of By Cam's per-frame pass. **`storeRowPoints(camName,
 frameIdx, offsetInFrame)`** returns one store row's 2D straight from the
-columns, `{x, y, start, end}` (node k at `x[start + k]` while `start + k <
-end`; the user or predicted table by `instance_type`), nothing materialized —
+columns, `{x, y, start, end, visible, skeleton}` (node k at `x[start + k]` while
+`start + k < end`; the user or predicted table by `instance_type`; `visible` only
+for a user row; null for a pose the session does not show), nothing materialized —
 what `hydrateFrameMembers2d` would give a released member back. Temporal
-Smoothing's adaptive method reads released members' 2D through it.
+Smoothing's adaptive method and `pose/worst-errors.js` read released members' 2D
+through it. **`storeNodeIndex(skeleton, nodeName)`** is a node's place in the rows
+of that store skeleton, and **`shownPoseCount(camName, frameIdx)`** how many poses
+a camera-frame has, without those the session does not show.
 
 **Imports.** `./track-union.js` (`unionTrackNames`), `./lazy-store-rows.js` (File ▸ Add SLP),
 `./folder-skeleton.js` (`chooseFolderSkeleton`, `cameraSkeletonFit`, `reorderStoreNodes`),
