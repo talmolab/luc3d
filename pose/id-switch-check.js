@@ -100,7 +100,8 @@ export const IMAGE_CHECK_DEFAULTS = Object.assign({}, SWITCH_CHECK_DEFAULTS, {
     releaseFrames: null,   // optional: () — called when done (or cancelled)
 });
 
-const isTailNode = function (name) { return /^tail/i.test(name); };
+/** Is this skeleton node part of the tail, by its name? (TTI, where the tail joins the body, is not.) */
+export const isTailNode = function (name) { return /^tail/i.test(name); };
 
 function throwIfAborted(signal) {
     if (signal && signal.aborted) {

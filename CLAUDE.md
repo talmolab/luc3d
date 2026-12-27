@@ -138,14 +138,25 @@ Rules:
 
 Tests: `test-visibility-metadata.js`, `test-plane-serialization.mjs`, e2e `visibility-settings-roundtrip`, `plane-persistence-roundtrip`, `reopen-folder-session-settings`.
 
+## Older saves (File ▸ Older Saves…)
+
+File ▸ Save keeps the file it replaces, whole, in the browser's private storage (`import-export/older-saves.js`, `ui/older-saves-modal.js`): per project the last 3 and the last of each of the last 5 days, 10 GB for all.
+- **A save never fails or waits because of it** (0.5 s at most, `GRACE_MS`), and its status says when no version was kept, and why.
+- **Any new way to write over the project's own file** goes through `writeProjectToHandle` with `keepOlder`, or that version is lost with no word.
+- **Chrome's save picker empties the picked file before it returns**, so a project with no save target is copied from `state.projectOrigin` while the picker is open. A new project loader that replaces the open project must call `noteProjectOrigin(file)` with the `.slp` it read, which also starts the copy worker: started at the save, a slow connection delivers its script too late.
+- A project is its file handle (`isSameEntry`), never its name. A version is read from the storage while it is open, so nothing may delete it then (`holdOpenVersion`).
+- **A save short of room gives up its own copy only,** never an older version: the full disk may be another one.
+Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
+
 ## Suggestions panel (`suggestions_json`)
 
 The rail's Suggestions panel (`ui/suggestions-panel.js`, logic DOM-free in `pose/suggestions.js`) ports sleap-app's, grouped by camera view: each view is one video, the focused view (`interactionManager.lastInteractedView`) comes first, and Target is All videos in session / Current video (Replace swaps only the Target's views). Frames read 1-based; Prev / Next are `,` / `.` (sleap-app's Space is Play here).
 - **Prev / Next walk the session's view order (`suggestionWalk`), never the displayed one:** a step focuses the view it lands in, which moves that view's group first, so walking the display went back and forth between two views and never reached a third.
 - **Stored per session** as `Session.suggestions` (`{camera, frameIdx, group}`), saved as SLEAP's `suggestions_json` through `import-export/kept-suggestions.js` (`suggestionsForSave`, both writers), the module that keeps a file's suggestions through a save: a file's suggestions on a session's camera go into this list at load (`keepSuggestions` eager, `adoptLazySuggestions` lazy) with their place in the file (`order`, `seq`) and `video`; those on a video no camera reads stay in `keptSuggestions`, unseen. The panel's list replaces the file's camera ones (`fileSuggestionsAdopted`), so no suggestion is written by both and a removed one stays removed; a file's suggestion listed twice is listed, and saved, twice (the file is kept as it was). A new row (no `order`) is written after the file's, in list order; Shuffle drops `order`/`seq`. `window.SleapIO` (index.html, mirrored in `tests/test-runner.html`) must export `SuggestionFrame`.
 - **No suggestions writes the same empty `suggestions_json` as before** (`save-golden-digest.mjs` must not move). The project JSON (`save-load.js` v2/v3) does not carry them.
+- **Reprojection error rows** (Method ▸ Reprojection error, `pose/worst-errors.js`: the places a pose is furthest from its 3D, one row per animal and run) sit in the same list, known by a reserved integer `group` (`errorRowGroup` / `parseErrorRow`), the only field a `.slp` keeps for it. Never give another method's row a group in that range, and never treat an error row as the user's suggestion: Generate replaces only these, and every other edit but Remove and Clear all leaves them alone, in their order. They are listed above the views, worst first over every camera, and Prev / Next walk them first. Their Off by is read live (`placeErrorNow`), never stored. It runs only on Generate: nothing at load, in playback or in Triangulate All.
 - **Labeled** = the view has a user instance on that frame, from the resident FrameGroup or, on a lazy project, the store (`frameUserCountInView`, `ui/frame-counters.js`); never `frameGroups` alone.
-Tests: `tests/test-suggestions.mjs`, e2e `suggestions-panel`, `eager-save-keeps-suggestions`, `lazy-save-keeps-suggestions` (`suggestions-panel`'s `KEEP_DIR=` writes the saved file for `scripts/validate_slp_sleap_compat.py`).
+Tests: `tests/test-suggestions.mjs`, `tests/test-worst-errors.mjs`, e2e `suggestions-panel`, `suggestions-worst-errors`, `eager-save-keeps-suggestions`, `lazy-save-keeps-suggestions` (`suggestions-panel`'s `KEEP_DIR=` writes the saved file for `scripts/validate_slp_sleap_compat.py`).
 
 ## Animal outlines (Visibility ▸ Animal Outlines, the Outlines panel)
 
