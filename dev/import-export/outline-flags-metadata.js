@@ -14,8 +14,8 @@
 //
 // Depends on: pose/outline-flags.js, pose/outline-edits.js
 
-import { serializeOutlineFlags, ingestOutlineFlags } from '../pose/outline-flags.js?v=68c9f8530aa3';
-import { serializeOutlineEdits, ingestOutlineEdits } from '../pose/outline-edits.js?v=68c9f8530aa3';
+import { serializeOutlineFlags, ingestOutlineFlags } from '../pose/outline-flags.js?v=d7d1c7264e81';
+import { serializeOutlineEdits, ingestOutlineEdits } from '../pose/outline-edits.js?v=d7d1c7264e81';
 
 /** Every `metadata.lucid` key this module may write. */
 export const OUTLINE_FLAGS_METADATA_KEYS = ['outlineFlags', 'outlineEdits'];
