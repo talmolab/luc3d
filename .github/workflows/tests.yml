@@ -105,10 +105,13 @@ jobs:
           echo "$(ls "$HOME/apt-debs" 2>/dev/null | wc -l) packages ($(du -sh "$HOME/apt-debs" 2>/dev/null | cut -f1)) kept for the cache"
       # What the shard's tests download, so that a bad moment at the CDN or at
       # Hugging Face doesn't fail them. Keyed on the files that pin the versions
-      # (offline-deps.json has those of index.html), so a version change starts a
-      # new cache and other edits don't. A cache is never updated: when a test
-      # moves to another shard, what only it needs is downloaded as before, but
-      # every shard's has the libraries the app starts with. The run times the
+      # (offline-deps.json has those of index.html), so a version change saves a
+      # new cache and other edits don't. That run starts from the shard's last one
+      # (restore-keys) and downloads only what changed: the harness stores a file
+      # under its full URL, so an old version is never used for a new one, only
+      # carried along. A cache is never updated: when a test moves to another
+      # shard, what only it needs is downloaded as before, but every shard's has
+      # the libraries the app starts with. The run times the
       # e2e runner keeps in the same folder stay out, or every later run would
       # order its files by the times of the run that saved the cache.
       - name: Cache CDN and model downloads
@@ -118,6 +121,7 @@ jobs:
             ${{ env.LUC3D_E2E_CACHE }}/*
             !${{ env.LUC3D_E2E_CACHE }}/e2e-*.json
           key: luc3d-e2e-${{ matrix.shard }}-${{ hashFiles('offline-deps.json', 'ui/image-embedder.js', 'loading/demo-project.js') }}
+          restore-keys: luc3d-e2e-${{ matrix.shard }}-
       # So offline-server.mjs runs instead of skipping.
       - name: Install the offline packages
         run: python3 scripts/offline_deps.py install
