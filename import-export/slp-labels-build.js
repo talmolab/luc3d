@@ -14,9 +14,10 @@
  *
  * Depends on: import-export/{visibility, frame-identity, plane, smoothing, outline-flags}-metadata.js,
  *   import-export/{slp-provenance, detection-labels, outside-frames, kept-suggestions, unopened-sessions}.js,
- *   pose/pose-data.js
+ *   pose/{pose-data, origin-frame}.js
  */
 import { someValidPoint3d } from '../pose/pose-data.js';
+import { rotationVectorOf } from '../pose/origin-frame.js';
 import { writeVisibilityMetadata } from './visibility-metadata.js';
 import { writeFrameIdentityMetadata } from './frame-identity-metadata.js';
 import { writePlaneMetadata } from './plane-metadata.js';
@@ -191,7 +192,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles, placeOf) {
     session.cameras.forEach(function (cam, i) {
         var sioCam = new SIO.Camera({
             name: cam.name,
-            rvec: cam.rvec || [0, 0, 0],
+            rvec: rotationVectorOf(cam.rvec) || [0, 0, 0],
             tvec: cam.tvec || [0, 0, 0],
             matrix: cam.matrix,
             distortions: cam.dist,
