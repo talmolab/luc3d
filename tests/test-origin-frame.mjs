@@ -426,6 +426,23 @@ console.log('\n14. rotationVectorOf: a camera\'s rotation as the 3 numbers a .sl
     check(vnear(vec(rotationAboutAxis([1, 2, -2], 0.9)) || [], [0.3, 0.6, -0.6], 1e-14), 'a 3x3 is its axis times its angle');
     check(JSON.stringify(vec([[1, 0, 0], [0, 1, 0], [0, 0, 1]])) === '[0,0,0]', 'the identity is no rotation');
     check(vnear(vec([[1, 0, 0], [0, -1, 0], [0, 0, -1]]) || [], [Math.PI, 0, 0], 1e-15), 'a half turn');
+    // Printed with 2 or 3 decimals: still a rotation, turned by no more than its rounding.
+    for (const digits of [2, 3]) {
+        let kept = 0, off = 0, n = 0;
+        for (const ax of [[1, 0.4, 0.2], [-0.2, 1, 0.1], [0.1, 0.2, 1], [-1, -1, 0.3], [1, 1, 1], [0.7, -0.3, -0.6]]) {
+            for (let th = 0.05; th <= Math.PI; th += 0.05, n++) {
+                const R = rotationAboutAxis(ax, th);
+                const v = vec(R.map((r) => r.map((x) => Number(x.toFixed(digits)))));
+                if (!v || typeof v[0] !== 'number') { kept++; continue; }
+                const back = rotationAboutAxis(v, Math.hypot(...v));
+                for (let i = 0; i < 9; i++) {
+                    const d = Math.abs(back[i / 3 | 0][i % 3] - R[i / 3 | 0][i % 3]);
+                    if (!(d <= off)) off = d;
+                }
+            }
+        }
+        check(kept === 0 && off <= 2 * 10 ** -digits, `${digits} decimals: all ${n} are 3 numbers, within ${2 * 10 ** -digits} of the rotation (${kept} left as 3x3, worst ${off.toExponential(1)})`);
+    }
     const mirrored = [[1, 0, 0], [0, 1, 0], [0, 0, -1]];
     const scaled = [[2, 0, 0], [0, 2, 0], [0, 0, 2]];
     const column = [[0.1], [-0.2], [0.3]], row = [[0.1, -0.2, 0.3]];

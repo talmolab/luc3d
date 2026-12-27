@@ -681,8 +681,9 @@ inverse is `p_old = Rᵀ · p_new + origin`.
 - `rotationVectorOf(rotation)` → a camera's rotation (`Camera.rvec`: 3 numbers or a
   3×3) as the 3 numbers a `.slp` holds. Python sleap-io refuses a whole file for one
   3×3, so **every writer of a `.slp` camera goes through it**. 3 numbers come back as
-  the same array; so does a matrix that is not a rotation (mirrored, scaled:
-  over 1e-3 off the rotation it converts to), which no 3 numbers hold.
+  the same array; so does a matrix that is not a rotation (mirrored, or scaled by more
+  than 2 %: over 2e-2 off the rotation it converts to), which no 3 numbers hold. One
+  printed with 2 decimals (up to 0.016 off) is a rotation.
 - `rotationAboutAxis(axis, angleRad)` → row-major 3×3 (closed-form Rodrigues),
   or **null** for a zero-length or non-finite axis. **The exact inverse of
   `rotationMatrixToAxisAngle`**, and tested against it. The same formula also
