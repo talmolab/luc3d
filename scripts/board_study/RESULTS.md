@@ -27,7 +27,7 @@
   the same plate, for $53–60 more as a custom order.
 - **What matters more than the board:** recording 45–60 s that covers the whole space
   with every camera (30-second recordings with poor coverage were the ones that failed),
-  synchronized cameras (on another 8-camera rig one camera ran untriggered), a flat board, and the calibration
+  synchronized cameras (on another 8-camera rig one camera couldn't keep up with the trigger), a flat board, and the calibration
   tool: calibrat3's free principal point fixes the 10-camera marmoset rig (0.15 vs 0.49 px).
 - **So nothing needs buying before the real test.** The protocol can be run now with the
   owned 300×200, 400×300 and 600×400 coarse boards plus the printed 8 × 11, which settles
@@ -118,9 +118,10 @@ What this says:
    time on SLAP, the 8-camera arena and the 5-camera mouse rig (about 0.3 vs 0.55 px), and calibrat3's
    free principal point is clearly better on the 10-camera marmoset rig (0.15 vs 0.49 px;
    its cameras are cropped off-centre, which a fixed image-centre principal point cannot fit).
-7. **Data problems found:** in the other 8-camera rig, Camera1 did not follow the trigger: it ran at
-   its own 27 fps while the others ran at 40 (read from its frame times on 25 December 2026;
-   this file first said it dropped frames), so it is out of step and was left out. The cameras
+7. **Data problems found:** in the other 8-camera rig, Camera1 couldn't keep up with the trigger: it made
+   27 fps while the others made 40 (read from its frame times on 25 December 2026; this file first
+   said it dropped frames). That is 42.8 MB/s, so almost certainly the 43 MB/s USB limit a Blackfly S
+   can come up with after a computer restart. It is out of step and was left out. The cameras
    also moved between the start and end calibrations. In the end calibration the other seven
    lost no frame, so the remaining ~1 px probably has another cause.
    The 3-camera rig's second recording finds the board in only 7 % of frames.
