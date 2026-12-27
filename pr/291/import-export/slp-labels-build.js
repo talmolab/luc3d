@@ -14,20 +14,21 @@
  *
  * Depends on: import-export/{visibility, frame-identity, plane, smoothing, outline-flags}-metadata.js,
  *   import-export/{slp-provenance, detection-labels, outside-frames, kept-suggestions, unopened-sessions}.js,
- *   pose/pose-data.js
+ *   pose/{pose-data, origin-frame}.js
  */
-import { someValidPoint3d } from '../pose/pose-data.js?v=45ec8b550314';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=45ec8b550314';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=45ec8b550314';
-import { writePlaneMetadata } from './plane-metadata.js?v=45ec8b550314';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=45ec8b550314';
-import { buildSaveProvenance } from './slp-provenance.js?v=45ec8b550314';
-import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=45ec8b550314';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=45ec8b550314';
-import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=45ec8b550314';
-import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=45ec8b550314';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=45ec8b550314';
-import { imageListOf, imageListSioVideo } from './image-list-video.js?v=45ec8b550314';
+import { someValidPoint3d } from '../pose/pose-data.js?v=6ed0e0688e9b';
+import { rotationVectorOf } from '../pose/origin-frame.js?v=6ed0e0688e9b';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=6ed0e0688e9b';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=6ed0e0688e9b';
+import { writePlaneMetadata } from './plane-metadata.js?v=6ed0e0688e9b';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=6ed0e0688e9b';
+import { buildSaveProvenance } from './slp-provenance.js?v=6ed0e0688e9b';
+import { identityCatalogFinder, writeFileLabels } from './detection-labels.js?v=6ed0e0688e9b';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=6ed0e0688e9b';
+import { outsideFramesForSave, unopenedSessionsForEagerSave } from './outside-frames.js?v=6ed0e0688e9b';
+import { instancePlacesForSave, withUnopenedSessions } from './unopened-sessions.js?v=6ed0e0688e9b';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=6ed0e0688e9b';
+import { imageListOf, imageListSioVideo } from './image-list-video.js?v=6ed0e0688e9b';
 
 /** Keypoints per pooled column chunk in `makePooledSioInstances`. */
 var SIO_POOL_CHUNK_POINTS = 65536;
@@ -191,7 +192,7 @@ export function buildSlpLabelsAllViews(session, views, videoFiles, placeOf) {
     session.cameras.forEach(function (cam, i) {
         var sioCam = new SIO.Camera({
             name: cam.name,
-            rvec: cam.rvec || [0, 0, 0],
+            rvec: rotationVectorOf(cam.rvec) || [0, 0, 0],
             tvec: cam.tvec || [0, 0, 0],
             matrix: cam.matrix,
             distortions: cam.dist,

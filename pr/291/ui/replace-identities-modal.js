@@ -16,7 +16,7 @@
  * Depends on: ui/toolbar-menu-keys.js
  */
 
-import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys.js?v=45ec8b550314';
+import { keyboardFocus, returnFocusTo, returnPlaceTo } from './toolbar-menu-keys.js?v=6ed0e0688e9b';
 
 /** How many identity names the question lists before "and N more". */
 var NAMES_SHOWN = 6;

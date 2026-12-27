@@ -45,25 +45,25 @@
  * Seeking and focusing a view are handed in by `setupSuggestionsPanel`
  * (`pose/initialization.js`), like `setupPanelRail`'s `toggleInfoPanel`.
  */
-import { state, interactionManager } from './app-state.js?v=45ec8b550314';
-import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=45ec8b550314';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=45ec8b550314';
-import { formatFrameNumber } from './frame-readout.js?v=45ec8b550314';
-import { frameUserCountInView } from './frame-counters.js?v=45ec8b550314';
-import { showPlaneDialog } from './plane-dialog.js?v=45ec8b550314';
-import { isPlaneModeActive } from './plane-definition.js?v=45ec8b550314';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=45ec8b550314';
-import { showLoadingProgress, hideLoading, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=45ec8b550314';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=45ec8b550314';
+import { state, interactionManager } from './app-state.js?v=6ed0e0688e9b';
+import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=6ed0e0688e9b';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=6ed0e0688e9b';
+import { formatFrameNumber } from './frame-readout.js?v=6ed0e0688e9b';
+import { frameUserCountInView } from './frame-counters.js?v=6ed0e0688e9b';
+import { showPlaneDialog } from './plane-dialog.js?v=6ed0e0688e9b';
+import { isPlaneModeActive } from './plane-definition.js?v=6ed0e0688e9b';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=6ed0e0688e9b';
+import { showLoadingProgress, hideLoading, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=6ed0e0688e9b';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=6ed0e0688e9b';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
     suggestionExists, labeledSummary, groupSuggestionsByView, suggestionWalk, stepSuggestion,
     suggestionKey, sameSuggestion, errorRowGroup, parseErrorRow, isErrorRow, splitErrorRows, replaceErrorRows,
-} from '../pose/suggestions.js?v=45ec8b550314';
+} from '../pose/suggestions.js?v=6ed0e0688e9b';
 import {
     worstErrorSteps, placeErrorNow, hasTailNodes, DEFAULT_PLACES, AUTO_CUTOFF_FACTOR, NO_ANIMAL,
-} from '../pose/worst-errors.js?v=45ec8b550314';
+} from '../pose/worst-errors.js?v=6ed0e0688e9b';
 
 const TAB = 'tabSuggestions';
 const ERROR_METHOD = 'reprojection_error';

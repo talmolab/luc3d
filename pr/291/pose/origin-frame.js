@@ -116,47 +116,72 @@ export function buildOriginFrame(origin, zAxis, xHint) {
 /**
  * Axis-angle (Rodrigues) form of a 3x3 rotation matrix.
  *
- * Two degenerate cases are handled explicitly rather than left to the generic
- * formula, which divides by sin(angle):
- *   - angle ~ 0: no rotation, so the axis is arbitrary. Returns +X and 0, which
- *     makes the rotation vector the zero vector — the only honest answer.
- *   - angle ~ pi: sin(angle) ~ 0 and the antisymmetric part vanishes. Recovered
- *     from the diagonal of R + I, taking the largest column for conditioning.
+ * Goes through the quaternion, built from its largest component, so a matrix
+ * written with a few digits loses no more than its own rounding at any angle.
+ * The angle from acos(trace) does: near 0 and 180 degrees it turned a matrix
+ * rounded to 8 digits into another rotation (a 180-degree camera's image 800 px
+ * off), and a camera looking straight down sits near 180.
+ *
+ * No rotation has no axis: returns +X and 0, which makes the rotation vector
+ * the zero vector.
  *
  * @param {number[][]} R - 3x3, rows-major
- * @returns {{axis:number[], angleRad:number}}
+ * @returns {{axis:number[], angleRad:number}} the angle in [0, pi]
  */
 export function rotationMatrixToAxisAngle(R) {
     var trace = R[0][0] + R[1][1] + R[2][2];
-    var cos = (trace - 1) / 2;
-    if (cos > 1) cos = 1;
-    if (cos < -1) cos = -1;
-    var angle = Math.acos(cos);
+    var i = 0;
+    if (R[1][1] > R[i][i]) i = 1;
+    if (R[2][2] > R[i][i]) i = 2;
 
-    if (angle < 1e-9) return { axis: [1, 0, 0], angleRad: 0 };
-
-    if (Math.PI - angle < 1e-6) {
-        // R + I = 2·nnᵀ for a pi rotation about unit n; read n off its
-        // largest-diagonal column so the square root is well conditioned.
-        var m = [
-            [R[0][0] + 1, R[0][1], R[0][2]],
-            [R[1][0], R[1][1] + 1, R[1][2]],
-            [R[2][0], R[2][1], R[2][2] + 1],
-        ];
-        var best = 0;
-        if (m[1][1] > m[best][best]) best = 1;
-        if (m[2][2] > m[best][best]) best = 2;
-        var col = normalize3([m[0][best], m[1][best], m[2][best]]);
-        return { axis: col || [1, 0, 0], angleRad: Math.PI };
+    // The quaternion (w, v), up to a positive factor.
+    var w = 1 + trace;
+    var v = [R[2][1] - R[1][2], R[0][2] - R[2][0], R[1][0] - R[0][1]];
+    if (R[i][i] > trace) {
+        var j = (i + 1) % 3, k = (i + 2) % 3;
+        w = v[i];
+        v[i] = 1 + R[i][i] - R[j][j] - R[k][k];
+        v[j] = R[j][i] + R[i][j];
+        v[k] = R[k][i] + R[i][k];
+        // (w, v) and (-w, -v) are one rotation; w >= 0 is the angle up to pi.
+        if (w < 0) { w = -w; v = [-v[0], -v[1], -v[2]]; }
     }
 
-    var s = 2 * Math.sin(angle);
-    var axis = normalize3([
-        (R[2][1] - R[1][2]) / s,
-        (R[0][2] - R[2][0]) / s,
-        (R[1][0] - R[0][1]) / s,
-    ]);
-    return { axis: axis || [1, 0, 0], angleRad: angle };
+    var angle = 2 * Math.atan2(Math.sqrt(dot3(v, v)), w);
+    if (angle < 1e-9) return { axis: [1, 0, 0], angleRad: 0 };
+    return { axis: normalize3(v) || [1, 0, 0], angleRad: angle };
+}
+
+/**
+ * A matrix further than this (largest entry) from the rotation it converts to is not a
+ * rotation. One printed with 2 decimals is up to 0.016 off, a mirrored one at least 0.6.
+ */
+var NOT_A_ROTATION = 2e-2;
+
+/**
+ * A camera's rotation as the 3 numbers (Rodrigues vector) a `.slp` holds.
+ *
+ * A calibration may give it as a 3x3 matrix, and a `Camera` keeps it as given;
+ * Python sleap-io refuses a whole file for one such camera. 3 numbers come back
+ * as they are, the same array. So does a matrix that is not a rotation (mirrored,
+ * or scaled by more than 2 %): no 3 numbers hold it, and the nearest would move
+ * the camera with no word. One printed with few decimals is a rotation, and turns
+ * by no more than its rounding.
+ *
+ * @param {number[]|number[][]|null|undefined} rotation - `Camera.rvec`
+ * @returns {number[]|number[][]|null|undefined}
+ */
+export function rotationVectorOf(rotation) {
+    if (!rotation || rotation.length !== 3 || !Array.prototype.every.call(rotation, Array.isArray)) return rotation;
+    var aa = rotationMatrixToAxisAngle(rotation);
+    var back = rotationAboutAxis(aa.axis, aa.angleRad);
+    if (!back) return rotation;
+    for (var r = 0; r < 3; r++) {
+        for (var c = 0; c < 3; c++) {
+            if (!(Math.abs(back[r][c] - rotation[r][c]) <= NOT_A_ROTATION)) return rotation;
+        }
+    }
+    return [aa.axis[0] * aa.angleRad, aa.axis[1] * aa.angleRad, aa.axis[2] * aa.angleRad];
 }
 
 /**

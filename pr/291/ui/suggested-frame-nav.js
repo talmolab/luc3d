@@ -15,12 +15,12 @@
 // Nothing here is saved: the suggestion last stepped to is remembered per
 // session, in memory only, so a step from a frame next to it carries on from it.
 
-import { state } from './app-state.js?v=45ec8b550314';
-import { setStatus } from '../import-export/save-load.js?v=45ec8b550314';
-import { suggestedFrameOrder, stepSuggestedFrame } from '../pose/suggested-frames.js?v=45ec8b550314';
-import { formatFrameNumber } from './frame-readout.js?v=45ec8b550314';
-import { setSeekbarSuggestedFrames } from './seekbar-markers.js?v=45ec8b550314';
-import { isPlaneModeActive } from './plane-definition.js?v=45ec8b550314';
+import { state } from './app-state.js?v=6ed0e0688e9b';
+import { setStatus } from '../import-export/save-load.js?v=6ed0e0688e9b';
+import { suggestedFrameOrder, stepSuggestedFrame } from '../pose/suggested-frames.js?v=6ed0e0688e9b';
+import { formatFrameNumber } from './frame-readout.js?v=6ed0e0688e9b';
+import { setSeekbarSuggestedFrames } from './seekbar-markers.js?v=6ed0e0688e9b';
+import { isPlaneModeActive } from './plane-definition.js?v=6ed0e0688e9b';
 
 var _lastStepped = new WeakMap();   // Session -> the suggested frame last stepped to
 

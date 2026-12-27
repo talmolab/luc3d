@@ -17,7 +17,7 @@
  * Depends on: ui/confirm-dialog.js
  */
 
-import { confirmDialog } from './confirm-dialog.js?v=45ec8b550314';
+import { confirmDialog } from './confirm-dialog.js?v=6ed0e0688e9b';
 
 /** How many track names the dialog lists before "and N more". */
 var NAMES_SHOWN = 4;
