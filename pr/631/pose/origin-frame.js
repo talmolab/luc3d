@@ -152,17 +152,21 @@ export function rotationMatrixToAxisAngle(R) {
     return { axis: normalize3(v) || [1, 0, 0], angleRad: angle };
 }
 
-/** A matrix this far (largest entry) from the rotation it converts to is not a rotation. */
-var NOT_A_ROTATION = 1e-3;
+/**
+ * A matrix further than this (largest entry) from the rotation it converts to is not a
+ * rotation. One printed with 2 decimals is up to 0.016 off, a mirrored one at least 0.6.
+ */
+var NOT_A_ROTATION = 2e-2;
 
 /**
  * A camera's rotation as the 3 numbers (Rodrigues vector) a `.slp` holds.
  *
  * A calibration may give it as a 3x3 matrix, and a `Camera` keeps it as given;
  * Python sleap-io refuses a whole file for one such camera. 3 numbers come back
- * as they are, the same array. So does a matrix that is not a rotation (a
- * mirrored or scaled one): no 3 numbers hold it, and the nearest would move the
- * camera with no word.
+ * as they are, the same array. So does a matrix that is not a rotation (mirrored,
+ * or scaled by more than 2 %): no 3 numbers hold it, and the nearest would move
+ * the camera with no word. One printed with few decimals is a rotation, and turns
+ * by no more than its rounding.
  *
  * @param {number[]|number[][]|null|undefined} rotation - `Camera.rvec`
  * @returns {number[]|number[][]|null|undefined}
