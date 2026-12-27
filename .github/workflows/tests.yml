@@ -18,8 +18,10 @@ permissions:
   contents: read
 
 env:
-  # Every e2e cache (jsdelivr libraries, the image model) lives here.
-  LUC3D_E2E_CACHE: ${{ github.workspace }}/../luc3d-e2e-cache
+  # What the e2e tests download (jsdelivr libraries, the image model, the demo
+  # project). No `..` in this path: actions/cache refuses one with only a
+  # warning, and then keeps nothing (tests/test-ci-cache-paths.mjs).
+  LUC3D_E2E_CACHE: /home/runner/luc3d-e2e-cache
   # Run the browser tests in Google Chrome (installed on GitHub's Ubuntu
   # runners), not Playwright's own Chromium build: on Linux that build's
   # headless shell died mid-run on export-bycam-store-copy.mjs, and Chrome is
@@ -101,13 +103,25 @@ jobs:
             cp /var/cache/apt/archives/*.deb "$HOME/apt-debs/"
           fi
           echo "$(ls "$HOME/apt-debs" 2>/dev/null | wc -l) packages ($(du -sh "$HOME/apt-debs" 2>/dev/null | cut -f1)) kept for the cache"
-      # The CDN libraries and the image model, per shard (each shard runs the
-      # same files every time, so each keeps what its files download).
+      # What the shard's tests download, so that a bad moment at the CDN or at
+      # Hugging Face doesn't fail them. Keyed on the files that pin the versions
+      # (offline-deps.json has those of index.html), so a version change saves a
+      # new cache and other edits don't. That run starts from the shard's last one
+      # (restore-keys) and downloads only what changed: the harness stores a file
+      # under its full URL, so an old version is never used for a new one, only
+      # carried along. A cache is never updated: when a test moves to another
+      # shard, what only it needs is downloaded as before, but every shard's has
+      # the libraries the app starts with. The run times the
+      # e2e runner keeps in the same folder stay out, or every later run would
+      # order its files by the times of the run that saved the cache.
       - name: Cache CDN and model downloads
         uses: actions/cache@v6
         with:
-          path: ${{ env.LUC3D_E2E_CACHE }}
-          key: luc3d-e2e-${{ matrix.shard }}-${{ hashFiles('index.html', 'tests/test-runner.html', 'ui/image-embedder.js', 'offline-deps.json') }}
+          path: |
+            ${{ env.LUC3D_E2E_CACHE }}/*
+            !${{ env.LUC3D_E2E_CACHE }}/e2e-*.json
+          key: luc3d-e2e-${{ matrix.shard }}-${{ hashFiles('offline-deps.json', 'ui/image-embedder.js', 'loading/demo-project.js') }}
+          restore-keys: luc3d-e2e-${{ matrix.shard }}-
       # So offline-server.mjs runs instead of skipping.
       - name: Install the offline packages
         run: python3 scripts/offline_deps.py install
