@@ -672,9 +672,18 @@ inverse is `p_old = Rᵀ · p_new + origin`.
   same two clicks always give the same rotation. `xHint` is the hook for a
   meaningful X (a plane edge, say). Returns null on non-finite input or a
   zero-length Z rather than inventing a frame.
-- `rotationMatrixToAxisAngle(R)` → `{axis, angleRad}`. Handles angle ≈ 0
-  (returns +X and 0) and angle ≈ π (from `R + I = 2nnᵀ`). **The π case is not
-  exotic here** — it is what picking the "blue" arrow produces.
+- `rotationMatrixToAxisAngle(R)` → `{axis, angleRad}`, through the quaternion
+  built from its largest component, so a matrix printed with a few digits loses
+  only its own rounding at any angle (the angle from `acos(trace)` was wrong by up
+  to 800 px near π for 8 digits). No rotation returns +X and 0. **The π case is
+  not exotic here** — it is what picking the "blue" arrow produces, and where a
+  camera looking straight down sits.
+- `rotationVectorOf(rotation)` → a camera's rotation (`Camera.rvec`: 3 numbers or a
+  3×3) as the 3 numbers a `.slp` holds. Python sleap-io refuses a whole file for one
+  3×3, so **every writer of a `.slp` camera goes through it**. 3 numbers come back as
+  the same array; so does a matrix that is not a rotation (mirrored, or scaled by more
+  than 2 %: over 2e-2 off the rotation it converts to), which no 3 numbers hold. One
+  printed with 2 decimals (up to 0.016 off) is a rotation.
 - `rotationAboutAxis(axis, angleRad)` → row-major 3×3 (closed-form Rodrigues),
   or **null** for a zero-length or non-finite axis. **The exact inverse of
   `rotationMatrixToAxisAngle`**, and tested against it. The same formula also
@@ -706,9 +715,14 @@ inverse is `p_old = Rᵀ · p_new + origin`.
 `pose/mesh-object-geometry.js` (`applyOriginFrame` only),
 `pose/plane-angle.js` (the rotation primitive plus the vector helpers) and
 `pose/calibration-compare.js` (`rotationAboutAxis`,
-`rotationMatrixToAxisAngle`, `normalize3`).
+`rotationMatrixToAxisAngle`, `rotationVectorOf`, `normalize3`), and for
+`rotationVectorOf`: `import-export/slp-labels-build.js`,
+`import-export/slp-streaming-write.js`, `import-export/unopened-sessions.js`,
+`ui/info-panel.js`.
 
-**Tests.** `tests/test-origin-frame.mjs` (§12 `cageInOriginFrame`; §9 the `rotationAboutAxis` ↔
+**Tests.** `tests/e2e/save-matrix-rotation.mjs` (Python opens what each save path
+writes for 3×3 cameras). `tests/test-origin-frame.mjs` (§13 rounded matrices, §14
+`rotationVectorOf`; §12 `cageInOriginFrame`; §9 the `rotationAboutAxis` ↔
 `rotationMatrixToAxisAngle` round trip; §10 `rebaseExtrinsics` — a point lands
 on the same camera coordinates before and after, with the `frame.translation`
 negative control) and `tests/e2e/define-plane-mode.mjs` §14 end to end.
@@ -1049,8 +1063,10 @@ masquerade as a divergence. And only cameras whose LENS matches contribute to th
 frame solve: a re-focused camera's extrinsics are not a statement about the origin.
 
 **Imports from project modules.** `./origin-frame.js` (`rotationAboutAxis`,
-`rotationMatrixToAxisAngle`, `normalize3`) — an `rvec` converts by handing
-`rotationAboutAxis` the vector and its own magnitude; `./placeholder-cameras.js`
+`rotationMatrixToAxisAngle`, `rotationVectorOf`, `normalize3`) — an `rvec` converts by
+handing `rotationAboutAxis` the vector and its own magnitude, and a 3×3 goes through the
+3 numbers a save writes for it, or a matrix printed with few digits would disagree with
+the `.slp` saved from it; `./placeholder-cameras.js`
 (`hasRealCalibration`). DOM-free.
 
 **Imported by.** `ui/calibration-notice.js`, `loading/session-loader.js`
@@ -5320,8 +5336,11 @@ range, existing, rng)`, `frameChunkFrames(nFrames, from, to)`,
 `mergeSuggestions`, `shuffleSuggestions`, `removeUnlabeledSuggestions`,
 `removeSuggestion`, `labeledSummary(list, isLabeled)` (`{labeled, total, pct}`),
 `groupSuggestionsByView(list, cameraOrder, current)` (focused view first, then
-the session's order, then views it no longer has), `stepSuggestion(rows,
-selected, here, delta)` (Prev / Next, wraps).
+the session's order, then views it no longer has), `suggestionWalk(list,
+cameraOrder)` (the rows Prev / Next walk: views in the session's order whichever is
+focused, since a step focuses the view it lands in; a repeated row once),
+`stepSuggestion(rows, selected, here, delta, first)` (Prev / Next, wraps; `first`:
+where Next starts with nothing selected).
 
 **Imports from project modules.** None.
 
@@ -6905,6 +6924,7 @@ In-memory only; see `ui/app-state.js`.
 - `../pose/detection-filter-stats.js` — `meanNodeScore` (the Ungrouped table's
   mean node score, under the instance score).
 - `./info-tip.js` — `setInfoTip` (the Score / Node header's explanation).
+- `../pose/origin-frame.js` — `rotationVectorOf` (the camera details' Rotation row).
 - `./overlays.js` — `REPROJECTION_COLOR`, `NULL_ID_COLOR`, `getTrackColor`,
   `getGroupColor`.
 - `./rendering.js` — `drawAllOverlays`, `updateFrameCounters`.
@@ -16030,7 +16050,8 @@ session" or "Current video <camera>" (the focused view,
 `interactionManager.lastInteractedView`), and the table is grouped by view in
 collapsible groups (header: camera, labeled count and bar), the focused view's
 group first, tagged "current" and opened by itself; Prev / Next walk the groups
-in that order and open the one they land in. Table columns include a Labeled
+in the session's view order (`suggestionWalk`), not that one, and open the one they
+land in. Table columns include a Labeled
 mark (`frameUserCountInView`) and a Score (mean score of the predicted
 instances in that view-frame, resident or `SioLazyLoader.instanceScore`).
 The Reprojection error method (`pose/worst-errors.js`) has its own controls
@@ -19670,7 +19691,9 @@ videos, so `buildSessionRefGraph` lists them with the other outside videos, a vi
 frame too, and a bout on one lands on that entry), `unopenedSessionsNote(fileSessions)` (the
 load's status sentence).
 
-**Imports from project modules.** `./slp-provenance.js`.
+**Imports from project modules.** `./slp-provenance.js`, `../pose/origin-frame.js`
+(`rotationVectorOf`: a file an older LUC3D saved can hold a 3×3 camera rotation in a
+closed session's own dict, which goes back as 3 numbers or Python refuses the file).
 
 **Imported by.** `loading/session-loader.js`, `import-export/slp-streaming-write.js`,
 `import-export/outside-frames.js`, `import-export/save-load.js`.
@@ -20439,6 +20462,7 @@ full grouping (identities + 3D) + 2D corrections.
 
 **Imports.** `window.SleapIO` (streaming writer API); `_buildSioPoints`
 (`import-export/file-io.js`); `points3dNodeCount` (`pose/pose-data.js`);
+`rotationVectorOf` (`pose/origin-frame.js`);
 `writeVisibilityMetadata` (`import-export/visibility-metadata.js` — must stay in
 lockstep with the eager writer in `file-io.js`, which is why both call the one
 helper); `writeOutlineFlagsMetadata` (`import-export/outline-flags-metadata.js`,
@@ -20961,7 +20985,8 @@ unchanged (`tests/e2e/save-golden-digest.mjs`).
 **Imports.** the `metadata.lucid` writers, `./slp-provenance.js`,
 `./detection-labels.js`, `./outside-frames.js`, `./kept-suggestions.js`,
 `./unopened-sessions.js`, `./image-list-video.js` (a camera whose video is a list of
-image files, not loaded, is written back as that list), `../pose/pose-data.js`. **Imported by** `import-export/file-io.js`,
+image files, not loaded, is written back as that list), `../pose/pose-data.js`,
+`../pose/origin-frame.js` (`rotationVectorOf`). **Imported by** `import-export/file-io.js`,
 `import-export/save-load.js`, `cli/track.mjs`.
 
 

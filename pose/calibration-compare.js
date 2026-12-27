@@ -39,7 +39,7 @@
 // DOM-free, and its only import is the rotation maths it would otherwise
 // duplicate, so `tests/test-calibration-compare.mjs` can run it under Node.
 
-import { rotationAboutAxis, rotationMatrixToAxisAngle, normalize3 } from './origin-frame.js';
+import { rotationAboutAxis, rotationMatrixToAxisAngle, rotationVectorOf, normalize3 } from './origin-frame.js';
 import { hasRealCalibration } from './placeholder-cameras.js';
 
 // "The same number", for values that came from parsing the same file twice, or
@@ -67,13 +67,19 @@ var IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
  * matrix under the same `rvec` name. `rotationAboutAxis` IS the Rodrigues
  * formula with the angle separated out, so an `rvec` converts by handing it the
  * vector and its own magnitude — no second copy of the formula lives here.
+ *
+ * A 3x3 goes through the 3 numbers a save turns it into: a calibration file
+ * printed with 8 digits is no exact rotation, so taken as it is it would
+ * disagree, past `ROT_TOL`, with the `.slp` saved from it.
  */
 function rotOf(cam) {
     if (!cam) return null;
-    if (cam.rotationMatrix) return cam.rotationMatrix;
     var r = cam.rvec;
+    if (r && Array.isArray(r[0])) {
+        r = rotationVectorOf(r);
+        if (Array.isArray(r[0])) return r;   // not a rotation
+    } else if (cam.rotationMatrix) return cam.rotationMatrix;
     if (!r || !r.length) return null;
-    if (Array.isArray(r[0])) return r;
     var th = Math.sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
     if (!isFinite(th)) return null;
     if (th < 1e-12) return IDENTITY;

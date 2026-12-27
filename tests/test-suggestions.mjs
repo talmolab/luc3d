@@ -12,13 +12,16 @@
  *     the session no longer has; rows keep the list's order.
  *  5. Prev / Next: from the selected row, else the row on screen, else an end;
  *     wraps.
- *  6. The Reprojection error method's rows are told by their `group`, a number or
+ *  6. The panel's walk: from any view, Next reaches every row of every view once
+ *     before it starts over, and Prev the same backwards, although each step
+ *     focuses the view it lands in; a row listed twice is walked once.
+ *  7. The Reprojection error method's rows are told by their `group`, a number or
  *     the text a file's reader gives, and no edit of either kind touches the other.
  */
 import {
     mulberry32, sampleFrames, frameChunkFrames, generateSuggestions, mergeSuggestions,
     shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion, suggestionExists,
-    labeledSummary, groupSuggestionsByView, stepSuggestion, SUGGESTION_METHODS,
+    labeledSummary, groupSuggestionsByView, suggestionWalk, stepSuggestion, SUGGESTION_METHODS,
     errorRowGroup, parseErrorRow, isErrorRow, splitErrorRows, replaceErrorRows, sameSuggestion,
 } from '../pose/suggestions.js';
 
@@ -107,9 +110,40 @@ console.log('\n5. Prev / Next');
     check(eq(stepSuggestion(rows, { camera: 'x', frameIdx: 0 }, { camera: 'b', frameIdx: 1 }, -1), rows[1]),
         'a stale selection falls back to the row on screen');
     check(stepSuggestion([], null, null, 1) === null, 'no rows: null');
+    check(eq(stepSuggestion(rows, null, null, 1, rows[2]), rows[2]) && eq(stepSuggestion(rows, null, null, -1, rows[2]), rows[1]),
+        'nothing selected, a top row given: Next goes to it, Prev to the row before it');
 }
 
-console.log('\n6. Error rows');
+console.log('\n6. The walk over every view');
+{
+    const views = ['a', 'b', 'c', 'd'];
+    const list = [S('c', 1), S('a', 9), S('a', 2), S('b', 1), S('gone', 3), S('c', 7), S('b', 5)];
+    const inOrder = ['a9', 'a2', 'b1', 'b5', 'c1', 'c7', 'gone3'];
+    const name = r => r.camera + r.frameIdx;
+    // The panel's step: the row it lands on is selected, and its view focused.
+    const walk = (l, start, delta, n) => {
+        let selected = null, focused = start;
+        const out = [];
+        for (let i = 0; i < n; i++) {
+            const top = groupSuggestionsByView(l, views, focused)[0].rows[0];
+            selected = stepSuggestion(suggestionWalk(l, views), selected, { camera: focused, frameIdx: 0 }, delta, top);
+            focused = selected.camera;
+            out.push(name(selected));
+        }
+        return out;
+    };
+    const from = k => inOrder.slice(k).concat(inOrder.slice(0, k));
+    for (const [start, at] of [['a', 0], ['b', 2], ['c', 4], ['d', 0]]) {
+        const next = walk(list, start, 1, 14), prev = walk(list, start, -1, 14);
+        check(eq(next, from(at).concat(from(at))), 'Next from ' + start + ': every row once, then again', next);
+        const back = from(at).reverse();
+        check(eq(prev, back.concat(back)), 'Prev from ' + start + ': the same backwards', prev);
+    }
+    const twice = [S('a', 1), S('a', 1), S('b', 2), S('a', 3), S('b', 2)];
+    check(eq(walk(twice, 'a', 1, 6), ['a1', 'a3', 'b2', 'a1', 'a3', 'b2']), 'a row listed twice does not hold Next', walk(twice, 'a', 1, 6));
+}
+
+console.log('\n7. Error rows');
 {
     const E = (camera, frameIdx, animal, noTail) => ({ camera, frameIdx, group: errorRowGroup(animal, noTail) });
     check([-1, 0, 7, 4000].every(a => [false, true].every(t => eq(parseErrorRow(errorRowGroup(a, t)), { animal: a, leaveOutTail: t }))),
@@ -138,6 +172,15 @@ console.log('\n6. Error rows');
         'Next goes down the list, across views and animals of one frame');
     check(eq(stepSuggestion(rows, errs[2], null, 1), mine[0]), 'then on to the other rows');
     check(eq(stepSuggestion(rows, null, { camera: 'b', frameIdx: 9 }, 1), errs[1]), 'from an error row on screen when none is selected');
+    // The panel's walk with both kinds: error rows first, in their order, then every view's.
+    const views = ['a', 'b', 'c'], own = [S('c', 1), S('b', 9), S('a', 5)];
+    const all = errs.concat(suggestionWalk(own, views));
+    for (const delta of [1, -1]) {
+        let sel = null; const seen = [];
+        for (let i = 0; i < 6; i++) { sel = stepSuggestion(all, sel, { camera: 'c', frameIdx: 99 }, delta, errs[0]); seen.push(sel); }
+        const want = errs.concat([own[2], own[1], own[0]]);
+        check(eq(seen, delta > 0 ? want : want.slice().reverse()), 'error rows, then all three views, once each, ' + (delta > 0 ? 'Next' : 'Prev'), seen);
+    }
     check(sameSuggestion({ camera: 'a', frameIdx: 1, group: String(errorRowGroup(2)) }, E('a', 1, 2)) && isErrorRow(errs[0]) && !isErrorRow(mine[0]),
         'text and number are the same row');
 }
