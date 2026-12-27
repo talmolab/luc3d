@@ -31,15 +31,15 @@
  * (`loading/track-union.js`) — see `_unifyTracks`.
  */
 
-import { rekeyStoreRows } from '../import-export/detection-labels.js?v=09d42d581de5';
-import { unionTrackNames } from './track-union.js?v=09d42d581de5';
-import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=09d42d581de5';
-import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=09d42d581de5';
-import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=09d42d581de5';
+import { rekeyStoreRows } from '../import-export/detection-labels.js?v=808ea7d531de';
+import { unionTrackNames } from './track-union.js?v=808ea7d531de';
+import { clearRowsNotShown, markAllRowsNotShown, markRowNotShown, notShownRows, shownSkeletonEntry } from './poses-not-shown.js?v=808ea7d531de';
+import { cameraSkeletonFit, chooseFolderSkeleton, reorderStoreNodes } from './folder-skeleton.js?v=808ea7d531de';
+import { cameraNamesFromVideos } from '../pose/placeholder-cameras.js?v=808ea7d531de';
 import {
     sourceRowsByVideo, allocateStoreRows, commitStoreRows, firstFreeVideoId,
     ADDED_STORE_FORMAT, OLDEST_STORE_FORMAT,
-} from './lazy-store-rows.js?v=09d42d581de5';
+} from './lazy-store-rows.js?v=808ea7d531de';
 
 /**
  * A store skeleton's node name → column, as `skel.nodeNames.indexOf(name)`
@@ -295,7 +295,7 @@ export class SioLazyLoader {
         }
         // Point the reader's internal I/O worker at LUCID's local vendored h5wasm
         // IIFE (document.baseURI keeps this correct on sub-path deployments).
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=09d42d581de5', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=808ea7d531de', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -741,7 +741,7 @@ export class SioLazyLoader {
         if (!SIO || typeof SIO.readSlpStreaming !== 'function') {
             throw new Error('sleap-io.js readSlpStreaming not available on window.SleapIO');
         }
-        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=09d42d581de5', document.baseURI).href;
+        var h5wasmUrl = new URL('lib/h5wasm/h5wasm.iife.js?v=808ea7d531de', document.baseURI).href;
         var labels = await SIO.readSlpStreaming(file, {
             lazy: true,
             openVideos: false,
@@ -1303,10 +1303,17 @@ export class SioLazyLoader {
      * many frames' member 2D (Temporal Smoothing's adaptive method,
      * `pose/temporal-smoothing.js`).
      *
+     * `visible` is the user table's column, null for a prediction: a user's node
+     * that is placed but not visible is one the user hid (`fileNulledNodes`).
+     * `skeleton` is the row's, whose node order is the columns': a skeleton edit
+     * after loading re-indexes the session, not the store (`storeNodeIndex`).
+     * null for a pose the session does not show.
+     *
      * @param {string} camName
      * @param {number} frameIdx
      * @param {number} offsetInFrame
-     * @returns {{x: ArrayLike<number>, y: ArrayLike<number>, start: number, end: number}|null}
+     * @returns {{x: ArrayLike<number>, y: ArrayLike<number>, start: number, end: number,
+     *   visible: ?ArrayLike<number>, skeleton: ?Object}|null}
      */
     storeRowPoints(camName, frameIdx, offsetInFrame) {
         var labels = this.labelsByCam.get(camName);
@@ -1322,15 +1329,52 @@ export class SioLazyLoader {
         var iEnd = Number(fd.instance_id_end ? fd.instance_id_end[row] : 0) || 0;
         var j = iStart + offsetInFrame;
         if (!Number.isInteger(offsetInFrame) || offsetInFrame < 0 || j >= iEnd) return null;
+        var notShown = notShownRows(store);
+        if (notShown && notShown[j]) return null;
         // Same rule as `materializeFrame`: type 0 is a user instance.
         var rawType = idn.instance_type ? idn.instance_type[j] : undefined;
-        var pts = Number(rawType == null ? 0 : rawType) === 0 ? store.pointsData : store.predPointsData;
+        var isUser = Number(rawType == null ? 0 : rawType) === 0;
+        var pts = isUser ? store.pointsData : store.predPointsData;
         if (!pts || !pts.x || !pts.y) return null;
+        var skeletons = store.skeletons || [];
         return {
             x: pts.x, y: pts.y,
             start: Number(idn.point_id_start[j]) || 0,
             end: Number(idn.point_id_end ? idn.point_id_end[j] : 0) || 0,
+            visible: isUser ? (pts.visible || null) : null,
+            skeleton: skeletons[Number(idn.skeleton ? idn.skeleton[j] : 0)] || skeletons[0] || null,
         };
+    }
+
+    /**
+     * Where a store skeleton (`storeRowPoints`' `skeleton`) keeps the node `nodeName`:
+     * its place in the row's points, -1 when it has none of that name.
+     */
+    storeNodeIndex(skeleton, nodeName) {
+        return storeNodeColumn(skeleton, nodeName);
+    }
+
+    /**
+     * How many poses the store holds for one camera-frame, without the ones the
+     * session does not show. Nothing is materialized.
+     *
+     * @param {string} camName
+     * @param {number} frameIdx - video frame index
+     * @returns {number}
+     */
+    shownPoseCount(camName, frameIdx) {
+        var labels = this.labelsByCam.get(camName);
+        var rowMap = this.frameRowByCam.get(camName);
+        var store = labels && labels._lazyDataStore;
+        var row = store && rowMap ? rowMap.get(frameIdx) : undefined;
+        if (row === undefined) return 0;
+        var fd = store.framesData || {};
+        var iStart = Number(fd.instance_id_start ? fd.instance_id_start[row] : 0) || 0;
+        var iEnd = Number(fd.instance_id_end ? fd.instance_id_end[row] : 0) || 0;
+        var count = Math.max(0, iEnd - iStart);
+        var notShown = notShownRows(store);
+        for (var j = iStart; notShown && j < iEnd; j++) if (notShown[j]) count--;
+        return count;
     }
 
     /**

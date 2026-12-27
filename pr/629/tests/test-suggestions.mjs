@@ -15,11 +15,14 @@
  *  6. The panel's walk: from any view, Next reaches every row of every view once
  *     before it starts over, and Prev the same backwards, although each step
  *     focuses the view it lands in; a row listed twice is walked once.
+ *  7. The Reprojection error method's rows are told by their `group`, a number or
+ *     the text a file's reader gives, and no edit of either kind touches the other.
  */
 import {
     mulberry32, sampleFrames, frameChunkFrames, generateSuggestions, mergeSuggestions,
     shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion, suggestionExists,
     labeledSummary, groupSuggestionsByView, suggestionWalk, stepSuggestion, SUGGESTION_METHODS,
+    errorRowGroup, parseErrorRow, isErrorRow, splitErrorRows, replaceErrorRows, sameSuggestion,
 } from '../pose/suggestions.js';
 
 let passed = 0, failed = 0;
@@ -52,7 +55,8 @@ console.log('\n1. Sampling');
     check(eq(frameChunkFrames(1800, 11, 15), [10, 11, 12, 13, 14]), 'frame chunk 11..15 → 0-based 10..14');
     check(eq(frameChunkFrames(12, 10, 99), [9, 10, 11]), 'frame chunk clipped to the view');
     check(eq(frameChunkFrames(12, 13, 20), []) && eq(frameChunkFrames(12, 5, 4), []), 'frame chunk past the end, or reversed: nothing');
-    check(eq(SUGGESTION_METHODS.map(m => m.label), ['Stride', 'Random', 'Frame chunk']), 'three methods in sleap-app\'s order');
+    check(eq(SUGGESTION_METHODS.map(m => m.label), ['Stride', 'Random', 'Frame chunk', 'Reprojection error']),
+        'sleap-app\'s three methods in its order, then LUCID\'s own');
 }
 
 console.log('\n2. Generate over views');
@@ -137,6 +141,48 @@ console.log('\n6. The walk over every view');
     }
     const twice = [S('a', 1), S('a', 1), S('b', 2), S('a', 3), S('b', 2)];
     check(eq(walk(twice, 'a', 1, 6), ['a1', 'a3', 'b2', 'a1', 'a3', 'b2']), 'a row listed twice does not hold Next', walk(twice, 'a', 1, 6));
+}
+
+console.log('\n7. Error rows');
+{
+    const E = (camera, frameIdx, animal, noTail) => ({ camera, frameIdx, group: errorRowGroup(animal, noTail) });
+    check([-1, 0, 7, 4000].every(a => [false, true].every(t => eq(parseErrorRow(errorRowGroup(a, t)), { animal: a, leaveOutTail: t }))),
+        'the group says the animal and whether the tail was left out');
+    check(eq(parseErrorRow(String(errorRowGroup(3, true))), { animal: 3, leaveOutTail: true }), 'also as text');
+    check([0, 1, 57, -1, null, undefined, '', '0', 'default', 'velocity', 7e6, 73e5, 7100000.5, NaN].every(g => parseErrorRow(g) === null),
+        'no other group is one');
+    check(Number.isInteger(errorRowGroup(0, false)) && errorRowGroup(0, true) < 2 ** 31, 'an integer other programs can hold');
+
+    const mine = [S('a', 5), S('b', 9)], errs = [E('b', 9, 0), E('a', 5, 1), E('a', 5, 0)];
+    const both = mergeSuggestions(mine, errs);
+    check(both.length === 5, 'a frame can be in both lists, and one frame and view can hold two animals', both);
+    check(eq(splitErrorRows(both), { errors: errs, others: mine }), 'split again, each in order');
+    check(suggestionExists(both, 'a', 5) && !suggestionExists(errs, 'a', 5) && suggestionExists(errs, 'a', 5, errs[1].group),
+        'an error row does not count as the user\'s suggestion');
+    check(eq(replaceErrorRows(both, [E('b', 1, 1)]), mine.concat([E('b', 1, 1)])), 'Generate again replaces the error rows only');
+    check(eq(removeSuggestion(both, 'a', 5), [mine[1]].concat(errs)) && eq(removeSuggestion(both, 'a', 5, errs[2].group), mine.concat(errs.slice(0, 2))),
+        'Remove takes the row of its own kind and animal');
+    check(eq(removeUnlabeledSuggestions(both, () => false), errs), 'Remove unlabeled leaves the error rows');
+    const long = Array.from({ length: 30 }, (_, i) => S('a', i)), sh = shuffleSuggestions(long.concat(errs), mulberry32(2));
+    check(eq(sh.slice(30), errs) && !eq(sh.slice(0, 30), long), 'Shuffle keeps them worst first');
+    check(eq(generateSuggestions([{ camera: 'a', nFrames: 6 }], { method: 'stride', perVideo: 6 }, errs).map(s => s.frameIdx), [0, 1, 2, 3, 4, 5]),
+        'Stride does not skip a frame for an error row');
+    const rows = errs.concat(mine);
+    check(eq(stepSuggestion(rows, errs[0], null, 1), errs[1]) && eq(stepSuggestion(rows, errs[1], null, 1), errs[2]),
+        'Next goes down the list, across views and animals of one frame');
+    check(eq(stepSuggestion(rows, errs[2], null, 1), mine[0]), 'then on to the other rows');
+    check(eq(stepSuggestion(rows, null, { camera: 'b', frameIdx: 9 }, 1), errs[1]), 'from an error row on screen when none is selected');
+    // The panel's walk with both kinds: error rows first, in their order, then every view's.
+    const views = ['a', 'b', 'c'], own = [S('c', 1), S('b', 9), S('a', 5)];
+    const all = errs.concat(suggestionWalk(own, views));
+    for (const delta of [1, -1]) {
+        let sel = null; const seen = [];
+        for (let i = 0; i < 6; i++) { sel = stepSuggestion(all, sel, { camera: 'c', frameIdx: 99 }, delta, errs[0]); seen.push(sel); }
+        const want = errs.concat([own[2], own[1], own[0]]);
+        check(eq(seen, delta > 0 ? want : want.slice().reverse()), 'error rows, then all three views, once each, ' + (delta > 0 ? 'Next' : 'Prev'), seen);
+    }
+    check(sameSuggestion({ camera: 'a', frameIdx: 1, group: String(errorRowGroup(2)) }, E('a', 1, 2)) && isErrorRow(errs[0]) && !isErrorRow(mine[0]),
+        'text and number are the same row');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -41,7 +41,7 @@
  * Depends on: pose-data.js (readPoint3d). Pure — no DOM, no app state.
  */
 
-import { readPoint3d } from './pose-data.js?v=09d42d581de5';
+import { readPoint3d } from './pose-data.js?v=808ea7d531de';
 
 /** Bone (node-pair) lengths used as the size signature. Pairs whose nodes the
  *  session skeleton lacks are skipped. */
@@ -100,7 +100,8 @@ export const IMAGE_CHECK_DEFAULTS = Object.assign({}, SWITCH_CHECK_DEFAULTS, {
     releaseFrames: null,   // optional: () — called when done (or cancelled)
 });
 
-const isTailNode = function (name) { return /^tail/i.test(name); };
+/** Is this skeleton node part of the tail, by its name? (TTI, where the tail joins the body, is not.) */
+export const isTailNode = function (name) { return /^tail/i.test(name); };
 
 function throwIfAborted(signal) {
     if (signal && signal.aborted) {

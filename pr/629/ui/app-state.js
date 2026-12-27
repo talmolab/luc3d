@@ -15,8 +15,8 @@
  * surface.
  */
 
-import { trailFrames, trailRate } from './trail-presets.js?v=09d42d581de5';
-import { DEFAULT_TRAIL_SHADE } from './overlays.js?v=09d42d581de5';
+import { trailFrames, trailRate } from './trail-presets.js?v=808ea7d531de';
+import { DEFAULT_TRAIL_SHADE } from './overlays.js?v=808ea7d531de';
 
 export const state = {
     views: [],          // { name, decoder, canvas, ctx, overlayCanvas, overlayCtx, videoWidth, videoHeight }
@@ -49,6 +49,7 @@ export const state = {
     frameWorkers: [],           // Workers reading embedded images from the open .slp (closeEmbeddedFrames)
     embeddedImagesLeftOut: 0,   // Videos with images in the opened .slp that no session holds: a save leaves them out, so that file is not the save target
     slpFileHandle: null,        // FileSystemFileHandle for quick save
+    projectOrigin: null,        // {file, handle} until a Save: the File the project was read from, and its own file's handle when that is known but is not the save target. What the save picker may empty (older-saves.js)
     isDirty: false,             // true when unsaved annotation changes exist
     isSaving: false,            // true while save is in progress
 };
