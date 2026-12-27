@@ -19,7 +19,8 @@
  * (`{ columnar: true }` — flat transferred typed arrays, what "Load Single
  * Session Folder" now asks for) expands back to exactly the default nested
  * `frames`: same frames kept, same instances kept, same track/score/type, every
- * coordinate (NaN = missing -> null) and every occlusion flag. And the
+ * coordinate (NaN = missing -> null), every occlusion flag and every untouched
+ * node (a user node placed but not `complete`). And the
  * session-side consumer, `addColumnarFramesToSession`, builds Instances identical
  * (coords bit for bit, occlusion bits, track, type, score) to the nested-`frames`
  * loop it replaced in `handleLoadSessionFolderPerCamera`.
@@ -80,18 +81,20 @@ try {
                 const instances = [];
                 for (let i = c.instOffsets[f]; i < c.instOffsets[f + 1]; i++) {
                     const points = [], occluded = [];
+                    let untouched = null;   // a user node placed but not `complete`, by index
                     for (let k = 0; k < c.numNodes; k++) {
                         const o = (i * c.numNodes + k) * 2;
                         const x = c.xy[o], y = c.xy[o + 1];
                         points.push(Number.isNaN(x) ? null : [x, y]);
                         occluded.push(c.occluded[i * c.numNodes + k] === 1);
+                        if (c.untouched[i * c.numNodes + k] === 1) (untouched || (untouched = [])).push(k);
                     }
                     // A prediction's per-node scores; the nested frames carry
                     // none for a user instance.
                     const pointScores = c.type[i] === 1
                         ? Float64Array.from(c.pointScore.subarray(i * c.numNodes, (i + 1) * c.numNodes)) : null;
                     instances.push({ trackIdx: c.trackIdx[i], score: c.score[i],
-                        type: c.type[i] === 1 ? 'predicted' : 'user', points, occluded, pointScores });
+                        type: c.type[i] === 1 ? 'predicted' : 'user', points, occluded, untouched, pointScores });
                 }
                 out.push({ frameIdx: c.frameIdx[f], videoIdx: c.videoIdx[f], instances });
             }

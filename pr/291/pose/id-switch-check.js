@@ -46,8 +46,8 @@
  * Depends on: pose-data.js (readPoint3d), image-prejudge.js (the review list's pre-judge). Pure — no DOM, no app state.
  */
 
-import { readPoint3d } from './pose-data.js?v=64dc18fb0d29';
-import { prejudgeReviewRows, unitVector } from './image-prejudge.js?v=64dc18fb0d29';
+import { readPoint3d } from './pose-data.js?v=45ec8b550314';
+import { prejudgeReviewRows, unitVector } from './image-prejudge.js?v=45ec8b550314';
 
 /** Bone (node-pair) lengths used as the size signature. Pairs whose nodes the
  *  session skeleton lacks are skipped. */
@@ -113,7 +113,8 @@ export const IMAGE_CHECK_DEFAULTS = Object.assign({}, SWITCH_CHECK_DEFAULTS, {
  * Whether a node is part of the tail, which the checks leave out of an animal's
  * body (its centroid, its crop, its coat brightness): a name starting with
  * "tail" (Tail_0, TailTip, tail_tip …), or `t` and a number (t0, t1, t2 — as some
- * SLEAP skeletons name the tail's segments), in any case.
+ * SLEAP skeletons name the tail's segments), in any case. TTI, where the tail
+ * joins the body, is not.
  * @param {string} name
  * @returns {boolean}
  */

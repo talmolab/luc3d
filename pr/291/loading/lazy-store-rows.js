@@ -410,12 +410,13 @@ export function storeFromParsedFrames(slpData) {
             var score = predicted ? (d.score || 0) : 0;
             var T = predicted ? Q : P;
             var base = predicted ? pred : user;
+            var untouched = !predicted && d.untouched ? d.untouched : null;   // not complete (slp-read.js)
             for (var k = 0; k < nNodes; k++) {
                 var p = d.points ? d.points[k] : null;
                 T.x[base + k] = p ? p[0] : NaN;
                 T.y[base + k] = p ? p[1] : NaN;
                 T.visible[base + k] = p && !(d.occluded && d.occluded[k]) ? 1 : 0;
-                T.complete[base + k] = p ? 1 : 0;
+                T.complete[base + k] = p && !(untouched && untouched.indexOf(k) >= 0) ? 1 : 0;
                 if (predicted) {
                     // A node with no score of its own takes the instance's, as every writer does.
                     var own = d.pointScores ? Number(d.pointScores[k]) : NaN;

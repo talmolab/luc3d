@@ -792,6 +792,71 @@
         });
     });
 
+    describe('Session.propagateIdentitiesToTracks — poses with no raw track (luc3d #623)', function () {
+        // Per-camera predictions without tracks (sleap-nn `predict` without
+        // `--tracking`): Track All groups the poses and gives each group an
+        // identity, but no pose has a raw track to key frameIdentityMap with.
+        // Each grouped pose must still take its own group's identity's track.
+        function buildSession() {
+            const sk = new Skeleton('test', ['a'], []);
+            const mk = function (n) {
+                return new Camera(n, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [10, 10]);
+            };
+            return new Session([mk('cam0'), mk('cam1')], sk, [], 'S');
+        }
+
+        it('every grouped trackless pose gets its identity\'s track; an ungrouped one stays trackless', function () {
+            const session = buildSession();
+            const idA = session.addIdentity('Alice');
+            const idB = session.addIdentity('Bob');
+            const fg = new FrameGroup(7);
+            const a0 = new Instance([[0, 0]], null, 'predicted', 0.9);
+            const b0 = new Instance([[5, 5]], null, 'predicted', 0.9);
+            const a1 = new Instance([[1, 0]], null, 'predicted', 0.9);
+            const b1 = new Instance([[6, 5]], null, 'predicted', 0.9);
+            const stray = new Instance([[9, 9]], null, 'predicted', 0.2);
+            fg.addInstance('cam0', a0); fg.addInstance('cam0', b0); fg.addInstance('cam0', stray);
+            fg.addInstance('cam1', a1); fg.addInstance('cam1', b1);
+            session.frameGroups.set(7, fg);
+            const gA = new InstanceGroup(1, idA.id); gA.instances.set('cam0', a0); gA.instances.set('cam1', a1);
+            const gB = new InstanceGroup(2, idB.id); gB.instances.set('cam0', b0); gB.instances.set('cam1', b1);
+            session.instanceGroups.set(7, [gA, gB]);
+
+            const res = session.propagateIdentitiesToTracks();
+
+            const tA = session.tracks.indexOf('Alice'), tB = session.tracks.indexOf('Bob');
+            assertEqual(res.tracks, 2, 'one track per identity');
+            assertTrue(tA >= 0 && tB >= 0 && tA !== tB, 'Alice and Bob each have a track');
+            assertDeepEqual([a0.trackIdx, a1.trackIdx], [tA, tA], "Alice's poses are on Alice's track in both cameras");
+            assertDeepEqual([b0.trackIdx, b1.trackIdx], [tB, tB], "Bob's poses are on Bob's track in both cameras");
+            assertEqual(stray.trackIdx, null, 'a pose in no group stays trackless');
+            assertEqual(res.instances, 4, 'the four grouped poses changed track');
+            assertEqual(session.getFrameIdentityValue(7, 'cam0', tA), idA.id, "the identity map keys Alice under her new track");
+            assertEqual(session.getFrameIdentityValue(7, 'cam1', tB), idB.id, "the identity map keys Bob under his new track");
+        });
+
+        it('identityTrackPlan: a group identity counts only where it decides a member\'s track', function () {
+            const session = buildSession();
+            const idA = session.addIdentity('Alice');
+            const idStale = session.addIdentity('Stale');
+            // A tracked group whose stale identity the per-frame map overrides on
+            // every member (a single-view switch rewrites only the map): no track for it.
+            const a0 = new Instance([[0, 0]], 0, 'predicted', 0.9);
+            const a1 = new Instance([[1, 0]], 0, 'predicted', 0.9);
+            const fg = new FrameGroup(3);
+            fg.addInstance('cam0', a0); fg.addInstance('cam1', a1);
+            session.frameGroups.set(3, fg);
+            const g = new InstanceGroup(1, idStale.id); g.instances.set('cam0', a0); g.instances.set('cam1', a1);
+            session.instanceGroups.set(3, [g]);
+            session.setFrameIdentity(3, 'cam0', 0, idA.id);
+            session.setFrameIdentity(3, 'cam1', 0, idA.id);
+            assertDeepEqual(session.identityTrackPlan().names, ['Alice'], 'the overridden group identity makes no track');
+            // Once one member has no usable entry, the group decides it: its identity is used.
+            session.setFrameIdentity(3, 'cam1', 0, -1);
+            assertDeepEqual(session.identityTrackPlan().names, ['Alice', 'Stale'], 'the group identity decides the marked member');
+        });
+    });
+
     describe('Session.propagateIdentitiesToTracks — whole-project correctness under lazy eviction', function () {
         // Regression for the "ID view goes gray after Propagate IDs -> Tracks"
         // bug on large lazy-loaded sessions: frameIdentityMap is the single,

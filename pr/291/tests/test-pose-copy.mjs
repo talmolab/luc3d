@@ -58,6 +58,7 @@ check(u.trackIdx === null, `no track (got ${u.trackIdx})`);
 check(u.identityId === null && u.modified === true && u.score === 1, 'no identity, modified, score 1');
 check(u.nulledNodes && u.nulledNodes.has(1) && u.nulledNodes.size === 1, 'the hidden node stays hidden');
 check(u.isOccluded(1) && u.isOccluded(2) && !u.isOccluded(0), 'occlusion bits copied');
+check(JSON.stringify(u.untouchedNodes()) === '[0,1,2]', `every node of the copy starts untouched, as SLEAP 1.6.5's copies (got ${JSON.stringify(u.untouchedNodes())})`);
 u.setPoint(0, 99, 99);
 u.nulledNodes.add(0);
 check(user.getX(0) === 10 && !user.nulledNodes.has(0), 'editing the copy leaves the source');
@@ -72,6 +73,8 @@ check(p.hasPoint(1) && Math.hypot(p.getX(1) - 110, p.getY(1) - 120) <= 21, 'the 
 check(p.nulledNodes.has(1) && p.nulledNodes.has(2) && !p.nulledNodes.has(0),
     'the missing and the occluded node are hidden, the seen one is not');
 check(pred.type === 'predicted' && !pred.hasPoint(1), 'the prediction is left as it was');
+check(JSON.stringify(p.untouchedNodes()) === '[0,1,2]' && pred.untouchedNodes() === null,
+    `a prediction's copy starts with every node untouched, the prediction untouched by it (got ${JSON.stringify(p.untouchedNodes())})`);
 const trackless = new Instance([[1, 1], [2, 2], [3, 3]], null, 'predicted', 0.5);
 check(pc.copyPose(trackless).trackIdx === null, 'a trackless prediction gives a trackless copy');
 
