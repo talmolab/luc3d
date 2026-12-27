@@ -79,6 +79,11 @@ ffmpeg and the offline packages installed. Each shard's summary is on the run's
 page, each failure is an annotation on its file, and a failed shard's logs
 (with the traced rerun) are a run artifact for a week.
 
+What a shard downloads (the jsdelivr libraries, the image model, the demo
+project) is kept between runs in the Actions cache, under `luc3d-e2e-<shard>-…`:
+the first green run after a version change saves it, later ones start with it.
+A step that says "Cache not found" on every run is keeping nothing.
+
 The shards are split by `timings.json` (committed), so every machine computes
 the same split. After adding a slow file, refresh it:
 `node tests/run-e2e-tests.mjs --write-timings`. A stale entry only costs
