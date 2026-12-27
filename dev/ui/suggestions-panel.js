@@ -14,8 +14,9 @@
  *   - The table is grouped by view. Each view with suggestions is a
  *     collapsible group whose header names the camera and shows its labeled
  *     count and bar; the focused view's group comes first, is tagged
- *     "current" and opens by itself. Prev / Next walk every group in that
- *     order and open the one they land in.
+ *     "current" and opens by itself. Prev / Next walk every group in the
+ *     session's view order, whichever is first here, and open the one they
+ *     land in (`suggestionWalk`).
  *   - Replace swaps the Target's views only (sleap-app swaps the whole list),
  *     so "Current video" + Replace leaves the other views' suggestions alone.
  * Methods: Stride, Random, Frame chunk (sleap-app's that need no predictions or
@@ -44,25 +45,25 @@
  * Seeking and focusing a view are handed in by `setupSuggestionsPanel`
  * (`pose/initialization.js`), like `setupPanelRail`'s `toggleInfoPanel`.
  */
-import { state, interactionManager } from './app-state.js?v=d1962d67400a';
-import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=d1962d67400a';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=d1962d67400a';
-import { formatFrameNumber } from './frame-readout.js?v=d1962d67400a';
-import { frameUserCountInView } from './frame-counters.js?v=d1962d67400a';
-import { showPlaneDialog } from './plane-dialog.js?v=d1962d67400a';
-import { isPlaneModeActive } from './plane-definition.js?v=d1962d67400a';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=d1962d67400a';
-import { showLoadingProgress, hideLoading, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=d1962d67400a';
-import { setInfoTip, ICON_INFO } from './info-tip.js?v=d1962d67400a';
+import { state, interactionManager } from './app-state.js?v=1acc3687f956';
+import { isPanelOnScreen, onPanelRailChange } from './panel-rail.js?v=1acc3687f956';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=1acc3687f956';
+import { formatFrameNumber } from './frame-readout.js?v=1acc3687f956';
+import { frameUserCountInView } from './frame-counters.js?v=1acc3687f956';
+import { showPlaneDialog } from './plane-dialog.js?v=1acc3687f956';
+import { isPlaneModeActive } from './plane-definition.js?v=1acc3687f956';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=1acc3687f956';
+import { showLoadingProgress, hideLoading, yieldToPaint, createProgressPacer } from './loading-overlay.js?v=1acc3687f956';
+import { setInfoTip, ICON_INFO } from './info-tip.js?v=1acc3687f956';
 import {
     SUGGESTION_METHODS, DEFAULT_PER_VIDEO, mulberry32, generateSuggestions,
     mergeSuggestions, shuffleSuggestions, removeUnlabeledSuggestions, removeSuggestion,
-    suggestionExists, labeledSummary, groupSuggestionsByView, stepSuggestion,
+    suggestionExists, labeledSummary, groupSuggestionsByView, suggestionWalk, stepSuggestion,
     suggestionKey, sameSuggestion, errorRowGroup, parseErrorRow, isErrorRow, splitErrorRows, replaceErrorRows,
-} from '../pose/suggestions.js?v=d1962d67400a';
+} from '../pose/suggestions.js?v=1acc3687f956';
 import {
     worstErrorSteps, placeErrorNow, hasTailNodes, DEFAULT_PLACES, AUTO_CUTOFF_FACTOR, NO_ANIMAL,
-} from '../pose/worst-errors.js?v=d1962d67400a';
+} from '../pose/worst-errors.js?v=1acc3687f956';
 
 const TAB = 'tabSuggestions';
 const ERROR_METHOD = 'reprojection_error';
@@ -260,13 +261,12 @@ function sayErrorRow(row) {
         + (e ? errorName(e) + ' is ' + pxText(e.px) + ' off its 3D' + (e.stale ? '. ' + STALE_NOTE : '') : 'no pose with 3D there any more'), 'info');
 }
 
-/** The rows in display order: the error rows, then every view's, focused view first. */
-function displayedRows() {
+/** The panel's top row, open or not: the first error row, else the focused view's first. */
+function topRow() {
     const split = splitErrorRows(suggestions());
+    if (split.errors.length) return split.errors[0];
     const groups = groupSuggestionsByView(split.others, viewNames(), currentViewName());
-    const out = split.errors;
-    groups.forEach(function (g) { g.rows.forEach(function (r) { out.push(r); }); });
-    return out;
+    return groups.length ? groups[0].rows[0] : null;
 }
 
 /**
@@ -290,10 +290,11 @@ export function selectSuggestionOnScreen(frameIdx) {
 export function stepSuggestionNav(delta) {
     // Define Planes hides the rail and freezes the views; don't move them.
     if (isPlaneModeActive()) return;
-    const rows = displayedRows();
+    const split = splitErrorRows(suggestions());
+    const rows = split.errors.concat(suggestionWalk(split.others, viewNames()));
     if (!rows.length) { setStatus('No suggestions', 'info'); return; }
     const here = { camera: currentViewName(), frameIdx: state.currentFrame };
-    seekTo(stepSuggestion(rows, _selected, here, delta > 0 ? 1 : -1));
+    seekTo(stepSuggestion(rows, _selected, here, delta > 0 ? 1 : -1, topRow()));
 }
 
 /**
