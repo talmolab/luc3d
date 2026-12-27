@@ -422,7 +422,7 @@ try {
             const page = await freshPage();
             await page.evaluate(async () => {
                 const root = await navigator.storage.getDirectory();
-                for await (const name of root.keys()) await root.removeEntry(name);
+                for await (const name of root.keys()) await root.removeEntry(name, { recursive: true });
                 // A real handle holding a fixture, as if picked in the file dialog.
                 window.__onDisk = async (name, fixture) => {
                     const handle = await root.getFileHandle(name, { create: true });
@@ -431,7 +431,8 @@ try {
                     await writable.close();
                     return handle;
                 };
-                window.__entries = async () => { const out = []; for await (const k of root.keys()) out.push(k); return out.sort(); };
+                // Not `older-saves`, where Save keeps the file it replaces (older-saves.mjs checks what is in it).
+                window.__entries = async () => { const out = []; for await (const k of root.keys()) if (k !== 'older-saves') out.push(k); return out.sort(); };
                 window.__bytesOf = async (handle) => new Uint8Array(await (await handle.getFile()).arrayBuffer());
                 window.__save = async () => {
                     const { quickSave } = await import('/import-export/save-load.js');
