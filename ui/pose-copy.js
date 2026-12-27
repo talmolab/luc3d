@@ -76,6 +76,8 @@ export function isNodeToggleClick(e, apple) {
  *   hidden.
  * - Track: a prediction's, else none (`null`). No identity, score 1, marked
  *   modified.
+ * - Every node untouched (red name), as SLEAP 1.6.5's copies start with no
+ *   point complete (`Instance.markAllUntouched`).
  *
  * @param {Instance} source
  * @returns {Instance|null}
@@ -118,6 +120,7 @@ export function copyPose(source) {
         }
     }
     if (hidden.size > 0) copy.nulledNodes = hidden;
+    copy.markAllUntouched();
     copy.modified = true;
     return copy;
 }

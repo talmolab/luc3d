@@ -699,6 +699,10 @@ async function parseSlp(file) {
                     var occludedFlags = [];
                     // The model's per-node scores (a prediction's only).
                     var ptScores = (instType === 1 && pts.score) ? new Float64Array(rowNodes).fill(NaN) : null;
+                    // A user node placed but not `complete`: not yet touched
+                    // (`Instance.isUntouched`), as the typed reader says (slp-read.js).
+                    var userComplete = instType === 1 ? null : pts.complete;
+                    var untouchedNodes = null;
                     for (var ki = ptStart; ki < ptEnd && ki < ptStart + rowNodes; ki++) {
                         if (ki >= pts.x.length) { points.push(null); occludedFlags.push(false); continue; }
                         var px = Number(pts.x[ki]);
@@ -707,6 +711,9 @@ async function parseSlp(file) {
                         if (!isNaN(px) && !isNaN(py)) {
                             points.push([px, py]);
                             occludedFlags.push(!pv);  // visible=false with valid coords = occluded
+                            if (userComplete && ki < userComplete.length && !Number(userComplete[ki])) {
+                                (untouchedNodes || (untouchedNodes = [])).push(ki - ptStart);
+                            }
                         } else {
                             points.push(null);
                             occludedFlags.push(false);
@@ -721,6 +728,7 @@ async function parseSlp(file) {
                         type: instType === 1 ? 'predicted' : 'user',
                         points: points,
                         occluded: occludedFlags,
+                        untouched: untouchedNodes,
                         pointScores: ptScores,
                     };
                     if (!onFirst || wantPoseDetail) {
@@ -840,7 +848,7 @@ async function parseSlp(file) {
             postMessage({ type: 'result', data: resultData }, [
                 columnar.frameIdx.buffer, columnar.videoIdx.buffer, columnar.instOffsets.buffer,
                 columnar.trackIdx.buffer, columnar.score.buffer, columnar.type.buffer,
-                columnar.xy.buffer, columnar.occluded.buffer, columnar.pointScore.buffer,
+                columnar.xy.buffer, columnar.occluded.buffer, columnar.untouched.buffer, columnar.pointScore.buffer,
                 columnar.trackingScore.buffer,
             ]);
         } else {
@@ -1457,6 +1465,9 @@ function closeLazy() {
  *   pointScore[i*numNodes + k]         a prediction's per-node model score
  *                                      (`pred_points.score`); NaN for a user
  *                                      instance or a node with no score
+ *   untouched[i*numNodes + k]          1 when a USER node has coords but is not
+ *                                      `complete`: the user has not touched it
+ *                                      (`Instance.isUntouched`); 0 on a prediction
  *
  * WHY: the nested form is ~1.6M boxed `[x, y]` arrays + ~200k objects per
  * 36k-frame camera, and structured-cloning eight of those to the main thread was
@@ -1480,6 +1491,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
     var type = new Uint8Array(nInstRows);
     var xy = new Float64Array(nInstRows * numNodes * 2);
     var occluded = new Uint8Array(nInstRows * numNodes);
+    var untouched = new Uint8Array(nInstRows * numNodes);
     var pointScore = new Float64Array(nInstRows * numNodes);
     var trackingScore = new Float64Array(nInstRows);
     xy.fill(NaN);
@@ -1499,6 +1511,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
             var ptEnd = Number(instancesData.point_id_end[ji]);
             var base = nI * numNodes;
             var scoreCol = instType === 1 ? pts.score : null;
+            var completeCol = instType === 1 ? null : pts.complete;
             for (var ki = ptStart, k = 0; ki < ptEnd && k < numNodes; ki++, k++) {
                 if (ki >= pts.x.length) continue;          // stays NaN, not occluded
                 var px = Number(pts.x[ki]);
@@ -1507,6 +1520,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
                     xy[(base + k) * 2] = px;
                     xy[(base + k) * 2 + 1] = py;
                     if (!pts.visible[ki]) occluded[base + k] = 1;
+                    if (completeCol && ki < completeCol.length && !Number(completeCol[ki])) untouched[base + k] = 1;
                 }
                 if (scoreCol) pointScore[base + k] = Number(scoreCol[ki]);
             }
@@ -1530,6 +1544,7 @@ function buildColumnarFrames(framesData, instancesData, pointsData, predPointsDa
         instOffsets: instOffsets.slice(0, nF + 1),
         trackIdx: trackIdx.slice(0, nI), score: score.slice(0, nI), type: type.slice(0, nI),
         xy: xy.slice(0, nI * numNodes * 2), occluded: occluded.slice(0, nI * numNodes),
+        untouched: untouched.slice(0, nI * numNodes),
         pointScore: pointScore.slice(0, nI * numNodes),
         trackingScore: trackingScore.slice(0, nI),
     };

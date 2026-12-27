@@ -73,7 +73,8 @@
      *
      * `opts.permuteVideos` flips `labels.videos` to [videoB, videoA] so
      * Camera_A's frames carry NATIVE store video id 1 (and B's id 0) — the
-     * permuted-header scenario test 4 exercises.
+     * permuted-header scenario test 4 exercises. `opts.trackless` writes no
+     * track at all (sleap-nn's `predict` without `--tracking`, luc3d #623).
      */
     async function buildProjectFixtureBytes(S, opts) {
         opts = opts || {};
@@ -83,7 +84,7 @@
             edges: [new S.Edge(sioNodes[0], sioNodes[1]), new S.Edge(sioNodes[1], sioNodes[2])],
             name: 'sk3',
         });
-        const tracks = [new S.Track('t0'), new S.Track('t1')];
+        const tracks = opts.trackless ? [] : [new S.Track('t0'), new S.Track('t1')];
 
         const videoByCam = {};
         const lfsByCam = {};
@@ -104,7 +105,7 @@
                     for (let j = 0; j < NODES.length; j++) {
                         pts.push({ xy: expectedXY(camName, f, k, j), visible: true, complete: true, score: 1 });
                     }
-                    insts.push(new S.PredictedInstance({ points: pts, skeleton: skeleton, track: tracks[k], score: 0.9 }));
+                    insts.push(new S.PredictedInstance({ points: pts, skeleton: skeleton, track: opts.trackless ? null : tracks[k], score: 0.9 }));
                 }
                 lfsByCam[camName].push(new S.LabeledFrame({ video: video, frameIdx: f, instances: insts }));
             }
@@ -834,6 +835,56 @@
 
                     assertEqual(res.ambiguousRawKeys, 0,
                         'the marker was one-sided, so nothing is reported as genuinely contested' + ctx);
+                });
+
+            // luc3d #623: per-camera predictions with no track at all. Track All
+            // gives the groups identities but writes no frameIdentityMap entry
+            // (a trackless pose has no (frame, camera, track) key), so each row
+            // and each in-memory member can only learn its track from its group.
+            it('trackless rows and members take their own group\'s identity\'s track (luc3d #623)',
+                async function () {
+                    const S = window.SleapIO;
+                    const bytes = await buildProjectFixtureBytes(S, { trackless: true });
+                    const { loader, opened } = await openProjectFixture(bytes, 'lazy-propagate-trackless.slp');
+                    const session = buildLucidSession(loader);
+                    session.tracks = [];
+                    session.trackOccupancy = loader.trackOccupancy;
+                    await reconstructLazy(session, opened, loader);
+
+                    const idA = session.addIdentity('Alice');
+                    const idB = session.addIdentity('Bob');
+                    // The fixture's frame groups: frame 0 holds raw instance 0, frame 1 raw instance 1.
+                    const g0 = session.instanceGroups.get(0)[0];
+                    const g1 = session.instanceGroups.get(1)[0];
+                    g0.identityId = idA.id;
+                    g1.identityId = idB.id;
+                    CAMS.forEach(function (cn) {
+                        assertEqual(g0.instances.get(cn).trackIdx, null, 'precondition: ' + cn + ' frame-0 member has no track');
+                    });
+                    const res = session.propagateIdentitiesToTracks();
+                    const aliceIdx = session.tracks.indexOf('Alice');
+                    const bobIdx = session.tracks.indexOf('Bob');
+                    assertTrue(aliceIdx >= 0 && bobIdx >= 0, 'both identities became tracks: ' + JSON.stringify(session.tracks));
+                    assertEqual(res.lazyErrorRows || 0, 0, 'no store row failed to remap');
+
+                    CAMS.forEach(function (cn) {
+                        const store = loader.labelsByCam.get(cn)._lazyDataStore;
+                        const trk = Array.from(store.instancesData.track).map(Number);
+                        const fd = store.framesData;
+                        const rows = loader.frameRowByCam.get(cn);
+                        const s0 = Number(fd.instance_id_start[rows.get(0)]);
+                        const s1 = Number(fd.instance_id_start[rows.get(1)]);
+                        const s2 = Number(fd.instance_id_start[rows.get(2)]);
+                        const ctx = ' (' + cn + ' col=' + JSON.stringify(trk) + ', tracks=' +
+                            JSON.stringify(session.tracks) + ', res=' + JSON.stringify(res) + ')';
+                        assertEqual(trk[s0], aliceIdx, 'frame 0: the grouped row is on Alice\'s track' + ctx);
+                        assertEqual(trk[s0 + 1], -1, 'frame 0: the ungrouped row stays trackless' + ctx);
+                        assertEqual(trk[s1 + 1], bobIdx, 'frame 1: the grouped row is on Bob\'s track' + ctx);
+                        assertEqual(trk[s1], -1, 'frame 1: the ungrouped row stays trackless' + ctx);
+                        assertDeepEqual([trk[s2], trk[s2 + 1]], [-1, -1], 'frame 2 has no group: both rows trackless' + ctx);
+                        assertEqual(g0.instances.get(cn).trackIdx, aliceIdx, 'frame 0: the in-memory member is on Alice\'s track' + ctx);
+                        assertEqual(g1.instances.get(cn).trackIdx, bobIdx, 'frame 1: the in-memory member is on Bob\'s track' + ctx);
+                    });
                 });
 
             // The genuine two-animal collision: two DIFFERENT groups holding the

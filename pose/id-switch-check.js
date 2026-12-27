@@ -113,7 +113,8 @@ export const IMAGE_CHECK_DEFAULTS = Object.assign({}, SWITCH_CHECK_DEFAULTS, {
  * Whether a node is part of the tail, which the checks leave out of an animal's
  * body (its centroid, its crop, its coat brightness): a name starting with
  * "tail" (Tail_0, TailTip, tail_tip …), or `t` and a number (t0, t1, t2 — as some
- * SLEAP skeletons name the tail's segments), in any case.
+ * SLEAP skeletons name the tail's segments), in any case. TTI, where the tail
+ * joins the body, is not.
  * @param {string} name
  * @returns {boolean}
  */

@@ -57,7 +57,7 @@ import { OnDemandVideoDecoder, VideoController } from '../loading/video.js';
 import { loadDemoProject } from '../loading/demo-project.js';
 
 // Pass 3i-1: tracker functions moved out of app.js.
-import { trackCurrentFrame, trackAll, findMatchForSelected } from '../pose/tracker.js';
+import { trackCurrentFrame, trackAllAsking, findMatchForSelected } from '../pose/tracker.js';
 // The toolbar's Animals field, beside Track Frame / Track All.
 import { wireAnimalCountField } from './animal-count-field.js';
 import { wireTailMarkField } from './tail-mark-field.js';
@@ -108,6 +108,7 @@ import {
 } from './identity-assignment.js';
 // Custom Instance Delete: DOM-free matching/cascade/durability logic. Imports no
 // project modules itself, which is why it can also be unit tested in isolation.
+import { showOlderSavesModal } from './older-saves-modal.js';
 import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js';
 // Pass 3g: export-modals workflow symbols moved out of app.js.
 import {
@@ -243,6 +244,7 @@ function showRenameModal(kind) {
             var oldIdName = idObj.name;
             if (newName === oldIdName) { close(); return; }
             idObj.name = newName;
+            state.session.noteHandIdentityChange();
             renameHiddenIdentity(state.session, oldIdName, newName);
             setStatus('Renamed identity to: ' + newName, 'success');
         }
@@ -339,6 +341,7 @@ function showCreateModal(kind) {
                 setStatus('Identity "' + name + '" already exists', 'warning'); return;
             }
             state.session.addIdentity(name);
+            state.session.noteHandIdentityChange();
             setStatus('Created identity: ' + name, 'success');
         }
         drawAllOverlays(state.currentFrame);
@@ -1635,6 +1638,11 @@ export function setupMenus() {
         }
     });
 
+    document.getElementById('menuOlderSaves').addEventListener('click', function () {
+        closeMenus();
+        showOlderSavesModal();
+    });
+
     document.getElementById('menuOpenDemo').addEventListener('click', function () {
         closeMenus();
         loadDemoProject();
@@ -1822,6 +1830,7 @@ export function unlinkGroup(group) {
 
     var trackName = state.session.tracks[group.identityId] || 'Track ' + group.identityId;
     state.session.unlinkGroup(frameIdx, group);
+    state.session.noteHandIdentityChange();
     purgeTriangulationDataForGroup(frameIdx, group);
     setStatus('Unlinked ' + trackName, 'success');
 
@@ -2459,8 +2468,24 @@ export function setupUI() {
     setHandler('addInstanceSmart', function () { addNewInstanceSmart(); });
     setHandler('copyInstance', copySelectedInstance);
     setHandler('pasteInstance', pasteInstance);
+    // Cmd/Ctrl+Z: undo the last Shift+click mark-done (pose/pose-done.js), the
+    // one pose edit with an undo. The outline brush takes Cmd/Ctrl+Z first
+    // while it is out (its capture-phase listener).
+    setHandler('undoMarkPoseDone', function () {
+        if (!interactionManager || !state.session) return;
+        var res = interactionManager.undoMarkPoseDone();
+        if (!res.undone) {
+            setStatus('Nothing to undo: only the last Shift+click (mark done) can be undone, on its frame, before the pose is edited');
+            return;
+        }
+        markDirty();
+        if (timeline) timeline.setFrameModified(state.currentFrame, true);
+        drawAllOverlays(state.currentFrame);
+        setStatus('Undid mark done in ' + res.viewName + ': ' + res.count.toLocaleString('en-US') +
+            ' node' + (res.count === 1 ? '' : 's') + ' untouched again', 'success');
+    });
     setHandler('trackFrame', function () { trackCurrentFrame(); });
-    setHandler('trackAll', function () { trackAll(); });
+    setHandler('trackAll', function () { trackAllAsking(); });
     setHandler('findMatch', function () {
         if (interactionManager && (interactionManager.selectedUnlinked || interactionManager.selectedInstanceGroup)) {
             findMatchForSelected();

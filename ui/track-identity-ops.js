@@ -271,6 +271,7 @@ export function deleteIdentityAt(session, idx) {
         }
     }
     session.identities.splice(idx, 1);
+    if (session.noteHandIdentityChange) session.noteHandIdentityChange();
     if (session._hiddenIdentities) session._hiddenIdentities.delete(identity.name);
     return identity.name;
 }

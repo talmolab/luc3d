@@ -36,6 +36,8 @@ its target to the list on the next deploy, and a dynamic `import()` stays lazy.
 
 ### pose/initialization.js
 
+**Untouched nodes.** The double-click copies of a prediction or reprojection start with every node untouched, and mixed-group promotion goes through `Instance.becomeUser`.
+
 **Purpose.** App startup logic. Builds the empty-session UI, wires the
 `InteractionManager`, sets up the 3D viewport and timeline, and exposes
 helpers used by every load path. Calls `init()` at module-load.
@@ -61,6 +63,11 @@ helpers used by every load path. Calls `init()` at module-load.
   `ui/pose-copy.js`) also calls `markDirty()` and marks the frame modified on
   the timeline: the copy is a user pose, which keeps a lazy frame resident and
   is written by the next save (`tests/e2e/copy-pose-click.mjs` §C).
+  Its `onPoseMarkedDone(viewName, instance, info)` (Shift+click marked a pose
+  done; `pose/pose-done.js`) calls `markDirty()` and marks the frame modified
+  when a node changed, and the status names the undo key (Cmd+Z on a Mac,
+  Ctrl+Z elsewhere); on a pose already done, or not a user pose, it only says
+  so (`tests/e2e/shift-click-pose-done.mjs`).
   `onNodeSetNull` (right-click / Ctrl+click on a grouped or reprojected node)
   and `onUnlinkedNodeSetNull` (the same on an ungrouped instance) call
   `markDirty()` too: a null toggle is saved. Pinned by
@@ -168,6 +175,33 @@ helpers used by every load path. Calls `init()` at module-load.
 (`Mod+I`), 3D viewport auto-init, FPS display, all interaction
 callbacks (selection status bar, drag/move feedback, double-click clone,
 edit-group remove/add).
+
+---
+
+### pose/pose-done.js
+
+**Purpose.** Shift+click marks a pose done, as in SLEAP 1.6.5
+(`QtNode.mousePressEvent`: Shift alone runs `updatePoints(complete=True)`; a
+prediction's node ignores the press; no toggle): every node of a user pose
+touched (`Instance.setUntouchedNodes(null)`), so its names turn green and a save
+writes `complete = 1`. Plus the one-step undo the owner asked for (Cmd/Ctrl+Z).
+DOM-free, no imports.
+
+**Exports.**
+- `isMarkDoneClick(e)` — left button with Shift and no other modifier.
+- `poseEditSignature(inst)` — type, node places, hidden and occluded nodes, as
+  a string: what an edit would change.
+- `markPoseDone(inst)` — touches every node (hidden ones too) of a `'user'`
+  pose; returns `{instance, before, signature}` (`before`: the nodes that were
+  untouched), or null when nothing changed (not a user pose, or already done).
+- `undoMarkPoseDone(rec, stillThere)` — `before` untouched again, once; false
+  and nothing changed if the pose has any untouched node or another signature
+  since, or `stillThere()` says it is gone.
+
+**Depended on by.** `ui/interaction.js` (`_markPoseDoneAt`,
+`undoMarkPoseDone`). Tests: `tests/test-pose-done.mjs`; e2e
+`tests/e2e/shift-click-pose-done.mjs` (the mouse and keys, Edit Group and
+Defining Plane Mode, another frame, save and reopen eager and lazy).
 
 ---
 
@@ -1505,8 +1539,36 @@ resize any backup alongside, so `restorePoints()` stays node-aligned),
 hide/unhide: un-hiding also clears node `k`'s occlusion bit on a non-predicted
 instance, since a node loaded hidden carries both flags and every writer saves
 `visible = !nulled && !occluded`; it assigns a fresh bit set rather than writing
-through one `adoptPointsFrom` shares. Tests: `tests/test-pose-data.js`,
+through one `adoptPointsFrom` shares; hiding or showing also touches the node,
+below. Tests: `tests/test-pose-data.js`,
 `tests/e2e/node-unhide-visible.mjs`).
+
+**Untouched nodes (SLEAP's per-point `complete`).** `isUntouched(k)`,
+`setUntouched(k, v)`, `markAllUntouched()`, `anyUntouched()`,
+`untouchedNodes()` / `setUntouchedNodes(list)`, `isComplete(k)` (placed and
+not untouched: what every writer saves as `complete`), and `becomeUser()`
+(a prediction becomes the user's pose with every node untouched; anything else
+is left alone). A bit set like `_occ`, default the prototype's `0` (none), so a
+pose that never had one holds no set and saves byte-identically. Set by every
+edit that turns a prediction into a user pose (`becomeUser`: a press on a
+grouped prediction `_convertToUserInstance`, a drag or rotation of one,
+`convertPredictedToUser`, unlink with promote, mixed-group promotion) and on
+poses made new (`_addNewInstance`, the double-click copies of a prediction or
+reprojection, pose/initialization.js); cleared node by node by a node drag
+(ui/interaction.js) and `toggleNulled`. `adoptPointsFrom` shares it with the
+row (a write copies first), `insertNodeAt`/`removeNodeAt` splice it,
+`setPointsFrom` with a new node count clears it. Read from a `.slp` user point
+placed but not `complete` (`untouched` on the readers' records:
+`_typedInstanceToSlpData`, `adaptTypedInstance`, the typed group rebuild in
+`reconstructInstanceGroupsFromSession`, and the raw worker's records and
+columnar `untouched` column (`loading/slp-import-worker.js`, which the eager
+per-camera folder and the raw fallbacks read with); `lazyRowInstance`, the eager
+loaders, `addColumnarFramesToSession`, Add SLP's merge, kept outside poses and
+a node reorder (`readCameraPosesByName`) apply it; Add SLP's store rows write it
+back to `complete`; the project JSON keeps it as `untouched`). Every way of
+opening a project keeps it: test `tests/e2e/node-name-states-loaders.mjs`. Shown by
+`nodeNameStyle` (ui/overlays.js). Tests: `tests/test-node-name-states.mjs`,
+`tests/e2e/node-name-states.mjs`.
 
 **The constructor** still takes boxed `[[x,y]|null, ...]` (or a
 `Float64Array`, adopted by reference) and normalizes. A boxed `[NaN, NaN]` row
@@ -1789,6 +1851,18 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
       `swapIdentitiesForwardInCamera` rewrites ONLY the map — group-first would
       resurrect the stale group identity and put the SAME ID on both animals on
       the switch frame.
+    - **A pose with no raw track** (per-camera predictions made without a
+      tracker, luc3d #623) has no `frameIdentityMap` key, so `remapInstance`
+      takes its identity from its group (`instanceToIdentity`); on a lazy
+      session its store row gets the same through `rowClaim`. And since Track
+      All writes no map entry for it, `identityTrackPlan()` also counts a
+      group's identity wherever that identity decides a member's track (no raw
+      track, or no usable map entry; map first, as everywhere). Without this,
+      Propagate IDs → Tracks left every such pose trackless, or made no track
+      at all. Guarded by the
+      `poses with no raw track` block in `tests/test-pose-data.js`, the
+      trackless case in `tests/test-lazy-reopen.js` and section 10 of
+      `tests/test-cli-track.mjs`.
     - **`remapInstance` runs once per instance** (a `remapped` Set): an object
       shared by the step-3 and step-3b walks must not be remapped twice, since
       the second pass would look its rewritten `trackIdx` up in the old map and
@@ -1804,6 +1878,9 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
     `tests/test-pose-data.js`.
   - Legacy migration (`migrateGlobalIdentitiesToPerFrame` — converts a
     pre-per-frame project's global map on load).
+  - `noteHandIdentityChange(swap)` / `handIdentity` — counts what a person changed
+    since tracking last ran, for Track All's question (see
+    `pose/hand-identities.js`, which lists the methods that call it).
   - **Group editing.** `createGroupFromUnlinked` — when no identity is passed it
     prefers an identity the members ALREADY read as (first member with one, via
     `getIdentityIdForUnlinkedInstance`), then the first member's track if it has
@@ -2289,7 +2366,12 @@ drifts upward.
   `globalTracker.findMatchesForInstance`, which `CrossViewTracker` does not
   define, so it throws; the source's TODO about `CrossViewTracker` being
   undefined is stale — it is imported now).
-- `trackAll()` — toolbar "Track All" handler (drives `CrossViewTracker`; see
+- `trackAllAsking()` — Track All as the toolbar button, its menu item and the
+  shortcut run it: it asks first when it would replace identities or groups a
+  person changed, or may have (`pose/hand-identities.js`,
+  `ui/replace-identities-modal.js`). `trackAll()` — the same run with no
+  question, for scripts, benches and tests, which nobody is there to answer;
+  never wire it to something a person clicks. Both drive `CrossViewTracker` (see
   "Tracker engine" below). `trackFrameRange(startFrame, endFrame)` — Track Frame
   Range. `trackableFrameBounds(session)` — the session's real frame extent.
 - `commitTrackedFrame`, `runCrossViewTracker`, `runCrossViewTrackerProgress` —
@@ -2364,6 +2446,11 @@ tracked and never fails the run; the status line and summary box say what it did
 - `./cross-view-tracker.js` — `CrossViewTracker`, `Detection`, `membersPoints3d`.
 - `./run-state.js` — `noteTrackRun` (after `trackCurrentFrame`'s and
   `runTrackingPass`'s run): the blue Track button.
+- `./hand-identities.js` — `identitiesToAskAbout` (Track All's question) and
+  `noteTrackerIdentities` (as each run starts writing, and again after the
+  tail-mark pass, which swaps identities with the methods a person's swap uses).
+- `../ui/replace-identities-modal.js` — `askReplaceIdentities`. Its Frame range…
+  answer clicks `#tbTrackFrameRange`: that dialog imports this module.
 - `../ui/app-state.js` — `state`, `interactionManager`, `timeline`,
   `viewport3d`, `getActiveSession`.
 - `../ui/settings.js` — `getNodeWeightArray`, `getNodeWeight`,
@@ -2477,7 +2564,10 @@ the windowed path hands `onProgress` to `sweepLazyFrameWindows`.
 `commitTrackedFrame` persists, per frame, one `InstanceGroup` per live target
 (with `identityId` + `points3d`), maps each target's stable trackId to a session
 `Identity`, writes `setFrameIdentity`, and promotes unlinked members into the
-linked pool.
+linked pool. A member with no raw track (`trackIdx` null) gets no
+`setFrameIdentity` and no collision check: it has no (frame, camera, track) key,
+and two such poses on one camera are not a raw-track collision (luc3d #623;
+`tests/test-tracker-collision-guard.mjs`).
 
 **The group's 3D comes from its members only** (`membersPoints3d`,
 `pose/cross-view-tracker.js`). The members are the target's detections from THIS
@@ -2545,9 +2635,10 @@ changing Tracking Wizard settings without a full pass. Reached from the Track
 Frame split button's hover dropdown via `ui/track-range-modal.js`; **the toolbar
 button itself still tracks the current frame**.
 
-`trackAll` and `trackFrameRange` are both one-liners over a shared
-`runTrackingPass(range)` (`range === null` ⇒ Track All). Three differences,
-all driven by that argument:
+`trackAll`, `trackAllAsking` and `trackFrameRange` are one-liners over a shared
+`runTrackingPass(range, askFirst)` (`range === null` ⇒ Track All). The question
+comes after every bail-out and before the first-use dialog and `markDirty()`, so
+stopping at it changes nothing. Three differences, all driven by `range`:
 
 - **Which frames are swept.** Windowed lazy sessions pass `start`/`end` through
   `sweepTrackAllFrames` into `sweepLazyFrameWindows`; non-lazy sessions filter
@@ -3411,6 +3502,51 @@ passes with 4 label changes over 30 min, each stretch agreeing with per-view ban
 **Tests.** `tests/test-tail-mark.mjs`, `tests/e2e/tail-mark-track-all.mjs`. Real data:
 `tests/e2e/_real-tail-marks.mjs`.
 
+### pose/hand-identities.js
+
+**Purpose.** Does this session hold identities or groups a person set or
+corrected, which Track All would replace? Track All starts from nothing
+(`clearTrackingState`) and has no undo, so `trackAllAsking` (`pose/tracker.js`)
+asks first, but only then: people run it over and over while tuning. DOM-free,
+imports nothing.
+
+**How it can tell.** `Session.handIdentity` (`pose/pose-data.js`) counts a
+person's changes since tracking last ran (`noteHandIdentityChange`). The Session
+methods that change identities call it themselves: `swapIdentitiesInRange` (so
+`swapIdentitiesForward` and an ID-switch fix), `swapIdentitiesForwardInCamera`,
+`assignIdentityToGroup`, `propagateIdentity`, `clearTrackIdentity`,
+`propagateTracksToIdentities`, `assignIdentityToUnlinkedTrackless`,
+`createGroupFromUnlinked`, `assignToGroup`. A change made around them calls it at
+its place in the UI: Rename and New Identity, Ungroup (`ui/ui-wiring.js`), Delete
+Identity (`ui/track-identity-ops.js`), Edit Group (`pose/initialization.js`), a
+trackless pose's "(none)" (`ui/info-panel.js`). **A new way to change identities
+or groups by hand must do one or the other, or Track All replaces it with no
+word.** `unlinkGroup` does not count: deleting a pose or a track calls it too.
+Neither the loaders nor Triangulate All's regrouping use any of these.
+
+- One action is one change: calls in the same task count once.
+- The same swap again is that swap taken back (an undone fix, Alt+2 then Alt+1),
+  unless a tracking run came in between: then it corrects that run's result.
+- Not counted, as Track All keeps them: 2D edits, deleted poses, track edits.
+
+**What it cannot tell.** Who set the identities that came with a project: neither
+a `.slp` nor the project JSON says. Those ask once, saying so, until a whole run
+replaces them. A file's groups with no identities at all do not ask, nor do rows
+ticked in the ID Switches tab on their own (the question names them when asked). A change on
+frames that were tracked again since (a range, This frame), and an Edit Group
+that was then cancelled, still count.
+
+**Exports.** `noteTrackerIdentities(session, wholeSession)` (a run is about to
+write: a whole one starts the count again; one frame or a range only when there
+was no identity and no change), `identitiesToAskAbout(session)` →
+`{changes, sinceTracking, names, reviewed}` or null.
+
+**Used by.** `pose/tracker.js`. **Tests:** `tests/test-hand-identities.mjs` (on
+the tracker's own output), `tests/e2e/track-all-asks-first.mjs`,
+`tests/e2e/tail-mark-track-all.mjs` (the tail-mark pass's swaps ask nothing).
+
+---
+
 ### pose/run-state.js
 
 **Purpose.** Has Track or Triangulate been run on a session, and does its result
@@ -4131,6 +4267,8 @@ DOM-free.
 
 
 ### pose/lazy-residency.js
+
+**Untouched nodes.** `lazyRowInstance` gives a user row its record's `untouched` nodes; `adoptMemberRow` passes them on through `adoptPointsFrom` (`Instance.isUntouched`).
 
 **Purpose.** Keep a LAZY project's resident frames bounded during playback,
 without ever dropping a frame that holds anything the store cannot rebuild. On a
@@ -5158,10 +5296,24 @@ and ordering a session's suggested frames. A suggestion is one (camera view,
 frame) pair, `{camera, frameIdx, group}` (the shape of `Session.suggestions`);
 SLEAP stores it per video, and in LUCID each camera view is one video.
 Ported from sleap-app (`suggestionStrategies.ts`, `suggestionEdits.ts`,
-`seededRng.ts`). Methods: Stride, Random, Frame chunk. Every list function
-returns a new array and never mutates its input.
+`seededRng.ts`). Methods: Stride, Random, Frame chunk, and LUCID's own
+Reprojection error (its places come from `pose/worst-errors.js`). Every list
+function returns a new array and never mutates its input.
+
+**Error rows.** The Reprojection error method's rows are told from all others by
+`group`, the only field `suggestions_json` keeps besides video and frame:
+7,100,000 + the animal's identity id + 1 (7,200,000 when the tail was left out;
++ 0 for no identity). An integer, since SLEAP up to 1.4 shows `group + 1`; SLEAP
+1.6 shows a fixed 0, sleap-app the value, and all of them write it back. They
+share `Session.suggestions` with the user's rows, but are a list of their own: a
+frame may be in both, "already a suggestion" ignores them, and Shuffle, Remove
+unlabeled and the other methods leave them alone.
 
 **Key exports.** `SUGGESTION_METHODS`, `DEFAULT_PER_VIDEO` (20),
+`errorRowGroup(animal, leaveOutTail)` / `parseErrorRow(group)` (`{animal,
+leaveOutTail}`, or null for any other group; takes text too), `isErrorRow`,
+`splitErrorRows(list)` (`{errors, others}`), `replaceErrorRows(list, rows)`,
+`sameSuggestion(a, b)`,
 `mulberry32(seed)`, `suggestionKey`, `sampleFrames(nFrames, perVideo, sampling,
 range, existing, rng)`, `frameChunkFrames(nFrames, from, to)`,
 `generateSuggestions(views, params, existing)`, `suggestionExists`,
@@ -5176,6 +5328,50 @@ selected, here, delta)` (Prev / Next, wraps).
 **Imported by.** `ui/suggestions-panel.js`.
 
 **User-facing features.** Suggestions panel. Tests: `tests/test-suggestions.mjs`.
+
+### pose/worst-errors.js
+
+**Purpose.** The places in a recording where a pose is furthest from its own 3D,
+worst first (Suggestions ▸ Reprojection error). Per group, the worst node's
+distance, over all its cameras, between the 2D and the stored 3D projected into
+that camera (the same number as `reprojectPointCamera`, on flat arrays: 540,000
+groups in 8 cameras). A place is one animal's run of frames above the cut-off,
+gaps under 1 s joined, at its worst frame, camera and node. Nothing is solved and
+no frame is hydrated:
+- 3D from before Temporal Smoothing (`unsmoothedPoints3d`), so smoothing does not
+  rank;
+- 2D from the member, which may hold an edit, else its store row
+  (`SioLazyLoader.storeRowPoints`), node by NAME in the row's skeleton
+  (`storeNodeIndex`), as a skeleton edit re-indexes the session only;
+- a camera the solver left out counts; a nulled node does not, nor one the file's
+  user hid (`visible` on a user row).
+
+The cut-off is 4 x the median of every group's error unless given. What cannot be
+compared is counted: poses in a group without 3D or in no group
+(`SioLazyLoader.shownPoseCount` for frames not resident), and nodes without 3D.
+A group edited since its solve still has the mistake in its 3D (`placeErrorNow`'s
+`stale`).
+
+**Key exports.**
+- `worstErrorSteps(session, {fps, places, cutoff, leaveOutTail, range})` — a
+  generator that yields `{done, total}` every 128 frames and returns `{places,
+  found, cutoff, median, groups, posesNo3d, nodesNo3d}`; `findWorstErrors` runs it
+  straight through.
+- `createErrorReader(session, {leaveOutTail})` — `read(frameIdx, group,
+  onlyCamera)`: one group's worst node now. For other checks to use.
+- `placeErrorNow(session, {camera, frameIdx, animal, leaveOutTail})` — what a
+  listed row reads now (`{px, node, animal, stale}`, or null).
+- `hasTailNodes(skeleton)`, `DEFAULT_PLACES` (50), `AUTO_CUTOFF_FACTOR` (4),
+  `NO_ANIMAL` (-1).
+
+**Imports from project modules.** `./pose-data.js` (`unsmoothedPoints3d`),
+`./id-switch-check.js` (`isTailNode`).
+
+**Imported by.** `ui/suggestions-panel.js`.
+
+**User-facing features.** Suggestions ▸ Reprojection error. Tests:
+`tests/test-worst-errors.mjs`, `tests/e2e/suggestions-worst-errors.mjs`; on a real
+project, `tests/e2e/_real-worst-errors.mjs`.
 
 ### pose/suggested-frames.js
 
@@ -6809,6 +7005,8 @@ Every static checkbox in the panel uses the `.toggle-switch` markup.
 
 ### ui/interaction.js
 
+**Untouched nodes.** A node drag touches its node, and every way a prediction becomes the user's goes through `Instance.becomeUser` (every node untouched); a new pose starts untouched (`_addNewInstance`, the double-click copy).
+
 **Purpose.** Mouse and keyboard interaction system — node selection,
 dragging, hit testing, instance conversion, manual-assignment selection,
 edit-group mode, keyboard shortcuts.
@@ -6867,6 +7065,24 @@ edit-group mode, keyboard shortcuts.
   Edit Group mode or Defining Plane Mode (which locks Add Instance), nor on an
   empty spot: the press is then a plain click. The node hide / show branch
   takes `isNodeToggleClick`: right-click, and Ctrl+click only on a Mac.
+- **Marking a pose done by Shift+click** (as in SLEAP 1.6.5;
+  `pose/pose-done.js`): after the plane and Edit Group handling (so a plane
+  node under the pointer and a group edit take it as a plain click),
+  `onMouseDown` checks `isMarkDoneClick` and calls
+  `_markPoseDoneAt(viewName, vx, vy, frameIdx)`. On a node or its name (an edge
+  or an empty spot is a plain click) it selects the pose a plain click would
+  take, starts no drag, and `markPoseDone` touches every node of a user pose; a
+  prediction or reprojection is selected and left as it is (a plain click would
+  convert a prediction). It reports `onPoseMarkedDone(viewName, instance,
+  {changed, count, reason})` and keeps the one undo record
+  (`_markDoneUndo`). `undoMarkPoseDone()` (Cmd/Ctrl+Z, wired in
+  `ui/ui-wiring.js`) puts the untouched nodes back while the same session shows
+  the same frame, the pose is still in its group or the frame's ungrouped list,
+  and it is unedited; then the record is gone. `Mod+Z` is held by this one action only because LUC3D has no general
+  undo: a general undo should take the key over and absorb this record
+  (catalog id `undoMarkPoseDone`, rebindable, so a user's saved binding moves
+  with it). Returns `{undone, viewName,
+  instance, count}`.
 
 **Plane annotation (View ▸ Define Planes).** A `PlaneInstance`
 (`pose/plane-data.js`) is edited through the SAME code path as a UserInstance —
@@ -7109,7 +7325,9 @@ apart from reading `navigator` (Node tests load it).
   prediction or reprojection an occluded node is hidden too); a user pose's
   occlusion bits are copied; a node the source lacks is placed around the
   middle of the others and hidden. Track: a prediction's, else `null` (as SLEAP
-  copies only a prediction's track). No identity, score 1, `modified`.
+  copies only a prediction's track). No identity, score 1, `modified`. Every
+  node starts untouched (red name; `Instance.markAllUntouched`), as SLEAP's
+  copies start with no point complete.
 
 **Depended on by.** `ui/interaction.js` (`_copyPoseAt`, `onMouseDown`). Test:
 `tests/test-pose-copy.mjs`; e2e `tests/e2e/copy-pose-click.mjs` (both
@@ -8272,9 +8490,17 @@ palettes, and per-frame draw routines. Receives `frameGroup` and
   own pose and reprojection are not. Only in a view where the selected animal
   is drawn (`selectedAnimalInView`: a pose there, or its reprojection while
   reprojections are shown), and never while grouping (`assignmentMode` or
-  poses picked for grouping). The selected pose's names are filled in
-  `selectedNameColor` (its colour 60 % toward white). Test:
-  `tests/test-name-avoid.mjs` §2, §5. Gating
+  poses picked for grouping). **A user pose's names say what was done to each
+  node**, as SLEAP 1.6.5's `QtNodeLabel.adjustStyle` does, selected or not:
+  `nodeNameStyle(instance, k, nulled, otherColor)` gives hidden (nulled, or
+  placed and not visible) `NODE_NAME_HIDDEN` grey italic bold, not yet
+  touched (`Instance.isUntouched`) `NODE_NAME_UNTOUCHED` red in normal
+  weight, else `NODE_NAME_TOUCHED` green bold; both name painters
+  (`drawSkeleton`, `drawUnlinkedInstances`) use it. Any other pose's names
+  (a reprojection; a prediction shows none, as in SLEAP) stay white, a
+  selected reprojection's `selectedNameColor` (its colour 60 % toward white).
+  Tests: `tests/test-name-avoid.mjs` §2, §3, §5,
+  `tests/test-node-name-states.mjs`, `tests/e2e/node-name-states.mjs`. Gating
   mirrors the linked passes: user instances follow show-labels (4a), predicted
   only in ID mode (3a); the export inherits it via `userOpts.showLabels`.
 - **`getInstanceLabelName(instance, session, cameraName, useIdentity, frameIdx)`**
@@ -11732,9 +11958,12 @@ than ONE CPU worker, so it is never used.
   cannot start from the CDN bundle, so LUCID runs its own.
 - **Several workers, because one thread each.** Without cross-origin isolation
   (which GitHub Pages cannot turn on) WebAssembly gets ONE thread; workers scale
-  roughly linearly to 6. Each costs ~600 MB, so `cpuModelWorkerCount` takes half
-  the cores beyond two, at most one per 2 GB of `navigator.deviceMemory`, at most
-  `CPU_MODEL_MAX_WORKERS` (4), at least 1.
+  roughly linearly to 6 on a 12-core M2 Pro, and to at least 12 on a 32-thread
+  GMKtec EVO-X2. Each costs ~600 MB, so `cpuModelWorkerCount` takes half the cores
+  beyond two, at most one per 2 GB of `navigator.deviceMemory` (Chrome 153-159
+  report up to 32 GB, older Chrome up to 8), at most `CPU_MODEL_MAX_WORKERS` (16),
+  at least 1. A browser that reports no memory (Firefox, Safari) gets at most
+  `CPU_MODEL_WORKERS_MEMORY_UNKNOWN` (4).
 - The first worker downloads the model (88 MB, reported) and the rest load it
   from the browser cache; a worker that fails to start is dropped.
   `run(data, n)` splits a batch evenly over the workers, in order.
@@ -11937,7 +12166,7 @@ because on the CPU frames arrive in bursts); `opts.device` ('auto' | 'webgpu' |
 `clearEmbeddingCache()`, `embeddingCacheInfo()` -> `{entries, bytes, maxEntries, samples}` (the cache, above);
 `SAMPLE_FRAMES_PER_RUN`, `SAMPLE_PIXELS_MAX`, `tensorToGrey(tensor)`, `greyToTensor(grey)` (sample crops on cached runs);
 `pickImageDevice()` -> `{kind: 'webgpu'|'cpu', adapter, why}`; `cpuModelWorkerCount(cores, memoryGB)`,
-`CPU_MODEL_MAX_WORKERS`; `createCpuModelPool(count, onStatus, clock?)` -> `{size, run(data, n) ->
+`CPU_MODEL_MAX_WORKERS`, `CPU_MODEL_WORKERS_MEMORY_UNKNOWN`; `createCpuModelPool(count, onStatus, clock?)` -> `{size, run(data, n) ->
 Promise<Float32Array[]>, terminate()}`; `createCropPool(clock?, maxCpuPct?)` -> `{broken, run(image, crops), terminate()}` | null
 (`clock`: a `createBusyClock`, ui/load-graph.js, given each job's `cpuMs` via `add`; `maxCpuPct`: the CPU cap, each worker's duty cycle);
 `loadImageModel(onStatus)` (WebGPU; once, cached promise);
@@ -13319,6 +13548,42 @@ the recording's folder, else the project file's.
 
 **Imported by.** `import-export/save-load.js`. Styles: `.compact-save-modal` in `styles.css`.
 
+### ui/older-saves-modal.js
+
+**Purpose.** File ▸ Older Saves…: the project files that saves replaced
+(`import-export/older-saves.js`), the open project's first, each by day and time with its
+size. Open loads one as an unsaved project still tied to the project's own file, which
+changes only at the next Save (another project's file may need the browser's permission,
+asked in the click). Save a Copy… writes one to a picked file. Delete asks first, and is off
+for the version that is open, since its images may still be read from it. Close has the
+focus; Esc and a backdrop click close. The dialog closes before a load starts, whose own
+dialogs need Esc.
+
+**Key exports.** `showOlderSavesModal()`; `openOlderSave(project, version)` -> whether it opened.
+
+**Imports from project modules.** `./app-state.js`, `../import-export/older-saves.js`,
+`../import-export/save-load.js` (`handleLoadProject`, `markDirty`, `setStatus`).
+
+**Imported by.** `ui/ui-wiring.js` (`#menuOlderSaves`). Styles: `.older-saves-*` in `styles.css`.
+
+### ui/replace-identities-modal.js
+
+**Purpose.** Track All's question before it replaces identities a person changed,
+or may have (`identitiesToAskAbout`, `pose/hand-identities.js`): why it asks, what
+goes, what stays, then Stop (focused; Esc and a click beside the card too), Frame
+range… and Replace and track all. Every key ends at the dialog, and a held
+Enter's repeats press nothing. Stop and Frame range… give keyboard focus back
+(`returnFocusTo`); Replace keeps only the place (`returnPlaceTo`), as the run
+starts. A second call while it is open answers `'stop'`.
+
+**Exports.** `askReplaceIdentities({changes, sinceTracking, names, reviewed})` →
+`Promise<'stop'|'range'|'replace'>`.
+
+**Dependencies.** `ui/toolbar-menu-keys.js`. **Used by.** `pose/tracker.js`.
+Covered by `tests/e2e/track-all-asks-first.mjs`.
+
+---
+
 ### ui/track-setup-modal.js
 
 **Purpose.** What Track All and Track Frame ask the first time they run on a
@@ -14542,7 +14807,12 @@ toolbar Group button. Keys `1`–`9` and `` ` `` (`selectPose1`–`9`,
 `selectNextPose`, category Selection) pick a pose as in SLEAP 1.6.5, in the
 view under the pointer (`lastInteractedView` while `lastCursorPos` is set),
 else the solo view, else the active pane, else the first view
-(`poseKeyView`); a number past the last pose says so in the status bar. The
+(`poseKeyView`); a number past the last pose says so in the status bar.
+`Mod+Z` (`undoMarkPoseDone`) undoes the last Shift+click mark-done
+(`InteractionManager.undoMarkPoseDone`, `pose/pose-done.js`): marks the project
+dirty and redraws, or says there is nothing to undo; the one pose edit with an
+undo. While the outline brush is out its own capture-phase Cmd/Ctrl+Z (a
+stroke) comes first. The
 rest keep dedicated handlers and are **fixed** reference entries: `Mod+S`
 (works while typing), transport (`←/→`, `Space`, `Home`/`End`, `Opt+←/→`),
 `Alt+1–9` (assign identity; read by `e.code`, since Option+digit types another
@@ -15763,7 +16033,13 @@ group first, tagged "current" and opened by itself; Prev / Next walk the groups
 in that order and open the one they land in. Table columns include a Labeled
 mark (`frameUserCountInView`) and a Score (mean score of the predicted
 instances in that view-frame, resident or `SioLazyLoader.instanceScore`).
-Frame numbers are 1-based. The list is the active session's
+The Reprojection error method (`pose/worst-errors.js`) has its own controls
+(Places, Cut-off, Leave out the tail) and its rows a table of their own above the
+views', worst first over every camera: frame, view, and Off by (animal, node, px)
+read live through `placeErrorNow`, greyed while the frame's 3D is older than an
+edit. Prev / Next walk them first. Its Generate runs `worstErrorSteps` in slices
+of about 100 ms under the progress card (Esc cancels) and replaces its own rows
+only. Frame numbers are 1-based. The list is the active session's
 `Session.suggestions`; every edit calls `markDirty()`; Clear all confirms
 through `showPlaneDialog`.
 
@@ -15774,7 +16050,8 @@ scroller. Seeking and focusing a view are handed in by `setupSuggestionsPanel`.
 `refreshSuggestionsPanel(opts)` (repaint; no-op off screen), `stepSuggestionNav(delta)`
 (the `nextSuggestion` / `prevSuggestion` hot keys, `.` / `,`), `currentViewName()`,
 `selectSuggestionOnScreen(frameIdx)` (after Previous / Next suggested frame: selects the
-focused view's row on that frame, or none, so Prev / Next go on from there).
+focused view's row on that frame, else an error row there, or none, so Prev / Next
+go on from there).
 Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks`
 (`ui/suggested-frame-nav.js`), so the seekbar's ticks follow it.
 
@@ -15784,6 +16061,8 @@ Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks
 `ui/frame-readout.js` (`formatFrameNumber`), `ui/frame-counters.js`
 (`frameUserCountInView`), `ui/plane-dialog.js` (`showPlaneDialog`),
 `pose/suggestions.js` (generation, edit, grouping and step helpers),
+`pose/worst-errors.js` (`worstErrorSteps`, `placeErrorNow`, `hasTailNodes`),
+`ui/loading-overlay.js` (the progress card), `ui/info-tip.js`,
 `ui/suggested-frame-nav.js` (`refreshSuggestedFrameMarks`).
 
 **Imported by.** `pose/initialization.js` (`setupSuggestionsPanel`),
@@ -15791,7 +16070,8 @@ Every edit of the list (`setSuggestions`) also calls `refreshSuggestedFrameMarks
 `ui/ui-wiring.js` (`stepSuggestionNav`, `selectSuggestionOnScreen`).
 
 **User-facing features.** Suggestions panel and the Next / Previous suggestion
-shortcuts. Tests: `tests/e2e/suggestions-panel.mjs`, `tests/test-suggestions.mjs`.
+shortcuts. Tests: `tests/e2e/suggestions-panel.mjs`,
+`tests/e2e/suggestions-worst-errors.mjs`, `tests/test-suggestions.mjs`.
 
 ### ui/suggested-frame-nav.js
 
@@ -16334,6 +16614,10 @@ paths).
 
 ### loading/folder-skeleton.js
 
+**Untouched nodes.** `readCameraPosesByName` moves the columnar `untouched` column with
+the other per-node columns, and maps a record's `untouched` list (node indices) through
+the reorder.
+
 **Purpose.** Which skeleton a per-camera session folder shows, and what each camera's
 file does about it, as one rule both routes of `handleLoadSessionFolderPerCamera` use
 (eager loop, `SioLazyLoader`, `LazyFrameLoader`).
@@ -16448,6 +16732,8 @@ its poses (`keepGroupAside`, `import-export/outside-frames.js`). Import-free, be
 `tests/test-lazy-residency.mjs`, `tests/test-frame-counters.mjs`.
 
 ### loading/session-loader.js
+
+**Untouched nodes.** The eager `.slp` read applies each user instance's `untouched` nodes (`Instance.setUntouchedNodes`).
 
 **Purpose.** Orchestrator for every session-loading workflow — empty
 session, per-camera SLPs, single-SLP, multi-session, video-only,
@@ -17027,6 +17313,8 @@ skeleton-only 3D-points import prompts before discarding it.
 
 ### loading/lazy-store-rows.js
 
+**Untouched nodes.** A user row's `complete` is 0 for the record's `untouched` nodes (`Instance.isUntouched`).
+
 **Purpose.** Another file's poses, added to a lazy project's columnar store (File ▸
 Add SLP). On a lazy project the store is the project: frames hydrate from it, a save
 writes it whole, and everything holding frames in memory may drop one with no user
@@ -17061,6 +17349,8 @@ only fills what is allocated and swaps it in, without a break. Import-free and D
 **Tests.** `tests/test-lazy-store-rows.mjs`, `tests/e2e/add-slp-lazy-project.mjs`.
 
 ### loading/sio-lazy-loader.js
+
+**Untouched nodes.** `adaptTypedInstance` gives a user row's `untouched` nodes (placed, `complete` false), which `lazyRowInstance` applies (`Instance.isUntouched`).
 
 **Purpose.** Main-thread lazy frame loader for large prediction `.slp` files,
 backed by sleap-io.js's streaming lazy reader (`readSlpStreaming({ lazy: true })`).
@@ -17354,10 +17644,14 @@ if its `nodes` array is replaced or resized or a lookup misses or no longer
 names its node — sleap-io.js's `nodeNames` getter builds a new array per read,
 which was the hottest call of By Cam's per-frame pass. **`storeRowPoints(camName,
 frameIdx, offsetInFrame)`** returns one store row's 2D straight from the
-columns, `{x, y, start, end}` (node k at `x[start + k]` while `start + k <
-end`; the user or predicted table by `instance_type`), nothing materialized —
+columns, `{x, y, start, end, visible, skeleton}` (node k at `x[start + k]` while
+`start + k < end`; the user or predicted table by `instance_type`; `visible` only
+for a user row; null for a pose the session does not show), nothing materialized —
 what `hydrateFrameMembers2d` would give a released member back. Temporal
-Smoothing's adaptive method reads released members' 2D through it.
+Smoothing's adaptive method and `pose/worst-errors.js` read released members' 2D
+through it. **`storeNodeIndex(skeleton, nodeName)`** is a node's place in the rows
+of that store skeleton, and **`shownPoseCount(camName, frameIdx)`** how many poses
+a camera-frame has, without those the session does not show.
 
 **Imports.** `./track-union.js` (`unionTrackNames`), `./lazy-store-rows.js` (File ▸ Add SLP),
 `./folder-skeleton.js` (`chooseFolderSkeleton`, `cameraSkeletonFit`, `reorderStoreNodes`),
@@ -17386,6 +17680,13 @@ without OOMing the tab. Lazy project reopen is covered by
 ---
 
 ### loading/slp-import-worker.js
+
+**Untouched nodes.** A USER node placed but not `complete` is one the user has not
+touched (`Instance.isUntouched`), as the typed reader says: each pose record carries
+`untouched` (node indices, or null) and the columnar result an `untouched` column
+(`buildColumnarFrames`, transferred like the others). A prediction's flag is not read;
+a file with no `complete` column reads every node touched. Analysis `.h5` holds
+predictions only, so nothing there is untouched.
 
 **Purpose.** Web Worker that runs h5wasm in a separate thread to parse
 and lazily index SLP HDF5 files. Mounts File objects via WORKERFS for
@@ -19196,6 +19497,11 @@ end-of-load status, warning when the file is a compact copy).
 
 ### import-export/outside-frames.js
 
+**Untouched nodes.** `keepOutsideFrames` gives a kept user pose its record's `untouched`
+nodes (through the node reorder), and `keepOutsideColumnarFrames` reads them from the
+columnar `untouched` column (`untouchedOfRow(col, i)`, exported: also what
+`addColumnarFramesToSession` uses), so a save writes them back as `complete = 0`.
+
 **Purpose.** Poses a `.slp` holds that LUC3D does not show, kept by every save: those
 on a video no recording session names, each on its own video, and those on a skeleton
 their session does not show, each on its own skeleton with its own nodes, on any video.
@@ -19554,6 +19860,8 @@ the shared table first and SLEAP's **separate** edge-type id space (1 = regular,
 `tests/test-skeleton-json.js`.
 
 ### import-export/file-io.js
+
+**Untouched nodes.** `_buildSioPoints`, `buildSlpExportData` and `buildPerCameraSlpJson` write `complete = 0` for a node the user has not touched (`Instance.isUntouched`).
 
 **Purpose.** File-picker helpers, calibration parsing (TOML + JSON),
 SLP-LABELS bytes-builder used by export, points3d / reproj H5 builders,
@@ -20177,7 +20485,84 @@ Tests: `tests/e2e/slp-embedded-images.mjs` §8.
 
 ---
 
+### import-export/older-saves.js
+
+**Purpose.** Keeps the project file a Save is about to replace, so a saved mistake can be
+undone later (`ui/older-saves-modal.js`). The copy is the whole file as it was on disk, made
+in the browser's private storage while the new file is being built: the first save of a day
+keeps yesterday's last one. An IndexedDB index lists the copies with each project's file
+handle; a project is its file (`isSameEntry`), never its name.
+
+**What is kept.** For each project the last `KEEP_LAST` (3) replaced and the last save of each
+of the last `KEEP_DAYS` (5) days (`versionsToDrop`); for all projects `TOTAL_LIMIT` (10 GB),
+oldest out first but never a project's newest (`versionsToMakeRoom`). No file above
+`FILE_LIMIT` (5 GB). The browser's own limit can't be asked for (Chrome's `estimate()`
+always says "used + 10.7 GB"), so a copy that finds the storage full makes room once and
+tries again.
+
+**It never costs the save.** `startKeeping(getFile, handle)` returns at once and never throws.
+Its keeper: `settle()` just before the file is replaced (waits `GRACE_MS` at most, then gives
+the copy up), `commit(handle)` after (lists the copy, applies the rule, and returns the words
+for the status when nothing was kept), `abandon()` when the save fails. A save that ran out of
+room (`isRoomError`) calls `makeWay()`, which gives up only the copy, and tries again when it
+held any. It never deletes an older version for that: the room may be short on another disk.
+The status then says what they take (`olderSavesRoomNote`), for the person to decide.
+
+**The copy worker is started before a save needs it** (`readyCopyWorker`: when a project opens,
+`noteProjectOrigin` in `save-load.js`, and after each Save) and kept for the next one. Started at
+the save, its script had to come over the network first, and a small project was saved before a
+slow connection delivered it, so nothing was kept.
+
+**An open version stays.** `holdOpenVersion` holds a Web Lock while the project read from a
+version is open, since its images may still be read from it; `dropVersions` skips a held one in
+every tab. `releaseOpenVersion` after a Save, whose images then come from the saved file.
+
+**Chromium before 156 keeps nothing** (`browserTooOld`, `OLDEST_CHROMIUM`): in 153, storing a
+file handle in IndexedDB from an incognito window takes the whole browser down.
+
+**The save picker empties the picked file** before the page hears of it (Chrome). A project
+with no save target is therefore copied from the moment the picker opens, from
+`state.projectOrigin`: `file`, the File it was read from (opened as a folder), or `handle`, its
+own file when that is known (after a cancelled Save As, or an older save opened without leave
+to write: `file` is then the copy, not what the picker empties). `wasReplacedBy(picked)` says
+whether that was the file picked: the same entry, or without a handle, the same name and no
+longer readable. Another existing file picked there is not kept: nothing of it is left to copy.
+
+**Key exports.** `startKeeping`; `listOlderSaves(openHandle)`, `readOlderSave(version, name)`,
+`deleteOlderSave(version)` (false when it is open); `readyCopyWorker`; `holdOpenVersion`, `releaseOpenVersion`; the rules `versionsToDrop`, `versionsToMakeRoom`, `versionLabel`,
+`dayOf`, `sizeText`, `isRoomError`, `notKeptNote` and the constants above (pure, run in Node).
+
+**Imports from project modules.** None. Spawns `./older-saves-worker.js` via `new Worker(new URL(...))`.
+
+**Imported by.** `import-export/save-load.js`, `ui/older-saves-modal.js`.
+
+Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
+
+---
+
+### import-export/older-saves-worker.js
+
+**Purpose.** Copies one project file into the private storage for `older-saves.js`, through a
+sync access handle, 8 MB at a time. Reads go through `readBlobRange` (a cloud-synced file can
+read as zeros while it downloads); a write that returns anything but its length is a full
+storage (Chromium can return -8 instead of throwing). A failed copy removes its file.
+
+**Imports from project modules.** `../loading/cold-read-guard.js`.
+
+---
+
 ### import-export/save-load.js
+
+**Older saves.** `noteProjectOrigin(file)` is for a loader that replaces the open project: the `.slp` it
+read. `quickSave` keeps the file it replaces (`./older-saves.js`): the copy starts in
+`writeProjectToHandle` (`keepOlder`), or before the save picker opens when there is no save
+target (`startKeepingOpened`), is settled just before the writable's `close()`, and listed
+after the images are read back. When a save fails after the picker emptied the file, the copy
+is listed all the same and the status says so. Save Compact Copy and exports keep nothing.
+
+**Untouched nodes.** The project JSON (v2 and v3) writes a pose's untouched nodes as
+`untouched` (node indices), only when it has any, and `handleLoadProject` reads them back
+onto user poses.
 
 **Purpose.** Project lifecycle — newProject, save paths (quickSave,
 saveAs, saveCompactCopy, saveProjectSlp, saveProject), load dispatcher
@@ -20194,7 +20579,7 @@ a Blob chunk by its size, aborts the writable on any failure (the file at the ha
 the one the images are read from, so it is left as it was), and with `readImagesBack` (Save,
 not a compact copy, which leaves the project on its own file) has the project read them from
 the file just saved (`readImagesFromSaved`), which may have replaced the one they came from.
-It returns `{bytesWritten, imagesNote}`. The status says what is left out of
+It returns `{bytesWritten, imagesNote, olderNote}`. The status says what is left out of
 a file when images in the opened file are in no session (`imagesLeftOutNote`).
 `handleLoadProject` keeps a large file with embedded images off the lazy route
 (`slpHasEmbeddedImages`): they are what makes it large, and only the eager path shows them.
@@ -20485,6 +20870,8 @@ the status bar at the bottom.
 
 ### import-export/slp-read.js
 
+**Untouched nodes.** `_typedInstanceToSlpData` gives a user instance's `untouched` nodes (placed, `complete = 0`), null when none (`Instance.isUntouched`, pose/pose-data.js).
+
 **Purpose.** Read a `.slp` into the `slpData` shape the importers build sessions
 from: `parseSlpViaSleapIO` (sleap-io.js's streaming reader, from
 `globalThis.SleapIO`), `parseSlpH5` (the raw `loading/slp-import-worker.js`,
@@ -20511,6 +20898,8 @@ helpers; `quoteTOMLString(text)` for the TOML writer. Moved unchanged from
 
 
 ### import-export/slp-session-build.js
+
+**Untouched nodes.** Group members rebuilt from the typed session take their untouched nodes from the typed instance's `_complete`; the record-based builders apply `untouched` (`Instance.isUntouched`), `addColumnarFramesToSession` the columnar `untouched` column, and a group rebuilt from the old position-based dicts takes them from the raw row it replaces.
 
 **Purpose.** Build LUCID sessions from a parsed `.slp`, DOM-free, shared by the
 app's loaders and the command-line LUCID. From `import-export/slp-import.js`:
@@ -20555,6 +20944,8 @@ campy-label-pack package's cage, on each built session), `../loading/track-union
 
 
 ### import-export/slp-labels-build.js
+
+**Untouched nodes.** `makePooledSioInstances` writes `complete = 0` for a node the user has not touched (`Instance.isUntouched`).
 
 **Purpose.** Turn sessions into a sleap-io.js `Labels` for saving, DOM-free:
 `buildSlpLabelsAllViews(session, views, videoFiles)` and
@@ -20962,12 +21353,21 @@ re-exports, and `nulledNodesFromOcclusion`),
 `session-loader.js`), `import-export/slp-session-build.js`
 (`resolveImportTrackIdx`, `remapGlobalTrackToSession`, `nulledNodesFromOcclusion`,
 `fileNulledNodes`), `pose/lazy-residency.js` (`nulledNodesFromOcclusion`,
-`fileNulledNodes`). Bridged into
+`fileNulledNodes`), `import-export/slp-merge.js` (`nulledNodesFromOcclusion`). Bridged into
 `tests/test-runner.html`; covered by `tests/test-import-track-resolve.js`.
 
 ---
 
 ### import-export/slp-merge.js
+
+**Untouched nodes.** `mergeSlpFramesIntoSession` (File ▸ Add SLP, eager) gives an added
+user pose its record's `untouched` nodes, through the node reorder.
+
+**Hidden nodes.** It also applies the record's `occluded` (placed, `visible = 0` in the
+file), through the node reorder: occluded, and on a user pose also hidden
+(`nulledNodesFromOcclusion`), the node keeping its position, as every eager loader
+reads it. Without it an added pose's hidden nodes showed and the next save wrote
+them visible. Test: `tests/e2e/add-slp-hidden-nodes.mjs`.
 
 **Purpose.** Pure helpers for additive multi-SLP loading — skeleton
 compatibility check, track merging, frame merging, group rebuild.
@@ -21012,6 +21412,7 @@ compatibility check, track merging, frame merging, group rebuild.
 **Imports from project modules.**
 - `../pose/pose-data.js` — `Skeleton`, `Camera`, `Instance`,
   `InstanceGroup`, `FrameGroup`, `Session`.
+- `./import-track-resolve.js` — `nulledNodesFromOcclusion`.
 
 **Imported by.** `import-export/slp-import.js`, `import-export/file-io.js`
 (`validateSkeletonCompatibility`).
