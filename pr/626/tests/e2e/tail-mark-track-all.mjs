@@ -144,7 +144,8 @@ try {
         const out = { byAnimal, marks: AS.state.session.identityMarks, result: r && { ok: r.ok, reason: r.reason, swapped: r.swapped, markedName: r.markedName, names: r.names },
             status: document.getElementById('statusText').textContent, note: box ? box.textContent : null,
             menu: document.getElementById('tbTailMarks').value, ids: AS.state.session.identities.map((i) => i.name),
-            dirty: AS.state.isDirty, reads: window.__reads, marked: window.__markedIdentityNames() };
+            dirty: AS.state.isDirty,
+            asks: (await import('/pose/hand-identities.js')).identitiesToAskAbout(AS.state.session), reads: window.__reads, marked: window.__markedIdentityNames() };
         document.querySelectorAll('.track-summary-modal button').forEach((b) => { if (/close/i.test(b.textContent)) b.click(); });
         return out;
     }, answer);
@@ -159,6 +160,7 @@ try {
     const asTracked = r.marked;
     console.log('   as tracked, the marked animal is on', JSON.stringify(asTracked));
 
+    let passSwapped = 0;
     for (const name of ['id_0', 'id_1']) {
         console.log('2. the dialog\'s answer applies to that run: ' + name);
         await page.evaluate(() => window.__build({ marked: 0 }));
@@ -166,10 +168,14 @@ try {
         check(r.result && r.result.ok, 'the pass ran: ' + JSON.stringify(r.result));
         check(r.reads > 0, 'it read the video (' + r.reads + ' frames)');
         check(Object.keys(r.marked).length === 1 && r.marked[name] > 0, 'the marked animal is on ' + name + ' on every frame: ' + JSON.stringify(r.marked));
+        passSwapped += r.result ? r.result.swapped : 0;
+        check(r.asks === null, 'its swaps (' + (r.result && r.result.swapped) + ') are not a person\'s: the next Track All has nothing to ask about');
         check(r.menu === name, 'the Track menu shows the choice');
         check(new RegExp('tail marks on ' + name).test(r.status), 'the status line says so: ' + r.status.slice(0, 120));
         check(new RegExp('tail marks on ' + name).test(r.note || ''), 'the summary box says so: ' + r.note);
     }
+
+    check(passSwapped > 0, 'precondition: one of the two answers needed a swap (' + passSwapped + ')');
 
     console.log('3. the Track menu');
     const menu = await page.evaluate(async () => {

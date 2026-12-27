@@ -31,6 +31,11 @@ function _parseFrameIdentityKey(key) {
     return { frameIdx: frameIdx, camName: camName, trackIdx: trackIdx };
 }
 
+/** One swap of two identities, the same whichever is named first (`Session.noteHandIdentityChange`). */
+function swapKey(startFrame, endFrame, identityA, identityB, cameraName) {
+    return [startFrame, endFrame, Math.min(identityA, identityB), Math.max(identityA, identityB), cameraName].join(':');
+}
+
 /*
  * ---------------------------------------------------------------------------
  * `frameIdentityMap` key codec (luc3d #185 follow-up #3)
@@ -1930,6 +1935,13 @@ export class Session {
         this.instanceGroups = new Map();
         /** @type {Identity[]} */
         this.identities = [];
+        /**
+         * What a person changed since tracking last ran: `noteHandIdentityChange`
+         * counts, `pose/hand-identities.js` reads it before Track All replaces
+         * everything. `tracked`: the identities here started out as a tracking
+         * run's. In memory only.
+         */
+        this.handIdentity = { tracked: false, changes: 0, swaps: [], open: false };
         this.trustTracks = false;
         /**
          * @type {Map<string, number>} "frameIdx:camName:trackIdx" → identityId.
@@ -2082,6 +2094,30 @@ export class Session {
         return identity;
     }
 
+    /**
+     * A person changed which identity something has, or which poses make a group.
+     * Track All asks before it replaces such work (`pose/hand-identities.js`).
+     * The methods below that change identities call it themselves; a change made
+     * around them (a rename, `unlinkGroup`, Edit Group) calls it at its place in
+     * the UI. Loaders and Triangulate use none of these; the tail-mark pass does,
+     * inside Track All, which starts the count again after it.
+     *
+     * One action is one change, however many calls it takes: calls in the same
+     * task count once.
+     * @param {string} [swap] names a swap, which is its own inverse: the same one
+     *   again takes the last back (an undone ID-switch fix, Alt+2 then Alt+1).
+     */
+    noteHandIdentityChange(swap) {
+        var h = this.handIdentity;
+        if (h.open) { h.swaps.length = 0; return; }
+        h.open = true;
+        queueMicrotask(function () { h.open = false; });
+        if (swap && h.swaps[h.swaps.length - 1] === swap) { h.swaps.pop(); h.changes--; return; }
+        h.changes++;
+        if (swap) h.swaps.push(swap);
+        else h.swaps.length = 0;
+    }
+
     getIdentity(identityId) {
         for (var i = 0; i < this.identities.length; i++) {
             if (this.identities[i].id === identityId) return this.identities[i];
@@ -2124,6 +2160,7 @@ export class Session {
     assignIdentityToGroup(group, identityId, hostFrameIdx) {
         var oldIdentityId = group.identityId;
         if (oldIdentityId === identityId) return;
+        this.noteHandIdentityChange();
 
         // Find the frame containing this group and check for colliders.
         if (hostFrameIdx == null) {
@@ -2725,6 +2762,7 @@ export class Session {
                 }
             }
         }
+        if (identityForTrack.size) this.noteHandIdentityChange();
         return { identities: this.identities.length, instances: changed };
     }
 
@@ -2769,6 +2807,7 @@ export class Session {
             if (rec.camName === cameraName && rec.trackIdx === trackIdx) doomed.push(rec.key);
         }
         for (var d = 0; d < doomed.length; d++) this.frameIdentityMap.delete(doomed[d]);
+        if (doomed.length) this.noteHandIdentityChange();
     }
 
     /**
@@ -3259,6 +3298,7 @@ export class Session {
             });
             flush();
         }
+        if (count) this.noteHandIdentityChange();
         return count;
     }
 
@@ -3366,6 +3406,7 @@ export class Session {
             }
             if (touched) frames++;
         }
+        if (entries || groups) this.noteHandIdentityChange(swapKey(startFrame, endFrame, identityA, identityB, ''));
         return { entries: entries, groups: groups, frames: frames };
     }
 
@@ -3434,6 +3475,7 @@ export class Session {
             entries++;
             touchedFrames.add(f);
         }
+        if (entries) this.noteHandIdentityChange(swapKey(startFrame, Infinity, identityA, identityB, cameraName));
         return { entries: entries, groups: 0, frames: touchedFrames.size };
     }
 
@@ -3732,6 +3774,7 @@ export class Session {
             this.instanceGroups.set(frameIdx, []);
         }
         this.instanceGroups.get(frameIdx).push(group);
+        this.noteHandIdentityChange();
 
         return group;
     }
@@ -4224,6 +4267,7 @@ export class Session {
         // The group owns the identity from here (see createGroupFromUnlinked).
         unlinked.instance.identityId = null;
         group.markDirty();
+        this.noteHandIdentityChange();
     }
 
     /**
@@ -4259,6 +4303,7 @@ export class Session {
             }
         }
         instance.identityId = (identityId != null && identityId >= 0) ? identityId : null;
+        if (instance.identityId !== oldIdentityId || swappedWithOther) this.noteHandIdentityChange();
         return { oldIdentityId: oldIdentityId, swappedWithOther: swappedWithOther };
     }
 }

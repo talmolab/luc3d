@@ -53,7 +53,8 @@ try {
     await context.route('**/*', route => {
         const url = route.request().url();
         if (/^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(url) || url.startsWith('data:') || url.startsWith('blob:')) return route.continue();
-        if (mode === 'open') return route.continue();
+        // fallback(), not continue(): on to the harness's download cache, as in every other file, not to the live CDN
+        if (mode === 'open') return route.fallback();
         if (url.includes('@huggingface/transformers')) {
             runtimeRequests.push(mode);
             if (mode === 'weights') return route.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: STUB_RUNTIME });

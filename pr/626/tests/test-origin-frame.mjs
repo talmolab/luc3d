@@ -17,6 +17,7 @@ import {
     buildOriginFrame, rotationMatrixToAxisAngle, rotationAboutAxis, mulMat3Vec3,
     applyOriginFrame, unapplyOriginFrame, rebaseExtrinsics, normalize3, cross3, dot3, cageInOriginFrame,
 } from '../pose/origin-frame.js';
+import * as originFrame from '../pose/origin-frame.js';   // by name below: a missing export fails its own checks
 
 let passed = 0, failed = 0;
 const check = (cond, msg) => {
@@ -387,6 +388,67 @@ console.log('\n12. cageInOriginFrame — a campy cage moves with the calibration
     const mid = (c) => [0, 1, 2].map(k => (c[0][k] + c[1][k] + c[2][k] + c[3][k]) / 4);
     check(vnear(mid(m.corners), applyOriginFrame(f, mid(cage.corners)), 1e-9), 'the floor\'s middle moves with it');
     check(cageInOriginFrame(null, f) === null, 'no cage, none back');
+}
+
+console.log('\n13. A matrix printed with a few digits is still its rotation, at any angle');
+{
+    // The angle from acos(trace) lost far more than the digits did near 0 and 180:
+    // a 180-degree turn printed with 8 digits came back as another rotation.
+    const axes = [[1, 0.4, 0.2], [-0.2, 1, 0.1], [0.1, 0.2, 1], [-1, -1, 0.3]];
+    for (const digits of [4, 6, 8, 17]) {
+        const print = (v) => (digits === 17 ? v : Number(v.toFixed(digits)));
+        const limit = digits === 17 ? 1e-14 : 1.5 * 10 ** -digits;   // the largest entry's own rounding is half of 10^-digits
+        let worst = 0, at = '';
+        for (const ax of axes) {
+            for (const off of [0, 1e-8, 1e-6, 1e-4, 1e-3, 1e-2, 0.1]) {
+                for (const th of [off, Math.PI / 2 + off, Math.PI - off]) {
+                    const R = rotationAboutAxis(ax, th);
+                    const aa = rotationMatrixToAxisAngle(R.map((row) => row.map(print)));
+                    const back = rotationAboutAxis(aa.axis, aa.angleRad);
+                    for (let i = 0; i < 9; i++) {
+                        const d = Math.abs(back[i / 3 | 0][i % 3] - R[i / 3 | 0][i % 3]);
+                        if (!(d <= worst)) { worst = d; at = `${th} rad about [${ax}]`; }
+                    }
+                }
+            }
+        }
+        // No rotation below 1e-9 rad is reported, so 1e-8 is the smallest one here.
+        check(worst <= limit, `${digits} digits: the rotation comes back within ${limit.toExponential(1)} (worst ${worst.toExponential(1)}, ${at})`);
+    }
+}
+
+console.log('\n14. rotationVectorOf: a camera\'s rotation as the 3 numbers a .slp holds');
+{
+    const vec = originFrame.rotationVectorOf || (() => undefined);
+    const three = [0.1, -0.2, 0.3];
+    check(vec(three) === three, '3 numbers come back as they are, the same array');
+    check(vec(null) === null && vec(undefined) === undefined, 'none stays none');
+    check(vnear(vec(rotationAboutAxis([1, 2, -2], 0.9)) || [], [0.3, 0.6, -0.6], 1e-14), 'a 3x3 is its axis times its angle');
+    check(JSON.stringify(vec([[1, 0, 0], [0, 1, 0], [0, 0, 1]])) === '[0,0,0]', 'the identity is no rotation');
+    check(vnear(vec([[1, 0, 0], [0, -1, 0], [0, 0, -1]]) || [], [Math.PI, 0, 0], 1e-15), 'a half turn');
+    // Printed with 2 or 3 decimals: still a rotation, turned by no more than its rounding.
+    for (const digits of [2, 3]) {
+        let kept = 0, off = 0, n = 0;
+        for (const ax of [[1, 0.4, 0.2], [-0.2, 1, 0.1], [0.1, 0.2, 1], [-1, -1, 0.3], [1, 1, 1], [0.7, -0.3, -0.6]]) {
+            for (let th = 0.05; th <= Math.PI; th += 0.05, n++) {
+                const R = rotationAboutAxis(ax, th);
+                const v = vec(R.map((r) => r.map((x) => Number(x.toFixed(digits)))));
+                if (!v || typeof v[0] !== 'number') { kept++; continue; }
+                const back = rotationAboutAxis(v, Math.hypot(...v));
+                for (let i = 0; i < 9; i++) {
+                    const d = Math.abs(back[i / 3 | 0][i % 3] - R[i / 3 | 0][i % 3]);
+                    if (!(d <= off)) off = d;
+                }
+            }
+        }
+        check(kept === 0 && off <= 2 * 10 ** -digits, `${digits} decimals: all ${n} are 3 numbers, within ${2 * 10 ** -digits} of the rotation (${kept} left as 3x3, worst ${off.toExponential(1)})`);
+    }
+    const mirrored = [[1, 0, 0], [0, 1, 0], [0, 0, -1]];
+    const scaled = [[2, 0, 0], [0, 2, 0], [0, 0, 2]];
+    const column = [[0.1], [-0.2], [0.3]], row = [[0.1, -0.2, 0.3]];
+    for (const [what, m] of [['mirrored', mirrored], ['scaled', scaled], ['a 3x1 column', column], ['a 1x3 row', row]]) {
+        check(vec(m) === m, `not a rotation (${what}): kept as given`);
+    }
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { folderCalibrationNote } from '../pose/calibration-compare.js';
-import { buildOriginFrame, rebaseExtrinsics } from '../pose/origin-frame.js';
+import { buildOriginFrame, rebaseExtrinsics, rotationMatrixToAxisAngle } from '../pose/origin-frame.js';
 import { Camera } from '../pose/pose-data.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -45,6 +45,8 @@ const fileRig = (edit) => RIG.map((c) => {
     if (edit) edit(c.name, o);
     return new Camera(c.name, o.matrix, o.dist, o.rvec, o.tvec, o.size);
 });
+/** A 3x3 as a save writes it. */
+const rvecOf = (R) => { const a = rotationMatrixToAxisAngle(R); return a.axis.map((v) => v * a.angleRad); };
 /** A `.slp`'s embedded calibration dict, as the savers write it from cameras. */
 const embedded = (cams, opts) => {
     const out = { metadata: {} };
@@ -87,6 +89,12 @@ console.log('\n2. Agreeing calibrations stay silent');
     // An anipose TOML can carry the rotation as a 3x3 matrix; the .slp an rvec.
     const asMatrix = cams.map((c) => new Camera(c.name, c.matrix, c.dist, c.rotationMatrix, c.tvec, c.size));
     check(folderCalibrationNote('calibration.toml', asMatrix, 'project.slp', embedded(cams)) === '', 'a rotation matrix against its rvec');
+    // The project saved from such a file holds the rotation as 3 numbers, and a matrix
+    // printed with 6 digits is not exactly the rotation those numbers say.
+    const printed = asMatrix.map((c) => new Camera(c.name, c.matrix, c.dist, c.rvec.map((r) => r.map((v) => Number(v.toFixed(6)))), c.tvec, c.size));
+    const saved = printed.map((c) => new Camera(c.name, c.matrix, c.dist, rvecOf(c.rvec), c.tvec, c.size));
+    check(saved.every((c) => typeof c.rvec[0] === 'number')
+        && folderCalibrationNote('calibration.toml', printed, 'project.slp', embedded(saved)) === '', 'a matrix printed with 6 digits against the project saved from it');
     check(folderCalibrationNote('calibration.toml', cams, 'project.slp', embedded(cams, { emptySize: true })) === '',
         "an embedded size of \"\" (sleap-io's 'none') is not a difference");
     check(folderCalibrationNote('calibration.toml', cams, 'project.slp', embedded(cams, { noSize: true })) === '',

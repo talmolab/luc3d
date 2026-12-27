@@ -5,47 +5,48 @@
 
 import {
     Skeleton, Camera, Session,
-} from '../pose/pose-data.js?v=430269d5867a';
-import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=430269d5867a';
-import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=430269d5867a';
-import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=430269d5867a';
-import { isInteractiveClickTarget } from './interaction.js?v=430269d5867a';
-import { persistSectionState } from './section-state.js?v=430269d5867a';
-import { renderRecordingInfo } from './recording-info.js?v=430269d5867a';
-import { buildLazySelect } from './lazy-select.js?v=430269d5867a';
+} from '../pose/pose-data.js?v=fff711f614fa';
+import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=fff711f614fa';
+import { rotationVectorOf } from '../pose/origin-frame.js?v=fff711f614fa';
+import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=fff711f614fa';
+import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=fff711f614fa';
+import { isInteractiveClickTarget } from './interaction.js?v=fff711f614fa';
+import { persistSectionState } from './section-state.js?v=fff711f614fa';
+import { renderRecordingInfo } from './recording-info.js?v=fff711f614fa';
+import { buildLazySelect } from './lazy-select.js?v=fff711f614fa';
 import { confirmSkeletonEdit, isSkeletonEditWarningSuppressed,
-         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=430269d5867a';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=430269d5867a';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=430269d5867a';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=430269d5867a';
-import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=430269d5867a';
-import { createVideoTableCounter, compactCount } from './video-table-counts.js?v=430269d5867a';
+         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=fff711f614fa';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=fff711f614fa';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=fff711f614fa';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=fff711f614fa';
+import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=fff711f614fa';
+import { createVideoTableCounter, compactCount } from './video-table-counts.js?v=fff711f614fa';
 import { state, timeline, interactionManager, rememberSkeleton, buildRememberedSkeleton,
-         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=430269d5867a';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=430269d5867a';
-import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=430269d5867a';
+         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=fff711f614fa';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=fff711f614fa';
+import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=fff711f614fa';
 import {
     handleLoadVideos, handleLoadCalibration, autoAssignVideosToCameras,
     createViewForVideoFile, rebuildVideoController, fitCanvasesToCells,
     loadSingleSessionFromCache, removeVideoFile,
-} from '../loading/session-loader.js?v=430269d5867a';
+} from '../loading/session-loader.js?v=fff711f614fa';
 
 // Circular import — these are still defined in app.js for now. They will be
 // retargeted as later passes land:
 // - swapAssignTrack, propagateIdentityForward, unlinkGroup, showGroupContextMenu
 //   → ui/identity-assignment.js (Pass 3f)
 // Pass 3e-1: unlinkGroup + showGroupContextMenu moved to ui-wiring.js.
-import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=430269d5867a';
+import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=fff711f614fa';
 // Pass 3f: swapAssignTrack + propagateIdentityForward moved to identity-assignment.js.
 // luc3d #172: every manual identity switch routes through applyIdentitySwitch,
 // which subsumes this file's former direct propagateIdentityForward calls.
 import {
     swapAssignTrack, applyIdentitySwitch, describeIdentitySwitch,
-} from './identity-assignment.js?v=430269d5867a';
+} from './identity-assignment.js?v=fff711f614fa';
 // Pass 3h: populateSessionsPanel / populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import {
     populateSessionsPanel, populateViewStrip, populateSessionStrip,
-} from './sessions-panes.js?v=430269d5867a';
+} from './sessions-panes.js?v=fff711f614fa';
 // Block 2 (Prompt 4): per-session timeline visibility toggles.
 import {
     toggleCameraVisibility,
@@ -54,7 +55,7 @@ import {
     getCameraVisibilityList,
     getTrackVisibilityList,
     getIdentityVisibilityList,
-} from './timeline-visibility.js?v=430269d5867a';
+} from './timeline-visibility.js?v=fff711f614fa';
 
 // ============================================
 // Inline name entry for "+ New Track" / "+ New Identity"
@@ -569,7 +570,7 @@ export function showCameraDetail(cam) {
         ['Focal (fx, fy)', cam.matrix[0][0].toFixed(1) + ', ' + cam.matrix[1][1].toFixed(1)],
         ['Principal pt', cam.matrix[0][2].toFixed(1) + ', ' + cam.matrix[1][2].toFixed(1)],
         ['Distortion', cam.dist.map(function (d) { return d.toFixed(3); }).join(', ')],
-        ['Rotation (rvec)', cam.rvec.map(function (r) { return r.toFixed(3); }).join(', ')],
+        ['Rotation (rvec)', rotationVectorOf(cam.rvec).flat().map(function (r) { return r.toFixed(3); }).join(', ')],
         ['Translation', cam.tvec.map(function (t) { return t.toFixed(1); }).join(', ')],
         ['World position', pos.map(function (p) { return p.toFixed(1); }).join(', ')],
     ];
@@ -2280,7 +2281,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                         } else {
                             // "(none)": a trackless row's identity lives on the
                             // instance (luc3d #201); a tracked row's in the map.
-                            if (inst.trackIdx == null) inst.identityId = null;
+                            if (inst.trackIdx == null) { inst.identityId = null; state.session.noteHandIdentityChange(); }
                             else state.session.clearTrackIdentity(inst.trackIdx, camNameForId);
                             markDirty();
                         }

@@ -26,6 +26,11 @@
  *   9. its size: 270 CSS px in a pane at least 600 px on its smaller side,
  *      45% of the smaller side in a smaller one, sharp at devicePixelRatio.
  *
+ * The inset hides on a timer after a release. Where a check reads it after
+ * one, the page's clock is stopped before the release and moved on by hand
+ * (`page.clock`), so how slow the machine is does not decide whether it is
+ * still up.
+ *
  * Run: node tests/e2e/drag-magnifier.mjs   (serves the app itself via tests/e2e/lib/harness.mjs)
  */
 import { startServer, launchBrowser } from './lib/harness.mjs';
@@ -55,6 +60,9 @@ try {
         console.log('  [console.error]', t.slice(0, 300));
     });
 
+    // The page's timers run on Playwright's clock: in step with real time
+    // until `stopClock`, then only as `page.clock.runFor` moves them.
+    await page.clock.install();
     await page.goto(`http://localhost:${PORT}/index.html`);
     await page.waitForFunction(() => window.__lucid && window.__lucid.state, null, { timeout: 30000 });
 
@@ -172,6 +180,10 @@ try {
         for (let s = 1; s <= 8; s++) await page.mouse.move(x0 + (x1 - x0) * s / 8, y0 + (y1 - y0) * s / 8);
     };
 
+    // Stop the page's clock (`page.clock.resume()` starts it). `pauseAt`
+    // takes only a time still to come, so stop a minute on.
+    const stopClock = async () => page.clock.pauseAt(await page.evaluate(() => Date.now()) + 60000);
+
     // 1 — a plain click shows nothing.
     {
         const [x, y] = await toClient('camA', await nodeAt(1));
@@ -194,6 +206,7 @@ try {
         check(Math.abs(m.rowCss - want) <= 2.5,
             `the 12-px square is 2x its on-screen size: ${m.rowCss.toFixed(1)} CSS px, want ${want.toFixed(1)}`);
         check(!m.left, 'it sits top-right');
+        await stopClock();   // for section 3, which reads the inset after this release
         await page.mouse.up();
     }
 
@@ -204,7 +217,7 @@ try {
         const before = m.rowCss;
         const plus = await page.$('.drag-magnifier[data-view-name="camA"] .drag-magnifier-btn[data-step="1"]');
         await plus.hover();
-        await page.waitForTimeout(600);   // past the 400 ms linger: hovered, so it stays
+        await page.clock.runFor(600);   // past the 400 ms linger: hovered, so it stays
         m = await inset('camA');
         check(m.shown, 'the pointer resting on it keeps it up past the linger');
         await plus.click();
@@ -223,11 +236,12 @@ try {
         check(Math.hypot(moved[0] - redCentre[0], moved[1] - redCentre[1]) < 3.5,
             `clicking its buttons did not touch the pose (${moved.map(v => v.toFixed(1))})`);
         await page.mouse.move(5, 5);
-        await page.waitForTimeout(700);
+        await page.clock.runFor(700);
         m = await inset('camA');
         check(!m.shown, 'leaving it hides it after the linger');
         // Back to 2× for the rest.
         await page.evaluate(() => localStorage.setItem(window.__t.M.MAGNIFIER_ZOOM_KEY, '2'));
+        await page.clock.resume();
     }
 
     // 3b — the picture lets clicks through to what is under it; only the
@@ -235,6 +249,7 @@ try {
     {
         await page.waitForTimeout(700);
         await dragTo('camA', await nodeAt(0), [240, 230]);
+        await stopClock();   // so only the press below can hide it
         await page.mouse.up();
         let m = await inset('camA');
         check(m.shown, 'up after a release');
@@ -254,6 +269,7 @@ try {
         await page.mouse.click(ex, ey);
         m = await inset('camA');
         check(!m.shown, 'a new press on the video hides it');
+        await page.clock.resume();
     }
 
     // 4 — the cursor in its corner moves it to the top-left.
@@ -272,12 +288,14 @@ try {
     {
         await page.waitForTimeout(700);
         await dragTo('camA', await nodeAt(0), [260, 240]);
+        await stopClock();   // so only the frame change can hide it
         await page.mouse.up();
         let m = await inset('camA');
         check(m.shown, 'up after a release');
         await page.evaluate(() => window.__t.M.syncDragMagnifierFrame(7));
         m = await inset('camA');
         check(!m.shown, 'a frame change hides it');
+        await page.clock.resume();
     }
 
     // 6 — dragged by its NAME: centred on the node, not the cursor.

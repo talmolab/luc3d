@@ -46,7 +46,8 @@
  * so it saves byte-identically (`tests/e2e/save-golden-digest.mjs`).
  */
 
-import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=430269d5867a';
+import { fileSessionNames, fileSessionProvenance } from './slp-provenance.js?v=fff711f614fa';
+import { rotationVectorOf } from '../pose/origin-frame.js?v=fff711f614fa';
 
 // Per-group flags.
 var HAS_3D = 1;         // this group has 3D; without it, `instance3d` stays undefined
@@ -157,6 +158,22 @@ function projectPlaneKeysOf(dict) {
 }
 
 /**
+ * A closed session's calibration dict, every camera's rotation as the 3 numbers a
+ * `.slp` holds. An older LUC3D saved a 3x3 as it was, and Python refuses the whole
+ * file for one such camera, so writing it back as read would keep the file broken.
+ */
+function calibrationForFile(calibration) {
+    if (!calibration || typeof calibration !== 'object') return calibration;
+    var out = {};
+    Object.keys(calibration).forEach(function (key) {
+        var cam = calibration[key];
+        out[key] = key !== 'metadata' && cam && Array.isArray(cam.rotation)
+            ? Object.assign({}, cam, { rotation: rotationVectorOf(cam.rotation) }) : cam;
+    });
+    return out;
+}
+
+/**
  * One closed session, as columns.
  *
  * @param {Object} typed - the reader's `RecordingSession`. Its frame groups are drained.
@@ -188,6 +205,7 @@ async function keepOneSession(typed, dict, file, firstPlaneKeys) {
     }
 
     var cameras = typed.cameraGroup.cameras;
+    cameras.forEach(function (c) { c.rvec = rotationVectorOf(c.rvec); });
     var cameraIndex = new Map(cameras.map(function (c, i) { return [c, i]; }));
     var record = {
         // What the file's `lucid_sessions` provenance is keyed by (slp-provenance.js).
@@ -292,6 +310,7 @@ async function keepOneSession(typed, dict, file, firstPlaneKeys) {
         delete kept.fg_start;
         delete kept.fg_end;
         delete kept.camcorder_to_video_idx_map;
+        if (kept.calibration) kept.calibration = calibrationForFile(kept.calibration);
         record.fileDict = encoder.encode(JSON.stringify(kept));
         record.planesFollowFirst = !file.keepOwnPlanes && projectPlaneKeysOf(dict) !== '{}' && projectPlaneKeysOf(dict) === firstPlaneKeys;
         record.skeletonFollowsFirst = !!file.firstSkeleton && JSON.stringify(lucidSkeletonOf(dict)) === file.firstSkeleton;

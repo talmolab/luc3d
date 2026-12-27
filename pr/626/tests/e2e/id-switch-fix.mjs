@@ -146,6 +146,8 @@ try {
     const after = await page.evaluate(() => window.__labels());
     check(after.wrong.length === 0, `every frame's labels are right after the fix (still wrong: ${after.wrong.slice(0, 5)})`);
     check(after.snap.slice(0, 51 * 4) === before.snap.slice(0, 51 * 4), 'frames before the stretch are untouched');
+    const byHand = () => page.evaluate(() => window.__lucid.state.session.handIdentity.changes);
+    check(await byHand() === 1, `the fix counts as one change by hand, which Track All asks about (${await byHand()})`);
     const row = await page.evaluate(() => {
         const r = document.querySelector('#idSwitchPanel .id-switch-row[data-frame="50"]');
         return r && { fixed: r.classList.contains('is-fixed'), current: r.classList.contains('is-current'),
@@ -196,6 +198,7 @@ try {
     await page.waitForTimeout(150);
     const undone = await page.evaluate(() => window.__labels());
     check(undone.snap === before.snap, 'Undo restores every identity exactly');
+    check(await byHand() === 0, `and the change by hand is taken back (${await byHand()})`);
     check(await page.isVisible(onsetRow + ' .id-switch-fix') &&
           await page.evaluate(() => !document.querySelector('#idSwitchPanel .id-switch-row[data-frame="50"]').classList.contains('is-fixed')),
         'and the row offers Fix again');
