@@ -13,9 +13,9 @@
 // (`Viewport3D.shownFrame`); the export viewports through `applyShownFrames`;
 // 3D mesh objects measure and export in it (ui/mesh-objects.js).
 
-import { state } from './app-state.js?v=a15222305863';
-import { originState } from './plane-state.js?v=a15222305863';
-import { cageViewFrame } from '../pose/view-frame.js?v=a15222305863';
+import { state } from './app-state.js?v=68c9f8530aa3';
+import { originState } from './plane-state.js?v=68c9f8530aa3';
+import { cageViewFrame } from '../pose/view-frame.js?v=68c9f8530aa3';
 
 const STORAGE_KEY = 'view3dAlignToCage';
 
