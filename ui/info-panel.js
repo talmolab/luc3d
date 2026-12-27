@@ -7,6 +7,7 @@ import {
     Skeleton, Camera, Session,
 } from '../pose/pose-data.js';
 import { getInstanceGroupsForFrame } from '../pose/triangulation.js';
+import { rotationVectorOf } from '../pose/origin-frame.js';
 import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js';
 import { drawAllOverlays, updateFrameCounters } from './rendering.js';
 import { isInteractiveClickTarget } from './interaction.js';
@@ -569,7 +570,7 @@ export function showCameraDetail(cam) {
         ['Focal (fx, fy)', cam.matrix[0][0].toFixed(1) + ', ' + cam.matrix[1][1].toFixed(1)],
         ['Principal pt', cam.matrix[0][2].toFixed(1) + ', ' + cam.matrix[1][2].toFixed(1)],
         ['Distortion', cam.dist.map(function (d) { return d.toFixed(3); }).join(', ')],
-        ['Rotation (rvec)', cam.rvec.map(function (r) { return r.toFixed(3); }).join(', ')],
+        ['Rotation (rvec)', rotationVectorOf(cam.rvec).flat().map(function (r) { return r.toFixed(3); }).join(', ')],
         ['Translation', cam.tvec.map(function (t) { return t.toFixed(1); }).join(', ')],
         ['World position', pos.map(function (p) { return p.toFixed(1); }).join(', ')],
     ];

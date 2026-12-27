@@ -62,6 +62,7 @@
 
 import { _buildSioPoints } from './file-io.js';
 import { points3dNodeCount } from '../pose/pose-data.js';
+import { rotationVectorOf } from '../pose/origin-frame.js';
 import { headerVideoForOutsideFrames } from './outside-frames.js';
 import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js';
 import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js';
@@ -399,7 +400,7 @@ export async function buildSessionRefGraph(session, views, videoFiles, ctx, onPr
         var c = session.cameras[ci];
 
         var sioCam = new SIO.Camera({
-            name: c.name, rvec: c.rvec || [0, 0, 0], tvec: c.tvec || [0, 0, 0],
+            name: c.name, rvec: rotationVectorOf(c.rvec) || [0, 0, 0], tvec: c.tvec || [0, 0, 0],
             matrix: c.matrix, distortions: c.dist, size: c.size,
         });
         sioCameras.push(sioCam);
