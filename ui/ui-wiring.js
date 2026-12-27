@@ -108,6 +108,7 @@ import {
 } from './identity-assignment.js';
 // Custom Instance Delete: DOM-free matching/cascade/durability logic. Imports no
 // project modules itself, which is why it can also be unit tested in isolation.
+import { showOlderSavesModal } from './older-saves-modal.js';
 import { collectDeletionTargets, executeDeletion, deleteTargetsFromStore, groupMemberTargets } from './custom-delete-ops.js';
 // Pass 3g: export-modals workflow symbols moved out of app.js.
 import {
@@ -1630,6 +1631,11 @@ export function setupMenus() {
         } else {
             handleLoadProject();
         }
+    });
+
+    document.getElementById('menuOlderSaves').addEventListener('click', function () {
+        closeMenus();
+        showOlderSavesModal();
     });
 
     document.getElementById('menuOpenDemo').addEventListener('click', function () {

@@ -12810,6 +12810,24 @@ the recording's folder, else the project file's.
 
 **Imported by.** `import-export/save-load.js`. Styles: `.compact-save-modal` in `styles.css`.
 
+### ui/older-saves-modal.js
+
+**Purpose.** File ▸ Older Saves…: the project files that saves replaced
+(`import-export/older-saves.js`), the open project's first, each by day and time with its
+size. Open loads one as an unsaved project still tied to the project's own file, which
+changes only at the next Save (another project's file may need the browser's permission,
+asked in the click). Save a Copy… writes one to a picked file. Delete asks first, and is off
+for the version that is open, since its images may still be read from it. Close has the
+focus; Esc and a backdrop click close. The dialog closes before a load starts, whose own
+dialogs need Esc.
+
+**Key exports.** `showOlderSavesModal()`; `openOlderSave(project, version)` -> whether it opened.
+
+**Imports from project modules.** `./app-state.js`, `../import-export/older-saves.js`,
+`../import-export/save-load.js` (`handleLoadProject`, `markDirty`, `setStatus`).
+
+**Imported by.** `ui/ui-wiring.js` (`#menuOlderSaves`). Styles: `.older-saves-*` in `styles.css`.
+
 ### ui/replace-identities-modal.js
 
 **Purpose.** Track All's question before it replaces identities a person changed,
@@ -19645,7 +19663,80 @@ Tests: `tests/e2e/slp-embedded-images.mjs` §8.
 
 ---
 
+### import-export/older-saves.js
+
+**Purpose.** Keeps the project file a Save is about to replace, so a saved mistake can be
+undone later (`ui/older-saves-modal.js`). The copy is the whole file as it was on disk, made
+in the browser's private storage while the new file is being built: the first save of a day
+keeps yesterday's last one. An IndexedDB index lists the copies with each project's file
+handle; a project is its file (`isSameEntry`), never its name.
+
+**What is kept.** For each project the last `KEEP_LAST` (3) replaced and the last save of each
+of the last `KEEP_DAYS` (5) days (`versionsToDrop`); for all projects `TOTAL_LIMIT` (10 GB),
+oldest out first but never a project's newest (`versionsToMakeRoom`). No file above
+`FILE_LIMIT` (5 GB). The browser's own limit can't be asked for (Chrome's `estimate()`
+always says "used + 10.7 GB"), so a copy that finds the storage full makes room once and
+tries again.
+
+**It never costs the save.** `startKeeping(getFile, handle)` returns at once and never throws.
+Its keeper: `settle()` just before the file is replaced (waits `GRACE_MS` at most, then gives
+the copy up), `commit(handle)` after (lists the copy, applies the rule, and returns the words
+for the status when nothing was kept), `abandon()` when the save fails. A save that ran out of
+room (`isRoomError`) calls `makeWay()`, which gives up only the copy, and tries again when it
+held any. It never deletes an older version for that: the room may be short on another disk.
+The status then says what they take (`olderSavesRoomNote`), for the person to decide.
+
+**The copy worker is started before a save needs it** (`readyCopyWorker`: when a project opens,
+`noteProjectOrigin` in `save-load.js`, and after each Save) and kept for the next one. Started at
+the save, its script had to come over the network first, and a small project was saved before a
+slow connection delivered it, so nothing was kept.
+
+**An open version stays.** `holdOpenVersion` holds a Web Lock while the project read from a
+version is open, since its images may still be read from it; `dropVersions` skips a held one in
+every tab. `releaseOpenVersion` after a Save, whose images then come from the saved file.
+
+**Chromium before 156 keeps nothing** (`browserTooOld`, `OLDEST_CHROMIUM`): in 153, storing a
+file handle in IndexedDB from an incognito window takes the whole browser down.
+
+**The save picker empties the picked file** before the page hears of it (Chrome). A project
+with no save target is therefore copied from the moment the picker opens, from
+`state.projectOrigin`: `file`, the File it was read from (opened as a folder), or `handle`, its
+own file when that is known (after a cancelled Save As, or an older save opened without leave
+to write: `file` is then the copy, not what the picker empties). `wasReplacedBy(picked)` says
+whether that was the file picked: the same entry, or without a handle, the same name and no
+longer readable. Another existing file picked there is not kept: nothing of it is left to copy.
+
+**Key exports.** `startKeeping`; `listOlderSaves(openHandle)`, `readOlderSave(version, name)`,
+`deleteOlderSave(version)` (false when it is open); `readyCopyWorker`; `holdOpenVersion`, `releaseOpenVersion`; the rules `versionsToDrop`, `versionsToMakeRoom`, `versionLabel`,
+`dayOf`, `sizeText`, `isRoomError`, `notKeptNote` and the constants above (pure, run in Node).
+
+**Imports from project modules.** None. Spawns `./older-saves-worker.js` via `new Worker(new URL(...))`.
+
+**Imported by.** `import-export/save-load.js`, `ui/older-saves-modal.js`.
+
+Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
+
+---
+
+### import-export/older-saves-worker.js
+
+**Purpose.** Copies one project file into the private storage for `older-saves.js`, through a
+sync access handle, 8 MB at a time. Reads go through `readBlobRange` (a cloud-synced file can
+read as zeros while it downloads); a write that returns anything but its length is a full
+storage (Chromium can return -8 instead of throwing). A failed copy removes its file.
+
+**Imports from project modules.** `../loading/cold-read-guard.js`.
+
+---
+
 ### import-export/save-load.js
+
+**Older saves.** `noteProjectOrigin(file)` is for a loader that replaces the open project: the `.slp` it
+read. `quickSave` keeps the file it replaces (`./older-saves.js`): the copy starts in
+`writeProjectToHandle` (`keepOlder`), or before the save picker opens when there is no save
+target (`startKeepingOpened`), is settled just before the writable's `close()`, and listed
+after the images are read back. When a save fails after the picker emptied the file, the copy
+is listed all the same and the status says so. Save Compact Copy and exports keep nothing.
 
 **Untouched nodes.** The project JSON (v2 and v3) writes a pose's untouched nodes as
 `untouched` (node indices), only when it has any, and `handleLoadProject` reads them back
@@ -19666,7 +19757,7 @@ a Blob chunk by its size, aborts the writable on any failure (the file at the ha
 the one the images are read from, so it is left as it was), and with `readImagesBack` (Save,
 not a compact copy, which leaves the project on its own file) has the project read them from
 the file just saved (`readImagesFromSaved`), which may have replaced the one they came from.
-It returns `{bytesWritten, imagesNote}`. The status says what is left out of
+It returns `{bytesWritten, imagesNote, olderNote}`. The status says what is left out of
 a file when images in the opened file are in no session (`imagesLeftOutNote`).
 `handleLoadProject` keeps a large file with embedded images off the lazy route
 (`slpHasEmbeddedImages`): they are what makes it large, and only the eager path shows them.

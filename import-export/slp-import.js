@@ -48,7 +48,7 @@ import { keepSuggestions } from './kept-suggestions.js';
 import { storeFromParsedFrames } from '../loading/lazy-store-rows.js';
 import { stampFrameIdentitiesFromGroups } from './frame-identity-metadata.js';
 import {
-    showLoading, hideLoading, setStatus, clearDirty, markDirty, ensureNo3dImportBlockingLoad,
+    showLoading, hideLoading, setStatus, clearDirty, markDirty, ensureNo3dImportBlockingLoad, noteProjectOrigin,
 } from './save-load.js';
 
 // Circular import — these are still defined in app.js for now. They are only
@@ -286,6 +286,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
         state.sessions = [];
         // Save writes back to THIS file, never the replaced project's.
         state.slpFileHandle = fileHandle || null;
+        noteProjectOrigin(slpFile);
         setPageProject(slpFile.name);
         // Plane state is project-scoped and lives on a module singleton, so
         // it does NOT go away with `state.sessions`. `readPlaneMetadata`
