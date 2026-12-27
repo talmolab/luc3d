@@ -6,6 +6,9 @@
  * a real 8-camera mouse box's (calibration mm).
  */
 import { isCampyCageName, parseCampyCage, campyCageText, cagePlanes, mirroredPoint, reflectionVisible } from '../pose/cage-mirrors.js';
+import { cageInOriginFrame, buildOriginFrame, applyOriginFrame } from '../pose/origin-frame.js';
+import { cameraPose, matVec, add } from '../pose/cage-file.js';
+import { readFileSync } from 'node:fs';
 
 let passed = 0, failed = 0;
 const check = (cond, msg) => { if (cond) { passed++; console.log('  ok   ' + msg); } else { failed++; console.log('  FAIL ' + msg); } };
@@ -24,7 +27,9 @@ console.log('\n1. Reading a cage file');
     const c = parseCampyCage(JSON.stringify(DP0713));
     check(c && c.corners.length === 4 && c.height === 317.5 && Math.abs(Math.hypot(...c.up) - 1) < 1e-12, 'a campy cage parses: 4 corners, a unit up, the height');
     check(parseCampyCage('{"kind": "something else", "corners": []}') === null && parseCampyCage('not json') === null, 'anything else is not a cage');
-    check(parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { corners: DP0713.corners.slice(0, 3) }))) === null, 'three corners is not a cage');
+    const three = parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { corners: DP0713.corners.slice(0, 3) })));
+    check(three && three.corners.length === 3 && cagePlanes(three).length === 0, 'three corners read (campy takes 3 or more), but give no mirrors (they need 4)');
+    check(parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { corners: DP0713.corners.slice(0, 2) }))) === null, 'two corners is not a cage');
     check(parseCampyCage(JSON.stringify(Object.assign({}, DP0713, { height: 0 }))) === null, 'no height is not a cage');
 }
 
@@ -60,7 +65,7 @@ console.log('\n4. Writing a cage back (Set as New Calibration writes the moved o
 {
     const c = parseCampyCage(DP0713);
     check(c.margin === 30, 'the margin is kept when the file has one');
-    check(parseCampyCage(Object.assign({}, DP0713, { margin: undefined })).margin === undefined, 'and absent when it has none');
+    check(parseCampyCage(Object.assign({}, DP0713, { margin: undefined })).margin === 30, 'and campy\'s default (30) when it has none');
     const text = campyCageText(c);
     const j = JSON.parse(text);
     check(j.kind === 'campy cage' && j.version === 1 && j.units === DP0713.units && j.height === 317.5 && j.margin === 30,
@@ -70,8 +75,28 @@ console.log('\n4. Writing a cage back (Set as New Calibration writes the moved o
         && back.height === c.height && back.margin === c.margin && back.units === c.units, 'it reads back as the same cage');
     const bare = { corners: c.corners, up: c.up, height: 100, units: null };
     const plain = parseCampyCage(campyCageText(bare));
-    check(plain && plain.margin === undefined && plain.units === null && !('units' in JSON.parse(campyCageText(bare))),
+    check(plain && plain.units === null && !('units' in JSON.parse(campyCageText(bare))) && !('margin' in JSON.parse(campyCageText(bare))),
         'no margin or units written when the cage has none');
+}
+
+console.log('\n5. A version 2 cage moved into a new frame and written back keeps its points, planes and cameras');
+{
+    const text = readFileSync(new URL('./fixtures/campy-cage-files/v2-clicked.cage.json', import.meta.url), 'utf8');
+    const c = parseCampyCage(text);
+    const f = buildOriginFrame(c.corners[0], [0.1, -0.2, 1]);
+    const m = cageInOriginFrame(c, f);
+    check(m.points.length === c.points.length && m.points.every((p, i) => !p.xyz || Math.hypot(...p.xyz.map((v, k) => v - applyOriginFrame(f, c.points[i].xyz)[k])) < 1e-3),
+        'its named points move with the corners (to the file\'s 0.001)');
+    const inCam = (cam, X) => { const p = cameraPose(cam); return add(matVec(p.R, X), p.t); };
+    check(m.cameras && m.cameras.length === c.cameras.length && m.cameras.every((cam, i) => m.corners.every((X, k) =>
+        Math.hypot(...inCam(cam, X).map((v, d) => v - inCam(c.cameras[i], c.corners[k])[d])) < 1e-3)),
+        'its stored cameras move too: every corner is where it was in every camera');
+    const j = JSON.parse(campyCageText(m));
+    check(j.version === 2 && j.points.length === c.points.length && j.planes.length === c.planes.length && j.cameras.length === c.cameras.length && !!j.clicks,
+        'written back as version 2, with points, planes, cameras and clicks');
+    const back = parseCampyCage(campyCageText(m));
+    check(back && back.corners.every((p, i) => Math.hypot(...p.map((v, k) => v - m.corners[i][k])) < 1e-9) && back.planes.length === c.planes.length,
+        'and it reads back as the same cage');
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

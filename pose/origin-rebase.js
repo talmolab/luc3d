@@ -503,6 +503,9 @@ export async function planOriginRebase(sessions, model, frame, opts) {
         // it moves with the cameras: corners as points, up as a direction.
         // Left behind, the 3D view would stand on a floor in the old frame and
         // the outlines' mirrors would be in the wrong place.
+        // A version 2 cage's named points and the cameras it was measured
+        // against move too (`cageInOriginFrame` -> `movedCage`), so Define
+        // Planes opens it in place.
         if (s2.campyCage) cagePlans.push({ session: s2, next: cageInOriginFrame(s2.campyCage, frame) });
         for (var ci = 0; ci < s2.cameras.length && !cancelled; ci++) {
             var cam = s2.cameras[ci];

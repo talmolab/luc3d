@@ -162,6 +162,7 @@ export function readPlaneMetadata(session, lucid) {
     if (state.session === session && model.placements !== placements) {
         model.attachPlacements(placements);
     }
+    planeState.loadRevision++;
 
     return session;
 }
@@ -223,4 +224,5 @@ export function resetPlaneState() {
     planeState.selectedPlaneId = null;
     if (planeState.expanded) planeState.expanded.clear();
     originState.frame = null;
+    planeState.loadRevision++;
 }

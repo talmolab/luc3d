@@ -19,6 +19,8 @@ import {
 } from '../pose/plane-data.js';
 import { planeModel, planeState } from './plane-definition.js';
 import { planeVisibility } from './plane-visibility.js';
+// Circular too (it imports the hub): call-time use only.
+import { drawClickCornerMarks } from './plane-click-corners.js';
 
 const PLANE_LABEL_SIZE = 11;
 const NULLED_COLOR = '#777777';
@@ -112,6 +114,8 @@ export function drawPlaneOverlays(view) {
 
     // --- nodes, once each ---
     if (vis.nodes2d) drawPlaneNodes(ctx, model, inst, tf, hovered, view.name);
+    // Clicking corners: the crosses and the red marks (Define Planes only).
+    if (planeState.active) drawClickCornerMarks(ctx, view.name, tf);
 
     // --- plane name at each plane's own centroid ---
     // With the body: the label names the plane, so leaving it behind would put

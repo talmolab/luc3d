@@ -209,6 +209,9 @@ import { setStatus, markDirty } from '../import-export/save-load.js';
 import {
     setupMeshObjects, refreshMeshObjectsPanel, getSelectedMeshObject,
 } from './mesh-objects.js';
+// The "campy cage" section (the cage file campy and LUC3D share): the same
+// call-time cycle as the mesh objects'.
+import { setupCampyCagePanel, refreshCampyCagePanel } from './campy-cage-panel.js';
 // Circular (rendering.js imports `drawPlaneOverlays` from here, and
 // triangulation.js imports rendering.js). Safe because every use below is
 // inside a function body, so the binding is resolved at call time rather than
@@ -245,6 +248,10 @@ export const PLANE_DRAG_MIME = 'application/x-lucid-plane-skeleton';
 // The plane state object lives in ./plane-state.js (DOM-free, so
 // import-export/plane-metadata.js reads it without the page); re-exported here.
 import { planeState } from './plane-state.js';
+// Circular (it imports the model and the panel from here): call-time use only.
+import {
+    isClickCornersActive, clickCornersEdited, stopClickCorners, renderClickCorners, setupClickCorners,
+} from './plane-click-corners.js';
 export { planeState };
 
 /**
@@ -1656,6 +1663,7 @@ export function exitPlaneMode() {
     // locked, and it edits plane geometry, so it must not outlive the mode.
     if (isOriginModeActive()) exitOriginMode();
     closeAngleModal();
+    stopClickCorners();
     planeState.active = false;
 
     var bar = document.getElementById('planeModeBar');
@@ -1701,10 +1709,44 @@ function setPanelPlaneMode(on) {
 // Define Plane panel
 // ============================================
 
+/**
+ * What the panel was last drawn from: the session, the plane model's loads
+ * and the session's campy cage. A load, a session switch or New Project
+ * changes them without drawing the panel.
+ * @private
+ */
+var _panelDrawnFrom = { session: undefined, loadRevision: -1, cage: undefined };
+
+function panelSourceChanged() {
+    var session = state.session || null;
+    var cage = session ? session.campyCage || null : null;
+    return _panelDrawnFrom.session !== session || _panelDrawnFrom.loadRevision !== planeState.loadRevision
+        || _panelDrawnFrom.cage !== cage;
+}
+
+/**
+ * Redraw the Define Plane panel if the mode is on and the project under it
+ * has changed since it was drawn: a project or session loaded, switched or
+ * cleared. Cheap when nothing changed, so `drawAllOverlays` and
+ * `populateSessionStrip` call it on every draw.
+ */
+export function refreshPlanePanelIfStale() {
+    if (!planeState.active || !panelSourceChanged()) return;
+    // As on entering the mode: a load leaves no plane selected.
+    var model = planeModel();
+    if (!model.getPlane(planeState.selectedPlaneId)) {
+        planeState.selectedPlaneId = model.planes.length ? model.planes[0].id : null;
+    }
+    refreshPlanePanel();
+}
+
 /** Rebuild every table + input in the Define Plane panel from `planeState`. */
 export function refreshPlanePanel() {
     var panel = document.getElementById('planePanel');
     if (!panel) return;
+    _panelDrawnFrom.session = state.session || null;
+    _panelDrawnFrom.loadRevision = planeState.loadRevision;
+    _panelDrawnFrom.cage = state.session ? state.session.campyCage || null : null;
     renderEditor();
     renderPlanesTable();
     renderActionRow();
@@ -1715,6 +1757,8 @@ export function refreshPlanePanel() {
     // planes above, so it re-renders whenever they do and never holds its own
     // copy of anything.
     refreshMeshObjectsPanel();
+    refreshCampyCagePanel();
+    renderClickCorners();
     // LAST, so it can override whatever the renders above decided. Everything
     // in this panel edits plane geometry, and the Set Angle dialog is reading
     // that geometry live — see the edit-lock note in `ui/plane-angle.js`.
@@ -1923,6 +1967,7 @@ const ANGLE_LOCK_MESSAGE = 'Plane nodes are locked while Set Angle Between ' +
 export function planeInteractionCallbacks() {
     return {
         isPlaneEditMode: isPlaneModeActive,
+        isPlaneClickMode: isClickCornersActive,
         getPlaneInstances: getPlaneInstances,
         /**
          * Which POOL indices are grabbable on this view. One instance covers
@@ -2077,6 +2122,8 @@ function onPlaneChanged(inst, movedIndices, opts) {
         var node = model.pool.nodeAt(indices[i]);
         if (node) model.invalidateNode3D(node.id);
     }
+    // Clicking corners: solve the plane again at once.
+    clickCornersEdited();
     markDirty();      // a drag AND a null-toggle both change what gets saved
     syncPlanes3D();   // drops any plane that lost its last 3D from the scene too
     refreshPlanePanel();
@@ -2121,6 +2168,7 @@ var PLANE_SECTION_IDS = [
     'planeActionsDetails',
     'planeAppearanceDetails',
     'meshObjectsDetails',
+    'campyCageDetails',
     'originResultDetails',
 ];
 
@@ -2195,6 +2243,8 @@ export function setupPlaneDefinition() {
     document.addEventListener('click', onDocumentClickForNodeSelection, true);
 
     setupMeshObjects();
+    setupCampyCagePanel();
+    setupClickCorners();
 
     var nameInput = document.getElementById('planeSkeletonName');
     if (nameInput) {
