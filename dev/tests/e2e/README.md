@@ -110,7 +110,9 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
   `<tmp>/luc3d-e2e-cache`; `LUC3D_E2E_CDN_CACHE=0` turns it off). A versioned
   URL is reused as is; the model's `resolve/main/…` files are reused only while
   their ETag is unchanged. A test's own `route()` still runs first, so tests
-  that cut the network (`image-check-offline.mjs`) still do.
+  that cut the network (`image-check-offline.mjs`) still do. Such a route lets a
+  request through with `route.fallback()`: `continue()` goes past the cache to
+  the live CDN, and the test then fails whenever the CDN does.
 - A test that cannot run here (no Brave, no network) prints a line starting
   with `SKIP` and exits 0.
 - `offline-server.mjs` is the one file that still starts a Python server:
