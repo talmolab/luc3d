@@ -21,6 +21,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { registerImportMap } from './node-resolve.mjs';
+import { outOfStepBesideSlps } from './frame-timing.mjs';
 import { installNodePlatform, setWorkerConsoleQuiet, DiskFile } from './node-platform.mjs';
 
 const HELP = `LUCID command line: Track All, then Triangulate All, then Temporal Smoothing, then save —
@@ -259,6 +260,9 @@ export async function main(argv) {
         if (missing.length) log('No predictions for camera(s) ' + missing.join(', ') + ' (kept in the calibration, as the app does)');
         // In calibration order, as the folder loader matches folders to cameras.
         const jobs = cameras.filter(c => byCam.has(c.name)).map(c => ({ camName: c.name, file: new DiskFile(byCam.get(c.name)) }));
+        // The app's warning when the recording's views do not match frame for frame.
+        const outOfStep = await outOfStepBesideSlps(jobs.map(j => j.file.path));
+        if (outOfStep) log('Warning: ' + outOfStep + ' (campy\'s alignment.json)');
         log('Reading ' + jobs.length + ' camera file(s)');
         const results = await Promise.all(jobs.map(j => parseSlpH5(j.file, null, { columnar: true })));
         // The skeleton the session shows, and what each camera does about it
