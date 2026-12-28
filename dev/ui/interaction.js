@@ -14,17 +14,17 @@
  * ES module. Exports `InteractionManager` and `isInteractiveClickTarget`.
  */
 
-import { Instance } from '../pose/pose-data.js?v=d7d1c7264e81';
-import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=d7d1c7264e81';
-import { shouldIgnoreShortcut } from './keyboard-target.js?v=d7d1c7264e81';
-import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=d7d1c7264e81';
-import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=d7d1c7264e81';
-import { findLabelHit } from './node-label-hits.js?v=d7d1c7264e81';
-import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=d7d1c7264e81';
-import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=d7d1c7264e81';
-import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=d7d1c7264e81';
-import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=d7d1c7264e81';
-import { isMarkDoneClick, markPoseDone, undoMarkPoseDone } from '../pose/pose-done.js?v=d7d1c7264e81';
+import { Instance } from '../pose/pose-data.js?v=1bf5259e8d3c';
+import { getOrComputeReprojectedInstance } from '../pose/triangulation.js?v=1bf5259e8d3c';
+import { shouldIgnoreShortcut } from './keyboard-target.js?v=1bf5259e8d3c';
+import { deleteTargetsFromStore, groupMemberTargets, unlinkedTarget } from './custom-delete-ops.js?v=1bf5259e8d3c';
+import { nodeTooltipText, setNodeTooltipTarget, hideNodeTooltip } from './node-tooltip.js?v=1bf5259e8d3c';
+import { findLabelHit } from './node-label-hits.js?v=1bf5259e8d3c';
+import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pick.js?v=1bf5259e8d3c';
+import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js?v=1bf5259e8d3c';
+import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js?v=1bf5259e8d3c';
+import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js?v=1bf5259e8d3c';
+import { isMarkDoneClick, markPoseDone, undoMarkPoseDone } from '../pose/pose-done.js?v=1bf5259e8d3c';
 
 // ============================================
 // Alt + wheel instance rotation

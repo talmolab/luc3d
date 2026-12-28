@@ -44,12 +44,12 @@ import {
     solveExample3d,
     solveFrame3d,
     EXAMPLE_MIN_CAMERAS,
-} from '../pose/threshold-examples.js?v=d7d1c7264e81';
-import { state } from './app-state.js?v=d7d1c7264e81';
-import { formatFrameNumber } from './frame-readout.js?v=d7d1c7264e81';
-import { desaturateColor, drawSkeleton, getGroupColor, symmetryEdgesFor } from './overlays.js?v=d7d1c7264e81';
-import { getVisibilitySettings } from './rendering.js?v=d7d1c7264e81';
-import { build3dView } from './threshold-examples-3d.js?v=d7d1c7264e81';
+} from '../pose/threshold-examples.js?v=1bf5259e8d3c';
+import { state } from './app-state.js?v=1bf5259e8d3c';
+import { formatFrameNumber } from './frame-readout.js?v=1bf5259e8d3c';
+import { desaturateColor, drawSkeleton, getGroupColor, symmetryEdgesFor } from './overlays.js?v=1bf5259e8d3c';
+import { getVisibilitySettings } from './rendering.js?v=1bf5259e8d3c';
+import { build3dView } from './threshold-examples-3d.js?v=1bf5259e8d3c';
 
 /** Small tiles shown, at most. */
 export const SMALL_TILES = 4;
