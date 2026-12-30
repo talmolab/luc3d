@@ -65,6 +65,7 @@ import { fileSystemAccessHint } from '../ui/browser-hints.js';
 import { readImagesFromSavedFile } from './slp-import.js';
 import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js';
 import { saveStartFolder } from '../loading/recording-folder.js';
+import { noteRecent } from '../loading/recent-projects.js';
 import { startKeeping, readyCopyWorker, isRoomError, notKeptNote, olderSavesRoomNote, releaseOpenVersion } from './older-saves.js';
 import { setPageDirty, setPageProject } from '../ui/page-title.js';
 
@@ -1357,6 +1358,7 @@ export async function quickSave(previousFile) {
         clearDirty();
         // The project is now the file it was saved to (Save As retitles the tab).
         if (state.slpFileHandle && state.slpFileHandle.name) setPageProject(state.slpFileHandle.name);
+        noteRecent({ how: 'file', handle: state.slpFileHandle, sessions: state.sessions.map(function (s) { return s.name; }) });
         var sizeMB = (bytesWritten / 1024 / 1024).toFixed(1);
         setStatus('Saved (' + sizeMB + ' MB)' + notes, notes ? 'warning' : 'success');
     } catch (err) {

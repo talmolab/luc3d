@@ -105,10 +105,11 @@ import {
 import { renderRecordingInfo } from '../ui/recording-info.js';
 import { readBlobArrayBuffer } from './cold-read-guard.js';
 import { projectFolderStart } from './folder-picker-start.js';
+import { noteRecent } from './recent-projects.js';
 
 // Status UI moved to import-export/save-load.js in Pass 3c-1.
 import {
-    setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad, noteProjectOrigin,
+    setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad, noteProjectOrigin, newProject,
 } from '../import-export/save-load.js';
 import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js';
 
@@ -1765,15 +1766,24 @@ export function multiSessionStatus(outcomes, outsideNote) {
     return { message: message, kind: kind };
 }
 
-export async function handleLoadMultiSession() {
+/**
+ * Load every session folder in a parent folder. They are added to an open project.
+ * @param {?FileSystemDirectoryHandle} [parentFolder] - the folder, when it is known (File ▸
+ *   Open Recent); else it is picked
+ * @param {{replaceProject?: boolean}} [opts] - `replaceProject`: close the open project
+ *   first, once nothing can be cancelled any more
+ */
+export async function handleLoadMultiSession(parentFolder, opts) {
     try {
-        setStatus('Pick parent folder containing session subfolders...', 'warning');
+        if (!parentFolder) setStatus('Pick parent folder containing session subfolders...', 'warning');
 
         // Use File System Access API to get directory handle
         // This lets us enumerate each session individually, avoiding
         // the browser dropping files when webkitdirectory returns too many
         var parentHandle;
-        if (window.showDirectoryPicker) {
+        if (parentFolder) {
+            parentHandle = parentFolder;
+        } else if (window.showDirectoryPicker) {
             if (!(await confirmFolderPick())) {
                 setStatus('No folder selected', 'warning');
                 return;
@@ -1861,6 +1871,7 @@ export async function handleLoadMultiSession() {
             setStatus('Load cancelled — no data files chosen', 'warning');
             return;
         }
+        if (opts && opts.replaceProject) newProject(true);
         // Starting a project: the tab takes the parent folder's name. Added to
         // an open project, the sessions keep that project's name. (After the
         // chooser, so a Cancel there changes nothing.)
@@ -1893,6 +1904,9 @@ export async function handleLoadMultiSession() {
         }
 
         hideLoading();
+        if (sessionOutcomes.some(function (o) { return o.outcome.ok; })) {
+            noteRecent({ how: 'multi-session', handle: parentHandle, sessions: sessionDirs.map(function (d) { return d.name; }) });
+        }
         // Each session's own status named its unreadable files and what it hid, but
         // only until the next session's replaced it; and a plain "Loaded N
         // sessions" hid a session that failed outright (#415).
@@ -2347,18 +2361,30 @@ export function handleEmptySession() {
     setStatus('Created empty session "' + sessionName + '"', 'success');
 }
 
-export async function handleLoadSessionFolderSingleSlp() {
+/**
+ * Load a session folder with one `.slp` at its root. The session is added to an open project.
+ * @param {?FileSystemDirectoryHandle} [folderHandle] - the folder, when it is known (File ▸
+ *   Open Recent); else it is picked
+ * @param {{replaceProject?: boolean}} [opts] - `replaceProject`: close the open project
+ *   first, once the folder's `.slp` has been read
+ */
+export async function handleLoadSessionFolderSingleSlp(folderHandle, opts) {
     try {
-        if (!(await confirmFolderPick())) {
-            setStatus('No folder selected', 'warning');
-            return;
+        if (folderHandle) {
+            showLoading('Scanning folder...');
+        } else {
+            if (!(await confirmFolderPick())) {
+                setStatus('No folder selected', 'warning');
+                return;
+            }
+            setStatus('Pick session folder...', 'warning');
         }
-        setStatus('Pick session folder...', 'warning');
         // With showDirectoryPicker the folder's handle comes too: Save opens there.
-        var picked = await pickRecordingFolder(pickFolder);
+        var picked = await pickRecordingFolder(pickFolder, folderHandle);
         var allFiles = picked.files;
         if (allFiles.length === 0) {
-            setStatus('No folder selected', 'warning');
+            hideLoading();
+            setStatus(folderHandle ? folderHandle.name + ' is empty' : 'No folder selected', 'warning');
             return;
         }
 
@@ -2432,7 +2458,8 @@ export async function handleLoadSessionFolderSingleSlp() {
         if (!campyRec && shouldUseLazySlp(slpFile)) {
             hideLoading();
             var lazyFolder = allFiles[0].webkitRelativePath ? allFiles[0].webkitRelativePath.split('/')[0] : '';
-            await handleLoadProjectSlpLazy(slpFile, { folderFiles: allFiles, projectName: lazyFolder });
+            var lazyOpened = await handleLoadProjectSlpLazy(slpFile, { folderFiles: allFiles, projectName: lazyFolder });
+            if (lazyOpened) noteRecent({ how: 'single-slp', handle: picked.dirHandle });
             return;
         }
         var campyVideoCam = new Map();
@@ -2487,6 +2514,7 @@ export async function handleLoadSessionFolderSingleSlp() {
             setStatus(acrossSkeletons, 'error');
             return;
         }
+        if (opts && opts.replaceProject) newProject(true);
 
         // Load calibration
         var cameras = [];
@@ -2927,6 +2955,7 @@ export async function handleLoadSessionFolderSingleSlp() {
         campyFinal = withOutOfStep(campyFinal.message, campyFinal.kind, session);
         campyFinal = withCompactNote(campyFinal.message, campyFinal.kind, session);
         setStatus(campyFinal.message, campyFinal.kind);
+        noteRecent({ how: 'single-slp', handle: picked.dirHandle });
         noteUnplayableVideos(codecFailures, videoFiles.length);
     } catch (err) {
         console.error('[single-slp] Error:', err);
@@ -3224,6 +3253,7 @@ export function createOpenProgress(fileName) {
  *   `projectName`: the tab's name for the project (that folder's), else the file's name.
  *   `fileHandle`: the `.slp`'s own handle, File ▸ Save's target from then on (none: Save
  *   asks where to write).
+ * @returns {Promise<boolean>} whether it is open; the status says why not
  */
 export async function handleLoadProjectSlpLazy(slpFile, opts) {
     try {
@@ -3294,12 +3324,13 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             // Let this read's columns go before the eager path reads the file.
             loader.close();
             loader = opened = null;
-            if (await handleLoadSlpFile(slpFile)) {
+            var openedInFull = await handleLoadSlpFile(slpFile);
+            if (openedInFull) {
                 var inFullNote = outsideFramesNote(keptOutsideCounts(state.sessions));
                 setStatus('Opened ' + slpFile.name + ' in full, not on demand: ' + eagerReason
                     + '. A file this large can run out of memory.' + (inFullNote ? ' ' + inFullNote : ''), 'warning');
             }
-            return;
+            return openedInFull;
         }
         var labels = opened.labels;
         var typedSession = opened.typedSession;
@@ -3552,6 +3583,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             plainStatus = withOutOfStep(plainStatus.message, plainStatus.kind, session);
             setStatus(plainStatus.message, plainStatus.kind);
         }
+        return true;
     } catch (err) {
         console.error('[load-project-lazy] Error:', err);
         hideLoading();
@@ -3559,7 +3591,7 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // A load that fails part way has already replaced the open project with part of
         // this one: Save must not write that over the file.
         if (opts && opts.fileHandle && state.slpFileHandle === opts.fileHandle) state.slpFileHandle = null;
-        if (isNewerSlpFormatError(err)) return false;
+        return false;
     }
 }
 
@@ -3833,8 +3865,11 @@ export function sessionDataFilePlan(key, folderName, matchedCameraDirs) {
  * @param {File[]} [preloadedFiles]
  * @param {boolean} [deferVideos]
  * @param {?FileSystemDirectoryHandle} [folderHandle] - the picked folder, which File ▸ Save
- *   opens in (picked here when not given)
- * @param {{declaredSkeleton?: Skeleton, dataFiles?: Object}} [opts] - `declaredSkeleton`:
+ *   opens in (picked here when not given). With no `preloadedFiles` its files are read from
+ *   it, without a picker (File ▸ Open Recent).
+ * @param {{declaredSkeleton?: Skeleton, dataFiles?: Object, replaceProject?: boolean}} [opts] -
+ *   `replaceProject`: close the open project first, once nothing can be cancelled any more
+ *   (else the session is added to it). `declaredSkeleton`:
  *   the skeleton this session must show, from a parent folder's `skeleton.json`; it wins
  *   over one in this folder. `dataFiles`: this session's entry of `resolveDataFiles`'
  *   answer (the multi-session loader settles every session up front).
@@ -3892,16 +3927,22 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         if (preloadedFiles) {
             allFiles = preloadedFiles;
         } else {
-            if (!(await confirmFolderPick())) {
-                return ended(false, 'No folder selected', 'warning', true);
+            var known = folderHandle || null;
+            if (known) {
+                showLoading('Scanning folder...');
+            } else {
+                if (!(await confirmFolderPick())) {
+                    return ended(false, 'No folder selected', 'warning', true);
+                }
+                setStatus('Pick session folder...', 'warning');
             }
-            setStatus('Pick session folder...', 'warning');
             // With showDirectoryPicker the folder's handle comes too: Save opens there.
-            var picked = await pickRecordingFolder(pickFolder);
+            var picked = await pickRecordingFolder(pickFolder, known);
             allFiles = picked.files;
             folderHandle = picked.dirHandle;
             if (allFiles.length === 0) {
-                return ended(false, 'No folder selected', 'warning', true);
+                hideLoading();
+                return ended(false, known ? known.name + ' is empty' : 'No folder selected', 'warning', true);
             }
         }
 
@@ -3945,6 +3986,10 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
                 return ended(false, 'Load cancelled — no data files chosen', 'warning', true);
             }
             dataFiles = resolvedAll[dfKey];
+        }
+        if (opts.replaceProject) {
+            newProject(true);
+            previousSession = null;   // closed: a load that fails now has none to put back
         }
         // A folder that starts a project names the tab; the multi-session
         // loader (preloadedFiles) names it after the parent folder instead.
@@ -4800,6 +4845,8 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
         campyStatus = withOutOfStep(campyStatus.message, campyStatus.kind, state.session);
         var done = ended(true, campyStatus.message, campyStatus.kind, false,
             { slpFailures: slpFailures, refusedNote: refusedNote || '' });
+        // The multi-session loader hands its files in, and lists the parent folder.
+        if (!preloadedFiles && state.session) noteRecent({ how: 'per-camera', handle: folderHandle });
         noteUnplayableVideos(videoFailures, nVideosToLoad);
         return done;
 

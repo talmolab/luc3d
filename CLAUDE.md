@@ -148,6 +148,14 @@ File ▸ Save keeps the file it replaces, whole, in the browser's private storag
 - **A save short of room gives up its own copy only,** never an older version: the full disk may be another one.
 Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
 
+## Open Recent (File ▸ Open Recent)
+
+The last 10 files and folders opened or saved, as handles in IndexedDB (`loading/recent-projects.js`, menu `ui/open-recent.js`): browser-local, never in the `.slp`. No file pickers (Firefox, Safari, Brave by default) or Chromium before 156: no list, and the menu says why.
+- **A new way to open or save a project calls `noteRecent`** once it is open or saved, never before: `openProjectFile` does it for a picked file, each folder loader for its folder, `quickSave` for the saved file. It never throws; don't make a load or save wait for it.
+- **A recent folder replaces the open project** (`{replaceProject: true}`), where the File menu's folder items add a session. The loader closes the old project only once nothing can be cancelled any more, and a new folder loader must do the same.
+- **Order in `openRecent`:** permission first (it needs the click), then whether the file is there, then the question about the open project. A missing file leaves the list only on a yes: its drive may be unplugged.
+Tests: `tests/test-recent-projects.mjs`, `tests/e2e/open-recent.mjs`.
+
 ## Suggestions panel (`suggestions_json`)
 
 The rail's Suggestions panel (`ui/suggestions-panel.js`, logic DOM-free in `pose/suggestions.js`) ports sleap-app's, grouped by camera view: each view is one video, the focused view (`interactionManager.lastInteractedView`) comes first, and Target is All videos in session / Current video (Replace swaps only the Target's views). Frames read 1-based; Prev / Next are `,` / `.` (sleap-app's Space is Play here).
@@ -178,7 +186,7 @@ Tests: `tests/test-outline-core.mjs`, `tests/test-outline-flags.mjs`, e2e `anima
 Python sleap-io 0.10 writes SLP format 3.0 by default (every table a group of columns). Both readers know 2.x only, and without a check read such a file as 0 frames with no error, under a success message. Rule and wording: `loading/slp-format-check.js`; the vendored copy is the `(luc3d newer-format)` patch.
 - **Both readers check.** A fallback must rethrow a refusal, not retry it on the other reader (`isNewerSlpFormatError`).
 - **A refused file changes nothing.** A loader that clears the open project before its read runs `checkSlpFileFormat` first, as `handleLoadProjectSlpLazy` does. Others read first and are fine.
-- **A file that did not open must not become the save target.** The menu hands the file's handle to the loader (`saveTargetHandle`, `ui/ui-wiring.js`), which adopts it as `state.slpFileHandle` only once it replaces the open project, so a refused or cancelled file never does; loaders also resolve `false` for it. Quick save writes straight to the handle.
+- **A file that did not open must not become the save target.** The menu hands the file's handle to the loader (`openProjectFile`, `ui/open-recent.js`), which adopts it as `state.slpFileHandle` only once it replaces the open project, so a refused or cancelled file never does; loaders also resolve `false` for it. Quick save writes straight to the handle.
 - Folders: a refused camera is a view and no data, on both routes, and the status gives the reason (`slpFailuresStatus`).
 - When the readers learn 3.0: raise the limit in both places and honor the `/metadata` `required_features` attribute, as Python does.
 Tests: `tests/test-slp-format-check.mjs`, e2e `slp-newer-format`.

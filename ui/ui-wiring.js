@@ -135,15 +135,7 @@ import { stepToSuggestedFrame } from './suggested-frame-nav.js';
 import { refreshOutlinePanel, flagOutlineUnderPointer } from './outline-flags-panel.js';
 import { toggleOutlineBrush } from './outline-brush.js';
 import { hideDragMagnifiers } from './drag-magnifier.js';
-
-/**
- * The handle File ▸ Save may write back to for a file opened with
- * `showOpenFilePicker`: an `.slp` only (Save writes `.slp` bytes, so never over
- * a `.json` or an analysis `.h5`), else null.
- */
-function saveTargetHandle(handle, file) {
-    return file && /\.slp$/i.test(file.name) ? handle : null;
-}
+import { openProjectFile, setupOpenRecent } from './open-recent.js';
 
 // ============================================
 // Rename Track / Identity modal
@@ -1616,22 +1608,17 @@ export function setupMenus() {
                     }]
                 });
                 if (handles.length === 0) { setStatus('No file selected', 'warning'); return; }
-                var file = await handles[0].getFile();
-                // The loader adopts the handle (File ▸ Save's target) only once it
-                // replaces the open project: a cancelled load keeps the old one.
-                // Awaited, so the embedded-images check below sees the new project.
-                await handleLoadProject(file, saveTargetHandle(handles[0], file));
+                await openProjectFile(handles[0], handleLoadProject);
             } catch (e) {
                 if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                 handleLoadProject();
             }
-            // Never a file with images no session holds: a save leaves them out, so it would
-            // destroy them. The next Save asks where to save instead.
-            if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;
         } else {
             handleLoadProject();
         }
     });
+
+    setupOpenRecent(closeMenus);
 
     document.getElementById('menuOlderSaves').addEventListener('click', function () {
         closeMenus();
@@ -1688,8 +1675,7 @@ export function setupMenus() {
                         }]
                     });
                     if (handles.length === 0) { setStatus('No file selected', 'warning'); return; }
-                    var file = await handles[0].getFile();
-                    await handleLoadSlpFile(file, saveTargetHandle(handles[0], file));   // awaited: see menuLoadProject
+                    await openProjectFile(handles[0], handleLoadSlpFile);
                 } catch (e) {
                     if (e.name === 'AbortError') { setStatus('Cancelled', 'warning'); return; }
                     // Fallback to input picker
@@ -1697,7 +1683,6 @@ export function setupMenus() {
                     if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }
                     handleLoadSlpFile(slpFiles[0]);
                 }
-                if (state.embeddedImagesLeftOut > 0) state.slpFileHandle = null;   // see menuLoadProject
             } else {
                 var slpFiles = await pickFiles({ accept: '.slp,.h5' });
                 if (slpFiles.length === 0) { setStatus('No file selected', 'warning'); return; }

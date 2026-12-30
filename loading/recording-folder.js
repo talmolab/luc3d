@@ -66,9 +66,12 @@ function useDirectoryPicker() {
  * `pickFolder` would) and its handle; otherwise `fallbackPick()`'s files and no
  * handle. A cancelled pick returns no files.
  * @param {() => Promise<File[]>} fallbackPick  the `<input webkitdirectory>` picker
+ * @param {?FileSystemDirectoryHandle} [known]  the folder itself, already picked in an
+ *   earlier visit (File ▸ Open Recent): read without a picker
  * @returns {Promise<{files: File[], dirHandle: ?FileSystemDirectoryHandle}>}
  */
-export async function pickRecordingFolder(fallbackPick) {
+export async function pickRecordingFolder(fallbackPick, known) {
+    if (known) return { files: await enumerateDirectoryHandle(known, known.name, null), dirHandle: known };
     if (!useDirectoryPicker()) return { files: await fallbackPick(), dirHandle: null };
     var dir;
     try {
