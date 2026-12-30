@@ -15,7 +15,8 @@
  *  4. A file that did not open is not on the list.
  *  5. A session folder: opened again after a reload, with the loader it was opened with though
  *     the wizard's setting has changed. It takes the open project's place; a No at the question,
- *     or a Cancel at the folder's own, leaves that project as it was.
+ *     or a Cancel at the folder's own, leaves that project as it was, and so does a folder (or a
+ *     multi-session one) whose camera folders are gone.
  *  6. A folder with one .slp, and a multi-session folder (its sessions are not listed one by one).
  *  7. The browser asks to let the page read the file, in the click. Refused: nothing changes.
  *  8. A file that is gone: said, and it leaves the list only on a yes. The open project stays.
@@ -237,6 +238,32 @@ try {
     const kept = await project();
     check(JSON.stringify(kept) === JSON.stringify(p) && kept.views === 2, 'cancelled at the folder\'s own question, the open project is still there', { p, kept });
     await page.evaluate(async () => { const r = await import('/loading/recent-projects.js'); await r.forgetRecent((await r.listRecent()).find((e) => e.name === 'choose').id); });
+    // A folder whose camera folders have been moved since: it can be listed, with nothing to load.
+    await page.evaluate(async () => {
+        const calib = await (await T.file('recA/calibration.toml')).getFile();
+        await T.file('bare/calibration.toml', calib);
+        await T.file('november/s1/calibration.toml', calib);
+        await T.file('november/s2/calibration.toml', calib);
+        const r = await import('/loading/recent-projects.js');
+        await r.noteRecent({ how: 'per-camera', handle: await T.dir('bare') });
+        await r.noteRecent({ how: 'multi-session', handle: await T.dir('november') });
+    });
+    const panes = () => page.locator('.video-cell').count();
+    const shown = await panes();
+    await pick('bare');
+    await page.getByText('Missing Camera Directories').waitFor();
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.waitForFunction(() => /No camera directories/.test(T.status()));
+    let still = { ...(await project()), panes: await panes() };
+    check(shown === 2 && JSON.stringify(still) === JSON.stringify({ ...p, panes: shown }), 'a folder whose camera folders are gone: said, and the open project is still there', { p, shown, still });
+    await pick('november');
+    await page.waitForFunction(() => /No camera directories found in the session folders of november/.test(T.status()));
+    still = { ...(await project()), panes: await panes() };
+    check(JSON.stringify(still) === JSON.stringify({ ...p, panes: shown }), 'and so with a multi-session folder', { p, shown, still });
+    await page.evaluate(async () => {
+        const r = await import('/loading/recent-projects.js');
+        for (const e of await r.listRecent()) if (e.name === 'bare' || e.name === 'november') await r.forgetRecent(e.id);
+    });
     if (process.env.SHOT) { await openMenu(); await page.screenshot({ path: path.join(process.env.SHOT, 'open-recent.png') }); await closeMenu(); }
 
     console.log('\n6. A folder with one .slp, and a multi-session folder');

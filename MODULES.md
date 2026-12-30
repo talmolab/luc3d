@@ -16286,7 +16286,8 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   handle instead of picking (`handleLoadMultiSession(parentFolder, opts)`,
   `handleLoadSessionFolderSingleSlp(folderHandle, opts)`, and the per-camera one with a
   handle and no files), and `opts.replaceProject`, which closes the open project
-  (`newProject(true)`) once nothing can be cancelled any more; without it they add to it.
+  (`newProject(true)`) once nothing can be cancelled any more and there is something to
+  load (a remembered folder's camera folders may be gone); without it they add to it.
   Each puts its folder on the list once it is open (`noteRecent`). `handleLoadProjectSlpLazy`
   resolves to whether the file is open.
 - Session-mode UI: `showSessionModeModal`, `showMissingFilesPopup`.

@@ -152,7 +152,7 @@ Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
 
 The last 10 files and folders opened or saved, as handles in IndexedDB (`loading/recent-projects.js`, menu `ui/open-recent.js`): browser-local, never in the `.slp`. No file pickers (Firefox, Safari, Brave by default) or Chromium before 156: no list, and the menu says why.
 - **A new way to open or save a project calls `noteRecent`** once it is open or saved, never before: `openProjectFile` does it for a picked file, each folder loader for its folder, `quickSave` for the saved file. It never throws; don't make a load or save wait for it.
-- **A recent folder replaces the open project** (`{replaceProject: true}`), where the File menu's folder items add a session. The loader closes the old project only once nothing can be cancelled any more, and a new folder loader must do the same.
+- **A recent folder replaces the open project** (`{replaceProject: true}`), where the File menu's folder items add a session. The loader closes the old project only once nothing can be cancelled any more and it has seen something to load (a remembered folder's camera folders may be gone), and a new folder loader must do the same.
 - **Order in `openRecent`:** permission first (it needs the click), then whether the file is there, then the question about the open project. A missing file leaves the list only on a yes: its drive may be unplugged.
 Tests: `tests/test-recent-projects.mjs`, `tests/e2e/open-recent.mjs`.
 

@@ -1771,7 +1771,7 @@ export function multiSessionStatus(outcomes, outsideNote) {
  * @param {?FileSystemDirectoryHandle} [parentFolder] - the folder, when it is known (File ▸
  *   Open Recent); else it is picked
  * @param {{replaceProject?: boolean}} [opts] - `replaceProject`: close the open project
- *   first, once nothing can be cancelled any more
+ *   first, once nothing can be cancelled any more and a session has cameras to show
  */
 export async function handleLoadMultiSession(parentFolder, opts) {
     try {
@@ -1871,7 +1871,15 @@ export async function handleLoadMultiSession(parentFolder, opts) {
             setStatus('Load cancelled — no data files chosen', 'warning');
             return;
         }
-        if (opts && opts.replaceProject) newProject(true);
+        if (opts && opts.replaceProject) {
+            // A remembered folder's camera folders may have been moved since.
+            if (!dataFilePlans.some(function (p) { return p.cameras.length > 0; })) {
+                hideLoading();
+                setStatus('No camera directories found in the session folders of ' + parentHandle.name, 'error');
+                return;
+            }
+            newProject(true);
+        }
         // Starting a project: the tab takes the parent folder's name. Added to
         // an open project, the sessions keep that project's name. (After the
         // chooser, so a Cancel there changes nothing.)
@@ -3868,8 +3876,8 @@ export function sessionDataFilePlan(key, folderName, matchedCameraDirs) {
  *   opens in (picked here when not given). With no `preloadedFiles` its files are read from
  *   it, without a picker (File ▸ Open Recent).
  * @param {{declaredSkeleton?: Skeleton, dataFiles?: Object, replaceProject?: boolean}} [opts] -
- *   `replaceProject`: close the open project first, once nothing can be cancelled any more
- *   (else the session is added to it). `declaredSkeleton`:
+ *   `replaceProject`: close the open project first, once nothing can be cancelled any more and
+ *   the folder has cameras to show (else the session is added to it). `declaredSkeleton`:
  *   the skeleton this session must show, from a parent folder's `skeleton.json`; it wins
  *   over one in this folder. `dataFiles`: this session's entry of `resolveDataFiles`'
  *   answer (the multi-session loader settles every session up front).
@@ -3987,10 +3995,6 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             }
             dataFiles = resolvedAll[dfKey];
         }
-        if (opts.replaceProject) {
-            newProject(true);
-            previousSession = null;   // closed: a load that fails now has none to put back
-        }
         // A folder that starts a project names the tab; the multi-session
         // loader (preloadedFiles) names it after the parent folder instead.
         if (!preloadedFiles && !previousSession && state.sessions.length === 0 && folderName) {
@@ -4070,6 +4074,12 @@ export async function handleLoadSessionFolderPerCamera(preloadedFiles, deferVide
             hideLoading();
             restorePreviousSession();
             return ended(false, 'No camera directories with videos found in folder', 'error');
+        }
+        // Only now, with cameras to show: a remembered folder's may have been moved since.
+        if (opts.replaceProject) {
+            newProject(true);
+            previousSession = null;   // closed: a load that fails from here has none to put back
+            if (folderName) setPageProject(folderName);
         }
 
         // Views in campy's camera order (session.json), not the calibration's
