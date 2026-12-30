@@ -3006,17 +3006,22 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
             .concat(candidates.filter(function (f) { return !campyOwn.has(f); }));
     }
 
-    // A picked folder can hold several videos of one camera: `assignFolderVideos`
-    // says which is its own, and those go first, so the first-wins pick below
-    // takes them in any listing order. What would mix recorded videos with
-    // campy-match's copies of them is not a candidate at all.
+    // A picked folder holds more than one video for a camera, and other cameras'
+    // under the same name (campy's are all 0.mp4): `assignFolderVideos` says which
+    // video is each camera's, in any listing order, and no other one is loaded.
     var placedCam = new Map();
+    var unmatched = 0;
     session.videoKindNote = '';
     if (isFolderPick(candidates) && candidates.length > 1) {
         var placed = assignFolderVideos(candidates, camNames, refPathByCam);
+        if (placed.unused.length) {
+            console.log('[lazy-reopen] folder videos not loaded: ' +
+                placed.unused.map(function (f) { return f.webkitRelativePath || f.name; }).join(', '));
+        }
         placedCam = placed.cameraOf;
+        unmatched = placed.unused.length;
         session.videoKindNote = placed.note;
-        candidates = placed.assigned.concat(placed.unused.filter(function (f) { return placed.otherKind.indexOf(f) < 0; }));
+        candidates = placed.assigned;
     }
     var camOf = function (f) { return placedCam.get(f) || matchVideoToCamera(f, camNames, refBaseByCam); };
 
@@ -3032,7 +3037,6 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
     }
 
     var toLoad = [];
-    var unmatched = 0;
     for (var pfi = 0; pfi < candidates.length; pfi++) {
         var pFile = candidates[pfi];
         var pStem = pFile.name.replace(/\.[^.]+$/, '');

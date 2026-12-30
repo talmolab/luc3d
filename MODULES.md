@@ -15917,7 +15917,7 @@ this decision is pure and worth pinning in Node.
   as the group key above — matching twice with two rules is how a video gets
   dropped for one camera and bound to another.
 - `assignFolderVideos(files, cameraNames, refPathByCam)` →
-  `{cameraOf, assigned, unused, otherKind, note}` — one video per camera from a picked FOLDER,
+  `{cameraOf, assigned, unused, note}` — one video per camera from a picked FOLDER,
   which can hold cameras the project does not name and videos that all share a
   name (campy's `<camera>/0.mp4`). Signals, strongest first: folder = camera
   name; folder + name = the referenced path's; stem = camera name; the
@@ -15933,7 +15933,7 @@ this decision is pure and worth pinning in Node.
   the copies when every video path the project stores is a copy's (its labels count
   their frames; a `<camera>.mp4`, what a save makes up for a camera with no video,
   does not count); the other kind only when the first places no video at all.
-  `otherKind` lists what that leaves out. `note` is for the load's status: a camera
+  `note` is for the load's status: a camera
   whose only video is of the other kind (it gets none), or a project whose labels
   were made on the kind not loaded. '' otherwise.
 - `cameraNameScore(text, cam)` / `bestCameraName(text, cameraNames)` — a camera
@@ -16496,10 +16496,10 @@ directly from `loader.nFrames` (`timeline.setData` alone would clamp to 1). Then
 `attachVideosForLazyReopen(session, loader, pickedFilesOverride)` prompts
 (`forceVideoSelectionWithFolder` with `allowSkip`; a project `.slp` references
 videos by path only), matches each video to a camera (a picked folder's by
-`assignFolderVideos`, as Load SLP does, those it places first, its `note` on
-`session.videoKindNote` for the final status, in memory only; the rest by
-parent-directory name, camera-name-in-stem, or the referenced filename from
-`loader.videos`), opens
+`assignFolderVideos` alone, as Load SLP does, its `note` on
+`session.videoKindNote` for the final status, in memory only; videos picked one
+by one, and a folder's only video, by parent-directory name, camera-name-in-stem,
+or the referenced filename from `loader.videos`), opens
 decoders in parallel, creates views/panes, rebuilds the video controller and
 refines the frame counter via `updateTotalFrames`. Skippable — the session then
 stays video-less and File → Load Videos still works. `pickedFilesOverride`

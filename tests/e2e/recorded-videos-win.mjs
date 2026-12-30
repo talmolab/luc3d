@@ -22,7 +22,8 @@
  *  2. The same two with matched/ itself picked: the copies, and a word that the
  *     project was made on the others.
  *  3. A project made on the copies, the recording's folder picked: the copies.
- *  4. Camera2's recorded video is gone: no view for it, and the status says why.
+ *  4. A camera's recorded video is gone: no view for it, neither its copy nor
+ *     another camera's 0.mp4, and the status says why.
  *  5. Two sessions at once, Select Parent Directory: a `.slp`, and a project
  *     `.json` (which took every video in the folder, and of several with one
  *     name only the first).
@@ -182,14 +183,19 @@ try {
         check(!/matched|out of step/.test(r.status), `${load}, ${order}: nothing to warn of`, r.status);
     }
 
-    console.log('\n4. Camera2\'s recorded video is gone, its copy is there');
-    const part = path.join(tmp, 'part', 'rec');
-    fs.cpSync(rec, part, { recursive: true });
-    fs.rmSync(path.join(part, 'Camera2', '0.mp4'));
-    for (const load of TWO) for (const order of ORDERS.slice(0, 2)) {
-        const r = await open(load, onOwn, part, order);
-        check(r.first === own('rec').split(', ').slice(0, 2).join(', ') && r.views === 2, `${load}, ${order}: the two recorded videos, and no copy beside them`, r.first);
-        check(/no video for Camera2: the folder has only a matched copy/.test(r.status) && /warning/.test(r.dot), `${load}, ${order}: the status names Camera2`, [r.status, r.dot]);
+    // Beside another camera's 0.mp4, whose name is that of the video the project names for every camera.
+    for (const gone of ['Camera2', 'Camera0']) {
+        console.log(`\n4. ${gone}'s recorded video is gone, its copy is there, and so is a camera the project doesn't have`);
+        const part = path.join(tmp, 'without ' + gone, 'rec');
+        fs.cpSync(rec, part, { recursive: true });
+        fs.renameSync(path.join(part, gone), path.join(part, 'Side'));
+        for (const load of TWO) for (const order of ORDERS.slice(0, 2)) {
+            const r = await open(load, onOwn, part, order);
+            check(r.first === own('rec').split(', ').filter((v) => !v.startsWith(gone)).join(', ') && r.views === 2,
+                `${load}, ${order}: the two other cameras' recorded videos, and nothing else`, r.first);
+            check(new RegExp(`no video for ${gone}: the folder has only a matched copy`).test(r.status) && /warning/.test(r.dot),
+                `${load}, ${order}: the status names ${gone}`, [r.status, r.dot]);
+        }
     }
 
     console.log('\n5. Two sessions, Select Parent Directory');
