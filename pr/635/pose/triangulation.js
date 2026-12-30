@@ -11,30 +11,30 @@ import {
     mat3x3Multiply, Camera, FrameGroup, Instance, UnlinkedInstance, InstanceGroup,
     makePoints3d, points3dNodeCount, hasPoint3d, getPoint3d, readPoint3d, setPoint3d,
     clearPoint3d, someValidPoint3d, countPoints3d,
-} from './pose-data.js?v=fc11f41e79b5';
+} from './pose-data.js?v=c202285f9b1c';
 // The Jacobi eigensolver and the least-squares plane fit live in
 // `pose/plane-fit.js`, so `pose/plane-data.js` can reach the fit without
 // importing this module — and the whole UI with it. `fitPlaneToPoints3d` is
 // re-exported unchanged, because every existing caller and test reads it here.
-import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=fc11f41e79b5';
+import { jacobiEigen, fitPlaneToPoints3d } from './plane-fit.js?v=c202285f9b1c';
 export { fitPlaneToPoints3d };
-import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=fc11f41e79b5';
+import { state, timeline, viewport3d, interactionManager } from '../ui/app-state.js?v=c202285f9b1c';
 // Pass 3i-2: triangulation orchestration moved out of app.js
-import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=fc11f41e79b5';
-import { updateTriangulationBadge } from '../ui/info-panel.js?v=fc11f41e79b5';
-import { getDefaultTriangulationMethod } from '../ui/settings.js?v=fc11f41e79b5';
-import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=fc11f41e79b5';
-import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=fc11f41e79b5';
-import { createGroupSolver } from './triangulation-pool.js?v=fc11f41e79b5';
-import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=fc11f41e79b5';
-import { cameraSkeletonFit, chooseFolderSkeleton } from '../loading/folder-skeleton.js?v=fc11f41e79b5';
+import { setReprojErrorVisible, showReprojectionsOnly, REPROJ_ONLY_NOTE, drawAllOverlays } from '../ui/rendering.js?v=c202285f9b1c';
+import { updateTriangulationBadge } from '../ui/info-panel.js?v=c202285f9b1c';
+import { getDefaultTriangulationMethod } from '../ui/settings.js?v=c202285f9b1c';
+import { markDirty, setStatus, showLoading, hideLoading } from '../import-export/save-load.js?v=c202285f9b1c';
+import { showLoadingProgress, createProgressPacer, yieldToPaint, setLoadingCpu } from '../ui/loading-overlay.js?v=c202285f9b1c';
+import { createGroupSolver } from './triangulation-pool.js?v=c202285f9b1c';
+import { unionTrackNames, remapTrackIdx, isIdentityRemap } from '../loading/track-union.js?v=c202285f9b1c';
+import { cameraSkeletonFit, chooseFolderSkeleton } from '../loading/folder-skeleton.js?v=c202285f9b1c';
 import { evictLazyFrameGroups, holdLazyResidency, releaseLazyResidency, releaseFrameMembers2d,
-         dropDerivedReprojections, lazyRowInstance, adoptMemberRow, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=fc11f41e79b5';
+         dropDerivedReprojections, lazyRowInstance, adoptMemberRow, LAZY_RESIDENT_CAP, LAZY_KEEP_BEHIND } from './lazy-residency.js?v=c202285f9b1c';
 // Pass 3i-3: update3DViewport moved to pose/initialization.js.
-import { update3DViewport } from './initialization.js?v=fc11f41e79b5';
-import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=fc11f41e79b5';
+import { update3DViewport } from './initialization.js?v=c202285f9b1c';
+import { noteTriangulateRun, noteTriangulateRunMarked, markTriangulatedGroups, carryTriangulateMark } from './run-state.js?v=c202285f9b1c';
 import { skeletonCheckForRun, invalidateSkeletonCheck, groupNeedsSkeletonCheck, framesNeedingSkeletonCheck }
-    from './skeleton-check-run.js?v=fc11f41e79b5';
+    from './skeleton-check-run.js?v=c202285f9b1c';
 // The pure math (DLT, refinement, reprojection, triangulateAndReproject) lives
 // in ./triangulation-core.js so a worker can load it; re-exported below so every
 // existing import of these names from this module keeps working.
@@ -53,7 +53,7 @@ import {
     hungarianAlgorithm, cameraCenter, backProjectToRay, backProjectToRays,
     pointToRayDistance, pointsToRayDistances,
     computeFundamentalMatrix, epipolarError, epipolarErrorMatrix,
-} from './triangulation-core.js?v=fc11f41e79b5';
+} from './triangulation-core.js?v=c202285f9b1c';
 export {
     triangulatePointDLT, triangulatePoints, clearPointsBehindEveryView, BA_ROBUST_SCALE_PX,
     triangulatePointBA, triangulatePointsBA,
@@ -74,7 +74,7 @@ import {
     triangulateGroupStep as _triangulateGroupStep, prepareGroupStep as _prepareGroupStep,
     applyGroupStep as _applyGroupStep, framesToTriangulate, dropGroupsDerivedReprojections,
     triangulateFramesEager, findEquivalentPriorGroup, adoptPrior3d, sweepResidentFrames,
-} from './triangulate-all-core.js?v=fc11f41e79b5';
+} from './triangulate-all-core.js?v=c202285f9b1c';
 export { triangulationSettingsKey, ensureGroupsFromIdentities, findEquivalentPriorGroup, adoptPrior3d };
 
 /**

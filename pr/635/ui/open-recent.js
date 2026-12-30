@@ -7,14 +7,14 @@
  * once the file or folder has been found, so a drive that is not connected costs nothing.
  */
 
-import { state } from './app-state.js?v=fc11f41e79b5';
-import { ensureNo3dImportBlockingLoad, handleLoadProject, setStatus } from '../import-export/save-load.js?v=fc11f41e79b5';
+import { state } from './app-state.js?v=c202285f9b1c';
+import { ensureNo3dImportBlockingLoad, handleLoadProject, setStatus } from '../import-export/save-load.js?v=c202285f9b1c';
 import {
     handleLoadMultiSession, handleLoadSessionFolderPerCamera, handleLoadSessionFolderSingleSlp,
-} from '../loading/session-loader.js?v=fc11f41e79b5';
+} from '../loading/session-loader.js?v=c202285f9b1c';
 import {
     clearRecent, forgetRecent, listRecent, noteRecent, recentRows, whyNoRecents,
-} from '../loading/recent-projects.js?v=fc11f41e79b5';
+} from '../loading/recent-projects.js?v=c202285f9b1c';
 
 /**
  * The handle File ▸ Save may write back to for a file opened with
