@@ -228,9 +228,8 @@ function madeOnCopies(cams, refPathByCam) {
  * @param {Map<string,string>} [refPathByCam] camera name -> the video path the
  *   project references for it (as written; '' or '.' = none)
  * @returns {{cameraOf: Map<File,string>, assigned: File[], unused: File[],
- *   otherKind: File[], note: string}} `assigned` in camera order, `unused` in
- *   the order given, `otherKind` the unused ones that would mix the two kinds,
- *   `note` what the load's status must say about that ('' for nothing).
+ *   note: string}} `assigned` in camera order, `unused` in the order given,
+ *   `note` what the load's status must say about the two kinds ('' for nothing).
  */
 export function assignFolderVideos(files, cameraNames, refPathByCam) {
     var list = files ? Array.prototype.slice.call(files) : [];
@@ -259,7 +258,6 @@ export function assignFolderVideos(files, cameraNames, refPathByCam) {
         cameraOf: taken.cameraOf,
         assigned: taken.assigned,
         unused: list.filter(function (f) { return !taken.cameraOf.has(f); }),
-        otherKind: other.files,
         note: note.join('; '),
     };
 }

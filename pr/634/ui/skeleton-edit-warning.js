@@ -57,10 +57,10 @@
 // `ui/calibration-notice.js` shares them: it is the same kind of dialog — a
 // stack of titled blocks whose height depends on the project.
 
-import { state } from './app-state.js?v=0afe25b85e5e';
+import { state } from './app-state.js?v=2317344d6230';
 import {
     splitSessionsBySkeleton, countSkeletonEditImpact, skeletonEditNeedsConfirmation,
-} from '../pose/skeleton-edit-impact.js?v=0afe25b85e5e';
+} from '../pose/skeleton-edit-impact.js?v=2317344d6230';
 
 /** `1,234` rather than `1234`, because these numbers get large. */
 function n(v) {
