@@ -74,7 +74,7 @@ import { parseCampyCage, adoptProvenanceCage, provenanceCageNote, moveCageWithCa
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
-    isVideoFileName, bestCameraName,
+    isVideoFileName, bestCameraName, assignFolderVideos, isFolderPick,
 } from './video-file-pick.js';
 
 import {
@@ -2959,9 +2959,11 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
     // Referenced video basenames from the reopened file — shown in the prompt
     // and used as a filename-matching fallback.
     var refBaseByCam = new Map();
+    var refPathByCam = new Map();
     for (var rci = 0; rci < camNames.length; rci++) {
         var lv = loader.videos && loader.videos.get(camNames[rci]);
         if (lv && lv.filename) {
+            refPathByCam.set(camNames[rci], String(lv.filename));
             refBaseByCam.set(camNames[rci],
                 String(lv.filename).replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase());
         }
@@ -2993,20 +2995,7 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
         candidates.push(cFile);
     }
 
-    // De-prioritize a `-calibration` stem WITHIN its camera, so a plainly-named
-    // sibling wins the first-wins pick below whatever the enumeration order is,
-    // while a camera whose only candidate is calibration-named still loads it
-    // (#199).
-    var _lrPref = preferNonCalibrationVideos(candidates, function (f) {
-        return matchVideoToCamera(f, camNames, refBaseByCam);
-    });
-    if (_lrPref.dropped.length) {
-        console.log('[lazy-reopen] preferring plainly-named videos over calibration-named ' +
-            _lrPref.dropped.map(function (f) { return '"' + f.name + '"'; }).join(', '));
-        candidates = _lrPref.kept;
-    }
-
-    // campy's own video for each camera wins the first-wins pick below.
+    // campy's own video for each camera wins the picks below.
     if (campyRec) {
         var campyOwn = new Set();
         campyRec.cameras.forEach(function (c) {
@@ -3017,13 +3006,38 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
             .concat(candidates.filter(function (f) { return !campyOwn.has(f); }));
     }
 
+    // A picked folder can hold several videos of one camera: `assignFolderVideos`
+    // says which is its own, and those go first, so the first-wins pick below
+    // takes them in any listing order. What would mix recorded videos with
+    // campy-match's copies of them is not a candidate at all.
+    var placedCam = new Map();
+    session.videoKindNote = '';
+    if (isFolderPick(candidates) && candidates.length > 1) {
+        var placed = assignFolderVideos(candidates, camNames, refPathByCam);
+        placedCam = placed.cameraOf;
+        session.videoKindNote = placed.note;
+        candidates = placed.assigned.concat(placed.unused.filter(function (f) { return placed.otherKind.indexOf(f) < 0; }));
+    }
+    var camOf = function (f) { return placedCam.get(f) || matchVideoToCamera(f, camNames, refBaseByCam); };
+
+    // De-prioritize a `-calibration` stem WITHIN its camera, so a plainly-named
+    // sibling wins the first-wins pick below whatever the enumeration order is,
+    // while a camera whose only candidate is calibration-named still loads it
+    // (#199).
+    var _lrPref = preferNonCalibrationVideos(candidates, camOf);
+    if (_lrPref.dropped.length) {
+        console.log('[lazy-reopen] preferring plainly-named videos over calibration-named ' +
+            _lrPref.dropped.map(function (f) { return '"' + f.name + '"'; }).join(', '));
+        candidates = _lrPref.kept;
+    }
+
     var toLoad = [];
     var unmatched = 0;
     for (var pfi = 0; pfi < candidates.length; pfi++) {
         var pFile = candidates[pfi];
         var pStem = pFile.name.replace(/\.[^.]+$/, '');
         var pRel = pFile.webkitRelativePath || pFile.name;
-        var assignedCam = matchVideoToCamera(pFile, camNames, refBaseByCam);
+        var assignedCam = camOf(pFile);
         if (!assignedCam) { unmatched++; continue; }
         if (toLoad.some(function (e) { return e.assignedCam === assignedCam; })) continue;
         toLoad.push({ file: pFile, stem: pStem, rel: pRel, assignedCam: assignedCam });
@@ -3529,6 +3543,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
         var lazyCageNote = provenanceCageNote(session);
         if (lazyCageNote) lazyOutsideNote = lazyOutsideNote ? lazyOutsideNote + '; ' + lazyCageNote : lazyCageNote;
+        // Recorded videos and campy-match's copies are not mixed (loading/video-file-pick.js).
+        var lazyKindNote = session.videoKindNote || '';
+        if (lazyKindNote) lazyOutsideNote = lazyOutsideNote ? lazyOutsideNote + '; ' + lazyKindNote : lazyKindNote;
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')
@@ -3548,7 +3565,8 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             var plainStatus = withCampyWarnings('Opened ' + slpFile.name + ' — '
                 + session.cameras.length + (session.cameras.length === 1 ? ' video, ' : ' videos, ')
                 + loader.nFrames.toLocaleString('en-US') + (loader.nFrames === 1 ? ' frame' : ' frames')
-                + (videosAttached ? '' : '. File → Load Videos to show images.'), 'success', session.campyRecording);
+                + (videosAttached ? '' : '. File → Load Videos to show images.')
+                + (lazyKindNote ? ' — ' + lazyKindNote : ''), lazyKindNote ? 'warning' : 'success', session.campyRecording);
             plainStatus = withOutOfStep(plainStatus.message, plainStatus.kind, session);
             setStatus(plainStatus.message, plainStatus.kind);
         }

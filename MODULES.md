@@ -15917,14 +15917,25 @@ this decision is pure and worth pinning in Node.
   as the group key above — matching twice with two rules is how a video gets
   dropped for one camera and bound to another.
 - `assignFolderVideos(files, cameraNames, refPathByCam)` →
-  `{cameraOf, assigned, unused}` — one video per camera from a picked FOLDER,
+  `{cameraOf, assigned, unused, otherKind, note}` — one video per camera from a picked FOLDER,
   which can hold cameras the project does not name and videos that all share a
   name (campy's `<camera>/0.mp4`). Signals, strongest first: folder = camera
   name; folder + name = the referenced path's; stem = camera name; the
   referenced file name when only one picked video has it; camera name in the
   stem (stronger `cameraNameScore` first); the referenced stem in only one
-  video's stem. A `-calibration` stem
-  loses a tie. A video with no signal is `unused` — never bound by elimination.
+  video's stem. A `-calibration` stem loses a tie, then the video farther from
+  the picked root, then the one listed later (the browser's order is the file
+  system's). A video with no signal is `unused` — never bound by elimination.
+  **Recorded videos and campy-match's copies are never mixed.** campy-match writes
+  `<recording>/matched/<camera>/0.matched.mp4`, without the triggers some camera
+  missed, so frame N of a copy is another moment than frame N of the recorded
+  video. A copy is known by its `.matched` name. The recorded videos are taken, or
+  the copies when every video path the project stores is a copy's (its labels count
+  their frames; a `<camera>.mp4`, what a save makes up for a camera with no video,
+  does not count); the other kind only when the first places no video at all.
+  `otherKind` lists what that leaves out. `note` is for the load's status: a camera
+  whose only video is of the other kind (it gets none), or a project whose labels
+  were made on the kind not loaded. '' otherwise.
 - `cameraNameScore(text, cam)` / `bestCameraName(text, cameraNames)` — a camera
   name in a stem: exact, then a whole word, then touching a letter or digit, then
   inside a word, then the longer name, so `backL-1.mp4` is camera backL's, not
@@ -15941,9 +15952,12 @@ one camera's plain video suppress another camera's only video.
 
 **Imported by.** `loading/session-loader.js` (the per-camera folder loader, the
 single-SLP folder loader, `attachVideosForLazyReopen`, and
-`sessionFolderVideos`), `import-export/slp-import.js`.
+`sessionFolderVideos`), `import-export/slp-import.js`, `import-export/save-load.js`
+(a multi-session project `.json`).
 
-**Tests.** `tests/test-video-file-pick.mjs`,
+**Tests.** `tests/test-video-file-pick.mjs`, `tests/e2e/recorded-videos-win.mjs`
+(every load that takes a recording's folder, with campy-match's real output:
+`tests/fixtures/campy-matched/`),
 `tests/e2e/calibration-named-videos-load.mjs` (both real loaders),
 `tests/e2e/load-slp-session-folder.mjs` (`assignFolderVideos` in both Load SLP
 paths).
@@ -16481,8 +16495,11 @@ would reset to 0, so `#totalFrames` and `timeline.setTotalFrames` are written
 directly from `loader.nFrames` (`timeline.setData` alone would clamp to 1). Then
 `attachVideosForLazyReopen(session, loader, pickedFilesOverride)` prompts
 (`forceVideoSelectionWithFolder` with `allowSkip`; a project `.slp` references
-videos by path only), matches each video to a camera (parent-directory name,
-camera-name-in-stem, or the referenced filename from `loader.videos`), opens
+videos by path only), matches each video to a camera (a picked folder's by
+`assignFolderVideos`, as Load SLP does, those it places first, its `note` on
+`session.videoKindNote` for the final status, in memory only; the rest by
+parent-directory name, camera-name-in-stem, or the referenced filename from
+`loader.videos`), opens
 decoders in parallel, creates views/panes, rebuilds the video controller and
 refines the frame counter via `updateTotalFrames`. Skippable — the session then
 stays video-less and File → Load Videos still works. `pickedFilesOverride`
@@ -19968,7 +19985,8 @@ a file when images in the opened file are in no session (`imagesLeftOutNote`).
   WITHOUT video (Continue Without Video / `Esc` on `forceVideoSelection`) has no
   decoder to size it, so `state.totalFrames` comes from the last labeled frame
   (`adoptLabeledFrameCount`), the view opens on the first, and the status line
-  says to attach videos via File ▸ Load Videos.
+  says to attach videos via File ▸ Load Videos. A multi-session `.json`'s picked
+  folders go through `assignFolderVideos`, one video per camera.
 - `buildSlpBytes` (internal) assembles the multi-session SLP. **First, every
   UNCALIBRATED session gets a placeholder camera for each view, video and 2D
   camera key that has none** (`ensurePlaceholderCameras`, with
