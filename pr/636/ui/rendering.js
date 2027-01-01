@@ -6,40 +6,40 @@
 // - updateFrameCounters: status-bar frame counters (labeled / triangulated / instances),
 //   whole-project on a lazy project too (counting logic in ui/frame-counters.js).
 
-import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=8725f9451d1c';
-import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=8725f9451d1c';
-import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=8725f9451d1c';
+import { state, interactionManager, timeline, isViewDocked, videoController } from './app-state.js?v=18fef7943b79';
+import { planOverlayWindow, overlayPlanCovers } from './overlay-window.js?v=18fef7943b79';
+import { points3dNodeCount, isPoints3dFromFile, isPoints3dSmoothed } from '../pose/pose-data.js?v=18fef7943b79';
 import {
     ensureLazyFrameData, ensureLazyTrailWindow, getInstanceGroupsForFrame,
     triangulateAndReproject, reprojectStoredPoints3d, storeReprojectedInstances,
-} from '../pose/triangulation.js?v=8725f9451d1c';
-import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=8725f9451d1c';
-import { drawFrameOverlays } from './overlays.js?v=8725f9451d1c';
-import { syncViewLegends } from './view-legend.js?v=8725f9451d1c';
-import { isCameraTracked, getTrackingThreshold } from './settings.js?v=8725f9451d1c';
+} from '../pose/triangulation.js?v=18fef7943b79';
+import { dropDerivedReprojections } from '../pose/lazy-residency.js?v=18fef7943b79';
+import { drawFrameOverlays } from './overlays.js?v=18fef7943b79';
+import { syncViewLegends } from './view-legend.js?v=18fef7943b79';
+import { isCameraTracked, getTrackingThreshold } from './settings.js?v=18fef7943b79';
 // Plane placements draw on the same overlay canvas, so they must run AFTER
 // drawFrameOverlays (which opens with a clearRect). Circular import — safe
 // because the call site is inside drawAllOverlays' body.
-import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=8725f9451d1c';
-import { drawAnimalOutlines } from './animal-outlines.js?v=8725f9451d1c';
+import { drawPlaneOverlays, applyPlaneModeToolbarLock } from './plane-definition.js?v=18fef7943b79';
+import { drawAnimalOutlines } from './animal-outlines.js?v=18fef7943b79';
 // The toolbar's Animals field shows the ACTIVE session's count. Circular
 // (it reaches pose/tracker.js, which imports this module) — safe for the same
 // reason: the call site is inside drawAllOverlays' body.
-import { syncAnimalCountField } from './animal-count-field.js?v=8725f9451d1c';
-import { syncTailMarkField } from './tail-mark-field.js?v=8725f9451d1c';
-import { syncNodeTooltipFrame } from './node-tooltip.js?v=8725f9451d1c';
-import { syncDragMagnifierFrame } from './drag-magnifier.js?v=8725f9451d1c';
-import { syncSmoothingButton } from './smoothing-button.js?v=8725f9451d1c';
-import { syncRunButtons } from './run-buttons.js?v=8725f9451d1c';
+import { syncAnimalCountField } from './animal-count-field.js?v=18fef7943b79';
+import { syncTailMarkField } from './tail-mark-field.js?v=18fef7943b79';
+import { syncNodeTooltipFrame } from './node-tooltip.js?v=18fef7943b79';
+import { syncDragMagnifierFrame } from './drag-magnifier.js?v=18fef7943b79';
+import { syncSmoothingButton } from './smoothing-button.js?v=18fef7943b79';
+import { syncRunButtons } from './run-buttons.js?v=18fef7943b79';
 
 // Pass 3f: editGroupState + finishEditGroup moved to ui/identity-assignment.js.
-import { editGroupState, finishEditGroup } from './identity-assignment.js?v=8725f9451d1c';
-import { updateFrameInfo } from './info-panel.js?v=8725f9451d1c';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=8725f9451d1c';
+import { editGroupState, finishEditGroup } from './identity-assignment.js?v=18fef7943b79';
+import { updateFrameInfo } from './info-panel.js?v=18fef7943b79';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=18fef7943b79';
 import {
     computeFrameCounterBaseline, computeLazyCameraBaseline, createFrameCounterBaselineBuilder,
     countFrameCounters, nonResidentCameraCounts, refreshCountedFrame,
-} from './frame-counters.js?v=8725f9451d1c';
+} from './frame-counters.js?v=18fef7943b79';
 
 // ============================================
 // Reproj/Error visibility

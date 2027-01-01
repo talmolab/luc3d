@@ -54,8 +54,9 @@ try {
         return page.evaluate(async (b64) => {
             const labels = await window.SleapIO.readSlpStreaming(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'saved.slp'),
                 { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
-            window.__savedIdentities = labels.sessions.map(s => s.metadata.lucid).map(m => Object.fromEntries((m.frameIdentityMap || [])
-                .map(([key, id]) => [key, m.identities.find(x => x.id === id)?.name]).sort()));
+            // An identity's id is its place in the session's list, as the loaders read it.
+            window.__savedIdentities = labels.sessions.map(s => s.metadata.lucid).map(m =>
+                Object.fromEntries(m.frameIdentityMap.map(([key, id]) => [key, m.identities[id].name]).sort()));
             const rows = labels.labeledFrames.flatMap(lf => lf.instances.map(i =>
                 [lf.video.filename.replace(/.*[/\\]|\.mp4$/g, '') + ':' + Math.round(i.numpy()[0][0]), i.track ? i.track.name : null]));
             return Object.fromEntries(rows.sort());
