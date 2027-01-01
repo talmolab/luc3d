@@ -35,10 +35,10 @@
 // refreshIdSwitchPanel, setTrackSummaryOpener, clickCheckFromSummary), ui/identity-gallery.js,
 // pose/single-camera-tracking.js (singleCameraName, singleCameraCheckSession).
 
-import { planTrackSummary, summarizeTrackedIdentities, describeSwitchCheck } from './track-summary.js?v=6ed0e0688e9b';
-import { openIdSwitchPanel, refreshIdSwitchPanel, setTrackSummaryOpener, clickCheckFromSummary } from './id-switch-modal.js?v=6ed0e0688e9b';
-import { renderIdentityGallery } from './identity-gallery.js?v=6ed0e0688e9b';
-import { singleCameraName, singleCameraCheckSession } from '../pose/single-camera-tracking.js?v=6ed0e0688e9b';
+import { planTrackSummary, summarizeTrackedIdentities, describeSwitchCheck } from './track-summary.js?v=8f5ffc16845d';
+import { openIdSwitchPanel, refreshIdSwitchPanel, setTrackSummaryOpener, clickCheckFromSummary } from './id-switch-modal.js?v=8f5ffc16845d';
+import { renderIdentityGallery } from './identity-gallery.js?v=8f5ffc16845d';
+import { singleCameraName, singleCameraCheckSession } from '../pose/single-camera-tracking.js?v=8f5ffc16845d';
 
 /**
  * The session the summary counts and draws from: the session itself, or for a

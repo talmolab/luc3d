@@ -18,7 +18,7 @@
  * DOM-free apart from reading `navigator` in `isApplePlatform`, which a caller
  * may skip by passing `apple`.
  */
-import { Instance } from '../pose/pose-data.js?v=6ed0e0688e9b';
+import { Instance } from '../pose/pose-data.js?v=8f5ffc16845d';
 
 /**
  * True on a Mac (or an iPad / iPhone), where the copy click is Cmd+click.

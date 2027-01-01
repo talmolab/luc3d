@@ -22,6 +22,8 @@ __pycache__/
 # (tests/fixtures/outline-mice/make_fixture.sh).
 !tests/fixtures/outline-mice/cam0.mp4
 !tests/fixtures/outline-mice/cam1.mp4
+# A small recording with campy-match's copies in it (recorded-videos-win.mjs)
+!tests/fixtures/campy-matched/recording/**/*.mp4
 # The demo session (File > Load Demo Session, 1.2 MB) — also read by four e2e tests.
 !sample_session/*.mp4
 *.avi
