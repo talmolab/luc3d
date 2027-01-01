@@ -31,6 +31,7 @@ import {
     forceVideoSelectionWithFolder, folderPickerStartFor, createViewForVideoFile, updateTotalFrames,
     adoptLabeledFrameCount, rebuildVideoController, fitCanvasesToCells,
 } from '../loading/session-loader.js';
+import { assignFolderVideos, isFolderPick, isVideoFileName } from '../loading/video-file-pick.js';
 import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js';
 import { updateInfoPanel } from '../ui/info-panel.js';
 // Pass 3i-3: setupInteraction / setup3DViewport / hideWelcomeOverlay moved to pose/initialization.js.
@@ -1932,6 +1933,7 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
         }
 
         var needsVideoPrompt = missingFilenames.length > 0 || manifestFilenames.length === 0;
+        var videoKindNotes = [];   // what assignFolderVideos left out, for the final status
 
         // Clear stale views
         if (videoController) {
@@ -2016,6 +2018,25 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
                     }
                 }
 
+                // A picked folder: one video per camera, placed as the .slp loads place
+                // theirs. Taking every video in it put one camera's recorded video and
+                // campy-match's copy of another's in one session.
+                var v3CamOf = new Map();
+                var v3Videos = isFolderPick(folderFiles)
+                    ? Array.from(folderFiles).filter(function (f) { return isVideoFileName(f.name); }) : [];
+                if (v3Videos.length > 1) {
+                    var v3RefPathByCam = new Map();
+                    (sessData.videoManifest || []).forEach(function (m) {
+                        if (m.assignedCamera) v3RefPathByCam.set(m.assignedCamera, m.videoPath || (m.filename ? m.filename + '.mp4' : ''));
+                    });
+                    var v3Placed = assignFolderVideos(v3Videos, Array.from(v3RefPathByCam.keys()), v3RefPathByCam);
+                    if (v3Placed.assigned.length) {
+                        folderFiles = v3Placed.assigned;
+                        v3CamOf = v3Placed.cameraOf;
+                        if (v3Placed.note) videoKindNotes.push((data.sessions.length > 1 ? sessName + ': ' : '') + v3Placed.note);
+                    }
+                }
+
                 if (folderFiles && folderFiles.length > 0) {
                     var videoExtensions = ['.mp4', '.avi', '.webm', '.mov', '.mkv'];
                     for (var ffi = 0; ffi < folderFiles.length; ffi++) {
@@ -2025,7 +2046,11 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
                         if (videoExtensions.indexOf(ext) < 0) continue;
 
                         var stem = file.name.replace(/\.[^.]+$/, '');
-                        if (state.videoFiles.find(function (vf) { return vf.name === stem; })) continue;
+                        // Already loaded? Placed videos can share a name (campy's are all 0.mp4).
+                        var placedCam = v3CamOf.get(file) || null;
+                        if (state.videoFiles.find(function (vf) {
+                            return vf.name === stem && (!placedCam || (vf.assignedCamera === placedCam && vf.sessionIdx === psi));
+                        })) continue;
 
                         showLoading('Loading ' + file.name + '...');
                         var v3TaskId = v3Modal.addTask({ label: file.name || ('camera ' + ffi) });
@@ -2047,8 +2072,8 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
                             var dirCam = pathParts.length >= 2 ? pathParts[pathParts.length - 2] : null;
 
                             // Match to manifest camera
-                            var assignedCam = null;
-                            if (dirCam) {
+                            var assignedCam = placedCam;
+                            if (dirCam && !assignedCam) {
                                 var dirCamLower = dirCam.toLowerCase();
                                 for (var sci = 0; sci < sessCameras.length; sci++) {
                                     if (sessCameras[sci].toLowerCase() === dirCamLower) {
@@ -2236,7 +2261,8 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
         var statusParts = [cameras.length + ' cameras', state.session.numFrames.toLocaleString('en-US') + ' labeled frames'];
         if (state.views.length > 0) {
             statusParts.push(state.views.length + ' views');
-            setStatus('Project loaded (' + statusParts.join(', ') + ')', 'success');
+            setStatus('Project loaded (' + statusParts.join(', ') + ')' + (videoKindNotes.length ? ' — ' + videoKindNotes.join('; ') : ''),
+                videoKindNotes.length ? 'warning' : 'success');
         } else {
             setStatus('Project loaded without video (' + statusParts.join(', ') +
                 ') — attach videos via File ▸ Load Videos…', 'success');
