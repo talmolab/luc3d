@@ -214,7 +214,7 @@ function poseCount(session, frameIdx, names) {
  * @param {number} opts.fps - for the 1 s that joins two runs (30 when unknown)
  * @param {number} [opts.places] - how many to list (`DEFAULT_PLACES`)
  * @param {?number} [opts.cutoff] - px; null: `AUTO_CUTOFF_FACTOR` x the median
- * @param {boolean} [opts.leaveOutTail] - ignore nodes named "tail..." (`isTailNode`)
+ * @param {boolean} [opts.leaveOutTail] - ignore tail nodes: named "tail..." or t0, t1… (`isTailNode`)
  * @param {?{from: number, to: number}} [opts.range] - 1-based, inclusive, as the panel's
  *   fields: only runs inside it are listed (the median is still the whole recording's)
  * @returns {Generator<{done: number, total: number}, {

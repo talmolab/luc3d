@@ -60,7 +60,9 @@ stallGuard.unref();
 const SIDE = { 100: ['side.mp4', 0, ['nose', 'tail']], 120: ['side.mp4', 0, []] };
 const BACK = { 101: ['back.mp4', 0, ['nose']] };
 const OTHER = { 170: ['other.mp4', 0, ['tail']] };       // in side.slp, on a video no camera has
-const ADDED = { 130: ['side.mp4', 1, ['neck']] };
+// On its own video: File ▸ Add SLP adds nothing for a one-video file whose video the session
+// already has (it would make a one-camera session two-camera; import-export/slp-import.js).
+const ADDED = { 130: ['added.mp4', 1, ['neck']] };
 
 async function newAppPage() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -101,7 +103,7 @@ async function newAppPage() {
             side: await window.__mk({ ...SIDE, ...OTHER }, { videos: ['side.mp4', 'other.mp4'], pred: true }),
             back: await window.__mk(BACK, { videos: ['back.mp4'], order: ['tail', 'neck', 'nose'] }),
             project: await window.__mk({ ...SIDE, ...BACK }, { videos: ['side.mp4', 'back.mp4'], pred: true }),
-            add: await window.__mk(ADDED, { videos: ['side.mp4'] }),
+            add: await window.__mk(ADDED, { videos: ['added.mp4'] }),
         });
         // Each user pose's untouched node NAMES in the open project, by nose x.
         window.__states = async () => {
