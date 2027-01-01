@@ -2,7 +2,8 @@
  * box-zoom-letterbox.mjs — a left-drag box zoom shows the region that was
  * dragged: the video pixel at the rectangle's centre ends up at the centre of
  * the pane, and the rectangle fills the pane along its limiting axis. In a
- * view that is LETTERBOXED (either axis) and in a ROTATED one.
+ * view that is LETTERBOXED (either axis) and in a ROTATED one. A box too small
+ * to fill the pane stops at the 10x limit, centred on it (section 6).
  *
  * `VideoController.zoomToRect` used to turn the rectangle into canvas-box
  * coordinates with `(x − offset) / scale`. That ignores two parts of what
@@ -244,6 +245,30 @@ try {
         check(g.scale === 1 && g.fx > 60 && Math.abs(g.fy) < 1,
             `fitted, letterboxed left and right (flex offset ${g.fx.toFixed(1)}, ${g.fy.toFixed(1)} px; box ${g.boxW}x${g.boxH} in a ${g.cell.w}x${g.cell.h} pane)`);
         await boxZoomAndCheck(page, 'left of centre', [0.28, 0.35, 0.48, 0.60]);
+
+        console.log('\n6. A box too small to fill the pane: the zoom stops at 10x, still centred on it');
+        await reset(page);
+        await page.waitForTimeout(150);
+        {
+            const g0 = await geom(page), P = g0.pic;
+            const x1 = Math.round(P.left + 0.52 * P.w), y1 = Math.round(P.top + 0.44 * P.h);
+            const x2 = x1 + 24, y2 = y1 + 20;
+            const ask = Math.min(g0.cell.w / (x2 - x1), g0.cell.h / (y2 - y1));
+            const vCentre = await videoAt(page, (x1 + x2) / 2, (y1 + y2) / 2);
+            await page.evaluate(async ([x1, y1, x2, y2]) => {
+                const AS = await import('/ui/app-state.js');
+                const v = AS.state.views[0];
+                const cell = v.canvas.closest('.video-cell');
+                const c = cell.getBoundingClientRect();
+                AS.videoController.zoomToRect(v, x1 - c.left, y1 - c.top, x2 - c.left, y2 - c.top, cell);
+            }, [x1, y1, x2, y2]);
+            await page.waitForTimeout(150);
+            const g1 = await geom(page), C = g1.cell;
+            check(ask > 10 && g1.scale === 10, `asked for ${ask.toFixed(1)}x, clamped to ${g1.scale}`);
+            const aCentre = await videoAt(page, C.left + C.w / 2, C.top + C.h / 2);
+            check(near(aCentre[0], vCentre[0], TOL) && near(aCentre[1], vCentre[1], TOL),
+                `clamped: the box centre ${fmt(vCentre)} is at the pane centre ${fmt(aCentre)}`);
+        }
         await ctx.close();
     }
 

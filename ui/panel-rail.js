@@ -51,6 +51,7 @@ export const PANEL_RAIL_PANELS = [
     { tab: 'tabVisibility', label: 'Visibility', icon: 'eye' },
     { tab: 'tabIdSwitches', label: 'ID Switches', icon: 'arrow-left-right' },
     { tab: 'tabOutlines', label: 'Outlines', icon: 'lasso' },
+    { tab: 'tabModelCheck', label: 'Pred. Errors', icon: 'scan-search' },   // a prediction error report's animals; 'Prediction Errors' is wider than the rail's 132 px
     { tab: 'tabVideos', label: 'Videos', icon: 'film' },
     { tab: 'tabSuggestions', label: 'Suggestions', icon: 'lightbulb' },
     { tab: 'tabCameras', label: 'Cameras', icon: 'camera' },
