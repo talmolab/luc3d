@@ -29,7 +29,8 @@ import {
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
 } from './app-state.js';
-import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js';
+import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js';
+import { movePoses, moveRefusal } from '../pose/move-poses.js';
 import { setPageProject } from './page-title.js';
 import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js';
 import {
@@ -1511,6 +1512,11 @@ export function showMoveVideoModal(viewNames, fromIdx, toIdx) {
 function moveVideosToSession(viewNames, fromIdx, toIdx) {
     var fromSession = state.sessions[fromIdx];
     var toSession = state.sessions[toIdx];
+    var refusal = moveRefusal(fromSession, toSession, viewNames);
+    if (refusal) {
+        setStatus('Nothing moved: ' + refusal, 'error');
+        return;
+    }
     var totalRetriangulated = 0;
     // The origin session's per-frame results: the live map while it is the
     // session on screen, its own stash otherwise (see switchToSession).
@@ -1524,31 +1530,37 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
                (t && (t[0] !== 0 || t[1] !== 0 || t[2] !== 0));
     });
 
+    // 1. Every moved view gets its camera in the destination, then the poses go over, before
+    // any camera leaves the origin below: an identity is keyed by its camera's place in the list.
+    viewNames.forEach(function (viewName) {
+        if (!toSession.cameras.some(function (c) { return c.name === viewName; })) {
+            var origCam = null;
+            if (originHasCalib) {
+                for (var cci = 0; cci < state.session.cameras.length; cci++) {
+                    if (state.session.cameras[cci].name === viewName) { origCam = state.session.cameras[cci]; break; }
+                }
+            }
+            if (origCam) {
+                // A copy, never the origin's own object: the origin keeps its
+                // camera (it is calibrated), and a shared Camera let one
+                // session's edit move the other's — Set as New Calibration on
+                // the origin with this session deselected re-based its camera.
+                var copyArr = function (a) {
+                    return Array.isArray(a) ? a.map(copyArr) : (ArrayBuffer.isView(a) ? a.slice() : a);
+                };
+                toSession.cameras.push(new Camera(origCam.name, copyArr(origCam.matrix), copyArr(origCam.dist),
+                    copyArr(origCam.rvec), copyArr(origCam.tvec), copyArr(origCam.size)));
+            } else {
+                toSession.cameras.push(new Camera(viewName, [[1,0,0],[0,1,0],[0,0,1]],
+                    [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));
+            }
+        }
+    });
+    movePoses(fromSession, toSession, viewNames);
+
     for (var vni = 0; vni < viewNames.length; vni++) {
         var viewName = viewNames[vni];
 
-        // 1. Transfer instances for this view
-        for (var [frameIdx, fg] of fromSession.frameGroups) {
-            var camInstances = fg.instances.get(viewName) || [];
-            var ulInstances = fg.getUnlinkedInstances(viewName) || [];
-
-            if (camInstances.length > 0 || ulInstances.length > 0) {
-                if (!toSession.frameGroups.has(frameIdx)) {
-                    toSession.addFrameGroup(new FrameGroup(frameIdx));
-                }
-                var destFg = toSession.getFrameGroup(frameIdx);
-
-                for (var ci = 0; ci < camInstances.length; ci++) {
-                    destFg.addUnlinkedInstance(viewName, new UnlinkedInstance(camInstances[ci], viewName));
-                }
-                for (var ui = 0; ui < ulInstances.length; ui++) {
-                    destFg.addUnlinkedInstance(viewName, ulInstances[ui]);
-                }
-            }
-
-            fg.instances.delete(viewName);
-            if (fg.unlinkedInstances) fg.unlinkedInstances.delete(viewName);
-        }
         moveKeptSuggestions(fromSession, toSession, viewName);
         moveKeptCameraPoses(fromSession, toSession, viewName);
 
@@ -1635,30 +1647,6 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
         // 3b. Remove camera if uncalibrated
         if (!originHasCalib) {
             fromSession.cameras = fromSession.cameras.filter(function (c) { return c.name !== viewName; });
-        }
-
-        // 3c. Ensure destination has a camera entry
-        if (!toSession.cameras.some(function (c) { return c.name === viewName; })) {
-            var origCam = null;
-            if (originHasCalib) {
-                for (var cci = 0; cci < state.session.cameras.length; cci++) {
-                    if (state.session.cameras[cci].name === viewName) { origCam = state.session.cameras[cci]; break; }
-                }
-            }
-            if (origCam) {
-                // A copy, never the origin's own object: the origin keeps its
-                // camera (it is calibrated), and a shared Camera let one
-                // session's edit move the other's — Set as New Calibration on
-                // the origin with this session deselected re-based its camera.
-                var copyArr = function (a) {
-                    return Array.isArray(a) ? a.map(copyArr) : (ArrayBuffer.isView(a) ? a.slice() : a);
-                };
-                toSession.cameras.push(new Camera(origCam.name, copyArr(origCam.matrix), copyArr(origCam.dist),
-                    copyArr(origCam.rvec), copyArr(origCam.tvec), copyArr(origCam.size)));
-            } else {
-                toSession.cameras.push(new Camera(viewName, [[1,0,0],[0,1,0],[0,0,1]],
-                    [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));
-            }
         }
     }
 
