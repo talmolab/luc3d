@@ -10753,6 +10753,10 @@ count without destroying recently-used decoders immediately. A decoder going
 into the reserve gets `releaseFrames()` at once: the reserve keeps the decoder,
 not its decoded frames (1.8 GB of them right after a switch between 3 open
 8-camera sessions, held for the 60 s). Test: `tests/test-decoder-pool-repeated-swap.js`.
+`removeSession` shows the session left from the pool, and opens it with `switchSession`
+when it can't (`poolCanShow`): the removed one had fewer cameras, so the pool is short, or
+this one was never opened, so its videos' sizes aren't known. If the removed one was not on
+screen, the videos shown stay as they are: File ▸ Load Videos' decoders are not in the pool. Test: `tests/e2e/remove-session-shows-all-views.mjs`.
 
 **Per-session timeline height.** `switchSession` saves the timeline height on
 the **outgoing** session (`oldSession._timelineHeight`,

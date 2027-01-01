@@ -6,6 +6,7 @@
  *  - `open(specs)`: a project of these sessions (`{name, cams, tracks, nodes}`), the first one
  *    opened by the app's own `switchSession`, as a just-saved project;
  *  - `pose(session, frame, cam, x, track, type, linked)`: a pose, known by its first node's x;
+ *  - `files(cams)`: these cameras' videos, for a file chooser;
  *  - `views()`: the shown videos and the colour each shows (its camera's number, or null for
  *    a picture that is no camera's).
  * `drag(page, cams, to)` drops videos on a session in the strip and answers the dialog.
@@ -56,6 +57,9 @@ export async function sessionPage(browser, port) {
                 const fg = session.getFrameGroup(frame);
                 if (linked) fg.addInstance(cam, inst); else fg.addUnlinkedInstance(cam, new pd.UnlinkedInstance(inst, cam));
             },
+            /** These cameras' videos, to hand to a file chooser. */
+            files: (cams) => Promise.all(cams.map(async (n) => ({ name: `cam${n}.mp4`,
+                b64: btoa(String.fromCharCode(...new Uint8Array(await video(n)))) }))),
             views() {
                 return Object.fromEntries(state.views.map(v => {
                     const seen = v.ctx ? v.ctx.getImageData(v.canvas.width >> 1, v.canvas.height >> 1, 1, 1).data[0] : -1;

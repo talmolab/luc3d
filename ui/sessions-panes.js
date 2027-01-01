@@ -1783,7 +1783,8 @@ export function removeSession(idx) {
 
     // Compute new active index BEFORE switching
     var newActiveIdx;
-    if (state.activeSessionIdx === idx) {
+    var wasOnScreen = state.activeSessionIdx === idx;
+    if (wasOnScreen) {
         // Deleted the active session — pick nearest
         newActiveIdx = Math.min(idx, state.sessions.length - 1);
     } else if (state.activeSessionIdx > idx) {
@@ -1825,6 +1826,14 @@ export function removeSession(idx) {
             fitCanvasesToCells();
             refreshPaneInteractions();
         }, 50);
+    } else if (!poolCanShow(state.session)) {
+        // `switchSession` had trimmed the pool to the removed session, or this one was never
+        // opened. A switch grows the pool and opens each video, so this is one. When the removed
+        // session was not on screen, the videos shown have decoders of their own and stay.
+        if (wasOnScreen) {
+            state.activeSessionIdx = -1;   // there is no session to leave
+            switchSession(newActiveIdx);
+        }
     } else {
         // Build views using pool decoders
         setVideoController(null);
@@ -1873,6 +1882,16 @@ export function removeSession(idx) {
     setStatus('Session removed', 'success');
 }
 
+/**
+ * Whether the pool can show a session's video files as it is: a decoder for each, and each
+ * opened before, since a view made before its video is open takes the size it had then.
+ */
+function poolCanShow(session) {
+    return session.videoFileIndices.map(function (i) { return state.videoFiles[i]; })
+        .filter(function (vf) { return vf && vf.file; })
+        .every(function (vf, i) { return state.decoderPool[i] && vf.videoWidth > 0; });
+}
+
 export async function switchSession(newIdx) {
     if (newIdx === state.activeSessionIdx) return;
     if (newIdx < 0 || newIdx >= state.sessions.length) return;
@@ -1887,8 +1906,8 @@ export async function switchSession(newIdx) {
     // close timer.
     if (!state._decoderPoolCold) state._decoderPoolCold = [];
 
-    // Save current session state
-    var oldSession = state.sessions[state.activeSessionIdx];
+    // Save current session state (a stand-in takes it when `removeSession` has removed it)
+    var oldSession = state.sessions[state.activeSessionIdx] || { videoFileIndices: [] };
     oldSession.lastFrame = state.currentFrame;
     oldSession.totalFrames = state.totalFrames;
     oldSession.fps = state.fps;
