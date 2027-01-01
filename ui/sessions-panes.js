@@ -1913,9 +1913,13 @@ export async function switchSession(newIdx) {
     oldSession.fps = state.fps;
     oldSession.triangulationResults = state.triangulationResults;
 
-    // Detach decoders from old session (they stay alive in decoderPool)
-    oldSession._views = null;
-    oldSession._videoController = null;
+    // Detach the pool's decoders, which stay alive, from every session: "+" keeps the views of
+    // the session it leaves for `removeSession` to put back, and this switch gives their
+    // decoders other videos.
+    state.sessions.forEach(function (s) {
+        s._views = null;
+        s._videoController = null;
+    });
 
     // Save timeline view state so switching back restores zoom/scroll
     if (timeline) {

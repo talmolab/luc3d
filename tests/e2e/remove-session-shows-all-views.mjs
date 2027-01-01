@@ -16,6 +16,8 @@
  *  3. One removed while another is on screen whose videos came by File ▸ Load Videos (their
  *     decoders are not in the pool).
  *  4. The session left was never opened.
+ *  5. "+" pressed in the session left, before the other one was opened: "+" keeps the views it
+ *     leaves, and they came back blank, since other videos had taken their decoders.
  *
  * Run: node tests/e2e/remove-session-shows-all-views.mjs
  */
@@ -70,6 +72,14 @@ try {
     await page.click('#btnRemoveSession');
     same(await views({ cam1: 1, cam2: 2 }), { cam1: 1, cam2: 2 }, 'it shows its two videos');
     same(await page.evaluate(() => window.__lucid.state.views.map(v => v.videoWidth + 'x' + v.videoHeight)), ['96x64', '96x64'], 'at their own size');
+
+    console.log('\n5. "+" pressed in the session left, earlier');
+    await open({ name: 'Two', cams: ['cam0', 'cam5'] }, { name: 'Four', cams: Object.keys(four) });
+    await openSession(page, 1);
+    await page.click('#btnAddSession');
+    await openSession(page, 0);
+    await page.click('#btnRemoveSession');
+    same([await shown(), await views(four)], ['Four', four], 'it shows its four videos');
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));
     fails++;
