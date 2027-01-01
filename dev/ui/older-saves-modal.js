@@ -10,12 +10,12 @@
  * longer the same file, and its versions are under the name it had.
  */
 
-import { state } from './app-state.js?v=6226999f2db9';
-import { handleLoadProject, markDirty, setStatus } from '../import-export/save-load.js?v=6226999f2db9';
+import { state } from './app-state.js?v=d5386ee0ee25';
+import { handleLoadProject, markDirty, setStatus } from '../import-export/save-load.js?v=d5386ee0ee25';
 import {
     listOlderSaves, readOlderSave, deleteOlderSave, holdOpenVersion, releaseOpenVersion, versionLabel, sizeText, browserTooOld,
     KEEP_LAST, KEEP_DAYS, TOTAL_LIMIT, OLDEST_CHROMIUM,
-} from '../import-export/older-saves.js?v=6226999f2db9';
+} from '../import-export/older-saves.js?v=d5386ee0ee25';
 
 /** The version the open project was read from: its images may still come from it. */
 var opened = { id: null, file: null };

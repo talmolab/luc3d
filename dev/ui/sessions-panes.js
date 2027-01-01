@@ -28,26 +28,27 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=6226999f2db9';
-import { FrameGroup, UnlinkedInstance, Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=6226999f2db9';
-import { setPageProject } from './page-title.js?v=6226999f2db9';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=6226999f2db9';
+} from './app-state.js?v=d5386ee0ee25';
+import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=d5386ee0ee25';
+import { movePoses, moveRefusal } from '../pose/move-poses.js?v=d5386ee0ee25';
+import { setPageProject } from './page-title.js?v=d5386ee0ee25';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=d5386ee0ee25';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=6226999f2db9';
+} from '../pose/triangulation.js?v=d5386ee0ee25';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=6226999f2db9';
-import { withOutOfStep } from '../loading/frame-alignment.js?v=6226999f2db9';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=6226999f2db9';
-import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=6226999f2db9';
-import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=6226999f2db9';
-import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=6226999f2db9';
+} from '../loading/session-loader.js?v=d5386ee0ee25';
+import { withOutOfStep } from '../loading/frame-alignment.js?v=d5386ee0ee25';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=d5386ee0ee25';
+import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=d5386ee0ee25';
+import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=d5386ee0ee25';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=d5386ee0ee25';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -55,26 +56,26 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=6226999f2db9';
+} from './video-filters.js?v=d5386ee0ee25';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=6226999f2db9';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=d5386ee0ee25';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=6226999f2db9';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=6226999f2db9';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=6226999f2db9';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=6226999f2db9';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=6226999f2db9';
-import { wireMenuReturn } from './toolbar-menu-keys.js?v=6226999f2db9';
+import { setSoloView } from './ui-wiring.js?v=d5386ee0ee25';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=d5386ee0ee25';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=d5386ee0ee25';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=d5386ee0ee25';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=d5386ee0ee25';
+import { wireMenuReturn } from './toolbar-menu-keys.js?v=d5386ee0ee25';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=6226999f2db9';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=6226999f2db9';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=6226999f2db9';
+import { setup3DViewport } from '../pose/initialization.js?v=d5386ee0ee25';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=d5386ee0ee25';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=d5386ee0ee25';
 
 // ============================================
 // Dockview Pane Manager
@@ -1511,6 +1512,11 @@ export function showMoveVideoModal(viewNames, fromIdx, toIdx) {
 function moveVideosToSession(viewNames, fromIdx, toIdx) {
     var fromSession = state.sessions[fromIdx];
     var toSession = state.sessions[toIdx];
+    var refusal = moveRefusal(fromSession, toSession, viewNames);
+    if (refusal) {
+        setStatus('Nothing moved: ' + refusal, 'error');
+        return;
+    }
     var totalRetriangulated = 0;
     // The origin session's per-frame results: the live map while it is the
     // session on screen, its own stash otherwise (see switchToSession).
@@ -1524,31 +1530,40 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
                (t && (t[0] !== 0 || t[1] !== 0 || t[2] !== 0));
     });
 
+    markDirty();               // the session on screen; the other one changes too
+    toSession.isDirty = true;
+
+    // 1. Every moved view gets its camera in the destination, then the poses go over, before
+    // any camera leaves the origin below: an identity is keyed by its camera's place in the list.
+    viewNames.forEach(function (viewName) {
+        if (!toSession.cameras.some(function (c) { return c.name === viewName; })) {
+            var origCam = null;
+            if (originHasCalib) {
+                for (var cci = 0; cci < state.session.cameras.length; cci++) {
+                    if (state.session.cameras[cci].name === viewName) { origCam = state.session.cameras[cci]; break; }
+                }
+            }
+            if (origCam) {
+                // A copy, never the origin's own object: the origin keeps its
+                // camera (it is calibrated), and a shared Camera let one
+                // session's edit move the other's — Set as New Calibration on
+                // the origin with this session deselected re-based its camera.
+                var copyArr = function (a) {
+                    return Array.isArray(a) ? a.map(copyArr) : (ArrayBuffer.isView(a) ? a.slice() : a);
+                };
+                toSession.cameras.push(new Camera(origCam.name, copyArr(origCam.matrix), copyArr(origCam.dist),
+                    copyArr(origCam.rvec), copyArr(origCam.tvec), copyArr(origCam.size)));
+            } else {
+                toSession.cameras.push(new Camera(viewName, [[1,0,0],[0,1,0],[0,0,1]],
+                    [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));
+            }
+        }
+    });
+    movePoses(fromSession, toSession, viewNames);
+
     for (var vni = 0; vni < viewNames.length; vni++) {
         var viewName = viewNames[vni];
 
-        // 1. Transfer instances for this view
-        for (var [frameIdx, fg] of fromSession.frameGroups) {
-            var camInstances = fg.instances.get(viewName) || [];
-            var ulInstances = fg.getUnlinkedInstances(viewName) || [];
-
-            if (camInstances.length > 0 || ulInstances.length > 0) {
-                if (!toSession.frameGroups.has(frameIdx)) {
-                    toSession.addFrameGroup(new FrameGroup(frameIdx));
-                }
-                var destFg = toSession.getFrameGroup(frameIdx);
-
-                for (var ci = 0; ci < camInstances.length; ci++) {
-                    destFg.addUnlinkedInstance(viewName, new UnlinkedInstance(camInstances[ci], viewName));
-                }
-                for (var ui = 0; ui < ulInstances.length; ui++) {
-                    destFg.addUnlinkedInstance(viewName, ulInstances[ui]);
-                }
-            }
-
-            fg.instances.delete(viewName);
-            if (fg.unlinkedInstances) fg.unlinkedInstances.delete(viewName);
-        }
         moveKeptSuggestions(fromSession, toSession, viewName);
         moveKeptCameraPoses(fromSession, toSession, viewName);
 
@@ -1634,31 +1649,7 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 
         // 3b. Remove camera if uncalibrated
         if (!originHasCalib) {
-            fromSession.cameras = fromSession.cameras.filter(function (c) { return c.name !== viewName; });
-        }
-
-        // 3c. Ensure destination has a camera entry
-        if (!toSession.cameras.some(function (c) { return c.name === viewName; })) {
-            var origCam = null;
-            if (originHasCalib) {
-                for (var cci = 0; cci < state.session.cameras.length; cci++) {
-                    if (state.session.cameras[cci].name === viewName) { origCam = state.session.cameras[cci]; break; }
-                }
-            }
-            if (origCam) {
-                // A copy, never the origin's own object: the origin keeps its
-                // camera (it is calibrated), and a shared Camera let one
-                // session's edit move the other's — Set as New Calibration on
-                // the origin with this session deselected re-based its camera.
-                var copyArr = function (a) {
-                    return Array.isArray(a) ? a.map(copyArr) : (ArrayBuffer.isView(a) ? a.slice() : a);
-                };
-                toSession.cameras.push(new Camera(origCam.name, copyArr(origCam.matrix), copyArr(origCam.dist),
-                    copyArr(origCam.rvec), copyArr(origCam.tvec), copyArr(origCam.size)));
-            } else {
-                toSession.cameras.push(new Camera(viewName, [[1,0,0],[0,1,0],[0,0,1]],
-                    [0,0,0,0,0], [0,0,0], [0,0,0], [640,480]));
-            }
+            fromSession.removeCamera(viewName);
         }
     }
 
@@ -1792,7 +1783,8 @@ export function removeSession(idx) {
 
     // Compute new active index BEFORE switching
     var newActiveIdx;
-    if (state.activeSessionIdx === idx) {
+    var wasOnScreen = state.activeSessionIdx === idx;
+    if (wasOnScreen) {
         // Deleted the active session — pick nearest
         newActiveIdx = Math.min(idx, state.sessions.length - 1);
     } else if (state.activeSessionIdx > idx) {
@@ -1818,6 +1810,8 @@ export function removeSession(idx) {
     state.activeSessionIdx = newActiveIdx;
     state.session = state.sessions[newActiveIdx];
     state.triangulationResults = state.session.triangulationResults || new Map();
+    // The saved file still has the removed session. (With none left there is nothing to save.)
+    markDirty();
 
     // Restore views for the new active session
     if (state.session._views && state.session._views.length > 0) {
@@ -1832,6 +1826,14 @@ export function removeSession(idx) {
             fitCanvasesToCells();
             refreshPaneInteractions();
         }, 50);
+    } else if (!poolCanShow(state.session)) {
+        // `switchSession` had trimmed the pool to the removed session, or this one was never
+        // opened. A switch grows the pool and opens each video, so this is one. When the removed
+        // session was not on screen, the videos shown have decoders of their own and stay.
+        if (wasOnScreen) {
+            state.activeSessionIdx = -1;   // there is no session to leave
+            switchSession(newActiveIdx);
+        }
     } else {
         // Build views using pool decoders
         setVideoController(null);
@@ -1880,6 +1882,16 @@ export function removeSession(idx) {
     setStatus('Session removed', 'success');
 }
 
+/**
+ * Whether the pool can show a session's video files as it is: a decoder for each, and each
+ * opened before, since a view made before its video is open takes the size it had then.
+ */
+function poolCanShow(session) {
+    return session.videoFileIndices.map(function (i) { return state.videoFiles[i]; })
+        .filter(function (vf) { return vf && vf.file; })
+        .every(function (vf, i) { return state.decoderPool[i] && vf.videoWidth > 0; });
+}
+
 export async function switchSession(newIdx) {
     if (newIdx === state.activeSessionIdx) return;
     if (newIdx < 0 || newIdx >= state.sessions.length) return;
@@ -1894,16 +1906,20 @@ export async function switchSession(newIdx) {
     // close timer.
     if (!state._decoderPoolCold) state._decoderPoolCold = [];
 
-    // Save current session state
-    var oldSession = state.sessions[state.activeSessionIdx];
+    // Save current session state (a stand-in takes it when `removeSession` has removed it)
+    var oldSession = state.sessions[state.activeSessionIdx] || { videoFileIndices: [] };
     oldSession.lastFrame = state.currentFrame;
     oldSession.totalFrames = state.totalFrames;
     oldSession.fps = state.fps;
     oldSession.triangulationResults = state.triangulationResults;
 
-    // Detach decoders from old session (they stay alive in decoderPool)
-    oldSession._views = null;
-    oldSession._videoController = null;
+    // Detach the pool's decoders, which stay alive, from every session: "+" keeps the views of
+    // the session it leaves for `removeSession` to put back, and this switch gives their
+    // decoders other videos.
+    state.sessions.forEach(function (s) {
+        s._views = null;
+        s._videoController = null;
+    });
 
     // Save timeline view state so switching back restores zoom/scroll
     if (timeline) {

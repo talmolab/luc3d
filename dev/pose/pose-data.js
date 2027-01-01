@@ -2965,6 +2965,32 @@ export class Session {
     }
 
     /**
+     * Take a camera out of `cameras`. An identity's key holds its camera's place in that
+     * list, so the keys of the cameras after it move up with them, or each would read the
+     * identities of the one before it. The camera's own entries go.
+     * @param {string} cameraName
+     */
+    removeCamera(cameraName) {
+        var gone = this._fimCamIdx(cameraName);
+        if (gone < 0) return;
+        this.cameras = this.cameras.filter(function (c) { return c.name !== cameraName; });
+        this._fimCamIdxCache = null;
+        if (!this.frameIdentityMap) return;
+        var kept = new FrameIdentityMap();
+        this.frameIdentityMap.forEachKeyValue(function (key, identityId) {
+            if (!_fimIsPacked(key)) {
+                var parts = _parseFrameIdentityKey(String(key));
+                if (!parts || parts.camName !== cameraName) kept.set(key, identityId);
+                return;
+            }
+            var u = _fimUnpack(key);
+            if (u.camIdx === gone) return;
+            kept.set(u.camIdx > gone ? _fimPack(u.frameIdx, u.camIdx - 1, u.trackIdx) : key, identityId);
+        });
+        this.frameIdentityMap = kept;
+    }
+
+    /**
      * Key for (frameIdx, cameraName, trackIdx): a packed Number when encodable,
      * else the legacy `"frameIdx:camName:trackIdx"` string so an out-of-range
      * project still round-trips instead of losing identities.

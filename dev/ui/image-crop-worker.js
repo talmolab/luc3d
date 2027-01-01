@@ -39,8 +39,8 @@
  * The reply's `copied` = how many crops came from the copy.
  */
 
-import { cutCrop, cropInsideFrame, writeInputTensor, CROP, BUILTIN_INPUT } from './image-embedder.js?v=6226999f2db9';
-import { createSyncTimer } from './load-graph.js?v=6226999f2db9';
+import { cutCrop, cropInsideFrame, writeInputTensor, CROP, BUILTIN_INPUT } from './image-embedder.js?v=d5386ee0ee25';
+import { createSyncTimer } from './load-graph.js?v=d5386ee0ee25';
 
 let canvas = null;
 const jobs = [];
