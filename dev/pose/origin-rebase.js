@@ -66,9 +66,9 @@
 //
 // DOM-free, so it is testable directly.
 
-import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics, cageInOriginFrame } from './origin-frame.js?v=1bf5259e8d3c';
+import { applyOriginFrame, mulMat3Vec3, rebaseExtrinsics, cageInOriginFrame } from './origin-frame.js?v=cb616329a4b0';
 import { points3dNodeCount, hasPoint3d, pooledPoints3d, isPoints3dFromFile, markPoints3dFromFile,
-    unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js?v=1bf5259e8d3c';
+    unsmoothedPoints3d, markPoints3dSmoothed } from './pose-data.js?v=cb616329a4b0';
 
 /**
  * The SESSION-scoped tally fields — exactly what one `perSession` record

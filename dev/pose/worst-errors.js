@@ -32,8 +32,8 @@
  * moments-behavior/red (MIT); no code of it is used.
  */
 
-import { unsmoothedPoints3d } from './pose-data.js?v=1bf5259e8d3c';
-import { isTailNode } from './id-switch-check.js?v=1bf5259e8d3c';
+import { unsmoothedPoints3d } from './pose-data.js?v=cb616329a4b0';
+import { isTailNode } from './id-switch-check.js?v=cb616329a4b0';
 
 /** Places listed when the user does not say. */
 export const DEFAULT_PLACES = 50;
