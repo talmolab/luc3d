@@ -28,7 +28,8 @@
  *  D. Track All's ID-switch check by body size: a 120 s scene on a skeleton
  *     with the size nodes; the app checks at its fps (the clips' 30), the CLI
  *     at `--fps`; both save the same ID Switches checklist (`idSwitchReview`,
- *     in the digest). Without `--fps` the CLI skips the check and saves none.
+ *     in the digest). Without `--fps` the CLI skips the check and saves no result for it.
+ *  Both also save Track All's multi-camera review list in that checklist (A, B, D, F; not C, a range).
  *  E. Negative control: B's CLI output against a DLT run of the CLI on the
  *     same project differs (the comparison sees the 3D), and A's against C's.
  *  F. Without smoothing: A's app file saved before Smooth against
@@ -276,7 +277,9 @@ try {
         rv.checks.size.points.length + ' flagged' : 'none') + ')');
     r = cli(['--slp', ...sizeFiles, '--calibration', path.join(sizeDir, 'calibration.toml'),
         '--num-animals', String(sizeScene.animals), '--out', out('D-cli-nofps.slp')]);
-    check(r.status === 0 && /body size\): skipped .*--fps/.test(r.stderr) && !reviewOf(await digestSlp(out('D-cli-nofps.slp'))),
+    // the checklist may still hold Track All's review list (pose/multi-camera-review.js), but no size check
+    const nofps = reviewOf(await digestSlp(out('D-cli-nofps.slp')));
+    check(r.status === 0 && /body size\): skipped .*--fps/.test(r.stderr) && !(nofps && JSON.parse(nofps).checks.size),
         'CLI: without --fps the check is skipped, said so, and nothing is saved for it');
 
     // ---- E. negative controls ----
