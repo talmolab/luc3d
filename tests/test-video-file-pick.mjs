@@ -215,6 +215,78 @@ console.log('\n3. A picked recording folder: one video per camera, extras left o
         'isVideoFileName');
 }
 
+console.log('\n9. A recording folder with campy-match\'s copies in it: one kind, whatever order the browser lists it in');
+{
+    const cams = ['Camera0', 'Camera1', 'Camera2'];
+    const own = cams.map((c) => f('rec/' + c + '/0.mp4'));
+    const copy = cams.map((c) => f('rec/matched/' + c + '/0.matched.mp4'));
+    const refsTo = (path) => new Map(cams.map((c) => [c, path(c)]));
+    const madeOnOwn = refsTo((c) => '/data/rec/' + c + '/0.mp4');
+    const madeOnCopies = refsTo((c) => 'matched/' + c + '/0.matched.mp4');   // as saved after matched/ was picked
+    // Every order six files can be listed in.
+    const orders = (list) => list.length < 2 ? [list]
+        : list.flatMap((x, i) => orders(list.filter((_, j) => j !== i)).map((rest) => [x, ...rest]));
+    const all = orders([...own, ...copy]);
+    const wrong = (refs, want) => all.filter((order) => {
+        const r = assignFolderVideos(order, cams, refs);
+        return !(r.assigned.length === 3 && want.every((v, i) => r.assigned[i] === v && r.cameraOf.get(v) === cams[i])
+            && r.unused.length === 3 && !r.note);
+    }).length;
+    const n = wrong(madeOnOwn, own);
+    check(n === 0, 'a project made on the recorded videos gets them (' + n + ' of ' + all.length + ' orders wrong)');
+    check(wrong(null, own) === 0, 'and so does one that names no video');
+    check(wrong(refsTo((c) => c + '.mp4'), own) === 0, 'or only the names a save makes up for cameras without one');
+    const n2 = wrong(madeOnCopies, copy);
+    check(n2 === 0, 'one made on the copies gets the copies (' + n2 + ' of ' + all.length + ' orders wrong)');
+    check(wrong(new Map([...madeOnCopies, ['Camera2', 'Camera2.mp4']]), copy) === 0,
+        'also when one of its cameras never had a video');
+    check(wrong(new Map([...madeOnCopies, ['Camera0', 'rec/Camera0/0.mp4']]), own) === 0,
+        'one saved after a load that mixed the two gets the recorded videos');
+
+    // matched/ itself, or a recording whose own videos are gone: the copies.
+    const picked = cams.map((c) => f('matched/' + c + '/0.matched.mp4'));
+    const r = assignFolderVideos(picked, cams, null);
+    check(r.assigned.length === 3 && !r.note, 'the matched folder itself gives the copies');
+    const r1 = assignFolderVideos(picked, cams, madeOnOwn);
+    check(r1.assigned.length === 3 && /these are the matched copies, and the project was made on the recorded videos/.test(r1.note),
+        'and says so to a project made on the recorded videos');
+    const r2 = assignFolderVideos(own, cams, madeOnCopies);
+    check(r2.assigned.length === 3 && /these are the recorded videos, and the project was made on the matched copies/.test(r2.note),
+        'a project made on copies that are gone gets the recorded videos, and is told');
+
+    // One camera has only the other kind: no video, never a mix.
+    for (const order of [[own[0], own[1], ...copy], [...copy, own[1], own[0]]]) {
+        const r3 = assignFolderVideos(order, cams, madeOnOwn);
+        check(r3.assigned.length === 2 && r3.assigned.every((v) => own.includes(v))
+            && /no video for Camera2: the folder has only a matched copy/.test(r3.note),
+        'a camera whose recorded video is missing gets none, and is named: ' + r3.note);
+    }
+
+    // The kind goes before the name rules: a recorded video that is its camera's by a weaker signal than the copy's folder.
+    const flat = cams.map((c) => f('rec/' + c + '.mp4'));
+    check(assignFolderVideos([...copy, ...flat], cams, null).assigned.every((v) => flat.includes(v)),
+        'recorded videos not in camera folders still win over copies that are');
+    const calib = f('rec/Camera0/0-calibration.mp4');
+    check(assignFolderVideos([f('rec/matched/Camera0/0-calibration.matched.mp4'), calib], ['Camera0'], null).assigned[0] === calib,
+        'also one named -calibration');
+
+    const inMatched = refsTo((c) => 'D:\\data\\matched\\' + c + '\\0.mp4');
+    check(wrong(inMatched, own) === 0, 'a copy is known by the name campy-match gives it, not by a folder called matched');
+    check(wrong(refsTo((c) => 'D:\\rec\\matched\\' + c + '\\0.matched.mp4'), copy) === 0, 'also in a Windows path');
+}
+
+console.log('\n10. A tie between other videos goes to the one nearest the picked folder\'s root');
+{
+    const near = f('rec/cam1/0.mp4');
+    const far = [f('rec/backup/cam1/0.mp4'), f('rec/a/b/cam1/0.mp4')];
+    for (const order of [[near, ...far], [...far, near], [far[0], near, far[1]]]) {
+        check(assignFolderVideos(order, ['cam1'], null).assigned[0] === near, 'rec/cam1/0.mp4, listed ' + (order.indexOf(near) + 1) + ' of 3');
+    }
+    const named = f('rec/x/y/cam1/clip.mp4');
+    check(assignFolderVideos([f('rec/cam1-overview.mp4'), named], ['cam1'], null).assigned[0] === named,
+        'only a tie: the camera\'s own folder still beats a nearer video that has its name in it');
+}
+
 // A camera whose name is inside another's (back, backL) keeps its own video,
 // whatever order the cameras are listed in. Before, back took backL's video and
 // the 8-camera cage loaded 4 views.

@@ -29,8 +29,9 @@ import {
     autoAssignVideosToCameras, forceVideoSelection, forceVideoSelectionWithFolder,
     folderPickerStartFor, showParentDirMatchSummary, createViewForVideoFile, updateTotalFrames,
     updateGridLayout, createVideoPromptCell, fitCanvasesToCells, rebuildVideoController,
-    isCalibrationVideoFile, adoptCampyRecording,
+    isCalibrationVideoFile, adoptCampyRecording, adoptFrameTiming,
 } from '../loading/session-loader.js';
+import { outOfStepNote } from '../loading/frame-alignment.js';
 import { setPageProject } from '../ui/page-title.js';
 import {
     preferNonCalibrationVideos, assignFolderVideos, isFolderPick, isVideoFileName,
@@ -561,6 +562,7 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                 // browser listed the folder in decided which one loaded.
                 var slpCampy = await adoptCampyRecording(session, videoFiles,
                     { calibrationNames: cameraNames });
+                await adoptFrameTiming(session, videoFiles);
                 if (slpCampy) {
                     var campyOwnFiles = new Set();
                     slpCampy.cameras.forEach(function (c) {
@@ -623,6 +625,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                         console.log('[load-slp] folder videos on no camera of this session, not loaded: ' +
                             slpFolder.unused.map(function (f) { return f.webkitRelativePath || f.name; }).join(', '));
                     }
+                    // Recorded videos and campy-match's copies are not mixed: say what that left out.
+                    if (slpFolder.note) unboundVideoWarn.push({ session: session, text: slpFolder.note });
                     vidFiles = slpFolder.assigned;
                     slpMatchCam = function (vFile) { return slpFolder.cameraOf.get(vFile) || null; };
                 }
@@ -953,6 +957,9 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
             if (state.sessions.indexOf(u.session) < 0) return;
             loadWarn.push(state.sessions.length > 1 ? u.session.name + ': ' + u.text : u.text);
         });
+        // Views whose frame numbers do not match (the open session's: the others' videos are not decoded).
+        var stepNote = outOfStepNote(state.session && state.session.outOfStep);
+        if (stepNote) loadWarn.push(state.sessions.length > 1 ? state.session.name + ': ' + stepNote : stepNote);
         // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
         state.sessions.forEach(function (cs) {
             var cageNote = provenanceCageNote(cs, state.sessions.length > 1);
@@ -1089,6 +1096,7 @@ export async function handleAddSlp() {
         var skeleton = new Skeleton(skelData.name, skelData.nodes, skelData.edges);
 
         var cameras = [];
+        var addVideoNote = '';   // what assignFolderVideos left out, for the final status
         var videoIdxToCameraName = {};
         if (slpData.sessions && slpData.sessions.length > 0) {
             var sessData = slpData.sessions[0];
@@ -1434,6 +1442,7 @@ export async function handleAddSlp() {
                         addFolder.unused.map(function (f) { return f.webkitRelativePath || f.name; }).join(', '));
                 }
                 addFolderCam = addFolder.cameraOf;
+                addVideoNote = addFolder.note;
                 addVideoFiles = addFolder.assigned;
             }
 
@@ -1580,10 +1589,13 @@ export async function handleAddSlp() {
         console.log('[add-slp] Done. Dock panels: ' + dockPanelCount + ', Views: ' + state.views.length);
         if (attachOnly) {
             var attached = alreadyIn.filter(hasViewFor);
+            var attachWarn = !attached.length || !!addVideoNote;
             setStatus('Already in this session: ' + alreadyIn.join(', ') + ' (its detections were not added again)' +
-                (attached.length ? '; attached its video' : '; no video attached'), attached.length ? 'success' : 'warning');
+                (attached.length ? '; attached its video' : '; no video attached') +
+                (addVideoNote ? ' — ' + addVideoNote : ''), attachWarn ? 'warning' : 'success');
         } else {
             var addOutsideNote = outsideFramesNote(lazyLoader ? lazyLoader.outsideFrameCounts() : keptOutsideCounts(state.session));
+            if (addVideoNote) addOutsideNote = addOutsideNote ? addOutsideNote + '; ' + addVideoNote : addVideoNote;
             setStatus('Added SLP: ' + cameras.length + ' camera(s), ' + mergedFrames.toLocaleString('en-US') + ' frames merged'
                 + (lazyLoader && mergedFrames > 0 ? ', not grouped yet (Track All groups them)' : '') + '. Panels: ' + dockPanelCount
                 + (addOutsideNote ? ' — ' + addOutsideNote : ''), addOutsideNote ? 'warning' : 'success');
