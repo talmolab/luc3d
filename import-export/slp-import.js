@@ -620,6 +620,8 @@ export async function handleLoadSlpFile(slpFile, fileHandle) {
                         console.log('[load-slp] folder videos on no camera of this session, not loaded: ' +
                             slpFolder.unused.map(function (f) { return f.webkitRelativePath || f.name; }).join(', '));
                     }
+                    // Recorded videos and campy-match's copies are not mixed: say what that left out.
+                    if (slpFolder.note) unboundVideoWarn.push({ session: session, text: slpFolder.note });
                     vidFiles = slpFolder.assigned;
                     slpMatchCam = function (vFile) { return slpFolder.cameraOf.get(vFile) || null; };
                 }
@@ -1066,6 +1068,7 @@ export async function handleAddSlp() {
         var skeleton = new Skeleton(skelData.name, skelData.nodes, skelData.edges);
 
         var cameras = [];
+        var addVideoNote = '';   // what assignFolderVideos left out, for the final status
         var videoIdxToCameraName = {};
         if (slpData.sessions && slpData.sessions.length > 0) {
             var sessData = slpData.sessions[0];
@@ -1370,6 +1373,7 @@ export async function handleAddSlp() {
                         addFolder.unused.map(function (f) { return f.webkitRelativePath || f.name; }).join(', '));
                 }
                 addFolderCam = addFolder.cameraOf;
+                addVideoNote = addFolder.note;
                 addVideoFiles = addFolder.assigned;
             }
 
@@ -1515,6 +1519,7 @@ export async function handleAddSlp() {
         var dockPanelCount = paneManager.api ? paneManager.api.panels.length : 0;
         console.log('[add-slp] Done. Dock panels: ' + dockPanelCount + ', Views: ' + state.views.length);
         var addOutsideNote = outsideFramesNote(lazyLoader ? lazyLoader.outsideFrameCounts() : keptOutsideCounts(state.session));
+        if (addVideoNote) addOutsideNote = addOutsideNote ? addOutsideNote + '; ' + addVideoNote : addVideoNote;
         setStatus('Added SLP: ' + cameras.length + ' camera(s), ' + mergedFrames.toLocaleString('en-US') + ' frames merged'
             + (lazyLoader && mergedFrames > 0 ? ', not grouped yet (Track All groups them)' : '') + '. Panels: ' + dockPanelCount
             + (addOutsideNote ? ' — ' + addOutsideNote : ''), addOutsideNote ? 'warning' : 'success');

@@ -176,6 +176,29 @@ function pathSegments(p) {
 }
 
 /**
+ * True for the path or name of one of campy-match's copies
+ * (`<recording>/matched/<camera>/0.matched.mp4`). A copy leaves out the
+ * triggers some camera missed, so its frame numbers are not the recorded
+ * video's, and labels made on one sit on other frames of the other.
+ */
+function isMatchedCopy(path) {
+    return /\.matched\.[^.\/\\]+$/i.test(String(path || ''));
+}
+
+/**
+ * Were a project's labels made on campy-match's copies? By the video paths it
+ * stores: true when they are copies, false when any is another video (a load
+ * that mixed the two, then a save, leaves both), null when none says. A
+ * `<camera>.mp4` is what a save writes for a camera with no video, so it says
+ * nothing.
+ */
+function madeOnCopies(cams, refPathByCam) {
+    var paths = cams.map(function (cam) { return [cam, String((refPathByCam && refPathByCam.get(cam)) || '.')]; })
+        .filter(function (r) { return r[1] !== '.' && r[1].toLowerCase() !== r[0].toLowerCase() + '.mp4'; });
+    return paths.length ? paths.every(function (r) { return isMatchedCopy(r[1]); }) : null;
+}
+
+/**
  * One video per camera from a picked FOLDER, which can hold videos the project
  * does not name (a recording folder also has the side cameras) and videos that
  * all share one name (campy writes `<camera>/0.mp4` for every camera). So a
@@ -190,20 +213,57 @@ function pathSegments(p) {
  *  4. the file name is the referenced one, and no other picked video has it;
  *  5. the camera name appears in the stem;
  *  6. the referenced stem appears in the stem, and in no other picked video's.
- * Each camera takes the strongest candidate (a `-calibration` stem loses a tie,
- * as in `preferNonCalibrationVideos`, then the order given), and each video
- * goes to one camera at most.
+ * Each camera takes the strongest candidate, and each video goes to one camera
+ * at most. A tie goes to a stem that is not `-calibration` (as in
+ * `preferNonCalibrationVideos`), then to the video nearest the picked folder's
+ * root, then to the order given: the browser's, which is no order to go by.
+ *
+ * Recorded videos and campy-match's copies of them (`isMatchedCopy`) are never
+ * mixed, because the same frame number is another moment in each. The recorded
+ * videos are taken, or the copies when the project was made on them
+ * (`madeOnCopies`); the other kind only when the first gives no camera a video.
  *
  * @param {ArrayLike<File>} files - the folder's videos
  * @param {string[]} cameraNames
  * @param {Map<string,string>} [refPathByCam] camera name -> the video path the
  *   project references for it (as written; '' or '.' = none)
- * @returns {{cameraOf: Map<File,string>, assigned: File[], unused: File[]}}
- *   `assigned` in camera order, `unused` in the order given.
+ * @returns {{cameraOf: Map<File,string>, assigned: File[], unused: File[],
+ *   note: string}} `assigned` in camera order, `unused` in the order given,
+ *   `note` what the load's status must say about the two kinds ('' for nothing).
  */
 export function assignFolderVideos(files, cameraNames, refPathByCam) {
     var list = files ? Array.prototype.slice.call(files) : [];
     var cams = cameraNames || [];
+    var onCopies = madeOnCopies(cams, refPathByCam);
+    var kinds = [false, true].map(function (copies) {
+        var own = list.filter(function (f) { return isMatchedCopy(f.name) === copies; });
+        return Object.assign({ copies: copies, files: own }, assignOneKind(own, cams, refPathByCam));
+    });
+    if (onCopies) kinds.reverse();
+    if (!kinds[0].assigned.length && (kinds[1].assigned.length || !kinds[0].files.length)) kinds.reverse();
+    var taken = kinds[0], other = kinds[1];
+
+    var note = [];
+    var has = Array.from(taken.cameraOf.values());
+    var without = Array.from(other.cameraOf.values()).filter(function (cam) { return has.indexOf(cam) < 0; });
+    if (has.length && without.length) {
+        note.push('no video for ' + without.join(', ') + ': the folder has only '
+            + (taken.copies ? 'the recorded one, not a matched copy' : 'a matched copy, not the recorded one'));
+    }
+    if (has.length && onCopies !== null && onCopies !== taken.copies) {
+        note.push('these are the ' + (taken.copies ? 'matched copies' : 'recorded videos') + ', and the project was made on the '
+            + (onCopies ? 'matched copies' : 'recorded videos') + ': its labels can be on other frames');
+    }
+    return {
+        cameraOf: taken.cameraOf,
+        assigned: taken.assigned,
+        unused: list.filter(function (f) { return !taken.cameraOf.has(f); }),
+        note: note.join('; '),
+    };
+}
+
+/** `assignFolderVideos` for videos of one kind. */
+function assignOneKind(list, cams, refPathByCam) {
     var info = list.map(function (file) {
         var segs = pathSegments(file.webkitRelativePath || file.name);
         var base = String(file.name || segs[segs.length - 1] || '').toLowerCase();
@@ -211,6 +271,7 @@ export function assignFolderVideos(files, cameraNames, refPathByCam) {
             base: base,
             stem: base.replace(/\.[^.]+$/, ''),
             dir: segs.length >= 2 ? segs[segs.length - 2].toLowerCase() : null,
+            depth: segs.length,
         };
     });
     var refs = cams.map(function (cam) {
@@ -251,7 +312,8 @@ export function assignFolderVideos(files, cameraNames, refPathByCam) {
         }
     }
     pairs.sort(function (a, b) {
-        return (a.rank - b.rank) || (b.score - a.score) || (a.calib - b.calib) || (a.fi - b.fi) || (a.ci - b.ci);
+        return (a.rank - b.rank) || (b.score - a.score) || (a.calib - b.calib)
+            || (info[a.fi].depth - info[b.fi].depth) || (a.fi - b.fi) || (a.ci - b.ci);
     });
 
     var fileTaken = new Array(list.length);
@@ -270,6 +332,5 @@ export function assignFolderVideos(files, cameraNames, refPathByCam) {
         cameraOf.set(list[camFile[cj]], cams[cj]);
         assigned.push(list[camFile[cj]]);
     }
-    var unused = list.filter(function (_, i) { return !fileTaken[i]; });
-    return { cameraOf: cameraOf, assigned: assigned, unused: unused };
+    return { cameraOf: cameraOf, assigned: assigned };
 }

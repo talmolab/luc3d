@@ -74,7 +74,7 @@ import { parseCampyCage, adoptProvenanceCage, provenanceCageNote, moveCageWithCa
 import { adoptIdentityMetadata } from '../import-export/detection-labels.js';
 import {
     isCalibrationImagesVideo, preferNonCalibrationVideos, matchVideoToCamera,
-    isVideoFileName, bestCameraName,
+    isVideoFileName, bestCameraName, assignFolderVideos, isFolderPick,
 } from './video-file-pick.js';
 
 import {
@@ -2996,9 +2996,11 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
     // Referenced video basenames from the reopened file — shown in the prompt
     // and used as a filename-matching fallback.
     var refBaseByCam = new Map();
+    var refPathByCam = new Map();
     for (var rci = 0; rci < camNames.length; rci++) {
         var lv = loader.videos && loader.videos.get(camNames[rci]);
         if (lv && lv.filename) {
+            refPathByCam.set(camNames[rci], String(lv.filename));
             refBaseByCam.set(camNames[rci],
                 String(lv.filename).replace(/^.*[\/\\]/, '').replace(/\.[^.]+$/, '').toLowerCase());
         }
@@ -3030,20 +3032,7 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
         candidates.push(cFile);
     }
 
-    // De-prioritize a `-calibration` stem WITHIN its camera, so a plainly-named
-    // sibling wins the first-wins pick below whatever the enumeration order is,
-    // while a camera whose only candidate is calibration-named still loads it
-    // (#199).
-    var _lrPref = preferNonCalibrationVideos(candidates, function (f) {
-        return matchVideoToCamera(f, camNames, refBaseByCam);
-    });
-    if (_lrPref.dropped.length) {
-        console.log('[lazy-reopen] preferring plainly-named videos over calibration-named ' +
-            _lrPref.dropped.map(function (f) { return '"' + f.name + '"'; }).join(', '));
-        candidates = _lrPref.kept;
-    }
-
-    // campy's own video for each camera wins the first-wins pick below.
+    // campy's own video for each camera wins the picks below.
     if (campyRec) {
         var campyOwn = new Set();
         campyRec.cameras.forEach(function (c) {
@@ -3054,13 +3043,42 @@ export async function attachVideosForLazyReopen(session, loader, pickedFilesOver
             .concat(candidates.filter(function (f) { return !campyOwn.has(f); }));
     }
 
-    var toLoad = [];
+    // A picked folder holds more than one video for a camera, and other cameras'
+    // under the same name (campy's are all 0.mp4): `assignFolderVideos` says which
+    // video is each camera's, in any listing order, and no other one is loaded.
+    var placedCam = new Map();
     var unmatched = 0;
+    session.videoKindNote = '';
+    if (isFolderPick(candidates) && candidates.length > 1) {
+        var placed = assignFolderVideos(candidates, camNames, refPathByCam);
+        if (placed.unused.length) {
+            console.log('[lazy-reopen] folder videos not loaded: ' +
+                placed.unused.map(function (f) { return f.webkitRelativePath || f.name; }).join(', '));
+        }
+        placedCam = placed.cameraOf;
+        unmatched = placed.unused.length;
+        session.videoKindNote = placed.note;
+        candidates = placed.assigned;
+    }
+    var camOf = function (f) { return placedCam.get(f) || matchVideoToCamera(f, camNames, refBaseByCam); };
+
+    // De-prioritize a `-calibration` stem WITHIN its camera, so a plainly-named
+    // sibling wins the first-wins pick below whatever the enumeration order is,
+    // while a camera whose only candidate is calibration-named still loads it
+    // (#199).
+    var _lrPref = preferNonCalibrationVideos(candidates, camOf);
+    if (_lrPref.dropped.length) {
+        console.log('[lazy-reopen] preferring plainly-named videos over calibration-named ' +
+            _lrPref.dropped.map(function (f) { return '"' + f.name + '"'; }).join(', '));
+        candidates = _lrPref.kept;
+    }
+
+    var toLoad = [];
     for (var pfi = 0; pfi < candidates.length; pfi++) {
         var pFile = candidates[pfi];
         var pStem = pFile.name.replace(/\.[^.]+$/, '');
         var pRel = pFile.webkitRelativePath || pFile.name;
-        var assignedCam = matchVideoToCamera(pFile, camNames, refBaseByCam);
+        var assignedCam = camOf(pFile);
         if (!assignedCam) { unmatched++; continue; }
         if (toLoad.some(function (e) { return e.assignedCam === assignedCam; })) continue;
         toLoad.push({ file: pFile, stem: pStem, rel: pRel, assignedCam: assignedCam });
@@ -3568,6 +3586,9 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
         // A campy cage the file carries that no longer fits its cameras (pose/cage-mirrors.js).
         var lazyCageNote = provenanceCageNote(session);
         if (lazyCageNote) lazyOutsideNote = lazyOutsideNote ? lazyOutsideNote + '; ' + lazyCageNote : lazyCageNote;
+        // Recorded videos and campy-match's copies are not mixed (loading/video-file-pick.js).
+        var lazyKindNote = session.videoKindNote || '';
+        if (lazyKindNote) lazyOutsideNote = lazyOutsideNote ? lazyOutsideNote + '; ' + lazyKindNote : lazyKindNote;
         if (videosAttached) {
             var lazyStatus = withCampyWarnings('Reopened ' + slpFile.name + ' — '
                 + session.instanceGroups.size.toLocaleString('en-US')
@@ -3587,7 +3608,8 @@ export async function handleLoadProjectSlpLazy(slpFile, opts) {
             var plainStatus = withCampyWarnings('Opened ' + slpFile.name + ' — '
                 + session.cameras.length + (session.cameras.length === 1 ? ' video, ' : ' videos, ')
                 + loader.nFrames.toLocaleString('en-US') + (loader.nFrames === 1 ? ' frame' : ' frames')
-                + (videosAttached ? '' : '. File → Load Videos to show images.'), 'success', session.campyRecording);
+                + (videosAttached ? '' : '. File → Load Videos to show images.')
+                + (lazyKindNote ? ' — ' + lazyKindNote : ''), lazyKindNote ? 'warning' : 'success', session.campyRecording);
             plainStatus = withOutOfStep(plainStatus.message, plainStatus.kind, session);
             setStatus(plainStatus.message, plainStatus.kind);
         }
