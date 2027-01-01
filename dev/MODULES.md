@@ -5496,6 +5496,7 @@ land on the true count and the noise is still there.
 on first use, on the main thread), so it is safe to import anywhere.
 
 **Imported by.** `loading/session-loader.js` (multi-session load message),
+`loading/recent-projects.js` (why there is no Open Recent list),
 `import-export/save-load.js` (`saveProjectSlp` download fallback status),
 `ui/export-modals.js` (3D video + JSON export in-memory confirms),
 `ui/overlay-export-modal.js` (overlay video in-memory confirm),
@@ -12906,6 +12907,31 @@ dialogs need Esc.
 
 **Imported by.** `ui/ui-wiring.js` (`#menuOlderSaves`). Styles: `.older-saves-*` in `styles.css`.
 
+### ui/open-recent.js
+
+**Purpose.** File ▸ Open Recent: a submenu of the files and folders opened or saved lately
+(`loading/recent-projects.js`), filled each time the File menu opens, since another tab may have
+changed the list. Also the one way a project file is opened from its handle.
+
+**An entry takes the open project's place**, a folder too, though File ▸ Load Single Session
+Folder adds one. `openRecent` asks the browser's permission first (it needs the click), then
+looks whether the file or folder is there, and only then asks about the open project, so a
+drive that isn't connected costs nothing. It always asks when something is open, not only when
+`state.isDirty`: not every edit sets that. A missing entry leaves the list only on a yes.
+
+**Key exports.** `setupOpenRecent(closeMenus)`; `openRecent(entry)` -> whether it is open;
+`openProjectFile(handle, load)` -> whether it is open: hands the loader the file and, for an
+`.slp`, the handle as File ▸ Save's target, drops that target again for a file with images no
+session holds (`state.embeddedImagesLeftOut`), and puts the file on the list once it is open.
+
+**Imports from project modules.** `./app-state.js`, `../import-export/save-load.js`,
+`../loading/session-loader.js` (the three folder loaders), `../loading/recent-projects.js`.
+
+**Imported by.** `ui/ui-wiring.js` (`#menuOpenRecent`, `#menuLoadProject`, `#menuLoadSlp`).
+Styles: `.recent-*` in `styles.css`.
+
+Tests: `tests/e2e/open-recent.mjs`, `tests/e2e/save-target-handle.mjs`.
+
 ### ui/replace-identities-modal.js
 
 **Purpose.** Track All's question before it replaces identities a person changed,
@@ -13573,7 +13599,7 @@ are `tests/e2e/contrast-slider-roundtrip.mjs` and
 ### ui/ui-wiring.js
 
 **A file with images no session holds is not the save target** (`state.embeddedImagesLeftOut`
-clears the handle after the load): a save leaves them out, so it would destroy them, and
+clears the handle after the load, `openProjectFile` in `ui/open-recent.js`): a save leaves them out, so it would destroy them, and
 the next Save asks where to save instead. Any other file with embedded images is the save
 target like any `.slp`: a save keeps them (`import-export/slp-image-save.js`).
 
@@ -15713,12 +15739,14 @@ has no recording folder: Save writes that file, Save As opens beside it.
 **Key exports.**
 - `RECORDING_FOLDER_PICKER_ID` (`'lucid-recording-folder'`): the folder
   picker's own memory, so the next recording's pick opens beside the last one.
-- `pickRecordingFolder(fallbackPick)` → `{files, dirHandle}`: files as
+- `pickRecordingFolder(fallbackPick, known?)` → `{files, dirHandle}`: files as
   `pickFolder` gives them (`webkitRelativePath` = `<folder>/…`); a cancel gives
   no files; without `showDirectoryPicker`, `fallbackPick()`'s files and no handle.
   An automated browser (`navigator.webdriver`) keeps the input while its
   `showDirectoryPicker` is native code (Playwright cannot answer the native
   dialog; the e2e suites fill the input); a stubbed picker takes the picker path.
+  `known`: a folder's handle from an earlier visit (File ▸ Open Recent), read
+  without a picker.
 - `enumerateDirectoryHandle(dirHandle, rootName, prefix)`: every file under a
   directory handle, wrapped with `webkitRelativePath` (moved here from
   `session-loader.js`, which re-exports it).
@@ -15730,6 +15758,34 @@ has no recording folder: Save writes that file, Save As opens beside it.
 Imports nothing.
 
 **Tests.** `tests/e2e/save-opens-in-recording-folder.mjs`.
+
+### loading/recent-projects.js
+
+**Purpose.** The list behind File ▸ Open Recent (`ui/open-recent.js`): the last `MAX_RECENT` (10)
+files and folders opened or saved. A page never learns a path, but IndexedDB stores the handle
+a picker gave it (database `lucid-recent-projects`). An entry is its file or folder
+(`isSameEntry`), never its name: opened again, it moves to the top. Browser-local; nothing about
+it goes into a `.slp`.
+
+**An entry.** `{id, how, name, handle, sessions, usedAt}`. `how` is the loader it is opened with
+again: `file`, `per-camera`, `single-slp` or `multi-session`, since the Session Folder Wizard's
+setting may have changed. `sessions` (names) tells files of one name apart, as their folders
+can't be shown.
+
+**Key exports.** `noteRecent({how, handle, sessions?})` -> whether it is on the list: called once
+a project is open or saved, never throws. `listRecent()` newest first, `forgetRecent(id)`,
+`clearRecent()`. `whyNoRecents()`: '' or why this browser has no list (no file pickers, with
+Brave's way to turn them on; Chromium before 156, which storing a handle can crash, see
+`import-export/older-saves.js`). Pure: `keepNewest(entries, max?)` -> `{keep, drop}`,
+`recentRows(entries, now)` -> what each row says.
+
+**Imports from project modules.** `../import-export/older-saves.js` (`browserTooOld`,
+`versionLabel`), `../ui/browser-hints.js`.
+
+**Imported by.** `ui/open-recent.js`, `loading/session-loader.js` (the three folder loaders),
+`import-export/save-load.js` (`quickSave`).
+
+Tests: `tests/test-recent-projects.mjs`, `tests/e2e/open-recent.mjs`.
 
 ### loading/demo-project.js
 
@@ -16101,7 +16157,7 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   `handleLoadSessionFolderSingleSlp`,
   `handleLoadSessionFolderPerCamera`, `handleLoadProjectSlpLazy`,
   `attachVideosForLazyReopen`. `handleLoadSessionFolderPerCamera(files?,
-  deferVideos?, folderHandle?, {declaredSkeleton?, dataFiles?})` resolves to how
+  deferVideos?, folderHandle?, {declaredSkeleton?, dataFiles?, replaceProject?})` resolves to how
   the load ended, `{ok, cancelled, message, kind, slpFailures, refusedNote}` (the
   status it set); a load that fails after the open session was stashed puts that
   session back (`restorePreviousSession`), and late worker completions never
@@ -16240,6 +16296,14 @@ The per-camera folder loader's instance loop (with what each file holds beyond i
   removing a video BEFORE the solo'd one slides the next camera into its slot;
   removing the solo'd view itself falls back to the clamp AND re-renders the
   dock (`updateVideoGridDisplay`). Covered by `tests/e2e/videos-panel-buttons.mjs`.
+- **Open Recent** (`ui/open-recent.js`): the three folder loaders take the folder's
+  handle instead of picking (`handleLoadMultiSession(parentFolder, opts)`,
+  `handleLoadSessionFolderSingleSlp(folderHandle, opts)`, and the per-camera one with a
+  handle and no files), and `opts.replaceProject`, which closes the open project
+  (`newProject(true)`) once nothing can be cancelled any more and there is something to
+  load (a remembered folder's camera folders may be gone); without it they add to it.
+  Each puts its folder on the list once it is open (`noteRecent`). `handleLoadProjectSlpLazy`
+  resolves to whether the file is open.
 - Session-mode UI: `showSessionModeModal`, `showMissingFilesPopup`.
 - Filesystem: `enumerateDirectoryHandle` (re-exported from `./recording-folder.js`).
 - **Recording folder for Save.** The per-camera and single-SLP folder loaders
@@ -19869,7 +19933,8 @@ longer readable. Another existing file picked there is not kept: nothing of it i
 
 **Imports from project modules.** None. Spawns `./older-saves-worker.js` via `new Worker(new URL(...))`.
 
-**Imported by.** `import-export/save-load.js`, `ui/older-saves-modal.js`.
+**Imported by.** `import-export/save-load.js`, `ui/older-saves-modal.js`,
+`loading/recent-projects.js` (`browserTooOld`, `versionLabel`).
 
 Tests: `tests/test-older-saves.mjs`, `tests/e2e/older-saves.mjs`.
 
@@ -19894,6 +19959,9 @@ read. `quickSave` keeps the file it replaces (`./older-saves.js`): the copy star
 target (`startKeepingOpened`), is settled just before the writable's `close()`, and listed
 after the images are read back. When a save fails after the picker emptied the file, the copy
 is listed all the same and the status says so. Save Compact Copy and exports keep nothing.
+
+**Open Recent.** `quickSave` puts the saved file on the list (`noteRecent`,
+`loading/recent-projects.js`), not waited for.
 
 **Untouched nodes.** The project JSON (v2 and v3) writes a pose's untouched nodes as
 `untouched` (node indices), only when it has any, and `handleLoadProject` reads them back

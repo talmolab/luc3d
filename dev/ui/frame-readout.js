@@ -22,9 +22,9 @@
 // all import-free, so `frameReadoutText` is unit-tested in Node
 // (`tests/test-frame-readout.mjs`).
 
-import { state } from './app-state.js?v=cb616329a4b0';
-import { formatTimestamp } from './seekbar-tooltip.js?v=cb616329a4b0';
-import { refreshSeekbarTicks } from './seekbar-ticks.js?v=cb616329a4b0';
+import { state } from './app-state.js?v=6226999f2db9';
+import { formatTimestamp } from './seekbar-tooltip.js?v=6226999f2db9';
+import { refreshSeekbarTicks } from './seekbar-ticks.js?v=6226999f2db9';
 
 // One formatter, built once: this runs on every frame of playback.
 const NUMBER = new Intl.NumberFormat('en-US');
