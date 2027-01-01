@@ -1440,7 +1440,9 @@ single exact-integer `Number`:
 `frameIdx * 2^23 + camIdx * 2^17 + (trackIdx + 1)` — 30 bits of frame, 6 of
 camera index, 17 of `trackIdx + 1` (so the `-1` untracked sentinel packs as 0),
 53 total. Codec: `_fimPack`/`_fimUnpack`/`_fimIsPacked` (module-private) plus
-`Session._fimKey`/`_fimDecode`/`_fimCamIdx`.
+`Session._fimKey`/`_fimDecode`/`_fimCamIdx`. The camera part is its place in
+`session.cameras`, so a camera leaves that list only through `Session.removeCamera`, which
+moves the others' entries up (`tests/test-move-poses.mjs`).
 
 Every read/write goes through `Session` so the layout lives in one place:
 `setFrameIdentity`, `getFrameIdentityValue`, `hasFrameIdentity`,
@@ -3258,6 +3260,42 @@ was no identity and no change), `identitiesToAskAbout(session)` →
 **Used by.** `pose/tracker.js`. **Tests:** `tests/test-hand-identities.mjs` (on
 the tracker's own output), `tests/e2e/track-all-asks-first.mjs`,
 `tests/e2e/tail-mark-track-all.mjs` (the tail-mark pass's swaps ask nothing).
+
+---
+
+### pose/move-poses.js
+
+**Purpose.** The poses of a video that moves to another session. What a pose points to by
+number means something only in its own session: its track is a place in `session.tracks`,
+its identity an id in `session.identities`, its points are in the order of the skeleton's
+nodes. DOM-free.
+
+**Rules.**
+- **A track and an identity are followed by name.** The destination's list gains the names
+  it lacks, and nothing else changes in either list. Of two tracks with one name, the
+  second stays the second.
+- **A pose on no track stays on none,** and so does one whose number is past the end of the
+  list it came from.
+- **An identity moves with the pose that has it:** a tracked pose's entry in
+  `frameIdentityMap` ("has none" included) and a trackless one's `identityId`. One that only
+  its group had goes with the group. A pose already in that view there keeps its own.
+  `noteHandIdentityChange`, so Track All asks before it replaces them.
+- **The session it left:** a calibrated one keeps the camera and its entries, which are
+  replaced if the video comes back. An uncalibrated one loses the camera, through
+  `Session.removeCamera`, which moves the other cameras' entries up with them.
+- **Nothing moves into a session whose skeleton has other nodes, or the same in another
+  order** (`moveRefusal`), unless the video has no poses.
+- Loaded frames only, as the rest of a move (see `ui/sessions-panes.js`). On a lazy project
+  the other frames' poses stay in the origin's store, and with an eager destination Save
+  refuses the project (`saveRefusal`), so none is lost (`tests/e2e/move-video-lazy-members.mjs`).
+
+**Exports.** `movePoses(fromSession, toSession, cameraNames)`: both sessions must list the
+cameras when it runs, since an identity is keyed by its camera's place in the list.
+`moveRefusal(fromSession, toSession, cameraNames)` → the reason, or null.
+
+**Imports.** `./pose-data.js`. **Used by.** `ui/sessions-panes.js` (`moveVideosToSession`).
+**Tests:** `tests/test-move-poses.mjs` (each rule, and the labels the writer builds),
+`tests/e2e/move-video-keeps-tracks.mjs` (drop, dialog, Save, the file read back).
 
 ---
 
@@ -10634,10 +10672,14 @@ multi-video docking layout.
 - `restoreViewRotation(view)` — re-seed `view.rotation` from the session, the
   non-CSS counterpart of `applyVideoFilters` (see below).
 - `populateViewStrip`, `populateSessionsPanel`, `populateSessionStrip`.
-- `showMoveVideoModal`. A calibrated view moved into a session with no camera of
+- `showMoveVideoModal`. The poses keep their tracks and identities by name
+  (`pose/move-poses.js`), and a session on another skeleton is refused before anything
+  moves. A calibrated view moved into a session with no camera of
   that name gets a **copy** of the origin's `Camera` (the origin keeps its own), never
   the object itself: a shared one let Set as New Calibration on one session re-base
   the other's camera with that session deselected. Test: `tests/test-move-video-own-camera.mjs`.
+  **A move marks both sessions unsaved**, and `removeSession` the project, unless it was the
+  last session (nothing is left to save). Test: `tests/e2e/move-remove-marks-unsaved.mjs`.
 - `removeSession`, `switchSession` (async). A video embedded in the `.slp` (no `file`)
   has no file to reopen and its decoder is not pooled, so both keep its decoder: a
   switch only drops its decoded frames. `switchSession` sets `state.currentFrame` before
@@ -10652,8 +10694,9 @@ multi-video docking layout.
 - `./outline-flags-panel.js` — `refreshOutlinePanel`: the new session's outline
   flags and empty arenas (same try/catch).
 - `./app-state.js` — `state`, controllers + setters.
-- `../pose/pose-data.js` — `FrameGroup`, `UnlinkedInstance`, `Camera`,
-  `someValidPoint3d`, `pooledPoints3d` (the re-solved groups' 3D).
+- `../pose/pose-data.js` — `Camera`, `someValidPoint3d`, `pooledPoints3d` (the re-solved
+  groups' 3D).
+- `../pose/move-poses.js` — `movePoses`, `moveRefusal`.
 - `../pose/lazy-residency.js` — `hydrateFrameMembers2d`, `releaseFrameMembers2d`,
   `dropGroupDerivedReprojections`. **The move keeps only the re-solved 3D**: each
   group losing the view drops its reprojections, reprojected instances and its
@@ -10717,6 +10760,11 @@ count without destroying recently-used decoders immediately. A decoder going
 into the reserve gets `releaseFrames()` at once: the reserve keeps the decoder,
 not its decoded frames (1.8 GB of them right after a switch between 3 open
 8-camera sessions, held for the 60 s). Test: `tests/test-decoder-pool-repeated-swap.js`.
+`removeSession` shows the session left from the pool, and opens it with `switchSession`
+when it can't (`poolCanShow`): the removed one had fewer cameras, so the pool is short, or
+this one was never opened, so its videos' sizes aren't known. The views "+" keeps for it
+(`handleEmptySession`) last until the next switch, which takes their decoders. If the removed one was not on
+screen, the videos shown stay as they are: File ▸ Load Videos' decoders are not in the pool. Test: `tests/e2e/remove-session-shows-all-views.mjs`.
 
 **Per-session timeline height.** `switchSession` saves the timeline height on
 the **outgoing** session (`oldSession._timelineHeight`,

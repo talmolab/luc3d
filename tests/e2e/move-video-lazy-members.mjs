@@ -21,6 +21,9 @@
  * the moved camera is out of every group, and the members went back to
  * placeholders afterwards (no residency growth from the move).
  *
+ * The moved camera's own poses go over on the frames in memory, on their own tracks; the
+ * rest stay in the origin's store, and Save refuses such a project.
+ *
  * Confirmed to fail on main at aa6b0dc3 (non-resident groups keep their stale
  * 3D) and to pass with the fix.
  *
@@ -176,6 +179,21 @@ try {
         return { fromIdx, toIdx, clicked: !!btn };
     }, { MOVED });
     check('the move ran through the modal', moved.clicked, moved);
+
+    // ---- the moved 2D: loaded frames only, and a save that would leave the rest out is refused ----
+    const moved2d = await page.evaluate(async ({ MOVED }) => {
+        const [from, to] = window.__lucid.state.sessions;
+        const poses = [...to.frameGroups.values()].flatMap(fg => fg.getUnlinkedInstances(MOVED).map(u => u.instance));
+        let stored = 0;
+        from.lazyLoader.forEachInstanceRow((cam) => { if (cam === MOVED) stored++; });
+        await (await import('/import-export/save-load.js')).saveProjectSlp();
+        return { loaded: 2 * from.frameGroups.size, moved: poses.length, tracks: [...new Set(poses.map(i => to.tracks[i.trackIdx]))].sort().join(),
+            stored, status: document.getElementById('statusText').textContent };
+    }, { MOVED });
+    check('the poses of the loaded frames moved, on their own tracks',
+        moved2d.moved > 0 && moved2d.moved === moved2d.loaded && moved2d.tracks === 'track_0,track_1', moved2d);
+    check('the others stay with the session they were in', moved2d.stored === 2 * FRAMES, { stored: moved2d.stored });
+    check('and Save refuses rather than leave any out', /^Cannot save: this project mixes/.test(moved2d.status), { status: moved2d.status });
 
     // ---- after ----
     const after = await page.evaluate(({ PROBES, MOVED }) => {
