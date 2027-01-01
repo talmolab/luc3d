@@ -3,7 +3,7 @@
  * one colour, for the tests that move videos between sessions and remove sessions.
  *
  * `sessionPage(browser, port)` opens the app and puts these on `window.__sp`:
- *  - `open(specs)`: a project of these sessions (`{name, cams, tracks, nodes}`), the first one
+ *  - `open(specs)`: a project of these sessions (`{name, cams, tracks, nodes, calibrated}`), the first one
  *    opened by the app's own `switchSession`, as a just-saved project;
  *  - `pose(session, frame, cam, x, track, type, linked)`: a pose, known by its first node's x;
  *  - `files(cams)`: these cameras' videos, for a file chooser;
@@ -35,7 +35,7 @@ export async function sessionPage(browser, port) {
                 for (const spec of specs) {
                     const nodes = spec.nodes || ['nose', 'tail'];
                     const session = new pd.Session(spec.cams.map(n => new pd.Camera(n, [[900, 0, 48], [0, 900, 32], [0, 0, 1]], [0, 0, 0, 0, 0],
-                        [0, 0.2 * camNumber(n), 0], [0, 0, 0], [96, 64])), new pd.Skeleton('mouse', nodes, [[0, 1]]), spec.tracks || ['track_0'], spec.name);
+                        [0, spec.calibrated === false ? 0 : 0.2 * camNumber(n), 0], [0, 0, 0], [96, 64])), new pd.Skeleton('mouse', nodes, [[0, 1]]), spec.tracks || ['track_0'], spec.name);
                     for (const cam of spec.cams) {
                         const file = new File([await video(camNumber(cam))], `${spec.name}-${cam}.mp4`, { type: 'video/mp4' });
                         session.videoFileIndices.push(state.videoFiles.push({ file, name: cam, assignedCamera: cam, videoPath: file.name,

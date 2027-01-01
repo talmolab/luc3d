@@ -14,7 +14,7 @@
  * DOM-free.
  */
 
-import { FrameGroup, UnlinkedInstance } from './pose-data.js?v=c80983668356';
+import { FrameGroup, UnlinkedInstance } from './pose-data.js?v=8725f9451d1c';
 
 /**
  * Why these cameras' poses cannot go to `toSession`, or null when they can. Its skeleton
@@ -104,6 +104,7 @@ export function movePoses(fromSession, toSession, cameraNames) {
         // A pose that was in this view there already keeps its identity.
         if (inst.trackIdx == null || tracksThere.has(inst.trackIdx)) return;
         // Also when it has none: an entry left from before the video was moved away is old.
+        // (A calibrated session keeps its camera, and that camera's entries with it.)
         if (id == null) toSession.deleteFrameIdentity(frameIdx, cameraName, inst.trackIdx);
         else toSession.setFrameIdentity(frameIdx, cameraName, inst.trackIdx, id);
     }

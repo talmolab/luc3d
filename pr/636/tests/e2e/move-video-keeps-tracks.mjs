@@ -13,6 +13,8 @@
  *  1. Into a session made with the "+" button.
  *  2. Into one with the same tracks in another order, and a pose of its own.
  *  3. Into one whose skeleton has its nodes in another order: refused, nothing moved.
+ *  4. Out of a session with no calibration, which loses the camera too: the cameras that stay
+ *     keep their own identities, in the saved file as well (each had those of the one before it).
  *
  * The rules one by one are tests/test-move-poses.mjs.
  *
@@ -52,6 +54,8 @@ try {
         return page.evaluate(async (b64) => {
             const labels = await window.SleapIO.readSlpStreaming(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'saved.slp'),
                 { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
+            window.__savedIdentities = labels.sessions.map(s => s.metadata.lucid).map(m => Object.fromEntries((m.frameIdentityMap || [])
+                .map(([key, id]) => [key, m.identities.find(x => x.id === id)?.name]).sort()));
             const rows = labels.labeledFrames.flatMap(lf => lf.instances.map(i =>
                 [lf.video.filename.replace(/.*[/\\]|\.mp4$/g, '') + ':' + Math.round(i.numpy()[0][0]), i.track ? i.track.name : null]));
             return Object.fromEntries(rows.sort());
@@ -87,6 +91,19 @@ try {
         return { status: document.getElementById('statusText').textContent.slice(0, 40), cams: to.cameras.map(c => c.name), frames: to.frameGroups.size,
             left: from.getFrameGroup(0).getInstances('cam3').length, videos: [from.videoFileIndices.length, to.videoFileIndices.length] };
     }), { status: 'Nothing moved: Evening has another skele', cams: ['cam4'], frames: 0, left: 2, videos: [3, 1] }, 'nothing moved, and the status bar says why');
+    console.log('\n4. Out of a session with no calibration');
+    await page.evaluate(() => window.__sp.open([{ name: 'Morning', cams: ['cam1', 'cam2', 'cam3'], calibrated: false }, { name: 'Evening', cams: ['cam4'] }]));
+    await page.evaluate(() => ['One', 'Two', 'Three'].forEach((name, i) => {
+        const s = window.__lucid.state.session, cam = 'cam' + (i + 1);
+        window.__sp.pose(0, 0, cam, 10 * (i + 1), 0);
+        s.addIdentity(name);
+        s.setFrameIdentity(0, cam, 0, i);
+    }));
+    await drag(page, ['cam1'], 1);
+    same(await page.evaluate(() => window.__lucid.state.sessions.map(s => s.cameras.map(c => c.name + ':' + s.getIdentityForTrack(0, c.name, 0)?.name))),
+        [['cam2:Two', 'cam3:Three'], ['cam4:undefined', 'cam1:One']], 'every pose still is who it was');
+    await save();
+    same(await page.evaluate(() => window.__savedIdentities), [{ '0:cam2:0': 'Two', '0:cam3:0': 'Three' }, { '0:cam1:0': 'One' }], 'and so it is in the saved file');
 } catch (e) {
     console.log('  ✗ threw: ' + (e && e.stack || e));
     fails++;
