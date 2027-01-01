@@ -5,8 +5,8 @@
  * Used by index.html for the additive merge path in handleAddSlp().
  */
 
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=18fef7943b79';
-import { nulledNodesFromOcclusion } from './import-track-resolve.js?v=18fef7943b79';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=ca23319822f9';
+import { nulledNodesFromOcclusion } from './import-track-resolve.js?v=ca23319822f9';
 
 /**
  * Validate that incoming skeleton is compatible with existing session skeleton.
