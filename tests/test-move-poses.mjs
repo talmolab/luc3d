@@ -13,6 +13,7 @@
  *  3. Identities: a tracked pose's and a trackless one's, "has none", a video moved away
  *     and back, a pose that was there already, two cameras in one move.
  *  4. A session on other nodes is refused, before anything moves.
+ *  5. A camera taken out of a session: the others keep their own identities.
  *
  * The whole way through the app (drop, dialog, Save, reading the file back) is
  * tests/e2e/move-video-keeps-tracks.mjs.
@@ -175,6 +176,22 @@ for (const [what, nodes] of [['other nodes', ['nose', 'tail', 'ear']], ['the sam
     check(moveRefusal(from, to, ['cam2']) === null, '  but a camera with no pose can move');
 }
 check(moveRefusal(labelled(), session('Evening', [], ['track_0']), ['cam3']) === null, 'the same nodes: not refused');
+
+console.log('\n5. A camera taken out of a session');
+{
+    // Each camera's one pose, all on track 0, and who it is.
+    const s = session('Morning', ['cam1', 'cam2', 'cam3'], ['track_0']);
+    ['One', 'Two', 'Three'].forEach((name, i) => { s.addIdentity(name); s.setFrameIdentity(4, 'cam' + (i + 1), 0, i); });
+    s.setFrameIdentity(9, 'cam3', 0, -1);
+    const who = () => s.cameras.map(c => c.name + ':' + s.getIdentityForTrack(0, c.name, 4)?.name);
+    s.removeCamera('cam7');
+    same(who(), ['cam1:One', 'cam2:Two', 'cam3:Three'], 'one it does not have: nothing changes');
+    s.removeCamera('cam1');
+    same(who(), ['cam2:Two', 'cam3:Three'], 'the ones after it in the list keep their own identities');
+    check(s.isExplicitNoIdentity('cam3', 0, 9) && s.frameIdentityMap.size === 3, '  "has none" too, and the camera\'s own are gone', s.frameIdentityMap.size);
+    s.cameras.push(camera('cam8'));
+    same(who(), ['cam2:Two', 'cam3:Three', 'cam8:undefined'], '  and a camera added later has none');
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

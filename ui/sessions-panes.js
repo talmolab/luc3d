@@ -1649,7 +1649,7 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 
         // 3b. Remove camera if uncalibrated
         if (!originHasCalib) {
-            fromSession.cameras = fromSession.cameras.filter(function (c) { return c.name !== viewName; });
+            fromSession.removeCamera(viewName);
         }
     }
 

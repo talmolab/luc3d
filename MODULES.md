@@ -1440,7 +1440,9 @@ single exact-integer `Number`:
 `frameIdx * 2^23 + camIdx * 2^17 + (trackIdx + 1)` — 30 bits of frame, 6 of
 camera index, 17 of `trackIdx + 1` (so the `-1` untracked sentinel packs as 0),
 53 total. Codec: `_fimPack`/`_fimUnpack`/`_fimIsPacked` (module-private) plus
-`Session._fimKey`/`_fimDecode`/`_fimCamIdx`.
+`Session._fimKey`/`_fimDecode`/`_fimCamIdx`. The camera part is its place in
+`session.cameras`, so a camera leaves that list only through `Session.removeCamera`, which
+moves the others' entries up (`tests/test-move-poses.mjs`).
 
 Every read/write goes through `Session` so the layout lives in one place:
 `setFrameIdentity`, `getFrameIdentityValue`, `hasFrameIdentity`,
@@ -3276,12 +3278,16 @@ nodes. DOM-free.
   list it came from.
 - **An identity moves with the pose that has it:** a tracked pose's entry in
   `frameIdentityMap` ("has none" included) and a trackless one's `identityId`. One that only
-  its group had goes with the group. A pose already in that view there keeps its own. The
-  entry in the session it left stays, and is replaced if the video comes back.
+  its group had goes with the group. A pose already in that view there keeps its own.
   `noteHandIdentityChange`, so Track All asks before it replaces them.
+- **The session it left:** a calibrated one keeps the camera and its entries, which are
+  replaced if the video comes back. An uncalibrated one loses the camera, through
+  `Session.removeCamera`, which moves the other cameras' entries up with them.
 - **Nothing moves into a session whose skeleton has other nodes, or the same in another
   order** (`moveRefusal`), unless the video has no poses.
-- Loaded frames only, as the rest of a move (see `ui/sessions-panes.js`).
+- Loaded frames only, as the rest of a move (see `ui/sessions-panes.js`). On a lazy project
+  the other frames' poses stay in the origin's store, and with an eager destination Save
+  refuses the project (`saveRefusal`), so none is lost (`tests/e2e/move-video-lazy-members.mjs`).
 
 **Exports.** `movePoses(fromSession, toSession, cameraNames)`: both sessions must list the
 cameras when it runs, since an identity is keyed by its camera's place in the list.
