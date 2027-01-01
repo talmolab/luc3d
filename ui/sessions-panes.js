@@ -1530,6 +1530,9 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
                (t && (t[0] !== 0 || t[1] !== 0 || t[2] !== 0));
     });
 
+    markDirty();               // the session on screen; the other one changes too
+    toSession.isDirty = true;
+
     // 1. Every moved view gets its camera in the destination, then the poses go over, before
     // any camera leaves the origin below: an identity is keyed by its camera's place in the list.
     viewNames.forEach(function (viewName) {
@@ -1806,6 +1809,8 @@ export function removeSession(idx) {
     state.activeSessionIdx = newActiveIdx;
     state.session = state.sessions[newActiveIdx];
     state.triangulationResults = state.session.triangulationResults || new Map();
+    // The saved file still has the removed session. (With none left there is nothing to save.)
+    markDirty();
 
     // Restore views for the new active session
     if (state.session._views && state.session._views.length > 0) {

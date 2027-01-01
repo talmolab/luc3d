@@ -10671,6 +10671,8 @@ multi-video docking layout.
   that name gets a **copy** of the origin's `Camera` (the origin keeps its own), never
   the object itself: a shared one let Set as New Calibration on one session re-base
   the other's camera with that session deselected. Test: `tests/test-move-video-own-camera.mjs`.
+  **A move marks both sessions unsaved**, and `removeSession` the project, unless it was the
+  last session (nothing is left to save). Test: `tests/e2e/move-remove-marks-unsaved.mjs`.
 - `removeSession`, `switchSession` (async). A video embedded in the `.slp` (no `file`)
   has no file to reopen and its decoder is not pooled, so both keep its decoder: a
   switch only drops its decoded frames. `switchSession` sets `state.currentFrame` before
