@@ -24,6 +24,7 @@ import { posesInView as posesDrawnInView, poseNumber, nextPose } from './pose-pi
 import { showDragMagnifier, releaseDragMagnifier, hideDragMagnifiers } from './drag-magnifier.js';
 import { getGroupColor, unlinkedDupIndices, unlinkedBaseColor, wedgeHalfWidth } from './overlays.js';
 import { copyPose, isCopyPoseClick, isNodeToggleClick } from './pose-copy.js';
+import { poseCheckOf, poseTooltipLine } from '../pose/pose-check-session.js';
 import { isMarkDoneClick, markPoseDone, undoMarkPoseDone } from '../pose/pose-done.js';
 
 // ============================================
@@ -1714,9 +1715,12 @@ export class InteractionManager {
         }
         const name = nodeIdx >= 0 ? session.skeleton.nodes[nodeIdx] : undefined;
         if (name == null) return null;
+        // ...and, after Track All, what the 2D pose check made of this prediction's pose.
+        const poseLine = poseTooltipLine(poseCheckOf(session, viewName, inst), session.poseCheck);
         return {
             key: viewName + '|' + frameIdx + '|' + who + '|' + nodeIdx,
-            text: nodeTooltipText(name, session.predictedNodeScore(viewName, frameIdx, inst, nodeIdx)),
+            text: nodeTooltipText(name, session.predictedNodeScore(viewName, frameIdx, inst, nodeIdx)) +
+                (poseLine ? '\n' + poseLine : ''),
             frameIdx: frameIdx,
             color: color || null,
         };
