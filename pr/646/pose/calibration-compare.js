@@ -39,8 +39,8 @@
 // DOM-free, and its only import is the rotation maths it would otherwise
 // duplicate, so `tests/test-calibration-compare.mjs` can run it under Node.
 
-import { rotationAboutAxis, rotationMatrixToAxisAngle, rotationVectorOf, normalize3 } from './origin-frame.js?v=670a5541cdaf';
-import { hasRealCalibration } from './placeholder-cameras.js?v=670a5541cdaf';
+import { rotationAboutAxis, rotationMatrixToAxisAngle, rotationVectorOf, normalize3 } from './origin-frame.js?v=72db4106a29d';
+import { hasRealCalibration } from './placeholder-cameras.js?v=72db4106a29d';
 
 // "The same number", for values that came from parsing the same file twice, or
 // from one f64 round trip through a `.slp`. Deliberately not `===`: a TOML
