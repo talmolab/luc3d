@@ -14,7 +14,7 @@
  * DOM-free.
  */
 
-import { FrameGroup, UnlinkedInstance } from './pose-data.js?v=d5386ee0ee25';
+import { FrameGroup, UnlinkedInstance } from './pose-data.js?v=df0aac4e56ca';
 
 /**
  * Why these cameras' poses cannot go to `toSession`, or null when they can. Its skeleton
@@ -70,8 +70,8 @@ function sameName(names, namesThere, add) {
  * unlinked instances on the tracks and identities of the same names. What only a group knew
  * (an identity given to the group, its 3D) stays behind with it.
  *
- * `toSession` must already list the cameras, and `fromSession` still list them: an identity
- * is keyed by the camera's place in that list (`Session._fimKey`).
+ * `fromSession` must still list the cameras: `Session.removeCamera` takes their identities
+ * with it.
  * @param {Session} fromSession
  * @param {Session} toSession
  * @param {string[]} cameraNames
