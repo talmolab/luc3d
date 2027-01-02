@@ -1371,7 +1371,7 @@ async function runTrackingPass(range, askFirst) {
             setStatus('Track Frame Range is for multi-camera sessions; on a single camera use Track All', 'warning');
             return bail;
         }
-        return runSingleCameraTrackAll(session, bail);
+        return runSingleCameraTrackAll(session, bail, askFirst);
     }
 
     if (session.cameras.length < 2) {
@@ -1686,7 +1686,7 @@ export const SINGLE_CAMERA_SIZE_SKIP_NOTE = 'ID-switch check (body size): not ru
  * the automatic image ID-switch check when it is on — but not the body-size
  * one, which says so in the status line instead (see below).
  */
-async function runSingleCameraTrackAll(session, bail) {
+async function runSingleCameraTrackAll(session, bail, askFirst) {
     if (session.lazyLoader) {
         setStatus('Track All: ' + SINGLE_CAMERA_LAZY_REASON, 'warning');
         return bail;
@@ -1701,8 +1701,9 @@ async function runSingleCameraTrackAll(session, bail) {
         if (!(await askTrackSetup(session, 'Track All', true, true))) return bail;
     }
     // This run replaces every track and clears the ID Switches tab: ask first when a person made any of it
-    // (named tracks, hand-labelled instances, fixes or ticked rows). Raw predictions never ask.
-    var losses = retrackLosses(session);
+    // (named or changed tracks, hand-labelled instances, identities, fixes or ticked rows). Raw predictions never ask, nor
+    // does a script's `trackAll()`.
+    var losses = askFirst ? retrackLosses(session) : null;
     if (losses && losses.any && !(await confirmRetrack(losses))) {
         setStatus('Track All cancelled: the tracks are as they were');
         return bail;
@@ -1733,6 +1734,7 @@ async function runSingleCameraTrackAll(session, bail) {
     session.identities = [];
     session.frameIdentityMap = new Map();
     session._idSwitchCandidates = null;    // replaced below; never left over from an earlier run
+    noteTrackerIdentities(session, true);  // from here the identities are this run's own: none by hand yet
 
     var total = session.frameGroups.size;
     showLoadingProgress('Tracking (SLEAP tracker)', 0, total);
@@ -1747,6 +1749,7 @@ async function runSingleCameraTrackAll(session, bail) {
             onProgress: async function (done, n) { showLoadingProgress('Tracking (SLEAP tracker)', done, n); await yieldToPaint(); },
         });
         var trackMs = performance.now() - trackT0;
+        session.handTrackChanges = 0;          // only now: a run that fails leaves the old tracks, hand changes included
         hideLoading();
         // Where else a switch could be (not saved: the input tracklets they come from are rewritten).
         session._idSwitchCandidates = res.moments;

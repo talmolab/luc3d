@@ -43,11 +43,12 @@
  * Eager sessions only: a lazy (> 150 MB) single-camera project is refused with
  * a reason rather than tracked from its resident window.
  *
- * DOM-free. Depends on: pose/sleap-tracker.js, pose/detection-filter-stats.js.
+ * DOM-free. Depends on: pose/sleap-tracker.js, pose/detection-filter-stats.js, pose/hand-identities.js.
  */
 
 import { runSleapTrackerAsync } from './sleap-tracker.js';
 import { passesDetectionFilter } from './detection-filter-stats.js';
+import { identitiesToAskAbout } from './hand-identities.js';
 
 /** Why a lazy single-camera project is not tracked (shown in the status bar). */
 /** Why a lazy single-camera project is refused, and what to do instead (shown after "Track All: " and by the checks). */
@@ -988,19 +989,54 @@ function singleCameraFixPlan(session, from, to, idA, idB) {
 var AUTO_TRACK_NAME = /^track_\d+$/;
 
 /**
+ * Are the session's identities exactly what Track All on one camera writes: `id_<t>` on every detection of
+ * track t, none on a detection without a track? Then no one renamed one or corrected one apart from its track.
+ */
+function identitiesAreTrackers(session, cam) {
+    var names = new Map();
+    session.identities.forEach(function (i) { names.set(i.id, String(i.name)); });
+    for (var name of names.values()) if (!/^id_\d+$/.test(name)) return false;
+    for (var [f, fg] of session.frameGroups || []) {
+        var list = instancesOf(fg, cam);
+        for (var q = 0; q < list.length; q++) {
+            var t = list[q].trackIdx, id = session.getIdentityIdForUnlinkedInstance(cam, list[q], f);
+            if ((id == null ? undefined : names.get(id)) !== (t == null || t < 0 ? undefined : 'id_' + t)) return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * The identities a person made or corrected, or may have: the multi-camera rule (`identitiesToAskAbout`),
+ * except for identities that came with the project. Several cameras always ask about those, as nothing says who
+ * made them; on one camera a tracker's own can be told (`identitiesAreTrackers`) and ask nothing.
+ */
+function identityLosses(session, cam) {
+    var work = identitiesToAskAbout(session);
+    if (!work || !work.names.length || (!work.changes && identitiesAreTrackers(session, cam))) return null;
+    return { names: work.names, changes: work.changes };
+}
+
+/**
  * What a single-camera Track All would throw away that a person made. Track All
  * tracks every detection again and replaces `session.tracks` (and a new run
  * clears the ID Switches tab), so before it runs the user is asked when any of
  * these is there (`ui/retrack-warning.js`):
  *   - `names`: tracks named by a person (anything but `track_<n>`, e.g. a
  *     proofread file's subject / partner), on `namedDetections` detections;
+ *   - `handTracks`: how often a person changed which track a detection is on since
+ *     Track All last made them (`Session.noteHandTrackChange`, saved);
  *   - `user`: hand-labelled instances that are on a track;
- *   - `fixes` / `reviewed`: the ID Switches tab's fixes and ticked rows
+ *   - `identities`: `{names, changes}` when a person renamed or corrected
+ *     identities since tracking last ran (`changes` times), or may have before
+ *     the project was opened (0); null otherwise (`identityLosses`);
+ *   - `fixes` / `reviewed`: the ID Switches tab's fixes, also those from before
+ *     its list was last replaced or cleared (`fixesBefore`), and ticked rows
  *     (`session._idSwitch`, saved with the project).
  * Not seen: tracks proofread in SLEAP that kept SLEAP's `track_<n>` names on
  * predicted instances; nothing in the file tells them from raw predictions,
  * and asking on every raw predictions file would teach users to click through.
- * Returns {names, namedDetections, user, fixes, reviewed, any}; null when the
+ * Returns {names, namedDetections, handTracks, user, identities, fixes, reviewed, any}; null when the
  * session is not single-camera.
  */
 export function retrackLosses(session) {
@@ -1023,10 +1059,11 @@ export function retrackLosses(session) {
         named.set(nm, (named.get(nm) || 0) + onTrack.get(t));
     });
     var st = session._idSwitch;
-    var fixes = st && Array.isArray(st.fixes) ? st.fixes.length : 0;
+    var fixes = (st && Array.isArray(st.fixes) ? st.fixes.length : 0) + (st && st.fixesBefore || 0);
     var reviewed = st && st.reviewed ? (st.reviewed.size != null ? st.reviewed.size : st.reviewed.length || 0) : 0;
     var namedDetections = 0;
     named.forEach(function (n) { namedDetections += n; });
-    return { names: Array.from(named.keys()), namedDetections: namedDetections, user: user, fixes: fixes, reviewed: reviewed,
-             any: named.size > 0 || user > 0 || fixes > 0 || reviewed > 0 };
+    var identities = identityLosses(session, cam), handTracks = session.handTrackChanges || 0;
+    return { names: Array.from(named.keys()), namedDetections: namedDetections, handTracks: handTracks, user: user, identities: identities,
+             fixes: fixes, reviewed: reviewed, any: named.size > 0 || handTracks > 0 || user > 0 || !!identities || fixes > 0 || reviewed > 0 };
 }

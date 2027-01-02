@@ -1942,6 +1942,13 @@ export class Session {
          * run's. In memory only.
          */
         this.handIdentity = { tracked: false, changes: 0, swaps: [], open: false };
+        /**
+         * How often a person changed which track something is on, since a one-camera
+         * Track All last made the tracks (`noteHandTrackChange`). Saved
+         * (`metadata.lucid.handTracks`): nothing else in a file tells such a track from
+         * a tracker's own.
+         */
+        this.handTrackChanges = 0;
         this.trustTracks = false;
         /**
          * @type {Map<string, number>} "frameIdx:camName:trackIdx" → identityId.
@@ -2110,6 +2117,16 @@ export class Session {
         var identity = new Identity(maxId + 1, name, color);
         this.identities.push(identity);
         return identity;
+    }
+
+    /**
+     * A person changed which track something is on: assigned one or "(none)", swapped
+     * two, or deleted one. Called where the UI does it. Counted on one camera only,
+     * where Track All replaces the tracks and asks first (`retrackLosses`,
+     * pose/single-camera-tracking.js); with several it leaves them alone.
+     */
+    noteHandTrackChange() {
+        if (this.cameras.length === 1) this.handTrackChanges++;
     }
 
     /**

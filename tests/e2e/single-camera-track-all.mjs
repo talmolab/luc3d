@@ -20,6 +20,9 @@
  *     animal's track; Undo plants the swap back exactly. The row's window (its
  *     landing frame, progress bar and where Fix takes the current frame as the
  *     boundary) reaches 2 s either side of the close spell on one camera.
+ *  3b. The fix made again and the check run again: the list has no fix left to
+ *     undo, but Track All still asks before replacing it, also after Clear, and a
+ *     saved .slp still says so.
  *  4. Where to look: Track All leaves candidate moments on the session, and the
  *     coat-brightness check (what Tracks ▸ Check ID Switches (Coat Brightness)
  *     runs; here with a stand-in sampler — the coats differ) tests them. A swap
@@ -292,6 +295,42 @@ try {
     await page.click(rowSel + ' .id-switch-line1');
     await page.click(rowSel + ' .id-switch-undo');
     await page.evaluate((e) => { window.__lucid.state.session.setFrameIdentity(e.f, 'mouse_video', 0, e.was); }, edit);
+
+    console.log('\n3b. A fix still counts once the check has run again, and after Clear: Track All asks before replacing it');
+    await page.click(rowSel + ' .id-switch-line1');
+    await page.evaluate(async (f) => { const I = await import('/pose/initialization.js'); I.navigateToFrame(f); }, cur);
+    await page.click(rowSel + ' .id-switch-fix');
+    await page.click('#idSwitchFixOk');
+    check(JSON.stringify(await page.evaluate(() => window.__tracks())) === JSON.stringify(fixed), 'precondition: the swap is fixed again');
+    await page.evaluate(() => { document.getElementById('statusText').textContent = ''; document.getElementById('menuCheckSizeSwitches').click(); });
+    await page.waitForFunction(() => /Check ID Switches: /.test(document.getElementById('statusText').textContent), { timeout: 60000 });
+    check(/nothing flagged/.test(await status()), 'the check run again confirms the fix: ' + (await status()).slice(0, 80));
+    /** Press Track All: what its question lists (Esc then cancels it), or null when it ran without one. */
+    const askedAbout = async () => {
+        await page.evaluate(() => { document.getElementById('statusText').textContent = ''; document.getElementById('tbTrackAll').click(); });
+        await page.waitForSelector('.retrack-warning-modal, #trackSummaryClose', { timeout: 60000 });
+        const text = await page.evaluate(() => { const m = document.querySelector('.retrack-warning-modal'); return m && [...m.querySelectorAll('li')].map(e => e.textContent).join('; '); });
+        if (text == null) await page.click('#trackSummaryClose'); else await page.keyboard.press('Escape');
+        return text;
+    };
+    const again = await askedAbout();
+    check(again === '1 fix in the ID Switches tab', `Track All asks about the fix (${again == null ? 'it ran without asking' : again})`);
+    await page.evaluate(() => document.getElementById('idSwitchClear').click());
+    check(await page.evaluate(() => !!document.querySelector('#idSwitchPanel .id-switch-empty')), 'Clear empties the tab');
+    const cleared = await askedAbout();
+    check(cleared === '1 fix in the ID Switches tab', `…and Track All still asks about the fix (${cleared == null ? 'it ran without asking' : cleared})`);
+    await page.waitForFunction(() => !!window.SleapIO, null, { timeout: 30000 });
+    const file3 = await page.evaluate(async () => {
+        const io = await import('/import-export/file-io.js'), V = await import('/import-export/visibility-metadata.js');
+        const pd = await import('/pose/pose-data.js'), SCT = await import('/pose/single-camera-tracking.js');
+        const S = window.__lucid.state.session, v = { name: 'mouse_video', videoWidth: 640, videoHeight: 480, frameCount: 2250 };
+        const bytes = await window.SleapIO.saveSlpToBytes(io.buildSlpLabelsAllViews(S, [v], [Object.assign({}, v, { name: 'mouse_video.mp4', assignedCamera: 'mouse_video' })]));
+        const read = await io.parseSlpViaSleapIO(new File([bytes], 'fixed.slp'), () => {});
+        const back = new pd.Session(S.cameras, S.skeleton, [], 'reopened');
+        V.readVisibilityMetadata(back, read.sessions[0].metadata.lucid);
+        return SCT.retrackLosses(back).fixes;
+    });
+    check(file3 === 1, `a saved .slp keeps that a fix was made (${file3})`);
 
     console.log('\n4. A switch away from every encounter, found at a candidate moment');
     const cand = await page.evaluate(() => Array.isArray(window.__lucid.state.session._idSwitchCandidates));

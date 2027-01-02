@@ -137,6 +137,7 @@ export function swapAssignTrack(frameIdx, camName, instance, newTrack, session) 
 
     var fg = session.getFrameGroup(frameIdx);
     if (!fg) return 0;
+    session.noteHandTrackChange();
 
     var camInsts = fg.getInstances(camName);
     var ulInsts = fg.getUnlinkedInstances(camName);
@@ -707,6 +708,8 @@ export function swapTracks(trackA, trackB, frameStart, frameEnd) {
     // resident `frameGroups` agree with it. See both helpers above.
     var storeSwapped = swapTracksInStore(session, trackA, trackB, frameStart, frameEnd, null);
     var memChanged = swapTracksInMemory(session, trackA, trackB, frameStart, frameEnd, null);
+    if (memChanged) session.noteHandTrackChange();
+    if (memChanged || storeSwapped > 0) markDirty();
     // Report the durable row count when there is a store; otherwise the in-memory
     // count is all there is.
     return storeSwapped < 0 ? memChanged : storeSwapped;

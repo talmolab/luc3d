@@ -7,6 +7,7 @@
  *   { results: { size?, image? },   // checkSizeSwitches / checkImageSwitches results (ok ones)
  *     reviewed: Set<rowKey>,        // rows ticked "reviewed"
  *     fixes: [fix, …],              // switches the user fixed, oldest first (see idSwitchFixPlan)
+ *     fixesBefore?,                 // how many they fixed before this list replaced another, or it was cleared
  *     showRepeats, current, navigate }
  *
  * It is saved per session as `metadata.lucid.idSwitchReview` (through
@@ -21,7 +22,8 @@
  *                                points: [[frame, nameA, nameB, score, kind, followOf, continues, startFrame, link,
  *                                          look?], …] } },
  *     reviewed: [rowKey, …],
- *     fixes: [[key, partnerKey, nameA, nameB, from, to], …] }      // only when something was fixed
+ *     fixes: [[key, partnerKey, nameA, nameB, from, to], …],       // only when something was fixed
+ *     fixesBefore: n }                                             // only when there are any; then `checks` can be empty
  *
  * `points` are every change point and repeat (`flags` + `changes`); `kind` is ''
  * or 'end', `followOf` a frame or -1, `continues` 0/1, `startFrame` the first close
@@ -34,7 +36,7 @@
  * (single camera, see pose/single-camera-tracking.js), lists its cues; every
  * 'review' point has one (its score is 0: the review list is not scored). Rows are keyed by check,
  * frame and identity NAMES (`rowKey`) — names, not ids, are what a reopened
- * project still agrees on. Nothing is written for a session no check has run on,
+ * project still agrees on. Nothing is written for a session with no results and no fix,
  * so such a project's bytes are unchanged. Reads tolerate absence and garbage.
  *
  * Imports no project modules.
@@ -169,11 +171,17 @@ export function idSwitchRows(st, withRepeats) {
     return rows.sort(function (a, b) { return a.frame - b.frame; });
 }
 
+/** How many fixes the session's labels hold: those the list can still undo, and those from before it was replaced or cleared. */
+export function idSwitchFixCount(st) {
+    return ((st && st.fixes) || []).length + ((st && st.fixesBefore) || 0);
+}
+
 /**
  * Keep a run's check results on the session (`session._idSwitch`), as the ID Switches tab and the
  * `.slp` read them: each check that ran (`ok`) replaces its own earlier results, one that did not keeps
  * them. Fixes become part of the identities the run analysed, so they can no longer be undone from its
- * rows (the swaps themselves stay); ticks on rows the run still lists are kept. The caller marks the
+ * rows; the swaps themselves stay, so they are still counted (`fixesBefore`) until Track All replaces
+ * them, which asks first on one camera. Ticks on rows the run still lists are kept. The caller marks the
  * project dirty. Used by Track All's automatic check and Tracks ▸ Check ID Switches
  * (ui/id-switch-modal.js) and by the command line (cli/track.mjs).
  * @param {object} session
@@ -186,6 +194,8 @@ export function recordIdSwitchResults(session, results, navigate) {
     if (!ran.length) return ran;
     var st = session._idSwitch || (session._idSwitch = { results: {}, reviewed: new Set(), fixes: [], showRepeats: false, current: null });
     ran.forEach(function (c) { st.results[c] = results[c]; });
+    var made = idSwitchFixCount(st);
+    if (made) st.fixesBefore = made;
     st.fixes = [];
     if (navigate) st.navigate = navigate;
     linkIdSwitchResults(st.results);
@@ -338,7 +348,7 @@ export function idSwitchRenameForFix(st, fix) {
 
 /**
  * The `metadata.lucid.idSwitchReview` payload for a session, or null when no
- * check has results there (so nothing is written).
+ * check has results there and no fix was made before (so nothing is written).
  */
 export function serializeIdSwitchReview(session) {
     var st = session && session._idSwitch;
@@ -365,11 +375,12 @@ export function serializeIdSwitchReview(session) {
         }
         checks[cue] = c;
     });
-    if (!Object.keys(checks).length) return null;
+    if (!Object.keys(checks).length && !st.fixesBefore) return null;
     var out = { v: 1, checks: checks, reviewed: Array.from(st.reviewed || []).sort() };
     if (st.fixes && st.fixes.length) {
         out.fixes = st.fixes.map(function (f) { return [f.key, f.partnerKey || '', String(f.nameA), String(f.nameB), f.from, f.to]; });
     }
+    if (st.fixesBefore) out.fixesBefore = st.fixesBefore;
     return out;
 }
 
@@ -421,7 +432,8 @@ export function ingestIdSwitchReview(session, payload) {
             }
             results[cue] = r;
         });
-        if (!Object.keys(results).length) return session;
+        var before = isNum(payload.fixesBefore) && payload.fixesBefore >= 1 ? Math.floor(payload.fixesBefore) : 0;
+        if (!Object.keys(results).length && !before) return session;
         linkIdSwitchResults(results);
         var fixes = [];
         (Array.isArray(payload.fixes) ? payload.fixes : []).forEach(function (f) {
@@ -434,6 +446,7 @@ export function ingestIdSwitchReview(session, payload) {
             reviewed: new Set(Array.isArray(payload.reviewed) ? payload.reviewed.filter(function (k) { return typeof k === 'string'; }) : []),
             fixes: fixes, showRepeats: false, current: null,
         };
+        if (before) session._idSwitch.fixesBefore = before;
     } catch (e) { /* a malformed payload is ignored, like every other optional metadata.lucid key */ }
     return session;
 }

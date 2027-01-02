@@ -18,6 +18,9 @@
  *     undoes it; with identities edited apart from their tracks it falls back
  *     to the identity layer and says so.
  *  4. Not single-camera / lazy: null / a reason, never a partial result.
+ *  5. What Track All asks about first (`retrackLosses`, with 3b): a person's
+ *     tracks, labels, identities, ticks and fixes, also from a saved file, and
+ *     never the tracker's own result.
  *  6. `singleCameraCheckOptions`: on one camera every check ignores encounters
  *     scoring exactly 0 (no samples) when finding runs — on a real video's own
  *     scores, a swap running from the session start is fixed from frame 0, not
@@ -283,9 +286,103 @@ group('3b. What a new Track All would replace that a person made');
     r._idSwitch = { results: {}, reviewed: new Set(['a', 'b']), fixes: [{ key: 'a' }] };
     const w = SCT.retrackLosses(r);
     ok(w.fixes === 1 && w.reviewed === 2 && w.any, 'the ID Switches tab\'s fixes and ticked rows are counted');
+    r._idSwitch = { results: {}, reviewed: new Set(['a']), fixes: [] };
+    const tick = SCT.retrackLosses(r);
+    ok(tick.any && tick.reviewed === 1 && tick.fixes === 0, 'ticked rows alone make Track All ask');
+    r._idSwitch = undefined; r.tracks[1] = 'track_left';
+    const left = SCT.retrackLosses(r);
+    ok(left.any && left.names.join() === 'track_left', 'a track called track_left was named by a person (not track_<n>)');
     const two = new PD.Session([new PD.Camera('a', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [10, 10]),
         new PD.Camera('b', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [10, 10])], new PD.Skeleton('m', NODES, []), [], 'two');
     eq(SCT.retrackLosses(two), null, 'not single-camera: null');
+}
+
+group('5. Identities a person renamed or corrected count too; a tracker\'s own never do');
+{
+    const t = build();
+    t.frameGroups.get(900).getUnlinkedInstances(CAM).forEach(x => { x.instance.type = 'predicted'; });
+    const HI = await imp('pose/hand-identities.js');
+    t.identities = []; t.frameIdentityMap = new Map(); HI.noteTrackerIdentities(t, true);   // as pose/tracker.js starts a run
+    await SCT.trackSingleCamera(t, cfg);
+    const lost = () => SCT.retrackLosses(t), J = JSON.stringify;
+    /** As a loader leaves the session: nothing is known about who made its identities. */
+    const reopened = () => { t.handIdentity = build().handIdentity; return lost(); };
+    const own = lost();
+    ok(own.identities === null && !own.any, 'Track All\'s own result: nothing to lose, no question');
+    t.identities[1].name = 'Subject'; t.noteHandIdentityChange();                       // as Tracks > Rename Identity does
+    const ren = lost();
+    ok(ren.any && J(ren.identities) === J({ names: ['id_0', 'Subject', 'id_2'], changes: 1 }), 'a renamed identity: asks, and names them: ' + J(ren.identities));
+    const renBack = reopened();
+    ok(renBack.any && J(renBack.identities) === J({ names: ['id_0', 'Subject', 'id_2'], changes: 0 }), '…also once saved and reopened: ' + J(renBack.identities));
+    t.identities[1].name = 'id_1';
+    ok(!reopened().any, 'its own untouched result, saved and reopened: no question');
+    t.swapIdentitiesForwardInCamera(300, CAM, 0, 1);                                    // the panel's identity menu, Alt+1-9
+    const sw = lost();
+    ok(sw.any && sw.identities && sw.identities.changes === 1, 'two identities swapped apart from their tracks: asks');
+    ok(!!reopened().identities, '…also once saved and reopened');
+    t.swapIdentitiesForwardInCamera(300, CAM, 0, 1);
+    ok(!reopened().any, 'swapped back: no question');
+    t.clearTrackIdentity(2, CAM);
+    ok(!!reopened().identities, 'an identity taken off a track, saved and reopened: asks');
+}
+
+group('5b. A fix counts until Track All replaces it, also once the ID Switches list has moved on');
+{
+    const t = build();
+    t.frameGroups.get(900).getUnlinkedInstances(CAM).forEach(x => { x.instance.type = 'predicted'; });
+    const RV = await imp('ui/id-switch-review.js');
+    const clean = () => ({ size: { ok: true, flags: [], changes: [], encounters: [], sampleHz: 15, step: 2, fps: 30 } });
+    const fix = (from) => ({ key: 'size:' + from + ':id_0:id_1', partnerKey: '', nameA: 'id_0', nameB: 'id_1', from: from, to: FRAMES - 1 });
+    const saved = (s) => JSON.parse(JSON.stringify(RV.serializeIdSwitchReview(s)));
+    RV.recordIdSwitchResults(t, clean());
+    ok(!SCT.retrackLosses(t).any && !('fixesBefore' in saved(t)), 'a check and no fix: no question, and nothing about fixes in the file');
+    t._idSwitch.fixes.push(fix(300)); t._idSwitch.fixes.pop();                          // a fix, then Undo
+    RV.recordIdSwitchResults(t, clean());
+    ok(!SCT.retrackLosses(t).any && !('fixesBefore' in saved(t)), 'an undone fix is not counted when the check runs again');
+    t._idSwitch.fixes.push(fix(300));
+    RV.recordIdSwitchResults(t, clean());
+    const a = SCT.retrackLosses(t);
+    ok(a.any && a.fixes === 1 && t._idSwitch.fixes.length === 0, 'the check run again: the fix can no longer be undone from the list, and still counts (' + a.fixes + ')');
+    t._idSwitch.fixes.push(fix(600));
+    eq(SCT.retrackLosses(t).fixes, 2, 'a later fix is counted beside it');
+    RV.recordIdSwitchResults(t, clean());
+    RV.recordIdSwitchResults(t, clean());
+    eq(SCT.retrackLosses(t).fixes, 2, '…and both once each, however often the check runs');
+    const back = RV.ingestIdSwitchReview(build(), saved(t));
+    eq(SCT.retrackLosses(back).fixes, 2, 'saved and reopened: both still count');
+    eq(JSON.stringify(saved(back)), JSON.stringify(saved(t)), '…and the next save writes the same');
+    t._idSwitch.results = {};                                                           // the list cleared, or a file with no results
+    const bare = RV.ingestIdSwitchReview(build(), saved(t));
+    eq(SCT.retrackLosses(bare).fixes, 2, 'with no check results left, they are saved and read all the same');
+    let bad = 0;
+    for (const junk of [-1, 0, NaN, 'two', null, {}]) if (RV.ingestIdSwitchReview({}, { v: 1, checks: {}, fixesBefore: junk })._idSwitch) bad++;
+    eq(bad, 0, 'a malformed count is ignored');
+}
+
+group('5c. Tracks a person changed count, and only on one camera');
+{
+    const t = build();
+    t.frameGroups.get(900).getUnlinkedInstances(CAM).forEach(x => { x.instance.type = 'predicted'; });
+    const VM = await imp('import-export/visibility-metadata.js'), OPS = await imp('ui/track-identity-ops.js');
+    const saved = (s) => JSON.parse(JSON.stringify(VM.writeVisibilityMetadata({}, s)));
+    ok(!SCT.retrackLosses(t).any && !('handTracks' in saved(t)), 'nothing changed: no question, and nothing in the file');
+    t.noteHandTrackChange(); t.noteHandTrackChange();
+    const a = SCT.retrackLosses(t);
+    ok(a.any && a.handTracks === 2, 'two changes: asks, and says two (' + a.handTracks + ')');
+    const back = VM.readVisibilityMetadata(build(), saved(t));
+    eq(SCT.retrackLosses(back).handTracks, 2, 'saved and reopened: still counted');
+    let bad = 0;
+    for (const junk of [-1, 0, 1.5, NaN, 'two', null, {}]) if (VM.readVisibilityMetadata(build(), { handTracks: junk }).handTrackChanges !== 0) bad++;
+    eq(bad, 0, 'a malformed count is ignored');
+    const d = build(); d.tracks.push('track_empty');
+    OPS.deleteTrackAt(d, d.tracks.length - 1);
+    eq(d.handTrackChanges, 0, 'a track with nothing on it deleted: nothing of anyone\'s is lost');
+    OPS.deleteTrackAt(d, 0);
+    eq(d.handTrackChanges, 1, 'a track with detections deleted: counted once');
+    const K = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], z = [0, 0, 0];
+    const two = new PD.Session(['a', 'b'].map(n => new PD.Camera(n, K, [0, 0, 0, 0, 0], z, z, [10, 10])), new PD.Skeleton('m', NODES, []), [], 'two');
+    two.noteHandTrackChange();
+    ok(two.handTrackChanges === 0 && !('handTracks' in saved(two)), 'several cameras, where Track All leaves the tracks alone: not counted, not saved');
 }
 
 group('4. Not single-camera, or lazy');

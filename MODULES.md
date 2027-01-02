@@ -1894,6 +1894,10 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
     `tests/test-pose-data.js`.
   - Legacy migration (`migrateGlobalIdentitiesToPerFrame` — converts a
     pre-per-frame project's global map on load).
+  - `noteHandTrackChange()` / `handTrackChanges` — on one camera, how often a person
+    changed which track something is on (`swapAssignTrack`, `swapTracks`, the track
+    menus' "(none)", `deleteTrackAt`), for Track All to ask first; Track All sets it
+    back to 0 once it has made the new tracks. Saved as `metadata.lucid.handTracks`.
   - `noteHandIdentityChange(swap)` / `handIdentity` — counts what a person changed
     since tracking last ran, for Track All's question (see
     `pose/hand-identities.js`, which lists the methods that call it).
@@ -2186,8 +2190,9 @@ identity propagation.
 **One camera: SLEAP's tracker.** A session with a single camera (a plain SLEAP
 predictions file opened with Load SLP) has nothing to match across views and no
 3D, so `runTrackingPass` hands Track All to `runSingleCameraTrackAll`, which
-first asks before replacing tracks a person made (`retrackLosses` ->
-`confirmRetrack`, `ui/retrack-warning.js`; cancelling changes nothing), then
+first asks before replacing tracks or identities a person made (`retrackLosses` ->
+`confirmRetrack`, `ui/retrack-warning.js`; cancelling changes nothing, and a
+script's `trackAll()` is not asked), then
 runs sleap-nn's tracker (`pose/sleap-tracker.js`, via
 `pose/single-camera-tracking.js`) with the animal count as its track cap (the
 session's `numAnimals`, asked once and shown in the toolbar's Animals field, as for the
@@ -2440,7 +2445,7 @@ tracked and never fails the run; the status line and summary box say what it did
 - `./single-camera-tracking.js` — `singleCameraName`, `singleCameraTrackerConfig`,
   `trackSingleCamera`, `reviewResult`, `retrackLosses`, `SINGLE_CAMERA_LAZY_REASON` (the
   one-camera Track All).
-- `../ui/retrack-warning.js` — `confirmRetrack` (asks before replacing tracks a person made).
+- `../ui/retrack-warning.js` — `confirmRetrack` (asks before replacing tracks or identities a person made).
 - `./tail-mark.js` — `resolveTailMarks`; `../ui/tail-mark-reader.js` —
   `createTailMarkReader` (see "Tail marks").
 - `./detection-filter-stats.js` — `passesDetectionFilter` (the detection-pool
@@ -3027,10 +3032,17 @@ carry that fix, so the Fix dialog asks `singleCameraFixSwapsTracks` first and sa
 (Undo).
 
 **Track All asks before replacing what a person made** (`retrackLosses`, shown by
-`ui/retrack-warning.js` from `pose/tracker.js`): tracks named anything but
-`track_<n>`, hand-labelled instances on a track, and the ID Switches tab's fixes
-and ticked rows. Raw predictions never ask; tracks proofread in SLEAP that kept
-`track_<n>` names on predicted instances are not detected.
+`ui/retrack-warning.js` from `pose/tracker.js`, for `trackAllAsking` only): tracks
+named anything but `track_<n>`, tracks a person changed (`Session.handTrackChanges`,
+saved), hand-labelled instances on a track, identities a
+person renamed or corrected, and the ID Switches tab's fixes and ticked rows. The
+identities follow the multi-camera rule (`identitiesToAskAbout`), except that those
+that came with the project ask only when they are not what Track All writes here,
+`id_<t>` on every detection of track t and none without a track
+(`identitiesAreTrackers`), so its own saved result never asks. Fixes count until
+Track All replaces them, also those from before the list was replaced by a new
+check or cleared (`st.fixesBefore`). Raw predictions never ask; tracks proofread in
+SLEAP that kept `track_<n>` names on predicted instances are not detected.
 
 **Where a switch is likely: candidate moments** (`candidateMoments`, at no cost):
 'ambiguity', two tracks whose exchanged assignment would have cost the tracker
@@ -3100,7 +3112,7 @@ to, opts)` -> `[{start, end}]` ascending; `PAIR_ENCOUNTER_DEFAULTS` (`closeBody`
 -> stand-in | null | `{fail}`; `swapSingleCameraIdentities(session, from, to, idA, idB)`
 -> `{frames, tracks: boolean}` | null; `singleCameraFixSwapsTracks(session, from, to,
 idA, idB)` -> boolean | null (whether that Fix would swap tracks; changes nothing);
-`retrackLosses(session)` -> `{names, namedDetections, user, fixes, reviewed, any}` | null; `singleCameraCheckOptions(cue)` -> the options
+`retrackLosses(session)` -> `{names, namedDetections, handTracks, user, identities: {names, changes} | null, fixes, reviewed, any}` | null; `singleCameraCheckOptions(cue)` -> the options
 the coat-brightness check runs with on one camera (`{skipEmpty: true,
 clearestEndLeads: true}`); `DUPLICATE_DEFAULTS` (`iou` 0.5, `oks` 0.6, `oksStddev`
 0.1, `minNodes` 3); `duplicateDetections(dets, o)` -> the indices of one frame's
@@ -3111,7 +3123,8 @@ stddev, minNodes)`; `SINGLE_CAMERA_LAZY_REASON`. In `trackSingleCamera`,
 `filtered` and `duplicates` count what each left out.
 
 **Imports from project modules.** `pose/sleap-tracker.js`,
-`pose/detection-filter-stats.js` (`passesDetectionFilter`).
+`pose/detection-filter-stats.js` (`passesDetectionFilter`), `pose/hand-identities.js`
+(`identitiesToAskAbout`).
 
 **Imported by.** `pose/tracker.js` (Track All), `ui/id-switch-modal.js` (the
 checks, the fix, and Earlier encounter's `pairEncounters`).
@@ -3547,7 +3560,8 @@ Neither the loaders nor Triangulate All's regrouping use any of these.
 
 **What it cannot tell.** Who set the identities that came with a project: neither
 a `.slp` nor the project JSON says. Those ask once, saying so, until a whole run
-replaces them. A file's groups with no identities at all do not ask, nor do rows
+replaces them. (On one camera `retrackLosses`, `pose/single-camera-tracking.js`, can
+tell a tracker's own and asks about the others, in its own dialog.) A file's groups with no identities at all do not ask, nor do rows
 ticked in the ID Switches tab on their own (the question names them when asked). A change on
 frames that were tracked again since (a range, This frame), and an Edit Group
 that was then cancelled, still count.
@@ -3557,7 +3571,8 @@ write: a whole one starts the count again; one frame or a range only when there
 was no identity and no change), `identitiesToAskAbout(session)` →
 `{changes, sinceTracking, names, reviewed}` or null.
 
-**Used by.** `pose/tracker.js`. **Tests:** `tests/test-hand-identities.mjs` (on
+**Used by.** `pose/tracker.js`, `pose/single-camera-tracking.js` (`retrackLosses`).
+**Tests:** `tests/test-hand-identities.mjs` (on
 the tracker's own output), `tests/e2e/track-all-asks-first.mjs`,
 `tests/e2e/tail-mark-track-all.mjs` (the tail-mark pass's swaps ask nothing).
 
@@ -11665,11 +11680,15 @@ list, or -1: how far back Earlier encounter steps);
 and an identity, or on one camera any detection with an identity);
 `idSwitchRows(st, withRepeats)` (the tab's rows, a "Both" pair once, by frame);
 `recordIdSwitchResults(session, results, navigate?)` -> the cues kept (each check
-that ran replaces its own results, one that did not keeps them; fixes are dropped;
+that ran replaces its own results, one that did not keeps them; fixes leave the
+list, as its rows can't undo them any more, and are added to `st.fixesBefore`;
 ticks on rows still listed are kept; the caller marks the project dirty) — used by
 `ui/id-switch-modal.js` and `cli/track.mjs`, so the CLI's checklist is the app's;
-`serializeIdSwitchReview(session)` -> payload or `null` (no check results -> no
-key, so untouched projects keep their bytes); `ingestIdSwitchReview(session,
+`idSwitchFixCount(st)` (fixes in the labels: the list's plus `fixesBefore`; the
+tab's Clear keeps the count through `clearIdSwitchResults(session, true)`, a
+tracking run drops it);
+`serializeIdSwitchReview(session)` -> payload or `null` (no check results and no
+`fixesBefore` -> no key, so untouched projects keep their bytes); `ingestIdSwitchReview(session,
 payload)` (rebuilds `session._idSwitch`, re-links "Both"; ignores anything
 malformed, never throws); `idSwitchFixPlan(m, res, {currentFrame,
 totalFrames, window?, place?, results?})` -> `{key, partnerKey, nameA, nameB, from, to, start
@@ -12601,12 +12620,13 @@ phase) and Enter presses the focused button. All text goes in with `textContent`
 
 ### ui/retrack-warning.js
 
-**Purpose.** Asks before a single-camera Track All replaces tracks a person made.
+**Purpose.** Asks before a single-camera Track All replaces tracks or identities a person made.
 `confirmRetrack(losses)` -> Promise<boolean> shows what `retrackLosses`
 (`pose/single-camera-tracking.js`) counted: tracks named anything but `track_<n>`
 (with their detections; names in the file's track order, built with
-`textContent` since they come from the file), hand-labelled instances on a track,
-and the ID Switches tab's fixes and ticked rows, with no undo. Title + one
+`textContent` since they come from the file), how often tracks were changed by hand,
+hand-labelled instances on a track, the identities by name when a person renamed or corrected any (and how often, when
+known), and the ID Switches tab's fixes and ticked rows, with no undo. Title + one
 sentence + counts. Cancel is focused; Esc or a backdrop click cancels; every key
 stops at the dialog (capture phase), Enter presses the focused button.
 
@@ -12615,8 +12635,10 @@ stops at the dialog (capture phase), Enter presses the focused button.
 **Imported by.** `pose/tracker.js` (`runSingleCameraTrackAll`).
 
 **Coverage.** `tests/e2e/single-camera-track-all.mjs` §8 (named tracks ask; Esc
-keeps every track; Replace tracks goes on); the counts in
-`tests/test-single-camera-tracking.mjs` §3b.
+keeps every track; Replace tracks goes on) and §3b (a fix, after a new check, Clear
+and a save); `tests/e2e/track-all-asks-first.mjs` §8 (identities and hand-changed
+tracks, before and after a save); the counts in `tests/test-single-camera-tracking.mjs`
+§3b, 5, 5b, 5c.
 
 ---
 
@@ -19132,6 +19154,10 @@ touching this file and nothing else.
 
 **`tailMarkedIdentity`.** The identity Track All gives the tail marks
 (`Session.tailMarkedIdentity`, `pose/tail-mark.js`). Off is null and writes nothing.
+
+**`handTracks`.** How often a person changed a track on one camera since Track All made
+them (`Session.handTrackChanges`, `noteHandTrackChange`). 0 writes nothing; anything
+but a positive integer reads back as 0.
 
 **`identityMarks`.** Cue id -> identity name -> class (`Session.identityMarks`,
 `pose/identity-cues.js`), e.g. `{tailBands: {id_0: 0, id_1: 1}}`. None writes nothing;

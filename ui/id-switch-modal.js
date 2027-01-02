@@ -54,7 +54,7 @@ import { idSwitchRowKey as rowKey, idSwitchMarkers as markersOf, idSwitchOnsets 
          idSwitchEncounterCount as encounterCount, linkIdSwitchResults as tagAndLink,
          idSwitchFixPlan, idSwitchFixFor, idSwitchRenameForFix, ID_SWITCH_CUES, idSwitchIsSecondary,
          idSwitchPlaceOf, idSwitchPrevPlaceEnd, hasTrackedIdentities, idSwitchRows as listRows,
-         recordIdSwitchResults } from './id-switch-review.js';
+         recordIdSwitchResults, idSwitchFixCount } from './id-switch-review.js';
 
 const CUE_LABEL = { size: 'body size', image: 'images', brightness: 'coat brightness', review: 'review list' };
 
@@ -648,10 +648,19 @@ export function openIdSwitchPanel() {
     showPanelTab('tabIdSwitches');
 }
 
-/** Forget a session's results (a new tracking pass relabels everything) and clear its markers. */
-export function clearIdSwitchResults(session) {
+/**
+ * Forget a session's results (a new tracking pass relabels everything) and clear its markers.
+ * `labelsStay` (the tab's Clear): the fixes are still in the labels, so how many there are is kept,
+ * for Track All to ask before it replaces them (pose/single-camera-tracking.js `retrackLosses`).
+ */
+export function clearIdSwitchResults(session, labelsStay) {
     session = session || getActiveSession();
-    if (session && session._idSwitch) { delete session._idSwitch; markDirty(); }
+    if (session && session._idSwitch) {
+        var made = labelsStay ? idSwitchFixCount(session._idSwitch) : 0;
+        delete session._idSwitch;
+        if (made) session._idSwitch = { results: {}, reviewed: new Set(), fixes: [], fixesBefore: made, showRepeats: false, current: null };
+        markDirty();
+    }
     refreshIdSwitchPanel(session);
 }
 
@@ -1325,7 +1334,7 @@ export function refreshIdSwitchPanel(session) {
         }
     });
     host.querySelector('#idSwitchClear').addEventListener('click', function () {
-        clearIdSwitchResults(session);
+        clearIdSwitchResults(session, true);
         setStatus('Cleared the ID-switch results and markers', 'success');
     });
     var rep = host.querySelector('#idSwitchRepeats');
