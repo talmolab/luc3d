@@ -28,27 +28,27 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=d77496e902ee';
-import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=d77496e902ee';
-import { movePoses, moveRefusal } from '../pose/move-poses.js?v=d77496e902ee';
-import { setPageProject } from './page-title.js?v=d77496e902ee';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=d77496e902ee';
+} from './app-state.js?v=868bb7bde8b6';
+import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=868bb7bde8b6';
+import { movePoses, moveRefusal } from '../pose/move-poses.js?v=868bb7bde8b6';
+import { setPageProject } from './page-title.js?v=868bb7bde8b6';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=868bb7bde8b6';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=d77496e902ee';
+} from '../pose/triangulation.js?v=868bb7bde8b6';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=d77496e902ee';
-import { withOutOfStep } from '../loading/frame-alignment.js?v=d77496e902ee';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=d77496e902ee';
-import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=d77496e902ee';
-import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=d77496e902ee';
-import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=d77496e902ee';
+} from '../loading/session-loader.js?v=868bb7bde8b6';
+import { withOutOfStep } from '../loading/frame-alignment.js?v=868bb7bde8b6';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=868bb7bde8b6';
+import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=868bb7bde8b6';
+import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=868bb7bde8b6';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=868bb7bde8b6';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -56,26 +56,26 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=d77496e902ee';
+} from './video-filters.js?v=868bb7bde8b6';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=d77496e902ee';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=868bb7bde8b6';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=d77496e902ee';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=d77496e902ee';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=d77496e902ee';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=d77496e902ee';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=d77496e902ee';
-import { wireMenuReturn } from './toolbar-menu-keys.js?v=d77496e902ee';
+import { setSoloView } from './ui-wiring.js?v=868bb7bde8b6';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=868bb7bde8b6';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=868bb7bde8b6';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=868bb7bde8b6';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=868bb7bde8b6';
+import { wireMenuReturn } from './toolbar-menu-keys.js?v=868bb7bde8b6';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=d77496e902ee';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=d77496e902ee';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=d77496e902ee';
+import { setup3DViewport } from '../pose/initialization.js?v=868bb7bde8b6';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=868bb7bde8b6';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=868bb7bde8b6';
 
 // ============================================
 // Dockview Pane Manager
@@ -774,13 +774,7 @@ function populateVideoBrightnessTable() {
         camLabel.textContent = view.name;
 
         // Video file name from videoFiles
-        var videoName = '';
-        for (var vfi = 0; vfi < state.videoFiles.length; vfi++) {
-            if (state.videoFiles[vfi].name === view.name) {
-                videoName = state.videoFiles[vfi].file ? state.videoFiles[vfi].file.name : '';
-                break;
-            }
-        }
+        var videoName = viewFileName(view);
         var vidLabel = document.createElement('span');
         vidLabel.style.cssText = 'color:var(--text-muted,#888);font-size:10px;overflow-x:auto;white-space:nowrap;max-width:120px;';
         vidLabel.textContent = videoName;
@@ -861,13 +855,7 @@ function populateVideoContrastTable() {
         camLabel.style.cssText = 'color:var(--text-primary,#e0e0e0);white-space:nowrap;flex-shrink:0;';
         camLabel.textContent = view.name;
 
-        var videoName = '';
-        for (var vfi = 0; vfi < state.videoFiles.length; vfi++) {
-            if (state.videoFiles[vfi].name === view.name) {
-                videoName = state.videoFiles[vfi].file ? state.videoFiles[vfi].file.name : '';
-                break;
-            }
-        }
+        var videoName = viewFileName(view);
         var vidLabel = document.createElement('span');
         vidLabel.style.cssText = 'color:var(--text-muted,#888);font-size:10px;overflow-x:auto;white-space:nowrap;max-width:120px;';
         vidLabel.textContent = videoName;
@@ -992,13 +980,7 @@ function populateVideoRotationTable() {
         camLabel.style.cssText = 'color:var(--text-primary,#e0e0e0);white-space:nowrap;flex-shrink:0;';
         camLabel.textContent = view.name;
 
-        var videoName = '';
-        for (var vfi = 0; vfi < state.videoFiles.length; vfi++) {
-            if (state.videoFiles[vfi].name === view.name) {
-                videoName = state.videoFiles[vfi].file ? state.videoFiles[vfi].file.name : '';
-                break;
-            }
-        }
+        var videoName = viewFileName(view);
         var vidLabel = document.createElement('span');
         vidLabel.style.cssText = 'color:var(--text-muted,#888);font-size:10px;overflow-x:auto;white-space:nowrap;max-width:120px;';
         vidLabel.textContent = videoName;
@@ -1158,9 +1140,21 @@ export function populateViewStrip() {
             }
         })(state.views[idx]);
     }
+    populateVideoPictureTables();
+}
+
+/** Visibility ▸ Video Brightness, Contrast and Rotation: a row per view, under its name. */
+export function populateVideoPictureTables() {
     populateVideoBrightnessTable();
     populateVideoContrastTable();
     populateVideoRotationTable();
+}
+
+/** The name of a view's video file. Its entry may have another name: a camera's file need not be called after it. */
+function viewFileName(view) {
+    var entry = state.videoFiles.find(function (vf) { return vf.decoder && vf.decoder === view.decoder; })
+        || state.videoFiles.find(function (vf) { return vf.name === view.name; });
+    return entry && entry.file ? entry.file.name : '';
 }
 
 // ============================================

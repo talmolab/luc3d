@@ -13,7 +13,7 @@
  *  1. A saved project: cancelling the picker or picking a file with no cameras leaves it
  *     saved; a calibration marks it unsaved. One that starts a project of its own does not.
  *  2. Two of three cameras renamed: each view's picture, turned and lit as before, also
- *     after a step; the view strip and the focused view; the saved file; that file opened again.
+ *     after a step; the view strip, the focused view, and the Visibility and Define Planes panels; the saved file; that file opened again.
  *
  * What is renamed, field by field: tests/test-rename-camera-settings.mjs.
  *
@@ -65,6 +65,15 @@ try {
         hidden.toggleCameraVisibility(s, 'rigcam3');
         for (const v of state.views) { panes.restoreViewRotation(v); panes.applyVideoFilters(v); app.videoController.applyZoom(v); }
         panes.activatePanelForView('rigcam1');
+        const [{ planeState }, planes] = await Promise.all([import('/ui/plane-state.js'), import('/ui/plane-definition.js')]);
+        const model = planeState.model, floor = model.createPlane('floor');
+        ['n0', 'n1', 'n2'].forEach(n => model.createNodeInPlane(n, floor));
+        model.attachPlacements(s.planePlacements = new Map());
+        model.placePlane(floor, 'rigcam1', 48, 32, 96, 64);
+        planeState.expanded.add(floor.id);
+        planes.refreshPlanePanel();
+        /** The camera names the Define Planes panel shows. */
+        window.__planeViews = () => [...new Set(document.getElementById('planePanel').textContent.match(/(rig)?cam\d/g))].sort();
         /** Each view: [the video it shows, its rotation, what its canvas is drawn with, whether its timeline rows are hidden]. */
         window.__look = () => {
             const shown = window.__sp.views();
@@ -86,6 +95,7 @@ try {
         return page.evaluate(() => window.__look());
     };
     same(await look(renamed(LOOK)), renamed(LOOK), 'as set');
+    same((await page.evaluate(() => window.__planeViews())).includes('rigcam1'), true, 'and a plane placed in rigcam1, listed in its panel');
     await loadCalibration(page, ['cam3', 'cam1', 'cam2']);
     same(await look(LOOK), LOOK, 'every view shows its video as before');
     await page.evaluate(() => window.__step(3));
@@ -95,10 +105,16 @@ try {
         return [...document.querySelectorAll('.view-strip-item')].map(e => [e.getAttribute('data-view-name'), e.querySelector('.strip-label').textContent, e.querySelector('.strip-status').style.display !== 'none'])
             .concat([app.interactionManager.lastInteractedView]);
     }), [['cam1', 'cam1', true], ['cam2', 'cam2', true], ['cam3', 'cam3', true], 'cam1'], 'the view strip, and the focused view a new instance goes to');
+    same(await page.evaluate(() => ['Brightness', 'Contrast', 'Rotation'].map(t => [...document.getElementById('visVideo' + t + 'Table').children]
+        .map(row => [row.querySelector('input[type=range]').value, ...[...row.querySelectorAll('span')].slice(-2).map(e => e.textContent)].join(' ')))),
+        [['150 cam1 Morning-rigcam1.mp4', '80 cam2 Morning-cam2.mp4', '100 cam3 Morning-rigcam3.mp4'], ['20 cam1 Morning-rigcam1.mp4', '0 cam2 Morning-cam2.mp4', '0 cam3 Morning-rigcam3.mp4'],
+            ['90 cam1 Morning-rigcam1.mp4', '-45 cam2 Morning-cam2.mp4', '0 cam3 Morning-rigcam3.mp4']], 'the Visibility panel\'s tables: each view\'s value, name and file');
+    same((await page.evaluate(() => window.__planeViews())).filter(n => n !== 'cam2' && n !== 'cam3'), ['cam1'], 'the Define Planes panel names the view the plane is in');
     const SETTINGS = { rotation: { cam1: 90, cam2: -45 }, brightness: { cam1: 150, cam2: 80 }, contrast: { cam1: 20 }, hidden: ['cam3'] };
     const sorted = (s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, Array.isArray(v) ? v : Object.fromEntries(Object.entries(v || {}).sort())]));
     const lucid = await saveProject(page);
     same(sorted({ rotation: lucid.videoRotation, brightness: lucid.videoBrightness, contrast: lucid.videoContrast, hidden: lucid.hiddenCameras || [] }), SETTINGS, 'the saved file has each setting for the camera it is of');
+    same((lucid.planePlacements || []).map(p => p.view), ['cam1'], 'and the placed plane');
     same(await reopen(page), true, 'the saved file opens');
     same(sorted(await page.evaluate(() => window.__settings())), SETTINGS, 'and has them still');
 } catch (e) {

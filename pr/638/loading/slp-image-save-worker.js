@@ -15,11 +15,11 @@
  *   <- {type:'error', error}              at any point
  */
 
-import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=d77496e902ee';   // local vendored 0.10.3 ESM
-import { SLPPackageReader } from './slp-package-reader.js?v=d77496e902ee';
-import { copyEmbeddedVideo } from './slp-image-copy.js?v=d77496e902ee';
-import { openScratchFile } from './slp-scratch-file.js?v=d77496e902ee';
-import { guardH5Status } from './h5-status-guard.js?v=d77496e902ee';
+import * as h5wasm from '../lib/h5wasm/hdf5_hl.js?v=868bb7bde8b6';   // local vendored 0.10.3 ESM
+import { SLPPackageReader } from './slp-package-reader.js?v=868bb7bde8b6';
+import { copyEmbeddedVideo } from './slp-image-copy.js?v=868bb7bde8b6';
+import { openScratchFile } from './slp-scratch-file.js?v=868bb7bde8b6';
+import { guardH5Status } from './h5-status-guard.js?v=868bb7bde8b6';
 
 const PROGRESS_INTERVAL_MS = 100;
 
