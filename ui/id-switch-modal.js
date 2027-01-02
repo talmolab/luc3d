@@ -40,7 +40,7 @@ import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js';
 import { getTrackingThreshold } from './settings.js';
 import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js';
 import { scoreSizeGridOffThread } from '../pose/size-check-pool.js';
-import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js';
+import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraFixNoTrack, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js';
 import { formatFrameNumber } from './frame-readout.js';
 import { fitViewsOffThread } from '../pose/image-fit-pool.js';
 import { createImageEmbedder, IMAGE_MODEL_MB, formatEmbedTiming, formatEmbedDevice, formatEmbedCpu,
@@ -920,10 +920,8 @@ function openFixDialog(session, st, f, asPlace) {
             : idName(session, plan.nameA) + ' ↔ ' + idName(session, plan.nameB)) + ' on <b>frames ' +
         formatFrameNumber(plan.from + 1) + '–' + formatFrameNumber(plan.to + 1) + '</b> (' + fmtTenths(plan.from) + '–' +
         fmtTenths(plan.to) + ')' + (single ? ' <span id="idSwitchFixWhere">(their tracks)</span>' : ', in every camera view') + '.</p>' +
-        // One camera, an identity edited apart from its track: the Fix can swap identities only (swapSingleCameraIdentities).
-        (single ? '<p class="id-switch-fix-warn" id="idSwitchFixIdsOnly" style="display:none">These two do not each keep one ' +
-            'track over these frames (an identity was edited apart from its track), so this swaps their identities only: ' +
-            'a file opened in SLEAP will not carry the fix.</p>' : '') +
+        // One camera, an identity edited apart from its track, or on none: the Fix can swap identities only (swapSingleCameraIdentities).
+        (single ? '<p class="id-switch-fix-warn" id="idSwitchFixIdsOnly" style="display:none"></p>' : '') +
         '<ul class="id-switch-fix-why"><li>Starts at ' + fr(plan.from) + ': ' + startWhy + '.</li>' +
         '<li>Ends at ' + fr(plan.to) + ': ' + endWhy + '.</li></ul>' +
         (f.followOf != null ? '<p class="id-switch-fix-warn">This flag follows the switch at ' + fmtTime(f.followOf) +
@@ -954,7 +952,10 @@ function openFixDialog(session, st, f, asPlace) {
         }
         var idsOnly = a != null && b != null && a !== b && singleCameraFixSwapsTracks(session, plan.from, plan.to, a, b) === false;
         overlay.querySelector('#idSwitchFixWhere').textContent = idsOnly ? '(their identities only)' : '(their tracks)';
-        overlay.querySelector('#idSwitchFixIdsOnly').style.display = idsOnly ? '' : 'none';
+        var warn = overlay.querySelector('#idSwitchFixIdsOnly');
+        warn.style.display = idsOnly ? '' : 'none';
+        if (idsOnly) warn.textContent = 'These two do not each keep one track (' + idsOnlyWhy(session, singleCameraFixNoTrack(session, plan.from, plan.to, a, b)) +
+            '), so this swaps their identities only: a file opened in SLEAP will not carry the fix.';
     };
     showWhere();
     if (pickPair) ['#idSwitchFixA', '#idSwitchFixB'].forEach(function (sel) { overlay.querySelector(sel).addEventListener('change', showWhere); });
@@ -971,18 +972,25 @@ function openFixDialog(session, st, f, asPlace) {
     overlay.querySelector('#idSwitchFixOk').focus();
 }
 
+/** Why a one-camera Fix swaps identities only: one of the two (`noTrack`, its id) is on no track, else an identity was edited. */
+function idsOnlyWhy(session, noTrack) {
+    var i = noTrack == null ? null : session.getIdentity(noTrack);
+    return i ? i.name + ' is on no track in this video' : 'an identity was edited apart from its track';
+}
+
 /**
  * The swap itself: on a single camera the two TRACKS (so a saved .slp carries the fix), elsewhere the
- * identities. Returns {frames}. Its own inverse, so undo calls it again.
+ * identities. Returns {frames}. Its own inverse, so undo calls it again, with what the fix swapped
+ * (`undoTracks`, its `tracks`; undefined on several cameras).
  */
-function swapForFix(session, from, to, idA, idB) {
+function swapForFix(session, from, to, idA, idB, undoTracks) {
     // The stored candidate moments name identities too: keep them on the same animals for the next run.
     (session._idSwitchCandidates || []).forEach(function (m) {
         if (m.frame < from || m.frame > to) return;
         if (m.identityA === idA || m.identityA === idB) m.identityA = m.identityA === idA ? idB : idA;
         if (m.identityB === idA || m.identityB === idB) m.identityB = m.identityB === idA ? idB : idA;
     });
-    return swapSingleCameraIdentities(session, from, to, idA, idB) || session.swapIdentitiesInRange(from, to, idA, idB);
+    return swapSingleCameraIdentities(session, from, to, idA, idB, undoTracks) || session.swapIdentitiesInRange(from, to, idA, idB);
 }
 
 // ---- Earlier encounter --------------------------------------------------------------
@@ -1030,9 +1038,10 @@ function stepBackToEncounter(session, st, f) {
 function applyFix(session, st, f, plan, idA, idB) {
     var r = swapForFix(session, plan.from, plan.to, idA, idB);
     var fix = { key: plan.key, partnerKey: plan.partnerKey, nameA: plan.nameA, nameB: plan.nameB,
-                from: plan.from, to: plan.to, idA: idA, idB: idB };
+                from: plan.from, to: plan.to, idA: idA, idB: idB, tracks: r.tracks };
     (st.fixes || (st.fixes = [])).push(fix);
-    idSwitchRenameForFix(st, fix);
+    idSwitchRenameForFix(st, fix);                 // ...the fixed row too, when another pair was picked: `fix.key` is its key from here on
+    fix.ticked = !st.reviewed.has(fix.key);        // the fix's own tick, which its undo takes back
     st.reviewed.add(fix.key);
     st.current = idSwitchIsSecondary(f) ? rowKey(f.agree) : fix.key;   // a place shown as a check's row: keep that row selected
     markDirty();
@@ -1043,9 +1052,9 @@ function applyFix(session, st, f, plan, idA, idB) {
     var span = ' on frames ' + formatFrameNumber(plan.from + 1) + '–' + formatFrameNumber(plan.to + 1) +
         ' (' + formatFrameNumber(r.frames || 0) + ' tracked frames changed)';
     if (r && r.tracks === false) {
-        // One camera, but an identity was edited apart from its track: only the identity layer moved.
+        // One camera, but an identity was edited apart from its track, or is on none: only the identity layer moved.
         setStatus('Fixed the identities only: swapped ' + plan.nameA + ' ↔ ' + plan.nameB + span + '. Their tracks are as they ' +
-            'were (an identity had been edited apart from its track), so a file opened in SLEAP will not carry this fix — press play to check it', 'warning');
+            'were (' + idsOnlyWhy(session, r.noTrack) + '), so a file opened in SLEAP will not carry this fix — press play to check it', 'warning');
     } else {
         setStatus('Fixed: swapped ' + plan.nameA + ' ↔ ' + plan.nameB + span + ' — press play to check it', 'success');
     }
@@ -1057,8 +1066,9 @@ function undoLastFix(session, st) {
     if (!fix) return;
     var idA = identityIdByName(session, fix.nameA), idB = identityIdByName(session, fix.nameB);
     if (idA == null || idB == null) { setStatus('Cannot undo: identity "' + (idA == null ? fix.nameA : fix.nameB) + '" is gone', 'error'); return; }
-    swapForFix(session, fix.from, fix.to, idA, idB);
+    swapForFix(session, fix.from, fix.to, idA, idB, fix.tracks);
     idSwitchRenameForFix(st, fix);
+    if (fix.ticked) st.reviewed.delete(fix.key);
     st.fixes.pop();
     markDirty();
     afterIdentityChange(session);

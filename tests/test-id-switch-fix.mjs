@@ -15,9 +15,10 @@
  *     nothing outside it, is its own inverse, and `swapIdentitiesForward` (the
  *     1-9 keys) still reaches the end of the project.
  *  4. `idSwitchRenameForFix` renames other pairs' rows inside the stretch, leaves
- *     the fixed pair and rows outside alone, follows keys, and is an involution.
- *  5. The fixes and the links survive `serializeIdSwitchReview` →
- *     `ingestIdSwitchReview`, and garbage is ignored.
+ *     the fixed pair and rows outside alone, follows keys, and is an involution;
+ *     a row fixed with another pair picked in the dialog stays the fix's row.
+ *  5. The fixes (with what a one-camera fix swapped) and the links survive
+ *     `serializeIdSwitchReview` → `ingestIdSwitchReview`, and garbage is ignored.
  *  6. `momentChangePoints` (the coat-brightness check's classifier change points,
  *     `markChangePoints`): one swapped stretch keeps ONE row, so one fix. A
  *     candidate moment's row takes over the encounter rows of its stretch (the
@@ -192,6 +193,23 @@ console.log('4. idSwitchRenameForFix');
     RV.idSwitchRenameForFix(st, fix);
     ok(names() === orig && st.reviewed.has('size:350:a:c') && st.current === 'size:360:c:b', 'applying it again restores names and keys');
     ok(RV.idSwitchFixFor(st, rows[1]) === fix && RV.idSwitchFixFor(st, rows[2]) === null, 'idSwitchFixFor finds the fixed row only');
+
+    // another pair picked for the row in the dialog (a place's own fix, with more than two animals): the row is about the
+    // animal that now carries the other name, and the fix stays its row's
+    const placed = [{ frame: 300, nameA: 'a', nameB: 'b', score: 0, cue: 'review' }, { frame: 300, nameA: 'b', nameB: 'c', score: 0, cue: 'review' }];
+    const sp = { results: { review: { ok: true, flags: placed, changes: [] } }, reviewed: new Set(['review:300:b:c']), fixes: [],
+                 current: 'review:300:a:b', stepBack: { key: 'review:300:a:b' } };
+    RV.linkIdSwitchResults(sp.results);
+    const state = () => JSON.stringify([placed.map(RV.idSwitchRowKey), [...sp.reviewed].sort(), sp.current, sp.stepBack.key, sp.fixes.map(f => f.key)]);
+    const picked = { key: 'review:300:a:b', partnerKey: '', nameA: 'a', nameB: 'c', from: 250, to: 900 };
+    sp.fixes.push(picked);
+    const was = state();
+    RV.idSwitchRenameForFix(sp, picked);
+    ok(placed[0].nameA === 'c' && placed[1].nameB === 'a', `both rows are renamed (${placed.map(RV.idSwitchRowKey)})`);
+    ok(RV.idSwitchFixFor(sp, placed[0]) === picked && RV.idSwitchFixFor(sp, placed[1]) === null, 'the fixed row still shows its fix, and no other row does');
+    ok(sp.current === 'review:300:c:b' && sp.stepBack.key === 'review:300:c:b', 'the selection and its "Earlier encounter" follow it');
+    RV.idSwitchRenameForFix(sp, picked);
+    ok(state() === was, 'applying it again restores every name, key and tick');
 }
 
 // ---- 5. persistence ---------------------------------------------------------------------------
@@ -211,6 +229,11 @@ console.log('5. serialize / ingest');
     const p = RV.idSwitchFixPlan(on, back.results.size, { currentFrame: 0, totalFrames: 1000 });
     ok(p.from === 301 && p.to === 500, 'a reopened row plans the same frames');
     ok(RV.idSwitchFixFor(back, end) === back.fixes[0], 'its partner row reads as fixed after a reopen');
+
+    // one camera: what the fix swapped (tracks, or identities only) is saved, so Undo after a reopen swaps the same back
+    session._idSwitch.fixes.push(Object.assign({}, session._idSwitch.fixes[0], { tracks: true }), Object.assign({}, session._idSwitch.fixes[0], { tracks: false }));
+    const three = RV.ingestIdSwitchReview({}, JSON.parse(JSON.stringify(RV.serializeIdSwitchReview(session))))._idSwitch.fixes;
+    ok(JSON.stringify(three.map(f => f.tracks)) === JSON.stringify([undefined, true, false]), `what each fix swapped comes back (${JSON.stringify(three.map(f => f.tracks))})`);
 
     const none = RV.serializeIdSwitchReview({ _idSwitch: { results: { size: r }, reviewed: new Set(), fixes: [] } });
     ok(!('fixes' in none), 'no fixes key when nothing was fixed');

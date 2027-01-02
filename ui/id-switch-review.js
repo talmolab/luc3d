@@ -308,9 +308,10 @@ export function idSwitchFixFor(st, m) {
  * stretch that names exactly one of them is about the animal that now carries
  * the other name — rename it, so selecting the row still boxes the same animals.
  * Rows of the fixed pair itself are left alone (the pair is the same either way
- * round). An involution, like the swap: applying it again (on undo) restores the
- * names. Keys follow (reviewed ticks, the selection, other fixes) and "Both" is
- * re-linked.
+ * round). The fixed row can be one of the others: another pair was picked for it in
+ * the dialog. An involution, like the swap: applying it again (on undo) restores the
+ * names. Keys follow (reviewed ticks, the selection, "Earlier encounter", every fix,
+ * `fix` included, so it stays its row's) and "Both" is re-linked.
  */
 export function idSwitchRenameForFix(st, fix) {
     var remap = new Map();
@@ -332,7 +333,8 @@ export function idSwitchRenameForFix(st, fix) {
     var mapKey = function (k) { return remap.has(k) ? remap.get(k) : k; };
     st.reviewed = new Set(Array.from(st.reviewed || []).map(mapKey));
     if (st.current) st.current = mapKey(st.current);
-    (st.fixes || []).forEach(function (f) { if (f !== fix) { f.key = mapKey(f.key); if (f.partnerKey) f.partnerKey = mapKey(f.partnerKey); } });
+    if (st.stepBack) st.stepBack.key = mapKey(st.stepBack.key);
+    (st.fixes || []).forEach(function (f) { f.key = mapKey(f.key); if (f.partnerKey) f.partnerKey = mapKey(f.partnerKey); });
     linkIdSwitchResults(st.results);
 }
 
@@ -368,7 +370,11 @@ export function serializeIdSwitchReview(session) {
     if (!Object.keys(checks).length) return null;
     var out = { v: 1, checks: checks, reviewed: Array.from(st.reviewed || []).sort() };
     if (st.fixes && st.fixes.length) {
-        out.fixes = st.fixes.map(function (f) { return [f.key, f.partnerKey || '', String(f.nameA), String(f.nameB), f.from, f.to]; });
+        out.fixes = st.fixes.map(function (f) {
+            var a = [f.key, f.partnerKey || '', String(f.nameA), String(f.nameB), f.from, f.to];
+            if (typeof f.tracks === 'boolean') a.push(f.tracks ? 1 : 0);    // one camera: swapped tracks, or identities only (its undo asks)
+            return a;
+        });
     }
     return out;
 }
@@ -427,7 +433,9 @@ export function ingestIdSwitchReview(session, payload) {
         (Array.isArray(payload.fixes) ? payload.fixes : []).forEach(function (f) {
             if (!Array.isArray(f) || typeof f[0] !== 'string' || typeof f[2] !== 'string' || typeof f[3] !== 'string' ||
                 !isNum(f[4]) || !isNum(f[5]) || f[5] < f[4]) return;
-            fixes.push({ key: f[0], partnerKey: typeof f[1] === 'string' ? f[1] : '', nameA: f[2], nameB: f[3], from: f[4], to: f[5] });
+            var fix = { key: f[0], partnerKey: typeof f[1] === 'string' ? f[1] : '', nameA: f[2], nameB: f[3], from: f[4], to: f[5] };
+            if (f[6] === 0 || f[6] === 1) fix.tracks = f[6] === 1;
+            fixes.push(fix);
         });
         session._idSwitch = {
             results: results,

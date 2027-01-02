@@ -909,79 +909,137 @@ export function singleCameraCheckSession(session, opts) {
 /**
  * Swap two identities on frames [from, to] of a single-camera session, by
  * swapping their TRACKS, so the fix is in what a saved `.slp` carries and not
- * only in the identity layer. Identity follows (the map is keyed by track).
+ * only in the identity layer. Each detection's identity goes with it (the map is
+ * keyed by track), and so does its group's, as Track All keeps the two in step.
  *
- * Done only when each identity is one track throughout the range — true after
- * a single-camera Track All. Otherwise (identities hand-edited apart from their
- * tracks) it swaps the identity layer alone, like a multi-camera fix, and
- * returns `tracks: false`: the Fix dialog (`singleCameraFixSwapsTracks`) and the
- * status after it say so, since a file opened in SLEAP will not carry that fix.
- * Returns {frames, tracks: boolean}; null when the session is not single-camera.
+ * Done only when each identity is one track throughout the range (true after a
+ * single-camera Track All); one out of sight there has the track it is on in the
+ * rest of the video. Otherwise it swaps the identity layer alone, like a
+ * multi-camera fix, and returns `tracks: false`: an identity was hand-edited apart
+ * from its track, or (`noTrack`, its id) is on no track in the whole video. The Fix
+ * dialog (`singleCameraFixSwapsTracks`, `singleCameraFixNoTrack`) and the status
+ * after it say which, since a file opened in SLEAP will not carry that fix.
+ * A third animal keeps its track and identity either way, also where its identity
+ * was hand-edited onto one of the two tracks.
+ *
+ * Its own inverse. An undo passes `undoTracks`, what the fix returned as `tracks`:
+ * swapping identities alone can make an edited identity agree with its track, and
+ * the labels then no longer tell which of the two kinds of swap it was.
+ * Returns {frames, tracks: boolean, noTrack}; null when the session is not single-camera.
  */
-export function swapSingleCameraIdentities(session, from, to, idA, idB) {
-    var p = singleCameraFixPlan(session, from, to, idA, idB);
+export function swapSingleCameraIdentities(session, from, to, idA, idB, undoTracks) {
+    var p = singleCameraFixPlan(session, from, to, idA, idB, undoTracks);
     if (!p) return null;
-    if (!p.tracks) {
-        var r = session.swapIdentitiesInRange(from, to, idA, idB);
-        return { frames: r.entries ? p.touched.length : 0, tracks: false };
-    }
     var cam = p.cam, tA = p.tA, tB = p.tB, frames = 0;
+    var other = function (id) { return id === idA ? idB : id === idB ? idA : id; };
+    if (!p.tracks) {
+        session.swapIdentitiesInRange(from, to, idA, idB);
+        // A detection with no track carries its identity itself (getIdentityIdForUnlinkedInstance), where that swap does not look.
+        p.touched.forEach(function (f) {
+            instancesOf(session.frameGroups.get(f), cam).forEach(function (inst) {
+                if (inst.trackIdx == null) inst.identityId = other(inst.identityId);
+            });
+        });
+        return { frames: p.touched.length, tracks: false, noTrack: p.noTrack };
+    }
     for (var [f2, fg2] of session.frameGroups) {
         if (f2 < from || f2 > to) continue;
-        var changed = false, L = instancesOf(fg2, cam);
-        for (var j = 0; j < L.length; j++) {
-            if (L[j].trackIdx === tA) { L[j].trackIdx = tB; changed = true; }
-            else if (L[j].trackIdx === tB) { L[j].trackIdx = tA; changed = true; }
+        var vA = session.getFrameIdentityValue(f2, cam, tA), vB = session.getFrameIdentityValue(f2, cam, tB), moved = new Set();
+        // A third animal on one of the two tracks (its identity edited by hand): neither of the two is in view here (the plan
+        // checked that), so nothing on this frame is theirs to swap.
+        if (!isThirdIdentity(vA, idA) && !isThirdIdentity(vB, idB)) {
+            var onA = false, onB = false, L = instancesOf(fg2, cam);
+            for (var j = 0; j < L.length; j++) {
+                if (L[j].trackIdx === tA) { L[j].trackIdx = tB; onA = true; moved.add(L[j]); }
+                else if (L[j].trackIdx === tB) { L[j].trackIdx = tA; onB = true; moved.add(L[j]); }
+            }
+            // What each was goes with it to the other track. A track nothing came to keeps its entry: it is
+            // where an undo finds the track of an animal this left on no frame at all.
+            if (onA) putFrameIdentity(session, f2, cam, tB, other(vA));
+            if (onB) putFrameIdentity(session, f2, cam, tA, other(vB));
+            if (moved.size) frames++;
         }
-        if (changed) {
-            frames++;
-            // Make sure both keys exist on this frame (an animal absent here keeps whatever it had).
-            if (session.getIdentityIdForTrack(cam, tA, f2) == null) session.setFrameIdentity(f2, cam, tA, idA);
-            if (session.getIdentityIdForTrack(cam, tB, f2) == null) session.setFrameIdentity(f2, cam, tB, idB);
-        }
+        (session.instanceGroups.get(f2) || []).forEach(function (g) {
+            var m = g.instances.get(cam);
+            if (!m || m.trackIdx == null || moved.has(m)) g.identityId = other(g.identityId);
+        });
     }
-    return { frames: frames, tracks: true };
+    return { frames: frames, tracks: true, noTrack: null };
+}
+
+/** A track's identity on a frame is some animal other than `id` (no entry, or an explicit "no identity", is none). */
+function isThirdIdentity(value, id) { return value != null && value >= 0 && value !== id; }
+
+function putFrameIdentity(session, frameIdx, cam, track, value) {
+    if (value === undefined) session.deleteFrameIdentity(frameIdx, cam, track);
+    else session.setFrameIdentity(frameIdx, cam, track, value);
 }
 
 /**
  * Would a Fix of `idA` <-> `idB` on frames [from, to] swap their TRACKS (true), or
- * only the identity layer (false: an identity was edited apart from its track, so
- * a file opened in SLEAP would not carry the fix)? null when the session is not
- * single-camera. The Fix dialog says which before the user confirms.
+ * only the identity layer (false: a file opened in SLEAP would not carry the fix)?
+ * null when the session is not single-camera. The Fix dialog says which before the
+ * user confirms, and why: `singleCameraFixNoTrack`, else an identity was edited
+ * apart from its track.
  */
 export function singleCameraFixSwapsTracks(session, from, to, idA, idB) {
     var p = singleCameraFixPlan(session, from, to, idA, idB);
     return p ? p.tracks : null;
 }
 
-/** The tracks a single-camera Fix would swap, and whether it can: {cam, tA, tB, tracks, touched}, or null. */
-function singleCameraFixPlan(session, from, to, idA, idB) {
+/** The identity (its id) that keeps that Fix from swapping tracks because it is on no track in the whole video, or null. */
+export function singleCameraFixNoTrack(session, from, to, idA, idB) {
+    var p = singleCameraFixPlan(session, from, to, idA, idB);
+    return p ? p.noTrack : null;
+}
+
+/**
+ * The tracks a single-camera Fix would swap, and whether it can: {cam, tA, tB, tracks, touched, noTrack}, or null.
+ * `undoTracks`: undoing a fix that swapped tracks (true) or identities only (false); see swapSingleCameraIdentities.
+ */
+function singleCameraFixPlan(session, from, to, idA, idB, undoTracks) {
     var cam = singleCameraName(session);
     if (!cam || session.lazyLoader) return null;
-    var trackOf = new Map(), consistent = true, touched = [];
+    var onA = new Set(), onB = new Set(), consistent = undoTracks !== false, touched = [], noTrack = null;
     for (var [f, fg] of session.frameGroups) {
         if (f < from || f > to) continue;
         var list = instancesOf(fg, cam), hit = false;
         for (var q = 0; q < list.length; q++) {
             var inst = list[q], id = session.getIdentityIdForUnlinkedInstance(cam, inst, f);
             if (id !== idA && id !== idB) continue;
-            if (inst.trackIdx == null) { consistent = false; continue; }
-            if (!trackOf.has(id)) trackOf.set(id, inst.trackIdx);
-            else if (trackOf.get(id) !== inst.trackIdx) consistent = false;
             hit = true;
+            if (inst.trackIdx == null) consistent = false;
+            else (id === idA ? onA : onB).add(inst.trackIdx);
         }
         if (hit) touched.push(f);
     }
-    var tA = trackOf.get(idA), tB = trackOf.get(idB);
+    // One with no detection on a track here: the track it is on elsewhere. An undo looks at its own frames first, where
+    // the fix left that track's entry.
+    var elsewhere = function (id) {
+        var t = undoTracks ? identityMapTracks(session, cam, id, from, to) : new Set();
+        return t.size ? t : identityMapTracks(session, cam, id, 0, Infinity);
+    };
+    if (!onA.size) onA = elsewhere(idA);
+    if (!onB.size) onB = elsewhere(idB);
+    if (consistent && !(onA.size && onB.size)) noTrack = onA.size ? idB : idA;
+    var tA = onA.values().next().value, tB = onB.values().next().value;
+    if (onA.size !== 1 || onB.size !== 1 || tA === tB) consistent = false;
     // Both tracks must also map to the OTHER identity on the far side of the swap, or swapping tracks
     // would not swap identities: check the map says tA -> idA and tB -> idB on every touched frame.
-    if (consistent && tA != null && tB != null && tA !== tB) {
-        for (var i = 0; i < touched.length && consistent; i++) {
-            var vA = session.getIdentityIdForTrack(cam, tA, touched[i]), vB = session.getIdentityIdForTrack(cam, tB, touched[i]);
-            if ((vA != null && vA !== idA) || (vB != null && vB !== idB)) consistent = false;
-        }
-    } else consistent = false;
-    return { cam: cam, tA: tA, tB: tB, tracks: consistent, touched: touched };
+    for (var i = 0; i < touched.length && consistent; i++) {
+        if (isThirdIdentity(session.getFrameIdentityValue(touched[i], cam, tA), idA) ||
+            isThirdIdentity(session.getFrameIdentityValue(touched[i], cam, tB), idB)) consistent = false;
+    }
+    return { cam: cam, tA: tA, tB: tB, tracks: consistent, touched: touched, noTrack: noTrack };
+}
+
+/** The tracks the identity map has `id` on, on frames [from, to]. */
+function identityMapTracks(session, cam, id, from, to) {
+    var tracks = new Set();
+    for (var rec of session.frameIdentityEntries()) {
+        if (rec.identityId === id && rec.camName === cam && rec.trackIdx >= 0 && rec.frameIdx >= from && rec.frameIdx <= to) tracks.add(rec.trackIdx);
+    }
+    return tracks;
 }
 
 /** The names SLEAP, sleap-nn and this module give the tracks they make. Any other name was given by a person. */

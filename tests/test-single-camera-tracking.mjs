@@ -16,7 +16,10 @@
  *     the last 30% of the session) as an onset — and nothing on the clean tracks.
  *  3. A fix swaps the TRACKS on the range (identity follows), and the same call
  *     undoes it; with identities edited apart from their tracks it falls back
- *     to the identity layer and says so.
+ *     to the identity layer and says so. With one of the two animals out of
+ *     sight for the whole range it swaps tracks all the same (3c); a third
+ *     animal's detections keep their track and identity (3d); a grouped
+ *     detection's group follows it (3e); each case is undone exactly (3c-3g).
  *  4. Not single-camera / lazy: null / a reason, never a partial result.
  *  6. `singleCameraCheckOptions`: on one camera every check ignores encounters
  *     scoring exactly 0 (no samples) when finding runs — on a real video's own
@@ -257,6 +260,153 @@ group('3a. The Fix dialog knows beforehand whether a Fix swaps tracks or only id
     t.setFrameIdentity(450, CAM, 0, 2);
     eq(SCT.singleCameraFixSwapsTracks(t, 300, 599, 0, 1), false, 'an identity edited apart from its track: identities only');
     eq(SCT.singleCameraFixSwapsTracks(t, 300, 599, 0, 1), SCT.swapSingleCameraIdentities(t, 300, 599, 0, 1).tracks, '…as the Fix itself then does');
+}
+
+// A short session of `n` still animals far apart, `present(a, f)` saying who is detected, after Track All. Animal a is the
+// a-th detection of a frame it is on with every lower one. `grouped`: each detection in a group of its own.
+async function still(n, frames, present, grouped) {
+    const cam = new PD.Camera(CAM, [[600, 0, 320], [0, 600, 240], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480]);
+    const t = new PD.Session([cam], new PD.Skeleton('m', ['a', 'b', 'c', 'd'], []), [], 'still');
+    for (let f = 0; f < frames; f++) for (let a = 0; a < n; a++) {
+        if (!present(a, f)) continue;
+        const x = 100 + 180 * a + f * 0.2, y = 200 + 5 * a;
+        t.addUnlinkedInstance(f, CAM, new PD.Instance([[x, y], [x + 30, y], [x + 15, y + 12], [x + 15, y - 12]], a, 'predicted', 0.9));
+        if (grouped) t.createGroupFromUnlinked(f, t.frameGroups.get(f).getUnlinkedInstances(CAM).slice(-1), 0);
+    }
+    t.identities = []; t.frameIdentityMap = new Map();
+    await SCT.trackSingleCamera(t, SCT.singleCameraTrackerConfig(n, {}), { fps: FPS });
+    return t;
+}
+const detsAt = (t, f) => t.frameGroups.get(f).getInstances(CAM).concat(instancesAt(t, f));
+const idAt = (t, f, q) => t.getIdentityIdForUnlinkedInstance(CAM, detsAt(t, f)[q], f);
+/** Every detection's track and identity and every group's identity: what a Fix done twice, or undone, must give back. */
+const labels = t => JSON.stringify([...t.frameGroups.keys()].sort((a, b) => a - b).map(f => [
+    detsAt(t, f).map((i, q) => [i.trackIdx, idAt(t, f, q), i.identityId == null ? null : i.identityId]),
+    (t.instanceGroups.get(f) || []).map(g => g.identityId)]));
+/** Frames of [from, to] whose detection `q` is not on track `track` with identity `id`. */
+const notOn = (t, from, to, q, track, id) => { let n = 0; for (let f = from; f <= to; f++) if (detsAt(t, f)[q].trackIdx !== track || idAt(t, f, q) !== id) n++; return n; };
+
+group('3c. One of the two out of sight for the whole range: the Fix still swaps the tracks');
+{
+    const t = await still(2, 100, (a, f) => a === 0 || f < 60), A = idAt(t, 0, 0), B = idAt(t, 0, 1), was = labels(t);
+    eq(SCT.singleCameraFixSwapsTracks(t, 60, 99, A, B), true, 'nobody edited an identity: the dialog says "their tracks"');
+    const r = SCT.swapSingleCameraIdentities(t, 60, 99, A, B);
+    ok(r.tracks === true && r.frames === 40, `…and the Fix swaps them, on the 40 frames (${JSON.stringify(r)})`);
+    eq(notOn(t, 60, 99, 0, B, B), 0, 'the animal in view has the other track and the other identity on all of them');
+    eq(notOn(t, 0, 59, 0, A, A) + notOn(t, 0, 59, 1, B, B), 0, '…and nothing before them moved');
+    SCT.swapSingleCameraIdentities(t, 60, 99, A, B);
+    ok(labels(t) === was, 'the same Fix again restores every track and identity');
+
+    // the two are never in view together: one animal, whose track changed at frame 60. The Fix leaves the second track on no frame.
+    const h = await still(2, 100, () => true), h0 = idAt(h, 0, 0), h1 = idAt(h, 0, 1);
+    for (let f = 0; f < 100; f++) {
+        const u = h.frameGroups.get(f).getUnlinkedInstances(CAM)[f < 60 ? 1 : 0];
+        h.deleteFrameIdentity(f, CAM, u.instance.trackIdx);
+        h.frameGroups.get(f).removeUnlinkedById(u.id);
+    }
+    const before = labels(h);
+    eq(notOn(h, 0, 59, 0, h0, h0) + notOn(h, 60, 99, 0, h1, h1), 0, 'setup: two tracks, one after the other');
+    eq(SCT.swapSingleCameraIdentities(h, 60, 99, h0, h1).tracks, true, 'a lone animal whose track changed: the tracks');
+    eq(notOn(h, 0, 99, 0, h0, h0), 0, '…so it keeps one track throughout');
+    eq(SCT.swapSingleCameraIdentities(h, 60, 99, h0, h1).tracks, true, 'the same Fix again finds the track it left empty');
+    ok(labels(h) === before, '…and restores every track and identity');
+}
+
+group('3d. A third animal in the range keeps its track and its identity');
+{
+    const t = await still(3, 100, (a, f) => a === 0 || f < 60), [A, B, C] = [0, 1, 2].map(q => idAt(t, 0, q));
+    t.swapIdentitiesForwardInCamera(60, CAM, A, C);            // the Instances tab's ID menu, on the one animal left in view
+    const was = labels(t);
+    eq(notOn(t, 60, 99, 0, A, C), 0, 'setup: from frame 60 the animal on the first one\'s track is the third, by hand');
+    const r = SCT.swapSingleCameraIdentities(t, 20, 99, A, B);
+    ok(r.tracks === true && r.frames === 40, `a Fix of the first two swaps their tracks where they are in view (${JSON.stringify(r)})`);
+    eq(notOn(t, 20, 59, 0, B, B) + notOn(t, 20, 59, 1, A, A), 0, '…both of them, on frames 20-59');
+    eq(notOn(t, 60, 99, 0, A, C) + notOn(t, 0, 59, 2, C, C), 0, '…and leaves every detection of the third as it was');
+    SCT.swapSingleCameraIdentities(t, 20, 99, A, B);
+    ok(labels(t) === was, 'the same Fix again restores every track and identity');
+    // a detection on one of the two tracks with no identity at all (one drawn and put on that track by hand) moves with it, still without one
+    t.deleteFrameIdentity(30, CAM, B);
+    const bare = labels(t);
+    eq(SCT.swapSingleCameraIdentities(t, 20, 59, A, B).tracks, true, 'a detection with a track and no identity does not stop the tracks swap');
+    ok(detsAt(t, 30)[1].trackIdx === A && idAt(t, 30, 1) === null && idAt(t, 30, 0) === B, '…no two detections share a track, and it is given no identity');
+    SCT.swapSingleCameraIdentities(t, 20, 59, A, B);
+    ok(labels(t) === bare, '…and the same Fix again restores it');
+}
+
+group('3e. A grouped detection\'s group follows the Fix');
+{
+    const t = await still(3, 60, (a, f) => a !== 2 || f < 40, true), [A, B, C] = [0, 1, 2].map(q => idAt(t, 0, q));
+    const apart = () => { let n = 0; for (const [f, gs] of t.instanceGroups) for (const g of gs) if (t.getIdentityIdForTrack(CAM, g.instances.get(CAM).trackIdx, f) !== g.identityId) n++; return n; };
+    eq(t.instanceGroups.get(0).length + ':' + apart(), '3:0', 'setup: every detection grouped, and Track All gives each group its detection\'s identity');
+    const was = labels(t);
+    eq(SCT.swapSingleCameraIdentities(t, 20, 59, A, B).tracks, true, 'tracks swapped');
+    eq(notOn(t, 20, 59, 0, B, B) + notOn(t, 20, 59, 1, A, A) + notOn(t, 0, 39, 2, C, C), 0, '…the two animals\', not the third\'s');
+    eq(apart(), 0, 'every group still has its detection\'s identity (what the file gives other tools)');
+    SCT.swapSingleCameraIdentities(t, 20, 59, A, B);
+    ok(labels(t) === was, 'the same Fix again restores every track, identity and group');
+    eq(SCT.swapSingleCameraIdentities(t, 40, 59, A, C).tracks, true, 'with the third out of sight in the range too');
+    eq(apart() + notOn(t, 40, 59, 0, C, C), 0, '…its group follows');
+    SCT.swapSingleCameraIdentities(t, 40, 59, A, C);
+    ok(labels(t) === was, '…and comes back');
+}
+
+group('3f. A detection with no track, and one identity on two tracks');
+{
+    const t = await still(3, 60, (a, f) => a !== 2 || f === 30), [A, B] = [0, 1].map(q => idAt(t, 0, q)), odd = detsAt(t, 30)[2];
+    odd.trackIdx = null;                                       // as Track All leaves one over the animal count
+    let was = labels(t);
+    eq(SCT.swapSingleCameraIdentities(t, 20, 59, A, B).tracks, true, 'a detection with no track and no identity: the tracks are swapped');
+    ok(odd.trackIdx === null && odd.identityId == null, '…and it stays without either');
+    SCT.swapSingleCameraIdentities(t, 20, 59, A, B);
+    ok(labels(t) === was, '…undone by the same Fix');
+    t.assignIdentityToUnlinkedTrackless(30, CAM, odd, A);      // the Instances tab gives it the first animal's ID
+    t.deleteFrameIdentity(30, CAM, A);
+    was = labels(t);
+    const r = SCT.swapSingleCameraIdentities(t, 20, 59, A, B);
+    eq(r.tracks, false, 'a detection with no track that a person gave one of the two IDs: identities only');
+    ok(odd.identityId === B && odd.trackIdx === null && idAt(t, 30, 1) === A, `…and it is swapped with the rest (${odd.identityId}, ${idAt(t, 30, 1)})`);
+    SCT.swapSingleCameraIdentities(t, 20, 59, A, B, r.tracks);
+    ok(labels(t) === was, '…undone exactly');
+
+    const u = await still(3, 60, () => true), [D, E, F] = [0, 1, 2].map(q => idAt(u, 0, q));
+    u.swapIdentitiesForwardInCamera(40, CAM, D, F);            // from frame 40 the first identity is on the third one's track
+    was = labels(u);
+    const r2 = SCT.swapSingleCameraIdentities(u, 20, 59, D, E);
+    eq(r2.tracks, false, 'one identity on two tracks in the range: identities only');
+    eq(notOn(u, 20, 39, 0, D, E) + notOn(u, 20, 59, 1, E, D) + notOn(u, 40, 59, 2, F, E), 0, '…on both its tracks, and no track moves');
+    eq(notOn(u, 40, 59, 0, D, F) + notOn(u, 20, 39, 2, F, F), 0, '…and the third identity stays where it was');
+    SCT.swapSingleCameraIdentities(u, 20, 59, D, E, r2.tracks);
+    ok(labels(u) === was, '…undone exactly');
+}
+
+group('3g. Identities only: the reason is the right one, and Undo swaps back what the Fix swapped');
+{
+    const t = await still(2, 100, (a, f) => a === 0 || f < 60), A = idAt(t, 0, 0), B = idAt(t, 0, 1), spare = t.addIdentity('spare').id;
+    let was = labels(t);
+    eq(SCT.singleCameraFixNoTrack(t, 60, 99, A, B), null, 'both on a track somewhere: no such reason');
+    eq(SCT.singleCameraFixSwapsTracks(t, 60, 99, A, spare), false, 'an identity on no track in the whole video: none is made up for it');
+    eq(SCT.singleCameraFixNoTrack(t, 60, 99, A, spare), spare, '…and it is the reason');
+    let r = SCT.swapSingleCameraIdentities(t, 60, 99, A, spare);
+    ok(!r.tracks && r.noTrack === spare && notOn(t, 60, 99, 0, A, spare) === 0, `…the Fix says so too, and swaps the identities (${JSON.stringify(r)})`);
+    SCT.swapSingleCameraIdentities(t, 60, 99, A, spare, r.tracks);
+    ok(labels(t) === was, '…undone exactly');
+
+    // the ID menu gave the animal left in view the other's ID: a Fix takes that back. Its labels then look as if nobody had edited them.
+    t.swapIdentitiesForwardInCamera(60, CAM, A, B);
+    was = labels(t);
+    r = SCT.swapSingleCameraIdentities(t, 60, 99, A, B);
+    ok(!r.tracks && r.noTrack === null && notOn(t, 60, 99, 0, A, A) === 0, `an edited identity is the reason: its track was right, and stays (${JSON.stringify(r)})`);
+    SCT.swapSingleCameraIdentities(t, 60, 99, A, B, r.tracks);
+    ok(labels(t) === was, 'Undo brings the edited identity back and moves no track');
+
+    // the first animal's ID is on a second track elsewhere (edited there): the Fix is the tracks', and so is its Undo
+    const u = await still(3, 100, (a, f) => a === 0 || f < 60), [D, E, F] = [0, 1, 2].map(q => idAt(u, 0, q));
+    u.swapIdentitiesForwardInCamera(0, CAM, D, F); u.swapIdentitiesForwardInCamera(30, CAM, D, F);   // D on F's track on frames 0-29
+    was = labels(u);
+    r = SCT.swapSingleCameraIdentities(u, 60, 99, D, E);
+    eq(r.tracks, true, 'each is on one track in the range: the tracks');
+    SCT.swapSingleCameraIdentities(u, 60, 99, D, E, r.tracks);
+    ok(labels(u) === was, '…undone exactly');
 }
 
 group('3b. What a new Track All would replace that a person made');
