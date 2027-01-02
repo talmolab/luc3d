@@ -12632,7 +12632,7 @@ stops at the dialog (capture phase), Enter presses the focused button.
 **Coverage.** `tests/e2e/single-camera-track-all.mjs` §8 (named tracks ask; Esc
 keeps every track; Replace tracks goes on) and §3b (a fix, after a new check, Clear
 and a save); `tests/e2e/track-all-asks-first.mjs` §8 (identities, before and after a
-save); the counts in `tests/test-single-camera-tracking.mjs` §3b-3d.
+save); the counts in `tests/test-single-camera-tracking.mjs` §3b, 5, 5b.
 
 ---
 

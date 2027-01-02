@@ -17,10 +17,10 @@
  *  3. A fix swaps the TRACKS on the range (identity follows), and the same call
  *     undoes it; with identities edited apart from their tracks it falls back
  *     to the identity layer and says so.
- *     3b-3d. What Track All asks about first (`retrackLosses`): a person's tracks,
- *     labels, identities, ticks and fixes, also from a saved file, and never the
- *     tracker's own result.
  *  4. Not single-camera / lazy: null / a reason, never a partial result.
+ *  5. What Track All asks about first (`retrackLosses`, with 3b): a person's
+ *     tracks, labels, identities, ticks and fixes, also from a saved file, and
+ *     never the tracker's own result.
  *  6. `singleCameraCheckOptions`: on one camera every check ignores encounters
  *     scoring exactly 0 (no samples) when finding runs — on a real video's own
  *     scores, a swap running from the session start is fixed from frame 0, not
@@ -297,7 +297,7 @@ group('3b. What a new Track All would replace that a person made');
     eq(SCT.retrackLosses(two), null, 'not single-camera: null');
 }
 
-group('3c. Identities a person renamed or corrected count too; a tracker\'s own never do');
+group('5. Identities a person renamed or corrected count too; a tracker\'s own never do');
 {
     const t = build();
     t.frameGroups.get(900).getUnlinkedInstances(CAM).forEach(x => { x.instance.type = 'predicted'; });
@@ -326,7 +326,7 @@ group('3c. Identities a person renamed or corrected count too; a tracker\'s own 
     ok(!!reopened().identities, 'an identity taken off a track, saved and reopened: asks');
 }
 
-group('3d. A fix counts until Track All replaces it, also once the ID Switches list has moved on');
+group('5b. A fix counts until Track All replaces it, also once the ID Switches list has moved on');
 {
     const t = build();
     t.frameGroups.get(900).getUnlinkedInstances(CAM).forEach(x => { x.instance.type = 'predicted'; });
