@@ -248,6 +248,7 @@ function showRenameModal(kind) {
             renameHiddenIdentity(state.session, oldIdName, newName);
             setStatus('Renamed identity to: ' + newName, 'success');
         }
+        markDirty();
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session, { keepSize: true });
@@ -344,6 +345,7 @@ function showCreateModal(kind) {
             state.session.noteHandIdentityChange();
             setStatus('Created identity: ' + name, 'success');
         }
+        markDirty();
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();
         if (timeline) timeline.refreshTracks(state.session, { keepSize: true });
@@ -455,6 +457,7 @@ function showDeleteModal(kind) {
         var deletedName = isTrack
             ? deleteTrackAt(state.session, selectedIdx)
             : deleteIdentityAt(state.session, selectedIdx);
+        markDirty();
         setStatus('Deleted ' + (isTrack ? 'track' : 'identity') + ': ' + deletedName, 'success');
         drawAllOverlays(state.currentFrame);
         updateInfoPanel();

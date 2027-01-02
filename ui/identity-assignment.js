@@ -709,6 +709,7 @@ export function swapTracks(trackA, trackB, frameStart, frameEnd) {
     var storeSwapped = swapTracksInStore(session, trackA, trackB, frameStart, frameEnd, null);
     var memChanged = swapTracksInMemory(session, trackA, trackB, frameStart, frameEnd, null);
     if (memChanged) session.noteHandTrackChange();
+    if (memChanged || storeSwapped > 0) markDirty();
     // Report the durable row count when there is a store; otherwise the in-memory
     // count is all there is.
     return storeSwapped < 0 ? memChanged : storeSwapped;

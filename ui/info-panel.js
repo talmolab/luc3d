@@ -1829,6 +1829,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                         // "(none)" → make the whole group trackless.
                         for (var [cnN, ginstN] of g.instances) ginstN.trackIdx = null;
                         state.session.noteHandTrackChange();
+                        markDirty();
                         state.session.assignIdentityToGroup(g, -1);
                         setStatus('Track → (none)', 'success');
                         drawAllOverlays(state.currentFrame);
@@ -2232,6 +2233,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                             if (inst.trackIdx == null) return;
                             inst.trackIdx = null;
                             state.session.noteHandTrackChange();
+                            markDirty();
                             setStatus('Track → (none) on ' + camNameForUl, 'success');
                             drawAllOverlays(state.currentFrame);
                             updateInfoPanel();

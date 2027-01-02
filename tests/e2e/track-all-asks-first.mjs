@@ -427,12 +427,16 @@ try {
     }, [from, to]);
     /** The tracks of frame 31's two poses, left one first. */
     const on31 = () => one.evaluate(() => { const s = window.__lucid.state.session;
-        return s.frameGroups.get(30).getUnlinkedInstances(s.cameras[0].name).map(u => u.instance).sort((a, b) => a.getPoint(0)[0] - b.getPoint(0)[0])
+        const fg = s.frameGroups.get(30), cam = s.cameras[0].name;
+        return [...fg.getInstances(cam), ...fg.getUnlinkedInstances(cam).map(u => u.instance)].sort((a, b) => a.getPoint(0)[0] - b.getPoint(0)[0])
             .map(i => i.trackIdx).join(); });
     const before31 = await on31();
     /** One way to change a track: it changed, Track All asks (`n` changes) and Esc keeps it; then replace, and the next run asks nothing. */
     const asksAfter = async (what, change, n = 1) => {
-        await goto31(); await change();
+        await goto31();
+        await one.evaluate(async () => (await import('/import-export/save-load.js')).clearDirty());
+        await change();
+        check(await one.evaluate(() => window.__lucid.state.isDirty), what + ': the project has unsaved changes');
         const changed = await on31(), said = await press1();
         check(changed !== before31 && said.includes('tracks changed by hand ' + (n === 1 ? 'once' : n + ' times')) && await on31() === changed,
             what + ': it asks, and Esc keeps it: ' + before31 + ' -> ' + changed + ' · ' + said);
@@ -465,6 +469,27 @@ try {
         await one.click('#deleteApply');
     });
     await replaced('that');
+    await asksAfter('"(none)" on a grouped pose', async () => {
+        await one.evaluate(async () => {
+            const s = window.__lucid.state.session, cam = s.cameras[0].name;
+            s.createGroupFromUnlinked(30, [s.frameGroups.get(30).getUnlinkedInstances(cam).find(u => u.instance.trackIdx === 0)]);
+            (await import('/pose/initialization.js')).navigateToFrame(30);
+            (await import('/ui/info-panel.js')).updateInfoPanel();
+        });
+        await pickTrack('track_0', '(none)');
+    });
+    await replaced('that');
+    /** Does `act` leave the project with unsaved changes? */
+    const dirties = async (what, act) => {
+        await one.evaluate(async () => (await import('/import-export/save-load.js')).clearDirty());
+        await act();
+        check(await one.evaluate(() => window.__lucid.state.isDirty), what + ': the project has unsaved changes');
+    };
+    await dirties('an identity renamed', () => rename1('resident'));
+    await dirties('a track created', async () => {
+        await one.evaluate(() => document.getElementById('menuNewTrack').click());
+        await one.fill('#createNameInput', 'visitor'); await one.click('#createApply');
+    });
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } catch (e) {
     console.log('  ✗ ' + (e && e.stack || e)); fails++;
