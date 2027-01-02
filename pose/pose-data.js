@@ -3863,7 +3863,7 @@ export class Session {
 
     /**
      * Rename a camera key in all data structures (FrameGroups, UnlinkedInstances, InstanceGroups,
-     * the per-frame identities).
+     * the per-frame identities, the camera's settings). A new field kept by camera name goes here.
      * Used when calibration is loaded and camera names change (e.g., "CamA" → "A").
      *
      * @param {string} oldName - The old camera name
@@ -3945,6 +3945,47 @@ export class Session {
         this.suggestions = (this.suggestions || []).map(function (s) {
             return s.camera === oldName ? Object.assign({}, s, { camera: newName }) : s;
         });
+
+        this._renameCameraSettings(oldName, newName);
+    }
+
+    /**
+     * What the user set or marked for a camera, all kept by its name and saved with the
+     * project: how its picture is shown, its hidden timeline rows, the planes placed in
+     * it, its outlines' flags and corrections. And what LUC3D notes about it by name.
+     */
+    _renameCameraSettings(oldName, newName) {
+        for (const field of ['videoBrightness', 'videoContrast', 'videoRotation', 'dataFileChoices']) {
+            const byCamera = this[field];
+            if (!byCamera || byCamera[oldName] === undefined) continue;
+            byCamera[newName] = byCamera[oldName];
+            delete byCamera[oldName];
+        }
+        if (this._hiddenCameras && this._hiddenCameras.delete(oldName)) this._hiddenCameras.add(newName);
+
+        // The plane model holds this same Map (`attachPlacements`), so change it in place.
+        const placed = this.planePlacements && this.planePlacements.get(oldName);
+        if (placed) {
+            this.planePlacements.delete(oldName);
+            placed.viewName = newName;
+            this.planePlacements.set(newName, placed);
+        }
+
+        for (const flag of this.outlineFlags || []) {
+            if (flag.camera === oldName) flag.camera = newName;
+        }
+        for (const [key, edit] of Array.from(this.outlineEdits || [])) {
+            if (edit.camera !== oldName) continue;
+            this.outlineEdits.delete(key);
+            edit.camera = newName;
+            this.outlineEdits.set(edit.frame + '\u0000' + newName, edit);   // outlineEditKey
+        }
+
+        const image = this._idSwitch && this._idSwitch.results && this._idSwitch.results.image;
+        if (image && image.cameras) image.cameras = image.cameras.map(c => (c === oldName ? newName : c));
+        for (const view of this.outOfStep || []) {
+            if (view.name === oldName) view.name = newName;
+        }
     }
 
     /**
