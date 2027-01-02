@@ -21,13 +21,13 @@
  */
 import {
     describeCampyStatus, calibrationMismatchText,
-} from '../loading/campy-session.js?v=6d4a25536558';
-import { outOfStepText } from '../loading/frame-alignment.js?v=6d4a25536558';
-import { persistSectionState } from './section-state.js?v=6d4a25536558';
-import { setInfoTip } from './info-tip.js?v=6d4a25536558';
+} from '../loading/campy-session.js?v=9f4e7c3f13fd';
+import { outOfStepText } from '../loading/frame-alignment.js?v=9f4e7c3f13fd';
+import { persistSectionState } from './section-state.js?v=9f4e7c3f13fd';
+import { setInfoTip } from './info-tip.js?v=9f4e7c3f13fd';
 // Only read inside a function body, so the import cycle through the info
 // panel is hoist-safe.
-import { ICON_INFO } from './plane-definition.js?v=6d4a25536558';
+import { ICON_INFO } from './plane-definition.js?v=9f4e7c3f13fd';
 
 export const RECORDING_SECTION_ID = 'recordingInfoSection';
 /** Under the views `findViewsOutOfStep` names: what it means and what to do. */
