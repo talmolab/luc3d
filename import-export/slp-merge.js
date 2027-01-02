@@ -107,65 +107,88 @@ function sessionVideoOf(session, cam) {
     return { path: path, frames: frames > 0 ? frames : null };
 }
 
+/** Is the session's camera `own` called `cam`, or a `<cam>_2` Load SLP made of it because the name was taken? */
+function isNamesake(own, cam) {
+    return own === cam || (own.indexOf(cam + '_') === 0 && /^\d+$/.test(own.slice(cam.length + 1)));
+}
+
 /**
- * The incoming cameras the session certainly already has: the same camera name
- * AND the same video (`videoPathMatch` 'path'). Load SLP on the same video again
+ * Is the incoming camera's video the one the session holds for its camera `own`?
+ * 'yes' on a path match (`videoPathMatch`), whatever the two cameras are called: a
+ * project names its camera after the folder, a raw SLEAP file after the video.
+ * 'perhaps' when a bare file name is all that matches, on a camera of the same name
+ * (`isNamesake`; under another it says nothing: every campy camera has a `0.mp4`),
+ * and when one path only ends the other (`mid/0.mp4`) but the frame counts differ.
+ * A bare name with another frame count is another video.
+ * @returns {'yes'|'perhaps'|'no'}
+ */
+function sameVideo(session, own, cam, incoming, incomingFrames) {
+    var have = sessionVideoOf(session, own);
+    var n = incomingFrames && incomingFrames[cam];
+    var framesDiffer = !!(have.frames && n > 0 && have.frames !== n);
+    var match = videoPathMatch(have.path, incoming[cam]);
+    if (match === 'path') return framesDiffer && have.path !== incoming[cam] ? 'perhaps' : 'yes';
+    return match === 'name' && !framesDiffer && isNamesake(own, cam) ? 'perhaps' : 'no';
+}
+
+/** The session's camera for each incoming one whose `sameVideo` is `answer`: the one of the same name first. */
+function sessionCamerasWith(answer, session, incoming, incomingFrames) {
+    var names = ((session && session.cameras) || []).map(function (c) { return c.name; });
+    var out = [];
+    Object.keys(incoming).forEach(function (cam) {
+        var fits = names.filter(function (own) { return sameVideo(session, own, cam, incoming, incomingFrames) === answer; });
+        if (fits.length) out.push(fits.indexOf(cam) >= 0 ? cam : fits[0]);
+    });
+    return out;
+}
+
+/**
+ * The session's cameras that certainly hold an incoming camera's video, by the
+ * session's own names (`sameVideo` 'yes'). Load SLP on the same video again
  * (e.g. to attach the video after continuing without one) must not add its
- * camera a second time: the renamed copy (`<name>_2`) turned a one-camera
- * session into a two-camera one, so Track All and the ID Switches tab took the
- * multi-camera path. A camera the session did not get from an SLP has no path
- * and is never matched. Cameras that match by file name alone are
+ * camera a second time: the second camera (`<name>_2`, or the video's name beside
+ * the project's) turned a one-camera session into a two-camera one, so Track All
+ * and the ID Switches tab took the multi-camera path. A camera the session did
+ * not get from an SLP has no path and is never matched. What is not certain is
  * `camerasPerhapsInSession`'s, for the user to decide.
  * @param {Session} session
  * @param {Object<string, string>} incoming - `slpVideoByCamera` of the new file
- * @returns {string[]} camera names
+ * @param {Object<string, number>} [incomingFrames] - `slpVideoFramesByCamera` of the new file
+ * @returns {string[]} the session's camera names
  */
-export function camerasAlreadyInSession(session, incoming) {
-    var names = ((session && session.cameras) || []).map(function (c) { return c.name; });
-    return Object.keys(incoming).filter(function (cam) {
-        return names.indexOf(cam) >= 0 && videoPathMatch(sessionVideoOf(session, cam).path, incoming[cam]) === 'path';
-    });
+export function camerasAlreadyInSession(session, incoming, incomingFrames) {
+    return sessionCamerasWith('yes', session, incoming, incomingFrames);
 }
 
 /**
- * The incoming cameras that MAY be ones the session has: the same camera name,
- * and one video path is a bare file name that ends the other
- * (`videoPathMatch` 'name'). A saved project keeps a video as it was picked,
- * often just its name, so after a reopen this is how the same video looks; but
- * campy names every video `0.mp4`, and Load SLP names a camera after its video
- * when the file names none, so another camera's video can look the same too.
- * When both frame counts are known and differ the videos differ, and the camera
- * is left out (it is added). Load SLP asks about the rest.
+ * The session's cameras that MAY hold an incoming camera's video (`sameVideo`
+ * 'perhaps'). A saved project keeps a video as it was picked, often just its
+ * name, so after a reopen this is how the same video looks; but campy names every
+ * video `0.mp4`, and Load SLP names a camera after its video when the file names
+ * none, so another camera's or another recording's video can look the same too.
+ * Load SLP asks about these.
  * @param {Session} session
  * @param {Object<string, string>} incoming - `slpVideoByCamera` of the new file
  * @param {Object<string, number>} [incomingFrames] - `slpVideoFramesByCamera` of the new file
- * @returns {string[]} camera names
+ * @returns {string[]} the session's camera names
  */
 export function camerasPerhapsInSession(session, incoming, incomingFrames) {
-    var names = ((session && session.cameras) || []).map(function (c) { return c.name; });
-    return Object.keys(incoming).filter(function (cam) {
-        if (names.indexOf(cam) < 0) return false;
-        var have = sessionVideoOf(session, cam);
-        if (videoPathMatch(have.path, incoming[cam]) !== 'name') return false;
-        var n = incomingFrames && incomingFrames[cam];
-        return !(have.frames && n > 0 && have.frames !== n);
-    });
+    return sessionCamerasWith('perhaps', session, incoming, incomingFrames);
 }
 
 /**
- * How two video paths match: 'path' when they are equal, or when the shorter
- * one, with at least one folder, is the tail of the longer one folder by folder
- * (`rec_a/top.mp4` and `/data/rec_a/top.mp4`; `/` and `\` alike); 'name' when
- * only a bare file name ends the other path (`top.mp4` and
- * `/data/rec_a/top.mp4`: perhaps the same file, perhaps another folder's);
- * null otherwise, or when either is empty.
+ * How two video paths match: 'path' when the shorter one, with at least one
+ * folder, is the other or its tail folder by folder (`rec_a/top.mp4` and
+ * `/data/rec_a/top.mp4`; `/` and `\` alike); 'name' when one is a bare file name
+ * that equals or ends the other (`0.mp4` and `0.mp4`, or `/data/rec_a/0.mp4`:
+ * perhaps the same file, perhaps another folder's); null otherwise, or when
+ * either is empty.
  * @param {string} a
  * @param {string} b
  * @returns {'path'|'name'|null}
  */
 export function videoPathMatch(a, b) {
     if (!a || !b) return null;
-    if (a === b) return 'path';
     var parts = function (p) { return String(p).split(/[\\/]+/).filter(function (x) { return x && x !== '.'; }); };
     var pa = parts(a), pb = parts(b);
     var n = Math.min(pa.length, pb.length);

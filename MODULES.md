@@ -1707,7 +1707,7 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
     matches, `camerasPerhapsInSession`, `import-export/slp-merge.js`).
   - **`slpVideoFramesByCamera`** — camera name → that video's frame count, where
     the `.slp` gave one (`slpVideoFramesByCamera`): two same-named videos with
-    different counts are different videos.
+    different counts are different videos. Both follow `renameCameraInAllData`.
   - **`outsideFrames`** — eager loads only: the file's poses this session does not
     show (null when none). `frames`, on a video no session names, are re-shaped by
     `propagateNodeAdded`/`propagateNodeRemoved`. `otherSkeletonFrames`, on another
@@ -21188,15 +21188,16 @@ first track.
   `nulledNodesFromOcclusion` (`import-export/import-track-resolve.js`).
 - `handleAddSlp()` — additive merge into current session. For a one-video
   file (a file with several cameras is added as before, same-named cameras as
-  `<name>_2`), a camera the session already has from the SAME video (`camerasAlreadyInSession`: same
-  name and same `.slp` video path) is never added again — the old `<name>_2`
-  copy turned a one-camera session into a two-camera one. If that camera has
+  `<name>_2`), a camera the session already has from the SAME video (`camerasAlreadyInSession`: the
+  same `.slp` video path, whatever the camera is called) is never added again — the old
+  copy turned a one-camera session into a two-camera one. If that camera (under
+  the session's own name for it) has
   no view yet, it only asks for the video (Load SLP again after continuing
   without video); otherwise it changes nothing and says so. A same-named camera
   from another video (campy's `0.mp4`) is still added as `<name>_2`. When the
-  videos match by file name alone (`camerasPerhapsInSession`: a reopened project
-  keeps a video as picked, often just its name) and their frame counts do not
-  tell them apart, it asks ("The same video?", `confirmSameNamedVideo` through
+  videos of two same-named cameras match by file name alone (`camerasPerhapsInSession`: a
+  reopened project keeps a video as picked, often just its name; two files can both say
+  `0.mp4`) and their frame counts do not tell them apart, it asks ("The same video?", `confirmSameNamedVideo` through
   `ui/confirm-dialog.js`): Cancel treats it as the video already there, "Add as
   another camera" adds it. Its video prompt
   (`forceVideoSelection` with `folder: true`) offers Select Session Folder.
@@ -21481,20 +21482,26 @@ compatibility check, track merging, frame merging, group rebuild.
 - `slpVideoFramesByCamera(videos, videoIdxToCameraName)` — camera name → that
   video's frame count (`shape[0]`, where given), kept on
   `Session.slpVideoFramesByCamera`.
-- `camerasAlreadyInSession(session, incoming)` — the incoming cameras the
-  session certainly has: same name AND `videoPathMatch` 'path'. `handleAddSlp`
-  never adds these again. After a reopen the session's path is the one the saved
+- `camerasAlreadyInSession(session, incoming, incomingFrames?)` — the session's
+  cameras (its own names) that certainly hold an incoming camera's video:
+  `videoPathMatch` 'path', whatever the incoming camera is called (its namesake
+  first when two hold it). `handleAddSlp` never adds these again, and a missing
+  video goes to the camera named here. After a reopen the session's path is the one the saved
   file wrote (the eager loader's `slpVideoByCamera`, or a lazy project's
   `lazyLoader.videos`), often just the video's name.
-- `camerasPerhapsInSession(session, incoming, incomingFrames?)` — same name,
-  and only the file name matches (`videoPathMatch` 'name'), unless both frame
-  counts are known and differ. A saved short name looks like this, and so does
+- `camerasPerhapsInSession(session, incoming, incomingFrames?)` — same camera name
+  (or the `<name>_2` Load SLP made of it), and only the file name matches (`videoPathMatch` 'name'), unless both frame
+  counts are known and differ (under another camera name a bare name says
+  nothing: every campy camera has a `0.mp4`). Also a path that only ends the
+  other (`mid/0.mp4`) when both counts are known and differ, under any camera
+  name. A saved short name looks like this, and so does
   another campy camera's `0.mp4`, so `handleAddSlp` asks ("The same video?",
   `ui/confirm-dialog.js`): Cancel treats it as the video already there, "Add as
   another camera" adds it.
-- `videoPathMatch(a, b)` — 'path' when equal or the shorter one, with a folder,
-  is the longer one's tail folder by folder (`/` and `\` alike); 'name' when only
-  a bare file name ends the other; null otherwise or when either is empty.
+- `videoPathMatch(a, b)` — 'path' when the shorter one, with a folder, is the
+  other or its tail folder by folder (`/` and `\` alike); 'name' when one is a bare
+  file name that equals or ends the other (`0.mp4` and `0.mp4` too); null
+  otherwise or when either is empty.
 
 **Imports from project modules.**
 - `../pose/pose-data.js` — `Skeleton`, `Camera`, `Instance`,

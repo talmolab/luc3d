@@ -76,8 +76,63 @@ describe('SLP Merge Helpers', function () {
             assertDeepEqual(camerasPerhapsInSession(s, { top: '/x/top.mp4' }, { top: 50 }), [], 'its frame count tells them apart');
         });
 
+        it('two files that both name their video just 0.mp4: another frame count is another video, else ask', function () {
+            var s = new Session([cam('0')], new Skeleton('s', ['A'], []), []);
+            s.slpVideoByCamera = { 0: '0.mp4' };
+            s.slpVideoFramesByCamera = { 0: 60 };
+            assertDeepEqual(camerasAlreadyInSession(s, { 0: '0.mp4' }, { 0: 60 }), [], 'two equal bare names: not certain');
+            assertDeepEqual(camerasPerhapsInSession(s, { 0: '0.mp4' }, { 0: 60 }), ['0'], 'the same count: ask');
+            assertDeepEqual(camerasPerhapsInSession(s, { 0: '0.mp4' }, {}), ['0'], 'no count for the new file: ask');
+            assertDeepEqual(camerasPerhapsInSession(s, { 0: '0.mp4' }, { 0: 50 }), [], 'another count: another recording, not even perhaps');
+            s.cameras.push(cam('0_2'));                         // so Load SLP adds it, under a free name
+            s.slpVideoByCamera['0_2'] = '0.mp4';
+            s.slpVideoFramesByCamera['0_2'] = 50;
+            assertDeepEqual(camerasPerhapsInSession(s, { 0: '0.mp4' }, { 0: 50 }), ['0_2'], 'that recording again: ask about the camera it became');
+        });
+
+        it('finds the same video on a camera of another name, and gives the session\'s name for it', function () {
+            var s = new Session([cam('mid'), cam('side')], new Skeleton('s', ['A'], []), []);
+            s.slpVideoByCamera = { mid: '/data/rec_a/mid/0.mp4', side: '/data/rec_a/side/0.mp4' };
+            s.slpVideoFramesByCamera = { mid: 60, side: 60 };
+            assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_a/side/0.mp4' }, { 0: 60 }), ['side']);
+            assertDeepEqual(camerasAlreadyInSession(s, { mid: '/data/rec_a/side/0.mp4' }, { mid: 60 }), ['side'], 'the video decides, not the name');
+            assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_b/side/0.mp4' }, { 0: 60 }), [], 'another recording');
+            s.slpVideoByCamera.side = s.slpVideoByCamera.mid;
+            assertDeepEqual(camerasAlreadyInSession(s, { side: '/data/rec_a/mid/0.mp4' }, { side: 60 }), ['side'], 'two cameras on it: its namesake');
+        });
+
+        it('a bare name on a camera of another name says nothing (every campy camera has a 0.mp4)', function () {
+            var s = new Session([cam('mid')], new Skeleton('s', ['A'], []), []);
+            s.slpVideoByCamera = { mid: '0.mp4' };
+            s.slpVideoFramesByCamera = { mid: 60 };
+            ['0.mp4', '/data/rec_a/side/0.mp4'].forEach(function (p) {
+                assertDeepEqual(camerasAlreadyInSession(s, { 0: p }, { 0: 60 }), [], p + ': not already there');
+                assertDeepEqual(camerasPerhapsInSession(s, { 0: p }, { 0: 60 }), [], p + ': and not asked about');
+            });
+        });
+
+        it('a path that only ends the other, with another frame count, is asked about', function () {
+            var s = new Session([cam('mid')], new Skeleton('s', ['A'], []), []);
+            s.slpVideoByCamera = { mid: 'mid/0.mp4' };          // a project made from the picked folder rec_a/mid
+            s.slpVideoFramesByCamera = { mid: 60 };
+            assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_b/mid/0.mp4' }, { 0: 50 }), [], 'rec_b\'s, perhaps: not certain');
+            assertDeepEqual(camerasPerhapsInSession(s, { 0: '/data/rec_b/mid/0.mp4' }, { 0: 50 }), ['mid'], 'ask');
+            assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_a/mid/0.mp4' }, { 0: 60 }), ['mid'], 'the same count: certain');
+        });
+
+        it('still knows a camera\'s video after the camera is renamed (a calibration loaded later)', function () {
+            var s = new Session([cam('mid')], new Skeleton('s', ['A'], []), []);
+            s.slpVideoByCamera = { 0: '/data/rec_a/mid/0.mp4' };
+            s.slpVideoFramesByCamera = { 0: 60 };
+            s.renameCameraInAllData('0', 'mid');
+            assertDeepEqual(s.slpVideoByCamera, { mid: '/data/rec_a/mid/0.mp4' });
+            assertDeepEqual(s.slpVideoFramesByCamera, { mid: 60 });
+            assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_a/mid/0.mp4' }, { 0: 60 }), ['mid']);
+        });
+
         it('videoPathMatch: "path" when equal or matching with a folder, "name" on the file name alone', function () {
             assertEqual(videoPathMatch('/a/b/c.mp4', '/a/b/c.mp4'), 'path', 'equal');
+            assertEqual(videoPathMatch('0.mp4', '0.mp4'), 'name', 'two equal bare names');
             assertEqual(videoPathMatch('b/c.mp4', '/a/b/c.mp4'), 'path', 'a folder and the name');
             assertEqual(videoPathMatch('c.mp4', '/a/b/c.mp4'), 'name', 'the name alone');
             assertEqual(videoPathMatch('/rec/cam_a/0.mp4', '/rec/cam_b/0.mp4'), null, 'two full paths to different folders');
