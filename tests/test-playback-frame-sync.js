@@ -18,6 +18,7 @@
     var it = TF.it;
     var assertEqual = TF.assertEqual;
     var assertTrue = TF.assertTrue;
+    var assertFalse = TF.assertFalse;
 
     function getDecoderClass() {
         if (typeof OnDemandVideoDecoder === 'function') return OnDemandVideoDecoder;
@@ -60,6 +61,59 @@
             var d = new (getDecoderClass())({});
             d._fps = 60; d._videoEl = null;
             assertEqual(d.getCurrentFrameIndex(), 0);
+        });
+    });
+
+    // A file's first frame is not always at time zero (real files and browsers:
+    // tests/e2e/playback-first-frame-time.mjs).
+    describe('Playback: frames are counted from the first frame\'s time', function () {
+        // stored order of a B-frame video: cts 1024 first, at 512 a frame
+        var samples = [1024, 3072, 2048, 1536, 2560].map(function (c) { return { cts: c }; });
+        var track = function (edits) { return { edts: { elst: { entries: edits.map(function (e) { return { segment_duration: e[0], media_time: e[1] }; }) } } }; };
+        var is = function (got, want, what) { assertTrue(Math.abs(got - want) < 1e-9, what + ': ' + got); };
+
+        it('from the file: its first frame, its edit list, and a wait before it', async function () {
+            var firstFrameTime = (await import('../loading/video.js')).firstFrameTime;
+            is(firstFrameTime(samples, track([[4000, 1024]]), 15360, 1000), 0, 'the edit list starts at the first frame');
+            is(firstFrameTime(samples, {}, 15360, 1000), 1024 / 15360, 'no edit list: two frames late');
+            is(firstFrameTime(samples, track([[1000, -1], [4000, 1024]]), 15360, 1000), 1, 'nothing for a second first');
+            is(firstFrameTime(samples, track([[3000, 4096]]), 15360, 1000), -0.2, 'cut: starts six frames in');
+            is(firstFrameTime([{ cts: 3072 }, { cts: 1024 }], {}, 15360, 1000), 1024 / 15360, 'the first SHOWN, not the first stored');
+            assertEqual(firstFrameTime([], {}, 15360, 1000), 0, 'no frames');
+            assertEqual(firstFrameTime(samples, {}, 0, 0), 0, 'no timescale');
+        });
+
+        /** A decoder at 30 fps whose player shows frame 0 at `first`. */
+        function at(first, el) {
+            var d = new (getDecoderClass())({});
+            d._fps = 30; d._firstTime = first; d._videoEl = el || null; d.samples = new Array(120);
+            return d;
+        }
+
+        it('there and back, late and early', function () {
+            [0, 2 / 30, 1, -0.2].forEach(function (first) {
+                var d = at(first);
+                for (var i = 6; i < 120; i++) {   // the first six of a cut one are never shown
+                    assertEqual(Math.round(d.html5FrameAt(d.html5FrameStart(i))), i, 'start of ' + i + ' from ' + first);
+                    assertEqual(Math.floor(d.html5FrameAt(d.html5SeekTime(i))), i, 'middle of ' + i + ' from ' + first);
+                }
+            });
+            assertEqual(at(-0.2).html5SeekTime(0), 0, 'never before 0');
+            assertEqual(at(1).html5FrameAt(0.3), 0, 'before the first frame: the first');
+        });
+
+        it('the frame on screen', function () {
+            assertEqual(at(2 / 30, { currentTime: 36.5 / 30 }).getCurrentFrameIndex(), 34);
+            assertEqual(at(-0.2, { currentTime: 30.5 / 30 }).getCurrentFrameIndex(), 36);
+        });
+
+        it('a player sent to the last frames of a late video has not given up', function () {
+            // it gives its duration as 4 s, and its last two frames start at 4 and 4.033
+            var d = at(2 / 30, { error: null, seeking: false, ended: true, currentTime: 4, duration: 4 });
+            assertFalse(d.playbackVideoDead(118), 'sent past the duration, at the end');
+            assertTrue(d.playbackVideoDead(60), 'sent to the middle, at the end');
+            d._videoEl = { error: null, seeking: false, ended: false, currentTime: 60 / 30 + 2 / 30, duration: 4 };
+            assertFalse(d.playbackVideoDead(60), 'where it was sent');
         });
     });
 

@@ -2,7 +2,7 @@
  * numbered-video.js — test videos whose every picture shows its own frame number,
  * and how to read the number back from what a browser shows. For the e2e tests of
  * which picture comes up under a frame number: tests/e2e/h264-open-gop-seeks.mjs,
- * playback-video-gives-up.mjs.
+ * playback-video-gives-up.mjs, playback-first-frame-time.mjs.
  *
  * Imported by Node (to make the videos, with ffmpeg) and, over the test's server,
  * from inside the page (to read them).
@@ -47,12 +47,12 @@ export const x264 = (open, gop) => ['-c:v', 'libx264', '-preset', 'veryfast', '-
 export const x265 = (open, gop) => ['-c:v', 'libx265', '-preset', 'fast', '-crf', '10', '-tag:v', 'hvc1',
     '-x265-params', `open-gop=${open}:bframes=4:b-adapt=0:keyint=${gop}:min-keyint=${gop}:scenecut=0:log-level=error`];
 
-/** Node: write `frames` numbered frames at 30 fps, `scale` times W x H, to `out`. Null when ffmpeg can't. */
-export async function makeNumberedVideo(out, { frames, scale, encoder }) {
+/** Node: write `frames` numbered frames at 30 fps, `scale` times W x H, to `out` (`muxer`: more arguments for the file). Null when ffmpeg can't. */
+export async function makeNumberedVideo(out, { frames, scale, encoder, muxer = [] }) {
     const { spawnSync } = await import('node:child_process');
     const fs = await import('node:fs');
     const raw = Buffer.concat(Array.from({ length: frames }, (_, i) => Buffer.from(numberedFrame(i))));
     const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', '30', '-i', 'pipe:0',
-        '-vf', `scale=${W * scale}:${H * scale}:flags=neighbor`, ...encoder, '-pix_fmt', 'yuv420p', out], { input: raw });
+        '-vf', `scale=${W * scale}:${H * scale}:flags=neighbor`, ...encoder, '-pix_fmt', 'yuv420p', ...muxer, out], { input: raw });
     return r.status === 0 && fs.existsSync(out) ? out : null;
 }
