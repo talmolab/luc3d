@@ -11511,7 +11511,7 @@ worker drops that one view of that frame and the rest of the run crops inline;
 `window.LUCID_CROP_WORKERS = 0` forces inline. `writeInputTensor`'s 160 -> INPUT
 sample positions are a precomputed table (same arithmetic, bit-identical).
 **A picture that doesn't decode, and a file that can't be read.** `readPictures` fetches
-one frame of every view, for this check and the tail-mark pass. A view whose picture
+one frame of every view, for this check and the tail-mark pass (`ui/tail-mark-reader.js`). A view whose picture
 doesn't decode gives null and is skipped. One whose FILE can't be read any more
 (`decoder.fileUnreadable`, or a read that failed after all its retries,
 `isWatchedReadFailure`) makes it reject with `unreadableVideo`'s error, which names the
@@ -11849,8 +11849,7 @@ import would break this module in Node tests and in the crop worker, which has n
 importmap). Spawns `ui/image-crop-worker.js` and `ui/image-model-worker.js`.
 
 **Imported by.** `ui/id-switch-modal.js`, `ui/image-crop-worker.js`,
-`ui/image-model-worker.js`, `ui/image-model-dialog.js` (`BUILTIN_IMAGE_MODEL`),
-`ui/tail-mark-reader.js`.
+`ui/image-model-worker.js`, `ui/image-model-dialog.js` (`BUILTIN_IMAGE_MODEL`).
 
 **Coverage.** A frame that doesn't decode and a file that can't be read in
 `tests/test-unreadable-video.mjs` (stand-ins) and `tests/e2e/checks-video-gone.mjs` (real
@@ -17551,10 +17550,10 @@ file is being opened must keep all its retries. Armed:
 
 **Imports from project modules.** None, so a Node test can load it.
 
-**Imported by.** `loading/video.js` (mediabunny via `guardedRangeSource`;
+**Imported by.** `ui/image-embedder.js` (`isWatchedReadFailure`),
+`loading/video.js` (mediabunny via `guardedRangeSource`;
 mp4box's scan via `readChunk`), `loading/video-codec-diagnosis.js`
-(`readRange`), `import-export/slp-import.js` (`handleLoadPoints3dH5`),
-`ui/image-embedder.js` (`isWatchedReadFailure`).
+(`readRange`), `import-export/slp-import.js` (`handleLoadPoints3dH5`).
 
 **Not covered.** The `<video>` element reads its blob URL natively, where no
 page code can reach (playback, and stepping only when there is no
