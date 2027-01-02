@@ -10711,17 +10711,28 @@ multi-video docking layout.
 - `../pose/pose-data.js` — `Camera`, `someValidPoint3d`, `pooledPoints3d` (the re-solved
   groups' 3D).
 - `../pose/move-poses.js` — `movePoses`, `moveRefusal`.
+- `../pose/placeholder-cameras.js` — `hasRealCalibration`: no 3D from a group's
+  cameras left when none of them has a calibration.
 - `../pose/lazy-residency.js` — `hydrateFrameMembers2d`, `releaseFrameMembers2d`,
   `dropGroupDerivedReprojections`. **The move keeps only the re-solved 3D**: each
   group losing the view drops its reprojections, reprojected instances and its
   entry in the frame's results, and the display fill (`ui/rendering.js`)
   re-derives them when the frame is shown, keeping the move's derived state
   bounded (`tests/e2e/load-export-move-bounded-derived-state.mjs` (M)).
-  `moveVideosToSession` re-solves every origin-session group that loses the
-  moved view; on a lazy project a member of a non-resident frame is a `_lazy2d`
-  placeholder, which triangulates to nothing and would leave the group's old
-  points3d (solved WITH the moved view). So each affected frame's members are
-  hydrated for the re-solve and released after
+  `takeViewsFromGroups` re-solves every origin-session group that loses a
+  moved view, once, however many of its views move. **A group never keeps 3D
+  solved with a view it has lost:** when its cameras left cannot solve it (fewer
+  than two, no body part that two of them see, or no calibration) its `points3d`
+  is null from then on, and the status bar says how many groups that is, as a
+  warning. So it goes even where nothing can ever solve it again, as 3D read
+  from a file in a project with no calibration: the dialog lists it under
+  Lost. Null, never all-NaN, which the frame counters and the save take for 3D.
+  3D the moved view had no part in is never dropped: a group is also re-solved
+  for a mere reprojection in that view, and keeps its 3D when that fails.
+  Test: `tests/e2e/move-video-3d.mjs`.
+  On a lazy project a member of a non-resident frame is a `_lazy2d`
+  placeholder, which triangulates to nothing, so each affected frame's members
+  are hydrated for the re-solve and released after
   (`tests/e2e/move-video-lazy-members.mjs`). Still resident-only: step 1 moves
   the moved camera's 2D for RESIDENT frames only — its rows for every other
   frame stay in the origin session's lazy store.

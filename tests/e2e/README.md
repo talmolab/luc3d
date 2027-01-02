@@ -142,6 +142,11 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
   frame — no group may keep its stale 3D, and the members must be placeholders
   again afterwards. (Fails against `moveVideosToSession` without the hydration:
   0/10 non-resident groups re-solved, all 10 kept their stale 3D.)
+- **`move-video-3d.mjs`** — after a video moves to another session, no group of the
+  session it left holds 3D that the cameras left there did not solve: none made up
+  without a calibration, none kept when the re-solve finds no point, in the app, the
+  3D view and the file File ▸ Save writes. An ordinary move must give exactly the
+  app's own solve, by the group's method.
 - **`slp-failed-read.mjs`** — a read of a `.slp` that fails is an error, never a
   project with data missing. Moves a real picked file away at a chosen request or
   read (no fake readers; it starts its own server for that): every kind of read on
