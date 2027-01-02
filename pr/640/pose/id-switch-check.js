@@ -46,8 +46,8 @@
  * Depends on: pose-data.js (readPoint3d), image-prejudge.js (the review list's pre-judge). Pure — no DOM, no app state.
  */
 
-import { readPoint3d } from './pose-data.js?v=b753c2805d1c';
-import { prejudgeReviewRows, unitVector } from './image-prejudge.js?v=b753c2805d1c';
+import { readPoint3d } from './pose-data.js?v=df6b8f2cef62';
+import { prejudgeReviewRows, unitVector } from './image-prejudge.js?v=df6b8f2cef62';
 
 /** Bone (node-pair) lengths used as the size signature. Pairs whose nodes the
  *  session skeleton lacks are skipped. */

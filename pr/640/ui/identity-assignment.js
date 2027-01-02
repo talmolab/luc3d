@@ -5,12 +5,12 @@
 // purgeTriangulationDataForGroup, the detach-reprojection helper every
 // grouping workflow needs after unlinking/removing a group.
 
-import { state, interactionManager, viewport3d, timeline } from './app-state.js?v=b753c2805d1c';
-import { UnlinkedInstance } from '../pose/pose-data.js?v=b753c2805d1c';
-import { getInstanceGroupsForFrame, updateTimelineForFrame } from '../pose/triangulation.js?v=b753c2805d1c';
-import { drawAllOverlays } from './rendering.js?v=b753c2805d1c';
-import { updateInfoPanel } from './info-panel.js?v=b753c2805d1c';
-import { markDirty, setStatus } from '../import-export/save-load.js?v=b753c2805d1c';
+import { state, interactionManager, viewport3d, timeline } from './app-state.js?v=df6b8f2cef62';
+import { UnlinkedInstance } from '../pose/pose-data.js?v=df6b8f2cef62';
+import { getInstanceGroupsForFrame, updateTimelineForFrame } from '../pose/triangulation.js?v=df6b8f2cef62';
+import { drawAllOverlays } from './rendering.js?v=df6b8f2cef62';
+import { updateInfoPanel } from './info-panel.js?v=df6b8f2cef62';
+import { markDirty, setStatus } from '../import-export/save-load.js?v=df6b8f2cef62';
 
 // ============================================
 // Track/Identity helpers (top-level so all code can access)
@@ -709,6 +709,7 @@ export function swapTracks(trackA, trackB, frameStart, frameEnd) {
     var storeSwapped = swapTracksInStore(session, trackA, trackB, frameStart, frameEnd, null);
     var memChanged = swapTracksInMemory(session, trackA, trackB, frameStart, frameEnd, null);
     if (memChanged) session.noteHandTrackChange();
+    if (memChanged || storeSwapped > 0) markDirty();
     // Report the durable row count when there is a store; otherwise the in-memory
     // count is all there is.
     return storeSwapped < 0 ? memChanged : storeSwapped;

@@ -46,9 +46,9 @@
  * DOM-free. Depends on: pose/sleap-tracker.js, pose/detection-filter-stats.js, pose/hand-identities.js.
  */
 
-import { runSleapTrackerAsync } from './sleap-tracker.js?v=b753c2805d1c';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=b753c2805d1c';
-import { identitiesToAskAbout } from './hand-identities.js?v=b753c2805d1c';
+import { runSleapTrackerAsync } from './sleap-tracker.js?v=df6b8f2cef62';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=df6b8f2cef62';
+import { identitiesToAskAbout } from './hand-identities.js?v=df6b8f2cef62';
 
 /** Why a lazy single-camera project is not tracked (shown in the status bar). */
 /** Why a lazy single-camera project is refused, and what to do instead (shown after "Track All: " and by the checks). */
