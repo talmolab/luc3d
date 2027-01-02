@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { readFrameTiming, findViewsOutOfStep, outOfStepNote } from '../loading/frame-alignment.js?v=da13d1a67005';
+import { readFrameTiming, findViewsOutOfStep, outOfStepNote } from '../loading/frame-alignment.js?v=00293feadf57';
 
 /** The warning for per-camera .slp files at <recording>/<camera>/<file>.slp, or ''. */
 export async function outOfStepBesideSlps(slpFiles) {

@@ -9,7 +9,7 @@
  * @module older-saves-worker
  */
 
-import { readBlobRange } from '../loading/cold-read-guard.js?v=da13d1a67005';
+import { readBlobRange } from '../loading/cold-read-guard.js?v=00293feadf57';
 
 const CHUNK_BYTES = 8 * 1024 * 1024;
 

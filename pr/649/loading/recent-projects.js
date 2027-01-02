@@ -16,8 +16,8 @@
  *
  * @module recent-projects
  */
-import { browserTooOld, versionLabel, OLDEST_CHROMIUM } from '../import-export/older-saves.js?v=da13d1a67005';
-import { fileSystemAccessHint, hasFileSystemAccess } from '../ui/browser-hints.js?v=da13d1a67005';
+import { browserTooOld, versionLabel, OLDEST_CHROMIUM } from '../import-export/older-saves.js?v=00293feadf57';
+import { fileSystemAccessHint, hasFileSystemAccess } from '../ui/browser-hints.js?v=00293feadf57';
 
 export const MAX_RECENT = 10;
 

@@ -311,7 +311,7 @@
 
         /** Hear what the app would say, for the length of `fn`. */
         async function listening(fn) {
-            var V = await import('../loading/video.js?v=da13d1a67005');
+            var V = await import('../loading/video.js?v=00293feadf57');
             V.setVideoDiedListener(function (views, playsOn) { told.push([views.map(function (v) { return v.name; }), playsOn]); });
             try { await fn(); } finally { V.setVideoDiedListener(null); ctrl.stopPlayback(); }
         }
@@ -394,7 +394,7 @@
         });
 
         it('the status line names the cameras, and says whether playback goes on', async function () {
-            var text = (await import('../ui/video-read-status.js?v=da13d1a67005')).videoDiedText;
+            var text = (await import('../ui/video-read-status.js?v=00293feadf57')).videoDiedText;
             var v = ['a', 'b', 'c', 'd', 'e'].map(function (n) { return { name: n }; });
             assertTrue(/can't play a's video from here.*frame by frame/.test(text([v[0]], true)), text([v[0]], true));
             assertTrue(/the videos of a, b, c and 2 more from here.*frame by frame/.test(text(v, true)), text(v, true));
@@ -402,7 +402,7 @@
         });
 
         it('playbackVideoDead: an error, or a seek that ended elsewhere', async function () {
-            var Decoder = (await import('../loading/video.js?v=da13d1a67005')).OnDemandVideoDecoder;
+            var Decoder = (await import('../loading/video.js?v=00293feadf57')).OnDemandVideoDecoder;
             var d = new Decoder({});
             d._fps = 30;
             d.samples = new Array(120);
