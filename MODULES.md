@@ -3020,11 +3020,20 @@ camera (per-contact AUC 0.91 on 87 SLAP views) and Track All does not run it.
 
 **A Fix swaps the tracks** (`swapSingleCameraIdentities`), so the saved file
 carries it, when each identity is one track over the range (always true after
-Track All). Otherwise (an identity edited apart from its track) it swaps the
-identity layer alone and returns `tracks: false`; a file opened in SLEAP does not
-carry that fix, so the Fix dialog asks `singleCameraFixSwapsTracks` first and says
-"(their identities only)", and the status after it is a warning. Its own inverse
-(Undo).
+Track All). An animal out of sight for the whole range has the track it is on in
+the rest of the video (`identityMapTracks`). A grouped detection's group gets its
+new identity too, as Track All keeps the two in step. A third animal keeps its
+track and identity, also on frames where a person gave it one of the two tracks; a
+detection on one of the two tracks with no identity moves with the track, still
+without one. Otherwise (an identity edited apart from its track, which includes a
+detection with no track that a person gave one of the two; or an identity on no
+track in the whole video, `singleCameraFixNoTrack`) it swaps the identity layer
+alone and returns `tracks: false`; a file opened in SLEAP does not carry that fix,
+so the Fix dialog asks `singleCameraFixSwapsTracks` first and says "(their
+identities only)" with the reason, and the status after it is a warning. Its own
+inverse (Undo). Undo passes what the fix swapped (`undoTracks`): when the ID menu had
+moved a lone animal's identity off its track and the Fix put it back, the labels
+look as if nobody had edited them, and a fresh decision would move the track.
 
 **Track All asks before replacing what a person made** (`retrackLosses`, shown by
 `ui/retrack-warning.js` from `pose/tracker.js`): tracks named anything but
@@ -3097,9 +3106,11 @@ opts)` -> the check row where every animal is first in view or null; `VIDEO_STAR
 (`clipBeforeSeconds` 2, `clipAfterSeconds` 5); `pairEncounters(session, idA, idB, from,
 to, opts)` -> `[{start, end}]` ascending; `PAIR_ENCOUNTER_DEFAULTS` (`closeBody` 1.5, `gapSeconds` 0.25);
 `reviewResult(moments, session, fps)` -> the review list's result; `singleCameraCheckSession(session)`
--> stand-in | null | `{fail}`; `swapSingleCameraIdentities(session, from, to, idA, idB)`
--> `{frames, tracks: boolean}` | null; `singleCameraFixSwapsTracks(session, from, to,
+-> stand-in | null | `{fail}`; `swapSingleCameraIdentities(session, from, to, idA, idB, undoTracks?)`
+-> `{frames, tracks: boolean, noTrack}` | null; `singleCameraFixSwapsTracks(session, from, to,
 idA, idB)` -> boolean | null (whether that Fix would swap tracks; changes nothing);
+`singleCameraFixNoTrack(session, from, to, idA, idB)` -> the id of the identity that keeps it
+from doing so because it is on no track in the video | null;
 `retrackLosses(session)` -> `{names, namedDetections, user, fixes, reviewed, any}` | null; `singleCameraCheckOptions(cue)` -> the options
 the coat-brightness check runs with on one camera (`{skipEmpty: true,
 clearestEndLeads: true}`); `DUPLICATE_DEFAULTS` (`iou` 0.5, `oks` 0.6, `oksStddev`
@@ -11413,9 +11424,9 @@ the coat-brightness check also tests Track All's candidate moments
 row reads "at …" instead of "close …" and says why it was looked at. A Fix swaps
 the two TRACKS (`swapSingleCameraIdentities`, also the undo) and renames them in
 the stored candidates; its dialog says "(their tracks)", or, when an identity was
-edited apart from its track (`singleCameraFixSwapsTracks` false, re-asked when the
-pair is picked), "(their identities only)" with a warning that SLEAP will not see
-the fix, and the status after it is a warning too. Frame numbers go through
+edited apart from its track or is on none (`singleCameraFixSwapsTracks` false, re-asked
+when the pair is picked), "(their identities only)" with the reason (`idsOnlyWhy`) and a
+warning that SLEAP will not see the fix, and the status after it is a warning too. Frame numbers go through
 `formatFrameNumber` (`ui/frame-readout.js`).
 
 **The image check.** Needs the session's videos (else it says why), and the
@@ -11560,7 +11571,8 @@ opens a confirmation naming the frames (`idSwitchFixPlan`, `ui/id-switch-review.
 and why each edge is where it is; Esc / Cancel / a click outside change nothing,
 and every keystroke stops at the dialog (capture phase) so no app shortcut acts
 under it. Confirming calls `Session.swapIdentitiesInRange` (every view), records
-the fix in `st.fixes`, renames the other rows the swap re-labels, ticks the row,
+the fix in `st.fixes`, renames the rows the swap re-labels (the fixed row too, when
+another pair was picked for it), ticks the row (Undo takes that tick back),
 marks the project dirty, repaints through the registered refresher and returns the
 view to the row's lead-in. The row then reads **Fixed** with the swapped frames
 and, on the LATEST fix only, **Undo fix** — later fixes may build on an earlier
@@ -11582,7 +11594,8 @@ scores here and its `onProgress: yieldToPaint` lets the page paint between the t
 halves. On the 8-camera, 108,000-frame project no task of the check passes ~50 ms),
 `ui/settings.js` (`getTrackingThreshold`), `pose/id-switch-check.js`,
 `pose/single-camera-tracking.js` (`singleCameraName`, `singleCameraCheckSession`,
-`swapSingleCameraIdentities`, `singleCameraFixSwapsTracks`, `singleCameraCheckOptions`),
+`swapSingleCameraIdentities`, `singleCameraFixSwapsTracks`, `singleCameraFixNoTrack`,
+`singleCameraCheckOptions`),
 `ui/frame-readout.js` (`formatFrameNumber`),
 `pose/size-check-pool.js` (`scoreSizeGridOffThread`),
 `pose/image-fit-pool.js` (`fitViewsOffThread`),
@@ -11676,7 +11689,8 @@ totalFrames, window?, place?, results?})` -> `{key, partnerKey, nameA, nameB, fr
 ('current' | 'separate'), edge}` or null
 — what fixing row `m` swaps (see below); `idSwitchFixFor(st, m)` (the fix covering
 a row, its own or its partner's); `idSwitchRenameForFix(st, fix)` (renames the
-other pairs' rows inside a fixed stretch — an involution, keys follow).
+other pairs' rows inside a fixed stretch — an involution, keys follow, the fix's own
+included).
 
 **What a fix swaps.** The boundary is the CURRENT frame whenever it is inside the
 row's window (`o.window` — in the app the whole progress bar), so the user puts
@@ -11696,7 +11710,8 @@ before the links existed pair by the nearest change point of the same pair on
 the right side. After a fix, every OTHER row in the stretch that names exactly
 one of the pair is about the animal that now carries the other name, so it is
 renamed (selecting it must still box the same animals); the fixed pair's own
-rows are not.
+rows are not. The row the fix was made from is one of those others when another pair
+was picked for it in the dialog; its fix and its tick go with it.
 
 **Format.** `{v: 1, checks: {size?|image?: {encounters, sampleHz, step, fps,
 fpsFromVideo, [imageHz, crops, cameras, model: {name, note}, imageModel?: {key, name,
@@ -11707,8 +11722,9 @@ files — rows then land on the end frame), link (`switchBackAt` / `switchedAt` 
 -1 for none; absent in older files), look (a candidate moment's cues, e.g.
 `['tracklet']`; written ONLY for a point scored at a moment, so a project
 without single-camera moments saves byte-identically)], …]}},
-reviewed: [rowKey, …], fixes?: [[key, partnerKey, nameA, nameB, from, to], …]}`
-(`fixes` oldest first, only when something was fixed) — only what the tab and the timeline
+reviewed: [rowKey, …], fixes?: [[key, partnerKey, nameA, nameB, from, to, tracks?], …]}`
+(`fixes` oldest first, only when something was fixed; `tracks`, on one camera only: 1 when
+the fix swapped the tracks, 0 the identities only, for its Undo) — only what the tab and the timeline
 draw; not the encounters or the fitted models. A restored check result has
 `restored: true` and `encounterCount` instead of `encounters`.
 

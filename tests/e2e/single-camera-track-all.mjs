@@ -77,6 +77,12 @@
  *     one…" prompt opens the image model dialog on its training steps, and Esc
  *     closes it; with a model package, animals that look too alike get "can't
  *     tell these two apart" instead, and no prompt.
+ * 11. A Fix on grouped detections, with a pair other than the row's picked in
+ *     the dialog, one of the two out of sight by then: it swaps their tracks,
+ *     every group follows (so does the saved file), the row shows as Fixed and
+ *     ticked, and Undo restores tracks, identities, groups, row and tick. An
+ *     identity on no track in the video is named as the reason a Fix can only
+ *     swap identities.
  *  1b. Track All ends on the summary box, planned for one camera: it counts
  *     tracks, lists coat brightness / images / body size, recommends reviewing
  *     the list (here only its check rows where every animal is first in view
@@ -933,6 +939,76 @@ try {
     check(few.at600 && few.at1200 && !/images/.test(few.at600 + few.at1200), `rows with too few crops (or frames) say nothing about images: "${few.at600.slice(-40)}" / "${few.at1200.slice(-40)}"`);
     check(/· 2 too few crops$/.test(few.summary), 'the summary still counts them: ' + few.summary);
     await page.evaluate(async () => (await import('/ui/image-embedder.js')).setActiveImageModel(null));
+
+    console.log('\n11. A Fix on grouped detections, with another pair picked: tracks, groups, the file, the row, and Undo');
+    await page.evaluate(async () => {
+        const pd = await import('/pose/pose-data.js'), AS = await import('/ui/app-state.js');
+        const N = 600, GONE = 300, cam = new pd.Camera('grouped_video', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [1280, 960]);
+        const s = new pd.Session([cam], new pd.Skeleton('mouse', ['n', 'l', 'r', 'c', 't'], []), ['track_0', 'track_1', 'track_2'], 'grouped');
+        for (let f = 0; f < N; f++) for (let a = 0; a < (f < GONE ? 3 : 2); a++) {      // the third animal leaves half-way
+            const x = 200 + 400 * a + 40 * Math.sin(f / 40), y = 200 + 200 * a;
+            s.addUnlinkedInstance(f, cam.name, new pd.Instance([[45, 0], [25, -11], [25, 11], [0, 0], [-40, 0]].map(([i, j]) => [x + i, y + j]), a, 'predicted', 0.9));
+            s.createGroupFromUnlinked(f, s.frameGroups.get(f).getUnlinkedInstances(cam.name).slice(-1), 0);
+        }
+        s.identities = []; s.handIdentity.changes = 0;                                  // as a load leaves it: nobody's work to ask about
+        AS.state.sessions = [s]; AS.state.activeSessionIdx = 0; AS.state.session = s;
+        AS.state.totalFrames = N; AS.state.currentFrame = 0; AS.state.fps = 30;
+        if (AS.timeline) { AS.timeline.setTotalFrames(N); AS.timeline.setData(s); }
+        window.__grouped = () => { const out = [];
+            for (let f = 0; f < N; f++) out.push(s.instanceGroups.get(f).map(g => { const t = g.instances.get(cam.name).trackIdx; return [t, s.getIdentityIdForTrack(cam.name, t, f), g.identityId]; }));
+            return out; };
+        // what a save writes, read back: per group, its identity's name and its detection's track name
+        window.__groupedFile = async () => {
+            const fio = await import('/import-export/file-io.js'), SIO = window.SleapIO;
+            const bytes = await SIO.saveSlpToBytes(fio.buildSlpLabelsAllViews(s, AS.state.views, AS.state.videoFiles));
+            const labels = await SIO.readSlpStreaming(new File([bytes], 'x.slp'), { openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
+            let n = 0, differ = 0, first = null;
+            for (const rs of labels.sessions) for (const [f, fg] of rs.frameGroups) for (const ig of fg.instanceGroups) {
+                const inst = [...(ig.instanceByCamera || ig._instanceByCamera).values()][0], id = ig.identity && ig.identity.name, tr = inst.track && inst.track.name;
+                n++;
+                if (String(id).replace('id_', '') !== String(tr).replace('track_', '')) { differ++; first = first || { f, id, tr }; }
+            }
+            return { n, differ, first };
+        };
+    });
+    await page.evaluate(() => { document.getElementById('statusText').textContent = ''; document.getElementById('tbTrackAll').click(); });
+    await page.waitForFunction(() => /Tracked \d+ animal|Track All error/.test(document.getElementById('statusText').textContent), { timeout: 60000 });
+    await page.click('#trackSummaryPrimary').catch(() => {});
+    const inStep = (g) => g.reduce((n, L) => n + L.filter(([t, id, group]) => id !== t || group !== t).length, 0);
+    const before11 = await page.evaluate(() => window.__grouped()), file11 = await page.evaluate(() => window.__groupedFile());
+    check(inStep(before11) === 0 && file11.n === 1500 && file11.differ === 0, `after Track All every group has its detection's identity, in the saved file too (${JSON.stringify(file11)})`);
+    const row11 = '#idSwitchPanel .id-switch-row.cue-review[data-frame="599"]';           // the check row at the end of the tracking
+    await page.click(row11 + ' .id-switch-line1');
+    const seen11 = () => page.evaluate((s) => { const r = document.querySelector(s); return { key: r.dataset.key, pair: r.querySelector('.id-switch-pair').textContent, fixed: r.classList.contains('is-fixed'),
+        ticked: r.querySelector('.id-switch-tick').checked, current: r.classList.contains('is-current'), undo: !!r.querySelector('.id-switch-undo') }; }, row11);
+    const row0 = await seen11();
+    await page.evaluate(() => window.__lucid.state.session.addIdentity('spare'));          // an identity no detection ever had
+    await page.click(row11 + ' .id-switch-fix');
+    const dlg11 = () => page.evaluate(() => { const w = document.querySelector('#idSwitchFixIdsOnly');
+        return { where: document.querySelector('#idSwitchFixWhere').textContent, warn: getComputedStyle(w).display === 'none' ? '' : w.textContent, a: document.querySelector('#idSwitchFixA').value, b: document.querySelector('#idSwitchFixB').value }; });
+    await page.selectOption('#idSwitchFixB', 'spare');
+    const sp11 = await dlg11();
+    check(sp11.where === '(their identities only)' && /spare is on no track in this video/.test(sp11.warn) && !/edited/.test(sp11.warn),
+        `an identity on no track: identities only, and that is the reason given (${JSON.stringify(sp11)})`);
+    await page.selectOption('#idSwitchFixB', 'id_2');
+    const gone11 = await dlg11();
+    check(gone11.where === '(their tracks)' && gone11.warn === '' && gone11.a === 'id_0', `one of the two out of sight since frame 300: still their tracks (${JSON.stringify(gone11)})`);
+    await page.click('#idSwitchFixOk');
+    const after11 = await page.evaluate(() => window.__grouped()), st11 = await status(), from11 = await page.evaluate(() => window.__lucid.state.session._idSwitch.fixes[0].from);
+    let bad11 = 0;
+    for (let f = 0; f < 600; f++) before11[f].forEach(([t], q) => { if (after11[f][q][0] !== (f < from11 ? t : t === 0 ? 2 : t)) bad11++; });
+    check(/^Fixed: swapped id_0 ↔ id_2/.test(st11) && from11 > 300 && from11 < 599 && bad11 === 0, `the animal in view has the other's track from frame ${from11} on, nothing else moved (${bad11} wrong): ${st11.slice(0, 70)}`);
+    const fileFix = await page.evaluate(() => window.__groupedFile());
+    check(inStep(after11) === 0 && fileFix.n === 1500 && fileFix.differ === 0, `every group still has its detection's identity (${inStep(after11)} do not), in the saved file too (${JSON.stringify(fileFix)})`);
+    const fixed11 = await seen11();
+    check(fixed11.fixed && fixed11.ticked && fixed11.current && fixed11.undo && fixed11.key !== row0.key,
+        `the row, now about the other animal, is selected, Fixed and ticked, with Undo (${JSON.stringify(fixed11)})`);
+    if (fixed11.undo) {
+        await page.click(row11 + ' .id-switch-undo');
+        check(JSON.stringify(await page.evaluate(() => window.__grouped())) === JSON.stringify(before11), 'Undo restores every track, identity and group');
+        const undone11 = await seen11();
+        check(undone11.key === row0.key && undone11.pair === row0.pair && !undone11.fixed && !undone11.ticked, `…and the row, its names and its tick (${JSON.stringify(undone11)})`);
+    }
 
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } finally {
