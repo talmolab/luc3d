@@ -14,7 +14,7 @@
  * DOM-free.
  */
 
-import { FrameGroup, UnlinkedInstance } from './pose-data.js?v=df0aac4e56ca';
+import { FrameGroup, UnlinkedInstance } from './pose-data.js?v=2a6cedf6a4ce';
 
 /**
  * Why these cameras' poses cannot go to `toSession`, or null when they can. Its skeleton

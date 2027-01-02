@@ -22,9 +22,8 @@
  *
  * Run: node tests/e2e/load-calibration-keeps-identities.mjs
  */
-import fs from 'node:fs';
 import { startServer, launchBrowser, repoRoot } from './lib/harness.mjs';
-import { sessionPage } from './fixtures/session-project.js';
+import { sessionPage, loadCalibration, saveProject, reopen } from './fixtures/session-project.js';
 
 let fails = 0;
 const same = (got, want, m) => {
@@ -71,47 +70,24 @@ try {
             return Object.fromEntries(out.sort());
         };
     }, cams);
-    /** File ▸ Load Calibration with these cameras, in this order. */
-    const loadCalibration = async (names) => {
-        const toml = names.map((name, i) => `[cam_${i}]\nname = "${name}"\nsize = [ 96, 64,]\n` +
-            'matrix = [ [ 900.0, 0.0, 48.0,], [ 0.0, 900.0, 32.0,], [ 0.0, 0.0, 1.0,],]\ndistortions = [ 0.0, 0.0, 0.0, 0.0, 0.0,]\n' +
-            `rotation = [ 0.0, ${0.2 * (i + 1)}, 0.0,]\ntranslation = [ 0.0, 0.0, 500.0,]\n`).join('\n');
-        // The chooser needs the evaluate's user gesture, which an import can outlast.
-        await page.evaluate(async () => { window.__loader = await import('/loading/session-loader.js'); });
-        const chooser = page.waitForEvent('filechooser');
-        await page.evaluate(() => { window.__loading = window.__loader.handleLoadCalibration(); });
-        await (await chooser).setFiles({ name: 'calibration.toml', mimeType: 'text/plain', buffer: Buffer.from(toml) });
-        await page.evaluate(() => window.__loading);
+    const load = async (names) => {
+        await loadCalibration(page, names);
         same(await page.evaluate(() => window.__lucid.state.session.cameras.map(c => c.name)), names, 'the session has the calibration\'s cameras');
     };
-    /** The file File ▸ Save downloads: `entries`, what it says of each pose on its own; then open it in the app. */
-    const saveAndReopen = async () => {
-        const download = page.waitForEvent('download');
-        await page.evaluate(async () => { await (await import('/import-export/save-load.js')).saveProjectSlp(); });
-        const b64 = fs.readFileSync(await (await download).path()).toString('base64');
-        return page.evaluate(async (b64) => {
-            const file = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'saved.slp');
-            const labels = await window.SleapIO.readSlpStreaming(file,
-                { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
-            const m = labels.sessions[0].metadata.lucid;
-            // An identity's id is its place in the session's list, as the loaders read it.
-            const entries = Object.fromEntries(m.frameIdentityMap.filter(([key]) => key.startsWith('0:')).map(([key, id]) => [key, m.identities[id].name]).sort());
-            window.__file = file;
-            window.__opening = (await import('/import-export/slp-import.js')).handleLoadSlpFile(file);
-            return entries;
-        }, b64);
+    /** What the file File ▸ Save downloads says of each pose on frame 0, on its own. */
+    const save = async () => {
+        const m = await saveProject(page);
+        // An identity's id is its place in the session's list, as the loaders read it.
+        return Object.fromEntries(m.frameIdentityMap.filter(([key]) => key.startsWith('0:')).map(([key, id]) => [key, m.identities[id].name]).sort());
     };
-    /** Opening a project asks for its videos: go on without. */
     const reopened = async () => {
-        await page.waitForSelector('#videoSelectOverlay');
-        await page.keyboard.press('Escape');
-        same(await page.evaluate(() => window.__opening) !== false, true, 'the saved file opens');
+        same(await reopen(page), true, 'the saved file opens');
         return page.evaluate(() => window.__poses());
     };
     const check = async (cameras, shown, entries, saved = shown) => {
-        await loadCalibration(cameras);
+        await load(cameras);
         same(await page.evaluate(() => window.__poses()), shown, 'in the app every pose is who it was');
-        same(await saveAndReopen(), entries, 'and so it is in the saved file');
+        same(await save(), entries, 'and so it is in the saved file');
         same(await reopened(), saved, 'and in that file opened again');
     };
 
@@ -125,7 +101,7 @@ try {
 
     console.log('\n2. Fewer cameras');
     await open();
-    await loadCalibration(['cam3', 'cam1']);
+    await load(['cam3', 'cam1']);
     same(await page.evaluate(() => window.__poses()), ALL, 'in the app every pose is who it was');
     await check(['cam2', 'cam3', 'cam1'], ALL, ENTRIES);
 
@@ -140,15 +116,12 @@ try {
     console.log('\n5. A project opened lazily');
     for (const cams of [['cam1', 'cam2', 'cam3'], ['rigcam1', 'rigcam2', 'rigcam3']]) {
         await open(cams);
-        await saveAndReopen();
+        await save();
         await reopened();
-        await page.evaluate(() => { window.__opening = window.__loader.handleLoadProjectSlpLazy(window.__file); });
-        await page.waitForSelector('#videoSelectOverlay');
-        await page.keyboard.press('Escape');
-        await page.evaluate(() => window.__opening);
+        await reopen(page, true);
         same(await page.evaluate(() => [!!window.__lucid.state.session.lazyLoader, window.__lucid.state.session.cameras.map(c => c.name)]), [true, cams], cams[0] + '…: open, lazily');
-        await loadCalibration(['cam3', 'cam1', 'cam2']);
-        same(await saveAndReopen(), ENTRIES, 'every pose is who it was in the saved file');
+        await load(['cam3', 'cam1', 'cam2']);
+        same(await save(), ENTRIES, 'every pose is who it was in the saved file');
         same(await reopened(), ALL, 'and in that file opened again');
     }
 } catch (e) {
