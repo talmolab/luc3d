@@ -42,6 +42,19 @@ export function setVideoReadListener(fn) {
     videoReadListener = fn;
 }
 
+var videoDiedListener = null;
+
+/**
+ * Who to tell when the browser's player gives up on shown views' videos, though their
+ * files read, and whether playback goes on without it (`_playOnWithoutVideos`). One for
+ * the page, not a VideoController callback: the app makes a controller in more than one
+ * place. ui/video-read-status.js says it in the status bar.
+ * @param {?function(Array<Object>, boolean): void} fn  the views, and whether it goes on
+ */
+export function setVideoDiedListener(fn) {
+    videoDiedListener = fn;
+}
+
 /**
  * How far (CSS px) the pointer may get from the second press of an
  * Alt+double-click, at any moment before the release, and still reset the
@@ -2741,7 +2754,8 @@ export class OnDemandVideoDecoder {
      * seek is in flight makes the browser reject it (silently, via playNative's
      * `.catch`), which left playback stuck — "play does nothing after scrubbing"
      * (issue #115 followup). Bounded by a timeout so a missing `seeked` never
-     * wedges playback.
+     * wedges playback, and ended at once by `error`: every camera waits for this
+     * one (see playbackVideoDead).
      */
     seekNativeSettled(frameIndex) {
         var self = this;
@@ -2764,13 +2778,44 @@ export class OnDemandVideoDecoder {
                 if (done) return;
                 done = true;
                 el.removeEventListener('seeked', finish);
+                el.removeEventListener('error', finish);
                 resolve();
             }
             el.addEventListener('seeked', finish, { once: true });
+            el.addEventListener('error', finish, { once: true });
             setTimeout(finish, 2000);   // never hang if `seeked` doesn't fire
             self._html5Moved = true;
             el.currentTime = time;
         });
+    }
+
+    /**
+     * Whether the playback `<video>` has given up on this video, as far as it can
+     * tell. `at`: the frame it was just sent to, once that seek has settled. Without
+     * it (while playing) only an error counts: a camera that recorded at another rate
+     * reaches its own end well before the frame on screen is the last.
+     *
+     * It happens with a file that reads and frames WebCodecs decodes. Measured in
+     * Chrome 159 (software decoder) on H.264 with open GOPs, groups of pictures
+     * whose first frames need the group before: a seek past the first group fires
+     * `error` (code 3, PIPELINE_ERROR_DECODE) within 3 ms, and no `seeked`. Loaded
+     * again (_reviveVideoEl), the same seek says `seeked` and is at the END of the
+     * video, with no error. Played, it stood still there; as the first camera it
+     * read as "the video ended", and Play did nothing at all.
+     *
+     * Code 2 is a failed read: the file's own case (_onVideoElError). Firefox gives
+     * code 3 for that too, so ask the file before acting on this.
+     */
+    playbackVideoDead(at) {
+        var el = this._videoEl;
+        if (!el) return false;
+        if (el.error) return el.error.code !== 2;
+        var fps = this._fps, last = this.samples.length - 1;
+        if (at == null || !(fps > 0) || at > last) return false;
+        // Right after `seeked` Chrome's `currentTime` still says the target when the
+        // element is at the end; `ended` knows.
+        if (el.ended) return at < last;
+        return !el.seeking && Math.abs(el.currentTime - at / fps) > Math.max(0.25, 2 / fps);
     }
 
     /**
@@ -4271,6 +4316,7 @@ export class VideoController {
         if (gone) { notifyVideoRead(gone.decoder, true); return; }
 
         this.state.isPlaying = true;
+        this._playRun = (this._playRun || 0) + 1;
         var self = this;
         // Playback decodes on its own: free the paused-stepping streams' decoders
         // AND every cached decoded frame. Playback never reads the caches, and
@@ -4292,7 +4338,7 @@ export class VideoController {
 
         // Images embedded in a .slp have no <video> to play.
         if (this._shownViews().some(function (v) { return v.decoder instanceof EmbeddedVideoDecoder; })) {
-            this._startEmbeddedPlayback();
+            this._playBySeeking();
             if (this.callbacks.onPlaybackStateChange) {
                 this.callbacks.onPlaybackStateChange(true);
             }
@@ -4374,6 +4420,8 @@ export class VideoController {
         var freed = stepDecodersFreed();
         (freed ? freed.then(function () { return self.state.isPlaying ? seekAll() : null; }) : seekAll()).then(function () {
             if (!self.state.isPlaying) { releaseClaim(); return; }   // user paused during the seek wait
+            var dead = self._deadVideos(views, startFrame);
+            if (dead.length) { releaseClaim(); self._playOnWithoutVideos(dead); return; }
             var playing = [];
             for (var i = 0; i < views.length; i++) {
                 var dv = views[i].decoder;
@@ -4519,6 +4567,8 @@ export class VideoController {
             var cur = self._shownViews();
             if (!cur.length) return false;
             if (restartIfShownChanged(cur)) return false;
+            var dead = self._deadVideos(cur);
+            if (dead.length) { self._playOnWithoutVideos(dead); return false; }
             var n = cur.length;
             if (!shown || shown.length !== n) {
                 if (pending) for (var q = 0; q < pending.length; q++) closeCap(pending[q]);
@@ -4733,12 +4783,60 @@ export class VideoController {
         videoLog("Playback started (native)");
     }
 
+    /** The views whose `<video>` has given up (`playbackVideoDead`). */
+    _deadVideos(views, at) {
+        return views.filter(function (v) {
+            return typeof v.decoder.playbackVideoDead === 'function' && v.decoder.playbackVideoDead(at);
+        });
+    }
+
+    /**
+     * Go on playing though the `<video>` of these views gave up: every shown view by
+     * seeking (`_playBySeeking`), from the frame on screen. Every view, not only
+     * these: the others' `<video>`s run on a clock of their own, and the cameras would
+     * come apart. Each Play tries the `<video>`s first, so a video that failed once
+     * (a graphics driver restarting) is back to normal at the next.
+     *
+     * Not when its file can't be read: playback stops then, and the reason is said
+     * elsewhere (ui/video-read-status.js). And not for a view with no frame-accurate
+     * backend: it has only its `<video>`, each frame of it would be a wait of seconds
+     * for nothing. Playback stops there too. The app says which it was
+     * (`setVideoDiedListener`).
+     */
+    _playOnWithoutVideos(dead) {
+        var self = this, run = this._playRun;
+        Promise.all(dead.map(function (v) {
+            return v.decoder._readWatch ? v.decoder._readWatch.check() : true;
+        })).then(function (reads) {
+            if (!self.state.isPlaying || self._playRun !== run) return;   // paused or started again meanwhile
+            if (reads.indexOf(false) >= 0) { self.pausePlayback(); return; }
+            dead.forEach(function (v) {
+                var err = v.decoder._videoEl && v.decoder._videoEl.error;
+                videoLog("The <video> of " + v.name + " gave up (" + (err ? "code " + err.code + ": " + err.message : "its seek ended elsewhere") + ")", "warn");
+            });
+            var playsOn = dead.every(function (v) { return v.decoder._mbBackend; });
+            if (playsOn) {
+                self.stopPlayback();
+                self.state.isPlaying = true;
+                self._playRun++;
+                self._playBySeeking();
+                if (self.callbacks.onPlaybackStateChange) self.callbacks.onPlaybackStateChange(true);
+                videoLog("Playback goes on frame by frame");
+            } else {
+                self.pausePlayback();
+            }
+            if (videoDiedListener) videoDiedListener(dead, playsOn);
+        });
+    }
+
     /**
      * Play by seeking, one frame at a time at the frame rate and speed, dropping
-     * frames when a seek takes longer than a frame. Frames with no image show
-     * only their poses, as they do when stepped to (`seekToFrame`).
+     * frames when a seek takes longer than a frame. For images embedded in a .slp,
+     * which have no `<video>`, and when a `<video>` gave up (`_playOnWithoutVideos`).
+     * Frames with no image show only their poses, as they do when stepped to
+     * (`seekToFrame`).
      */
-    _startEmbeddedPlayback() {
+    _playBySeeking() {
         var self = this;
         var rate = (this.state.fps || 30) * (this.state.speedMultiplier || 1) / 1000;
         var startFrame = this.state.currentFrame;

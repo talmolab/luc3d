@@ -13593,14 +13593,17 @@ the same file, since any other message can have replaced it.
 **Key exports.** `installVideoReadStatus()` (once, at startup: the one
 `setVideoReadListener`), `unreadableVideosText(views)` (the line, by view name since
 campy names every camera's video `0.mp4`, the first 3 and "and N more"; images
-embedded in a `.slp` get their own sentence, as they don't come back by themselves).
+embedded in a `.slp` get their own sentence, as they don't come back by themselves);
+`videoDiedText(views, playsOn)`: the line when the browser's player gave up on a video
+whose file is fine, and playback goes on frame by frame or stopped (`installVideoReadStatus`
+sets `setVideoDiedListener` too).
 
 **Imports from project modules.** `./app-state.js` (`state`, `videoController`),
 `../import-export/save-load.js` (`setStatus`), `../loading/video.js`.
 
 **Imported by.** `pose/initialization.js`.
 
-**Tests.** `tests/e2e/video-file-gone.mjs`.
+**Tests.** `tests/e2e/video-file-gone.mjs`, `tests/e2e/playback-video-gives-up.mjs`.
 
 ### ui/video-filters.js
 
@@ -17766,6 +17769,23 @@ first read that fails, and `load()` brings it back.
   the element gave up reading (code 2). Any other code waits for whoever next needs it
   (`_getFrameHTML5`, `seekNativeSettled`), since loading could bring a decode error
   straight back.
+- **A `<video>` that gives up on a file that reads** is another case
+  (`playbackVideoDead`). Chrome's software decoder can't start H.264 with open GOPs
+  (groups of pictures, a keyframe and what follows it, whose first frames need the
+  group before) past the first group, though WebCodecs decodes every frame. Measured in
+  Chrome 159: the pre-play seek fires `error` (code 3) within 3 ms and no `seeked`;
+  after `load()` the same seek says `seeked`, stands at the END, `ended`, no error, and
+  `currentTime` still says the target for a moment. So it is dead with an error other
+  than code 2, when it `ended` short of the end, or when it is not where it was sent.
+  Every camera used to wait 2 s for it and then play with it frozen, and as the first
+  camera its `ended` stopped playback at once. Now `startPlayback` (after the pre-play
+  seek) and the per-refresh loop ask `_deadVideos`, and `_playOnWithoutVideos` asks the
+  file first (Firefox: code 3 for a failed read too), then plays EVERY shown view by
+  `_playBySeeking`, so the cameras stay together, and tells the user
+  (`setVideoDiedListener`: one for the page, as controllers are made in two places).
+  Without a frame-accurate backend for that view playback stops instead. Each Play tries
+  the `<video>`s first. Tests: `tests/e2e/playback-video-gives-up.mjs`,
+  `tests/test-video-controller.js`.
 - mediabunny rethrows a failed read-ahead nobody is waiting for
   (`ReadOrchestrator.runWorker`), so when a file goes at the wrong moment there is an
   unhandled rejection. A module-level `unhandledrejection` listener silences those
@@ -18442,7 +18462,8 @@ How it behaves:
   after a newer one has painted does not paint: an uncached frame requested first must
   not cover a cached one requested second; seeks finishing in order all paint),
   `scrubToFrame`, `togglePlayback`, `startPlayback` (with an embedded view shown,
-  `_startEmbeddedPlayback`: seeks at the frame rate, as they have no `<video>`),
+  `_playBySeeking`: seeks at the frame rate, as they have no `<video>`),
+  `_playOnWithoutVideos` (a shown `<video>` gave up, below),
   `stopPlayback`,
   `pausePlayback` (user-pause: stop + frame-accurate re-decode — mediabunny,
   or the mid-frame `<video>` seek where WebCodecs cannot decode — of the
