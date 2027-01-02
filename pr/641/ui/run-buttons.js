@@ -9,8 +9,8 @@
  * Depends on: ui/app-state.js, pose/run-state.js
  */
 
-import { state } from './app-state.js?v=14796ca30dfa';
-import { hasTrackResult, hasTriangulateResult } from '../pose/run-state.js?v=14796ca30dfa';
+import { state } from './app-state.js?v=b29a57b5ce1d';
+import { hasTrackResult, hasTriangulateResult } from '../pose/run-state.js?v=b29a57b5ce1d';
 
 /** Re-derive the two buttons' blue state from the active session. */
 export function syncRunButtons() {

@@ -5,8 +5,8 @@
  * Used by index.html for the additive merge path in handleAddSlp().
  */
 
-import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=14796ca30dfa';
-import { nulledNodesFromOcclusion } from './import-track-resolve.js?v=14796ca30dfa';
+import { Skeleton, Camera, Instance, InstanceGroup, FrameGroup, Session } from '../pose/pose-data.js?v=b29a57b5ce1d';
+import { nulledNodesFromOcclusion } from './import-track-resolve.js?v=b29a57b5ce1d';
 
 /**
  * Validate that incoming skeleton is compatible with existing session skeleton.
@@ -118,7 +118,8 @@ function isNamesake(own, cam) {
  * project names its camera after the folder, a raw SLEAP file after the video.
  * 'perhaps' when a bare file name is all that matches, on a camera of the same name
  * (`isNamesake`; under another it says nothing: every campy camera has a `0.mp4`),
- * and when one path only ends the other (`mid/0.mp4`) but the frame counts differ.
+ * and when a path with folders but no root (`mid/0.mp4`: equal to the other, or only
+ * ending it) matches but the frame counts differ. Two equal full paths are certain.
  * A bare name with another frame count is another video.
  * @returns {'yes'|'perhaps'|'no'}
  */
@@ -127,7 +128,8 @@ function sameVideo(session, own, cam, incoming, incomingFrames) {
     var n = incomingFrames && incomingFrames[cam];
     var framesDiffer = !!(have.frames && n > 0 && have.frames !== n);
     var match = videoPathMatch(have.path, incoming[cam]);
-    if (match === 'path') return framesDiffer && have.path !== incoming[cam] ? 'perhaps' : 'yes';
+    var fullPath = have.path === incoming[cam] && /^([\\/]|[A-Za-z]:)/.test(String(have.path));
+    if (match === 'path') return framesDiffer && !fullPath ? 'perhaps' : 'yes';
     return match === 'name' && !framesDiffer && isNamesake(own, cam) ? 'perhaps' : 'no';
 }
 
