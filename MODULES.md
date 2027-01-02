@@ -3107,10 +3107,10 @@ opts)` -> the check row where every animal is first in view or null; `VIDEO_STAR
 to, opts)` -> `[{start, end}]` ascending; `PAIR_ENCOUNTER_DEFAULTS` (`closeBody` 1.5, `gapSeconds` 0.25);
 `reviewResult(moments, session, fps)` -> the review list's result; `singleCameraCheckSession(session)`
 -> stand-in | null | `{fail}`; `swapSingleCameraIdentities(session, from, to, idA, idB, undoTracks?)`
--> `{frames, tracks: boolean, noTrack}` | null; `singleCameraFixSwapsTracks(session, from, to,
+-> `{frames, tracks: boolean, noTrack}` | null; `singleCameraFixNoTrack(session, from, to,
+idA, idB)` -> the id of the identity that keeps that Fix from swapping tracks because it is
+on no track in the video | null; `singleCameraFixSwapsTracks(session, from, to,
 idA, idB)` -> boolean | null (whether that Fix would swap tracks; changes nothing);
-`singleCameraFixNoTrack(session, from, to, idA, idB)` -> the id of the identity that keeps it
-from doing so because it is on no track in the video | null;
 `retrackLosses(session)` -> `{names, namedDetections, user, fixes, reviewed, any}` | null; `singleCameraCheckOptions(cue)` -> the options
 the coat-brightness check runs with on one camera (`{skipEmpty: true,
 clearestEndLeads: true}`); `DUPLICATE_DEFAULTS` (`iou` 0.5, `oks` 0.6, `oksStddev`
