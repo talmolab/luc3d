@@ -12386,6 +12386,17 @@ only cost is decoding the video, which it streams per view exactly as the image
 check does (`streamingReader`, keyframe plans) — about 24 s for a 10-min,
 4-mouse, one-camera HEVC video at the default 4 samples/s.
 
+**A video whose file goes away ends the check.** A frame that doesn't decode is
+skipped, but when the file can't be read (`decoder.fileUnreadable`, or a read that
+failed after all its retries, `isWatchedReadFailure`) `getEmbeddings` rejects
+(`unreadableVideo`): nothing after that frame would be read either, and the samples
+up to it would pass for a clean check of the whole video. `runIdSwitchChecks` then
+reports "failed — the video can't be read from about frame N on (…)" in the status
+and the Track All summary, and keeps the earlier result. With several cameras one
+of them is enough, and the reason names it: a check of the others alone would be
+"nothing flagged" without the view that may show the switch. A file gone for less
+than a read's retries (about 4 s) costs the check nothing.
+
 **Why a separate cue from images.** DINOv2 is trained to be invariant to
 brightness, which under IR is exactly what tells white, brown and black mice
 apart; this measures it directly. On the proofread single-camera SLAP videos its
@@ -12398,17 +12409,22 @@ stats}` (throws without loaded videos or with fewer than 4 body nodes);
 `brightnessFeatures(values)`; `bodyPoints(inst, bodyIdx)` -> `{pts, r}` | null;
 `discMean(px, w, h, x0, y0, x, y, r)`; `sampleAnimals(image, animals, canvas)`
 (one read of the region covering every animal's discs); `discRadius(extent)`;
+`unreadableVideo(view, camera, frame, err)` -> the Error that ends the check | null;
 `BRIGHTNESS_QUANTILES`, `MIN_BRIGHTNESS_POINTS`, `BRIGHTNESS_IN_FLIGHT`.
 
 **Imports from project modules.** `ui/app-state.js` (`state.views`),
 `ui/image-embedder.js` (`skeletonIndex`, `mapFrameInstances`, `streamingReader`,
-`keyframeIndices`), `pose/id-switch-check.js` (`planKeyframeSamples`).
+`keyframeIndices`), `ui/frame-readout.js` (`formatFrameNumber`),
+`loading/cold-read-guard.js` (`isWatchedReadFailure`), `pose/id-switch-check.js`
+(`planKeyframeSamples`).
 
 **Imported by.** `ui/id-switch-modal.js`.
 
 **Coverage.** `tests/test-id-switch-check.mjs` (the pure helpers, and the check on
 synthetic coats catching a swap between equal-sized animals that the size check
-misses, and the candidate moments it tests) and `tests/e2e/single-camera-track-all.mjs`
+misses, the candidate moments it tests, and frames and files that can't be read),
+`tests/e2e/video-file-gone.mjs` parts 10 and 11 (a real video moved away during the
+check, on one camera and on one of two) and `tests/e2e/single-camera-track-all.mjs`
 §4/§5 (the check in the real tab, with a stand-in sampler: a moment's row, and a
 "Both" row with the size check); on real data by `tests/e2e/_real-single-camera.mjs`.
 
@@ -18140,7 +18156,8 @@ file is being opened must keep all its retries. Armed:
 
 **Imported by.** `loading/video.js` (mediabunny via `guardedRangeSource`;
 mp4box's scan via `readChunk`), `loading/video-codec-diagnosis.js`
-(`readRange`), `import-export/slp-import.js` (`handleLoadPoints3dH5`).
+(`readRange`), `import-export/slp-import.js` (`handleLoadPoints3dH5`),
+`ui/brightness-sampler.js` (`isWatchedReadFailure`).
 
 **Not covered.** The `<video>` element reads its blob URL natively, where no
 page code can reach (playback, and stepping only when there is no
