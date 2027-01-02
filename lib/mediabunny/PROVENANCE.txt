@@ -42,8 +42,10 @@ Then run the suite + the real-hardware frame-accuracy check.
 LOCAL PATCH (h264 leading), in mediabunny.min.mjs (grep `LUCID local patch`):
   `VideoDecoderWrapper.decode` leaves out the H.264 packets stored after the
   keyframe decoding starts on but shown before it, as it already does for HEVC
-  (`raslSkipped`). In a video with open GOPs (x264 `open-gop=1`, camcorders)
-  those B-frames need the GOP before the keyframe, which a seek has not decoded.
+  (`raslSkipped`). A GOP (group of pictures) is a keyframe and the frames that
+  follow it; a closed one decodes on its own. In a video with open GOPs (x264
+  `open-gop=1`, camcorders) those frames need the GOP before the keyframe too,
+  which a seek has not decoded.
   Chrome's hardware decoder drops them without an error. mediabunny gives each
   picture that comes out the next of the times that went in, so from there on
   every picture had an earlier frame's time: frame 60 showed the picture of frame

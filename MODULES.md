@@ -17802,8 +17802,9 @@ reported upstream as sleap-io.js#262. Covered by
 regenerated together by `tests/fixtures/bframes-test/make_fixture.sh`).
 
 **H.264 with open GOPs (`LUCID local patch (h264 leading)`, lib/mediabunny).**
-A decoder started on an open-GOP keyframe cannot decode the B-frames stored after
-it and shown before it. mediabunny left them out for HEVC only; for H.264 a
+A GOP (group of pictures) is a keyframe and the frames that follow it. In an open
+one, some frames stored after the keyframe are shown before it and need the GOP
+before it too, so a decoder started on that keyframe cannot decode them. mediabunny left them out for HEVC only; for H.264 a
 hardware decoder dropped them silently and every later picture got an earlier
 frame's time (a seek to 60 showed 63), and a software decoder failed, so
 `getFrame` fell back to a `<video>` that often failed too and an old picture
