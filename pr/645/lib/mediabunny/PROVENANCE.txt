@@ -1,0 +1,71 @@
+mediabunny — vendored browser ESM bundle.
+Source: npm `mediabunny@1.30.0`, file dist/bundles/mediabunny.min.mjs
+(single-file minified ESM; self-contained — no bare/node: imports).
+Pinned to 1.30.0 to match the version sleap-io.js@0.5.3 was built against
+(its dep is `mediabunny: ^1.30.0`), minimizing API drift with the
+MediaBunnyVideoBackend that consumes it.
+
+Used on BOTH sides of the video pipeline:
+
+ * DECODE — sleap-io.js's MediaBunnyVideoBackend, for frame-accurate decode
+   (issue #115: HTML5 <video>.currentTime seeking is not frame-accurate, so the
+   pose overlay sat on a stale video frame). Wired into loading/video.js's
+   OnDemandVideoDecoder as an OPT-IN backend (localStorage/window
+   LUCID_VIDEO_BACKEND = 'mediabunny').
+
+ * ENCODE — ui/video-encode.js, LUCID's only video-encoding seam, behind both
+   "Export Video Overlays" and "Export 3D Video". sleap-io.js has NO browser
+   encoder (its renderVideo() shells out to a native ffmpeg and is Node-only),
+   so LUCID drives mediabunny's muxer directly. This replaced the vendored
+   mp4-muxer 5.2.1 (deleted) and the hand-rolled WebCodecs VideoEncoder pairing.
+
+Importmap: "mediabunny" -> ./lib/mediabunny/mediabunny.min.mjs
+(replaces the old ./lib/sleap-io/mediabunny-stub.js) in index.html and
+tests/test-runner.html.
+
+To bump: `npm pack mediabunny@<ver>`, copy dist/bundles/mediabunny.min.mjs here.
+Then RE-APPLY the local patch below (or check that upstream no longer needs it).
+Verify it stays self-contained (no static bare/node: imports) and still exports
+BOTH halves of the surface LUCID depends on:
+  decode — Input / UrlSource / BlobSource / VideoSampleSink /
+           EncodedPacketSink / ALL_FORMATS
+  encode — Output / Mp4OutputFormat / CanvasSource / BufferTarget /
+           StreamTarget / canEncodeVideo
+Also re-check the encode CONTRACTS ui/video-encode.js relies on, none of which
+are compile-time checked: CanvasSource(canvas, {codec, bitrate,
+keyFrameInterval}) with keyFrameInterval in SECONDS and a per-frame
+add(ts, dur, {keyFrame}) that is OR'd with it; Mp4OutputFormat fastStart
+'reserve' requiring maximumPacketCount in the track metadata; and finalize()/
+cancel() closing the StreamTarget's WritableStream themselves.
+Then run the suite + the real-hardware frame-accuracy check.
+
+LOCAL PATCH (h264 leading), in mediabunny.min.mjs (grep `LUCID local patch`):
+  `VideoDecoderWrapper.decode` leaves out the H.264 packets stored after the
+  keyframe decoding starts on but shown before it, as it already does for HEVC
+  (`raslSkipped`). In a video with open GOPs (x264 `open-gop=1`, camcorders)
+  those B-frames need the GOP before the keyframe, which a seek has not decoded.
+  Chrome's hardware decoder drops them without an error. mediabunny gives each
+  picture that comes out the next of the times that went in, so from there on
+  every picture had an earlier frame's time: frame 60 showed the picture of frame
+  63, with nothing said. Chrome's software decoder stops with "Decoding error.".
+  No frame asked for is lost: for a frame shown before a keyframe mediabunny
+  starts at the keyframe before that one. After an IDR keyframe nothing is ever
+  shown earlier, so closed GOPs decode exactly as before.
+  State: `lucidStartTime`, `lucidLeading`, set by the first packet after a start
+  or a flush (`currentPacketIndex` 0).
+  Code, put at the start of `decode(e){`:
+    if(this.codec==="avc"){
+      if(this.currentPacketIndex===0)this.lucidStartTime=e.timestamp,this.lucidLeading=!0;
+      else if(this.lucidLeading){if(e.timestamp<this.lucidStartTime)return;this.lucidLeading=!1}
+    }
+  Upstream (read 2 January 2027, 1.66.8 and its main branch) has no such rule.
+  Since August 2026 (its #477) it does not start on these keyframes in Chromium at
+  all: right pictures, but each seek decodes from the last IDR, which in an x264
+  open-GOP file is the first frame (5.6 s to frame 8,970 of a 9,000-frame
+  1280x1024 video, against 0.15 s with closed GOPs). On a bump, keep both this
+  patch and 1.30.0's Chromium 144 rule in `determineVideoPacketType`, or accept
+  that cost.
+  A HEADLESS browser hides the fault: its user agent says "HeadlessChrome/159",
+  which the version check (`\bChrome\/`) does not match, and it takes the slow,
+  right way. Tests of H.264 seeks need `chromeUserAgent` (tests/e2e/lib/harness.mjs).
+  Test: tests/e2e/h264-open-gop-seeks.mjs (asserts it is on the user's way).
