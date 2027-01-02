@@ -37,6 +37,10 @@
 // keyframe every 60 frames. Codec fallback (VP9/AV1) is a separate decision —
 // this module just makes it a one-line change when someone wants it.
 //
+// Vulkan: where Chrome draws with Vulkan, each frame is copied to memory first and the copy is encoded
+// (`VideoSampleSource` instead of `CanvasSource`), because the encoder's own readback of a GPU canvas is
+// broken there (see ui/frame-copy.js).
+//
 // Which encoder: on Windows the exports ask for the SOFTWARE H.264 encoder,
 // because Chrome's hardware encoder there loses ~3 MB of GPU memory per frame
 // encoded from a canvas holding decoded video, until the browser quits (see
@@ -46,11 +50,14 @@ import {
     Output,
     Mp4OutputFormat,
     CanvasSource,
+    VideoSampleSource,
+    VideoSample,
     BufferTarget,
     StreamTarget,
     canEncodeVideo,
 } from 'mediabunny';
 import { encoderAcceleration } from './encoder-acceleration.js';
+import { frameCopyWanted } from './frame-copy.js';
 
 export const MP4_MIME = 'video/mp4';
 
@@ -121,8 +128,8 @@ async function probeH264(width, height, bitrate, preferredCodecString, accel) {
 /**
  * Create an .mp4 writer that encodes successive states of ONE canvas.
  *
- * The canvas is sampled at each `addFrame()` call (mediabunny's CanvasSource
- * reads it then), so callers draw into it and then call `addFrame`, exactly as
+ * The canvas is sampled at each `addFrame()` call (mediabunny's CanvasSource,
+ * or the frame copy, reads it then), so callers draw into it and then call `addFrame`, exactly as
  * they previously did with `new VideoFrame(canvas, …)`.
  *
  * Destination:
@@ -141,7 +148,8 @@ async function probeH264(width, height, bitrate, preferredCodecString, accel) {
  * @param {number} [opts.keyFrameEveryFrames=60]
  * @param {FileSystemFileHandle} [opts.fileHandle]
  * @returns {Promise<{addFrame:Function, finish:Function, cancel:Function,
- *                    streaming:boolean, codec:string, fastStart:(string|false),
+ *                    streaming:boolean, copiesFrames:boolean, codec:string,
+ *                    fastStart:(string|false),
  *                    hardwareAcceleration:(string|null)}>}
  */
 export async function createMp4Writer(opts) {
@@ -204,7 +212,35 @@ export async function createMp4Writer(opts) {
     if (cfg.fullCodecString) sourceConfig.fullCodecString = cfg.fullCodecString;
     if (cfg.hardwareAcceleration) sourceConfig.hardwareAcceleration = cfg.hardwareAcceleration;
 
-    var source = new CanvasSource(canvas, sourceConfig);
+    var copiesFrames = frameCopyWanted();
+    var source = copiesFrames
+        ? new VideoSampleSource(sourceConfig)
+        : new CanvasSource(canvas, sourceConfig);
+    var pixels = null;   // reused: a VideoFrame made from a buffer takes its own copy
+
+    /** The canvas as it is now, as a sample whose pixels are in memory. */
+    async function copyCanvas(timestamp, duration) {
+        var gpu = new VideoFrame(canvas, { timestamp: 0 });
+        var format, colorSpace, layout;
+        try {
+            // Keep the canvas's own RGB layout (no conversion); ask for RGBA otherwise.
+            var native = /^(RGB|BGR)[AX]$/.test(gpu.format);
+            format = native ? gpu.format : 'RGBA';
+            colorSpace = gpu.colorSpace.toJSON();
+            var options = native ? {} : { format: format };
+            var size = gpu.allocationSize(options);
+            if (!pixels || pixels.length !== size) pixels = new Uint8Array(size);
+            layout = await gpu.copyTo(pixels, options);
+        } finally {
+            gpu.close();
+        }
+        var frame = new VideoFrame(pixels, {
+            format: format, codedWidth: width, codedHeight: height, layout: layout,
+            colorSpace: colorSpace, timestamp: Math.round(timestamp * 1e6),
+            duration: Math.round(duration * 1e6),
+        });
+        return new VideoSample(frame, { timestamp: timestamp, duration: duration });
+    }
 
     var trackMeta = { frameRate: fps };
     if (fastStart === 'reserve') trackMeta.maximumPacketCount = frameCount;
@@ -226,7 +262,13 @@ export async function createMp4Writer(opts) {
             throw new Error('addFrame: more frames added than the declared frameCount (' +
                 frameCount + ')');
         }
-        await source.add(outIdx / fps, 1 / fps, { keyFrame: (outIdx % keyEvery) === 0 });
+        var keyFrame = (outIdx % keyEvery) === 0;
+        if (copiesFrames) {
+            var sample = await copyCanvas(outIdx / fps, 1 / fps);
+            try { await source.add(sample, { keyFrame: keyFrame }); } finally { sample.close(); }
+        } else {
+            await source.add(outIdx / fps, 1 / fps, { keyFrame: keyFrame });
+        }
         added++;
     }
 
@@ -265,6 +307,8 @@ export async function createMp4Writer(opts) {
         finish: finish,
         cancel: cancel,
         streaming: streaming,
+        /** Whether each frame is copied to memory before encoding (ui/frame-copy.js). */
+        copiesFrames: copiesFrames,
         codec: cfg.fullCodecString || cfg.codec,
         fastStart: fastStart,
         /** The `hardwareAcceleration` asked for, or null for the browser's choice. */

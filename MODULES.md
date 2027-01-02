@@ -7824,8 +7824,15 @@ browser quits (not freed by `close()`, GC or closing the tab): one 600-frame
 Windows the exports ask for it (`ui/encoder-acceleration.js`); a WebGL-only canvas
 (Export 3D Video) did not leak, but goes the same way for simplicity.
 
+**Vulkan.** Where Chrome draws with Vulkan (`ui/frame-copy.js`), the encoder's
+own readback of a GPU canvas is broken (solid green video, or a stopped export),
+so the writer copies each frame to memory (`VideoFrame.copyTo`, the canvas's own
+RGB layout) and encodes that through `VideoSampleSource`, with the same
+timestamps and keyframes. `writer.copiesFrames` says which path it took.
+
 **Imports from project modules.** `./encoder-acceleration.js`
-(`encoderAcceleration`). Imports `mediabunny` (importmap).
+(`encoderAcceleration`), `./frame-copy.js` (`frameCopyWanted`). Imports
+`mediabunny` (importmap).
 
 **Imported by.** `ui/overlay-export-modal.js`, `ui/export-modals.js`.
 
@@ -7836,6 +7843,26 @@ modals' e2e exports (`tests/e2e/overlay-export-modal.mjs`,
 `tests/e2e/export-3d-video.mjs`) cover the buffered path. The same file checks the
 encoder choice (forced software writes a real file; `'auto'` leaves it to the
 browser; an unusable preference falls back).
+
+---
+
+### ui/frame-copy.js
+
+**Purpose.** Whether a video export copies each frame to memory before encoding.
+Import-free, so Node tests load it. Yes only where the WebGL renderer says Vulkan
+on a GPU (Linux Chrome started with Vulkan flags); elsewhere the copy would only
+cost speed.
+
+**Key exports.**
+- `rendererNeedsFrameCopy(renderer)` — Vulkan and not SwiftShader.
+- `frameCopyWanted()` — the same for this page (its renderer, read once), or
+  `window.LUCID_VIDEO_FRAME_COPY` = `'on'` | `'off'`.
+
+**Imports from project modules.** None.
+
+**Imported by.** `ui/video-encode.js`.
+
+**Tests.** `tests/test-frame-copy.mjs`; `tests/e2e/video-encode-frame-copy.mjs`.
 
 ---
 
