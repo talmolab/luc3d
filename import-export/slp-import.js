@@ -1148,23 +1148,23 @@ export async function handleAddSlp() {
             }
         }
 
-        // The same video again (Load SLP once more on a one-video file whose camera
-        // this session already has, e.g. to attach the video after continuing
-        // without one): never add its camera a second time — the renamed copy
-        // made a one-camera session a two-camera one. If that camera has no
+        // The same video again (Load SLP once more on a one-video file whose video
+        // a camera of this session already has, under any name, e.g. to attach the
+        // video after continuing without one): never add its camera a second time —
+        // the copy made a one-camera session a two-camera one. If that camera has no
         // video yet, only ask for it (below); its detections are already here.
         // A file with several cameras is added as before, same-named cameras as
         // `<name>_2` copies.
         var incomingVideos = cameras.length === 1 ? slpVideoByCamera(slpData.videos, videoIdxToCameraName) : {};
-        var alreadyIn = camerasAlreadyInSession(state.session, incomingVideos);
+        var incomingFrames = slpVideoFramesByCamera(slpData.videos, videoIdxToCameraName);
+        var alreadyIn = camerasAlreadyInSession(state.session, incomingVideos, incomingFrames);   // the session's names
         // A camera whose video matches only by its file name (a saved project keeps a video as picked, often just
         // its name; campy names every video 0.mp4) may be the same video or another camera's: ask, never guess.
-        var perhaps = camerasPerhapsInSession(state.session, incomingVideos,
-            slpVideoFramesByCamera(slpData.videos, videoIdxToCameraName)).filter(function (c) { return alreadyIn.indexOf(c) < 0; });
+        var perhaps = alreadyIn.length ? [] : camerasPerhapsInSession(state.session, incomingVideos, incomingFrames);
         if (perhaps.length) {
             hideLoading();
             var addAnyway = await confirmSameNamedVideo(perhaps.map(function (c) {
-                return { camera: c, have: (state.session.slpVideoByCamera || {})[c] || '', incoming: incomingVideos[c] };
+                return { camera: c, have: (state.session.slpVideoByCamera || {})[c] || '', incoming: incomingVideos[cameras[0].name] };
             }));
             if (!addAnyway) alreadyIn = alreadyIn.concat(perhaps);
             showLoading('Merging into session...');
@@ -1180,7 +1180,12 @@ export async function handleAddSlp() {
                 slpFile.name + ' on its own, use File ▸ New Project first', 'warning');
             return;
         }
-        if (attachOnly) console.log('[add-slp] already in this session, asking only for the video of:', alreadyIn);
+        if (attachOnly) {
+            console.log('[add-slp] already in this session, asking only for the video of:', alreadyIn);
+            // The video goes to the session's camera, which the file may call something else.
+            cameras[0].name = alreadyIn[0];
+            for (var aik in videoIdxToCameraName) videoIdxToCameraName[aik] = alreadyIn[0];
+        }
 
         var mergedFrames = 0;
         if (!attachOnly) {

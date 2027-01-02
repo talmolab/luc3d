@@ -3836,6 +3836,12 @@ export class Session {
             this.fileVideos.set(newName, this.fileVideos.get(oldName));
             this.fileVideos.delete(oldName);
         }
+        // What its video is, so Load SLP still recognises it
+        for (const byCamera of [this.slpVideoByCamera, this.slpVideoFramesByCamera]) {
+            if (!byCamera || !(oldName in byCamera)) continue;
+            byCamera[newName] = byCamera[oldName];
+            delete byCamera[oldName];
+        }
 
         // Rename in all FrameGroups
         for (const fg of this.frameGroups.values()) {

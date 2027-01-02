@@ -24,13 +24,21 @@
  *  3. Load SLP a third time (the camera has its video now): nothing changes,
  *     and the status says nothing was added and how to open it on its own.
  *  4. A file whose video has the same name in another folder (campy names every
- *     video 0.mp4) is a different camera and is still added, as `<name>_2`.
+ *     video 0.mp4) is a different camera and is still added, as `<name>_2`. That
+ *     file again is recognised as `<name>_2`.
  *  5. After a reopen the session knows a camera's video only by the name the
  *     saved project kept (here set by hand: `barcode-60.mp4`). A file whose
  *     video has that name in some folder may be the same video or another
  *     camera's: with the same frame count Load SLP asks ("The same video?");
  *     Cancel adds nothing, "Add as another camera" adds it. With a different
  *     frame count it is another video and is added without asking.
+ *  6. Two recordings each predicted from inside its own folder, so both files
+ *     name their video just `barcode-60.mp4`: with another frame count the second
+ *     is added, never taken for the first; with the same one Load SLP asks.
+ *  7. A project whose camera is named by its folder (`mid`), then the raw
+ *     predictions of its very video, whose camera is named after the video: one
+ *     camera, `mid`, which gets the video. A path that only ends the project's,
+ *     with another frame count, is asked about.
  *
  * Negative control, run once: on the pre-fix build §2 fails (two cameras, the
  * view on `<name>_2`, twice the detections, the "with 3D" wording) and §3 adds
@@ -53,11 +61,16 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-load-twice-'));
 let browser;
 try {
     browser = await launchBrowser();
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.addInitScript(() => { delete window.showOpenFilePicker; delete window.showDirectoryPicker; delete window.showSaveFilePicker; });
-    page.on('pageerror', e => { console.log('  ✗ page error: ' + e.message); fails++; });
-    await page.goto(`${server.url}/index.html`);
-    await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 30000 });
+    let page;
+    const openApp = async () => {          // a new tab, nothing loaded
+        if (page) await page.close();
+        page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        await page.addInitScript(() => { delete window.showOpenFilePicker; delete window.showDirectoryPicker; delete window.showSaveFilePicker; });
+        page.on('pageerror', e => { console.log('  ✗ page error: ' + e.message); fails++; });
+        await page.goto(`${server.url}/index.html`);
+        await page.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 30000 });
+    };
+    await openApp();
 
     // A one-video SLEAP predictions file: two animals on two tracks in every frame.
     const writeSlp = async (name, videoPath, frames = 60) => {
@@ -81,6 +94,22 @@ try {
     const slpB = await writeSlp('other.slp', '/data/rec_b/barcode-60.mp4');
     const slpC = await writeSlp('cam_c.slp', '/data/rec_c/barcode-60.mp4');        // same name, same frame count
     const slpD = await writeSlp('cam_d.slp', '/data/rec_d/barcode-60.mp4', 50);    // same name, 50 frames
+    const slpBare = await writeSlp('bare.slp', 'barcode-60.mp4');                  // predicted from inside the video's folder
+    const slpBare50 = await writeSlp('bare_50.slp', 'barcode-60.mp4', 50);         // another recording, predicted the same way
+    const slpBare60 = await writeSlp('bare_60.slp', 'barcode-60.mp4');             // perhaps the first again, perhaps not
+    const slpMid = await writeSlp('mid.predictions.slp', '/data/rec_a/mid/barcode-60.mp4');
+    const slpMidB = await writeSlp('mid_b.predictions.slp', '/data/rec_b/mid/barcode-60.mp4', 50);
+    // A LUCID project of the same video as slpMid, its one camera named by its folder, as the app saves it.
+    const projectMid = path.join(tmpDir, 'project.slp');
+    fs.writeFileSync(projectMid, Buffer.from(await page.evaluate(async () => {
+        const PD = await import('/pose/pose-data.js'), LB = await import('/import-export/slp-labels-build.js');
+        const cam = new PD.Camera('mid', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [256, 32]);
+        const S = new PD.Session([cam], new PD.Skeleton('sk', ['head', 'body', 'tail'], [[0, 1], [1, 2]]), ['track_0', 'track_1'], 'rec_a');
+        S.fileVideos = new Map([['mid', { filename: '/data/rec_a/mid/barcode-60.mp4', shape: [60, 32, 256, 1] }]]);
+        for (let f = 0; f < 60; f++) [20 + f, 200 - f].forEach((x, a) =>
+            S.addUnlinkedInstance(f, 'mid', new PD.Instance([0, 10, 20].map(d => [x + d, 16]), a, 'predicted', 0.9)));
+        return Array.from(await window.SleapIO.saveSlpToBytes(LB.buildSlpLabelsAllViews(S, [], [])));
+    })));
 
     const idle = () => page.waitForFunction(() => {
         const o = document.getElementById('loadingOverlay');
@@ -163,6 +192,10 @@ try {
     s = await snap();
     check(JSON.stringify(s.cams) === JSON.stringify([CAM, CAM + '_2']), 'added as "' + CAM + '_2"', s.cams);
     check(s.dets === 240, 'with its own detections', s.dets);
+    await loadSlp(slpB, null);
+    s = await snap();
+    check(s.cams.length === 2 && s.dets === 240 && s.status.includes('Already in this session: ' + CAM + '_2 '),
+        'and that file again is recognised as "' + CAM + '_2"', { cams: s.cams, dets: s.dets, status: s.status });
 
     console.log('5. After a reopen: a video known only by its name may be another camera\'s');
     await page.evaluate(() => {            // what a reopened project knows: the saved short name and its frame count
@@ -181,6 +214,48 @@ try {
     await loadSlp(slpD, null, 'add');
     s = await snap();
     check(asked.text === '' && s.cams.length === 4, 'a different frame count: another video, added without asking', { asked: asked.text.slice(0, 60), cams: s.cams });
+
+    console.log('6. Two recordings, both files naming their video just barcode-60.mp4');
+    await openApp();
+    await loadSlp(slpBare, null);
+    await loadSlp(slpBare50, null, 'add');
+    s = await snap();
+    check(asked.text === '' && JSON.stringify(s.cams) === JSON.stringify([CAM, CAM + '_2']) && s.dets === 220,
+        'another frame count: another recording, added with its detections, never taken for the open one',
+        { asked: asked.text.slice(0, 60), cams: s.cams, dets: s.dets, status: s.status });
+    await loadSlp(slpBare60, null, 'cancel');
+    s = await snap();
+    check(/The same video\?/.test(asked.text) && s.cams.length === 2 && s.dets === 220,
+        'the same frame count: Load SLP asks; Cancel adds nothing', { asked: asked.text.slice(0, 60), cams: s.cams, dets: s.dets });
+    await loadSlp(slpBare50, null, 'cancel');
+    s = await snap();
+    check(asked.text.includes('camera ' + CAM + '_2: ') && s.cams.length === 2 && s.dets === 220,
+        'the second recording again: asked about the camera it became, never added a third time', { asked: asked.text.slice(0, 300), cams: s.cams, dets: s.dets });
+
+    console.log('7. A project\'s camera `mid`, then the raw predictions of its very video (camera named after the video)');
+    await openApp();
+    await loadSlp(projectMid, null);
+    s = await snap();
+    check(JSON.stringify(s.cams) === '["mid"]' && s.dets === 120 && s.views.length === 0, 'the project opens with its one camera, no view', s);
+    await loadSlp(slpMid, VIDEO);
+    s = await snap();
+    check(asked.text === '' && JSON.stringify(s.cams) === '["mid"]' && s.dets === 120 && s.grouped === 0,
+        'no second camera, and the detections are not added again', { cams: s.cams, dets: s.dets, grouped: s.grouped });
+    check(JSON.stringify(s.views) === '["mid"]' && /Already in this session: mid .*attached its video/.test(s.status),
+        'the video is attached to the project\'s camera, and the status names that one', { views: s.views, status: s.status });
+    check(s.single === 'mid', 'Track All still runs the single-camera tracker', s.single);
+    await loadSlp(slpMid, VIDEO);
+    s = await snap();
+    check(s.cams.length === 1 && s.views.length === 1 && /Already in this session: mid\. Nothing was added/.test(s.status),
+        'once more, now that it has its video: nothing changes', { cams: s.cams, views: s.views, status: s.status });
+    await page.evaluate(() => {            // what a project made from the picked folder rec_a/mid knows after a reopen
+        window.__lucid.state.session.slpVideoByCamera.mid = 'mid/barcode-60.mp4';
+    });
+    await loadSlp(slpMidB, null, 'add');
+    s = await snap();
+    check(/camera mid: \/data\/rec_b\/mid\/barcode-60\.mp4 \(here: mid\/barcode-60\.mp4\)/.test(asked.text),
+        'another recording\'s mid/barcode-60.mp4 with another frame count: Load SLP asks, naming both videos', asked.text.slice(0, 300));
+    check(JSON.stringify(s.cams) === JSON.stringify(['mid', CAM]) && s.dets === 220, '"Add as another camera" adds it', { cams: s.cams, dets: s.dets });
 } finally {
     if (browser) await browser.close();
     server.close();
