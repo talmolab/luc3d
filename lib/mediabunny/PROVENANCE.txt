@@ -29,12 +29,15 @@ Verify it stays self-contained (no static bare/node: imports) and still exports
 BOTH halves of the surface LUCID depends on:
   decode — Input / UrlSource / BlobSource / VideoSampleSink /
            EncodedPacketSink / ALL_FORMATS
-  encode — Output / Mp4OutputFormat / CanvasSource / BufferTarget /
-           StreamTarget / canEncodeVideo
+  encode — Output / Mp4OutputFormat / CanvasSource / VideoSampleSource /
+           VideoSample / BufferTarget / StreamTarget / canEncodeVideo
 Also re-check the encode CONTRACTS ui/video-encode.js relies on, none of which
 are compile-time checked: CanvasSource(canvas, {codec, bitrate,
 keyFrameInterval}) with keyFrameInterval in SECONDS and a per-frame
-add(ts, dur, {keyFrame}) that is OR'd with it; Mp4OutputFormat fastStart
+add(ts, dur, {keyFrame}) that is OR'd with it; VideoSampleSource taking the
+same config and add(sample, {keyFrame}), and VideoSample(frame, {timestamp,
+duration}) in SECONDS overriding the frame's own (ui/frame-copy.js's path,
+tests/e2e/video-encode-frame-copy.mjs); Mp4OutputFormat fastStart
 'reserve' requiring maximumPacketCount in the track metadata; and finalize()/
 cancel() closing the StreamTarget's WritableStream themselves.
 Then run the suite + the real-hardware frame-accuracy check.
