@@ -12,10 +12,10 @@
  * label is swapped, so the labels stay as tracked.
  */
 
-import { state } from './app-state.js?v=00293feadf57';
-import { keyframeIndices, streamingReader, canStream, identityGroupsAt, readPictures } from './image-embedder.js?v=00293feadf57';
-import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=00293feadf57';
-import { tailMarkNodeIndices, readTailProfile, normalizeTailProfile, planTailMarkSamples } from '../pose/tail-mark.js?v=00293feadf57';
+import { state } from './app-state.js?v=21d92b3f1b20';
+import { keyframeIndices, streamingReader, canStream, identityGroupsAt, readPictures } from './image-embedder.js?v=21d92b3f1b20';
+import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js?v=21d92b3f1b20';
+import { tailMarkNodeIndices, readTailProfile, normalizeTailProfile, planTailMarkSamples } from '../pose/tail-mark.js?v=21d92b3f1b20';
 
 /**
  * @param {Object} session

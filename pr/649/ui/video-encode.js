@@ -56,8 +56,8 @@ import {
     StreamTarget,
     canEncodeVideo,
 } from 'mediabunny';
-import { encoderAcceleration } from './encoder-acceleration.js?v=00293feadf57';
-import { frameCopyWanted } from './frame-copy.js?v=00293feadf57';
+import { encoderAcceleration } from './encoder-acceleration.js?v=21d92b3f1b20';
+import { frameCopyWanted } from './frame-copy.js?v=21d92b3f1b20';
 
 export const MP4_MIME = 'video/mp4';
 

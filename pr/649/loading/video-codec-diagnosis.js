@@ -28,7 +28,7 @@
  * claims to support it — then the original error stands (e.g. a corrupt file).
  */
 
-import { readBlobRange } from './cold-read-guard.js?v=00293feadf57';
+import { readBlobRange } from './cold-read-guard.js?v=21d92b3f1b20';
 
 // Video sample-entry fourcc -> human name.
 const VIDEO_ENTRIES = {
@@ -151,12 +151,11 @@ var cachedRenderer;
 
 /**
  * The graphics adapter the browser renders with (WebGL's unmasked renderer
- * string), or '' when it can't be read. Cached once read: one WebGL context per
- * page. A failed read is tried again at the next call.
+ * string), or '' when it can't be read. Cached: one WebGL context per page.
  * @returns {string}
  */
 export function graphicsRenderer() {
-    if (cachedRenderer) return cachedRenderer;
+    if (cachedRenderer !== undefined) return cachedRenderer;
     cachedRenderer = '';
     try {
         var canvas = document.createElement('canvas');
