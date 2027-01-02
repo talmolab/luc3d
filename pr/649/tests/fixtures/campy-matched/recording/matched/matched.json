@@ -1,0 +1,80 @@
+{
+ "schema": "campy-matched/1",
+ "what": "Copies of the recording's videos, all equally long: frame i is the same trigger in every camera (frames.csv). The recording's own videos, with every frame, are in ../<camera>.",
+ "campy": "2.13.1",
+ "frames": 39,
+ "frame_rate": 20.0,
+ "trigger_period_s": 0.05,
+ "crf": 14,
+ "triggers_left_out": 1,
+ "left_out_because_of": {
+  "Camera1": 1
+ },
+ "left_out_ranges": [
+  [
+   11,
+   11
+  ]
+ ],
+ "triggers_no_camera_has": 0,
+ "cameras": {
+  "Camera0": {
+   "file": "Camera0/0.matched.mp4",
+   "recorded_frames": 40,
+   "left_out_frames": 1,
+   "rms_levels": 0.12,
+   "worst_frame_rms_levels": 0.22,
+   "how": "re-encoded",
+   "encoder": "libx264 veryfast crf 14",
+   "bytes": 3461
+  },
+  "Camera1": {
+   "file": "Camera1/0.matched.mp4",
+   "recorded_frames": 39,
+   "left_out_frames": 0,
+   "how": "copied",
+   "bytes": 3184
+  },
+  "Camera2": {
+   "file": "Camera2/0.matched.mp4",
+   "recorded_frames": 40,
+   "left_out_frames": 1,
+   "rms_levels": 0.12,
+   "worst_frame_rms_levels": 0.35,
+   "how": "re-encoded",
+   "encoder": "libx264 veryfast crf 14",
+   "bytes": 3462
+  }
+ },
+ "cameras_not_matched": {},
+ "made_from": {
+  "Camera0": {
+   "video": "Camera0/0.mp4",
+   "bytes": 3315,
+   "modified_ns": 1798606486915792682,
+   "frames": 40,
+   "first_trigger": 1,
+   "last_trigger": 40,
+   "alignment_sha256": "ccfaf784a6c98c612d9fab95af5af38732a146208d9f83404e1a11cbf5762657"
+  },
+  "Camera1": {
+   "video": "Camera1/0.mp4",
+   "bytes": 3184,
+   "modified_ns": 1798606486937793786,
+   "frames": 39,
+   "first_trigger": 1,
+   "last_trigger": 40,
+   "alignment_sha256": "a5807673f1b10d6b34582038d02870d41d38c888e11c15985ac7820396d2f62c"
+  },
+  "Camera2": {
+   "video": "Camera2/0.mp4",
+   "bytes": 3229,
+   "modified_ns": 1798606486959794890,
+   "frames": 40,
+   "first_trigger": 1,
+   "last_trigger": 40,
+   "alignment_sha256": "ccfaf784a6c98c612d9fab95af5af38732a146208d9f83404e1a11cbf5762657"
+  }
+ },
+ "seconds": 0.3
+}
