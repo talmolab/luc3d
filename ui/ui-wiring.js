@@ -3445,6 +3445,8 @@ export function updateSeekbarVisual(frameIdx) {
     updateIdSwitchProgress(frameIdx);                // the ID Switches tab's selected-row bar (no-op without one)
 }
 
+var lazyPlaybackRun = 0;   // which call's lazyPlaybackLoader may go on (onPlaybackStateChange)
+
 export function onPlaybackStateChange(isPlaying) {
     const btn = document.getElementById('btnPlay');
     btn.textContent = isPlaying ? '\u275A\u275A' : '\u25B6';
@@ -3459,10 +3461,12 @@ export function onPlaybackStateChange(isPlaying) {
             // frame stayed resident and the heap grew for as long as the video
             // played. The lookahead was 5000 frames; eviction protects exactly
             // this window, so the two must stay in step.
+            // One loop at a time: a stop and a start in one go (another speed, other
+            // cameras shown, a player that gave up) is over before the last loop looks.
             (async function lazyPlaybackLoader() {
-                var session = state.session;
+                var session = state.session, run = ++lazyPlaybackRun;
                 if (!session || !session.lazyLoader) return;
-                while (state.isPlaying && state.session === session) {
+                while (state.isPlaying && state.session === session && run === lazyPlaybackRun) {
                     var cur = state.currentFrame;
                     var loaded = await batchLoadLazyFrames(cur, LAZY_PLAYBACK_AHEAD);
                     evictLazyFrames(cur);
