@@ -38,6 +38,7 @@
   "fragmented-mp4-load.mjs": 1.8,
   "frame-identity-compact-roundtrip.mjs": 14.3,
   "frame-readout.mjs": 1.8,
+  "h264-open-gop-seeks.mjs": 12,
   "html5-step-mid-frame.mjs": 2.3,
   "id-switch-fix.mjs": 5,
   "id-switch-highlight.mjs": 7.4,
