@@ -126,5 +126,64 @@ group('Session.frameIdentityMap is a FrameIdentityMap — and stays one');
     ok(s.frameIdentityMap === null, 'null stays null');
 }
 
+group('an entry stays with its camera, whatever happens to the camera list');
+{
+    const camera = n => new Camera(n, [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [10, 10]);
+    const NAMES = ['a', 'b', 'c'];
+    // Camera i's track 0 on frame 5 is identity i.
+    const labelled = (names = NAMES) => {
+        const s = new Session(names.map(camera), new Skeleton('s', ['n'], []), ['t'], 'S');
+        names.forEach((n, i) => s.setFrameIdentity(5, n, 0, i));
+        return s;
+    };
+    const saved = s => s.exportFrameIdentityEntries().map(e => e.join('=')).join(' ');
+    const shown = (s, names) => names.map(n => `5:${n}:0=${s.getFrameIdentityValue(5, n, 0)}`).join(' ');
+    const same = (got, want, msg) => ok(got === want, `${msg} — got ${got}`);
+    const ALL = '5:a:0=0 5:b:0=1 5:c:0=2';
+
+    for (const [what, change] of [
+        ['replaced by the same cameras in another order', s => { s.cameras = ['c', 'a', 'b'].map(camera); }],
+        ['sorted in place', s => { s.cameras.sort((x, y) => (x.name < y.name ? 1 : -1)); }],
+        ['replaced by fewer', s => { s.cameras = ['c'].map(camera); }],
+        ['replaced by more, a new one first', s => { s.cameras = ['d', 'a', 'b', 'c'].map(camera); }],
+    ]) {
+        const s = labelled();
+        change(s);
+        same(saved(s), ALL, `${what}: what a save writes`);
+        same(shown(s, NAMES), ALL, `${what}: what the app shows`);
+        const scan = []; s.forEachFrameIdentity((f, cam, t, id) => scan.push(`${f}:${cam}:${t}=${id}`));
+        same(scan.join(' '), ALL, `${what}: what the timeline reads`);
+        ok(s.getFrameIdentityValue(5, 'd', 0) === undefined, `${what}: a new camera has none`);
+    }
+    {
+        const s = labelled();
+        s.cameras = ['top', 'left', 'right'].map(camera);
+        s.renameCameraInAllData('a', 'right'); s.renameCameraInAllData('b', 'top'); s.renameCameraInAllData('c', 'left');
+        same(saved(s), '5:right:0=0 5:top:0=1 5:left:0=2', 'renamed, in another order: in their old order in the file');
+        same(shown(s, ['right', 'top', 'left']), saved(s), '  and shown');
+        ok(s.getFrameIdentityValue(5, 'a', 0) === undefined, '  the old name has none');
+    }
+    {
+        const s = labelled();
+        s.setFrameIdentity(6, 'a', 999999, 9);      // a key that cannot be packed
+        s.setFrameIdentity(7, 'a', 0, 8);
+        s.renameCameraInAllData('a', 'b');
+        same(saved(s), '5:b:0=1 5:c:0=2 6:b:999999=9 7:b:0=8', 'renamed onto a camera with entries: its own stay, the rest join them');
+        ok(s.getFrameIdentityValue(7, 'b', 0) === 8 && s.getFrameIdentityValue(6, 'b', 999999) === 9, '  and are found');
+    }
+    {
+        // 64 cameras fill the number's 6 bits; the rest keep string keys.
+        const names = Array.from({ length: 70 }, (_, i) => 'cam' + i), s = labelled(names);
+        s.cameras = names.slice().reverse().map(camera);
+        ok(typeof s._fimKey(5, 'cam63', 0) === 'number' && typeof s._fimKey(5, 'cam64', 0) === 'string', '70 cameras: the 65th has a string key');
+        const want = names.map((n, i) => `5:${n}:0=${i}`).join(' ');
+        same(saved(s), want, '  each keeps its own in a save');
+        same(shown(s, names), want, '  and in the app');
+        ok(s.swapIdentitiesForwardInCamera(0, 'cam69', 69, 0).entries === 1 && s.getFrameIdentityValue(5, 'cam69', 0) === 0, '  a swap reaches the 70th');
+        s.renameCameraInAllData('cam69', 'last'); s.removeCamera('cam68');
+        ok(s.getFrameIdentityValue(5, 'last', 0) === 0 && s.getFrameIdentityValue(5, 'cam68', 0) === undefined && s.frameIdentityMap.size === 69, '  so do a rename and a removal');
+    }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { console.error(failures.map(f => '  - ' + f).join('\n')); process.exit(1); }

@@ -894,13 +894,17 @@
 
         it('falls back to a legacy string key when the tuple cannot be packed', function () {
             var s = mk(['camA']);
-            // trackIdx beyond the 17-bit field, and an unknown camera, are both
-            // unpackable — they must still store and read back correctly rather
-            // than silently dropping the identity.
+            // trackIdx beyond the 17-bit field is unpackable, and so is a camera past
+            // the 64 names a key has room for (tests/test-frame-identity-map.mjs) —
+            // they must still store and read back correctly rather than silently
+            // dropping the identity.
             var big = s._fimKey(0, 'camA', 999999);
             assertEqual(typeof big, 'string', 'oversized trackIdx falls back to a string key');
-            var unknown = s._fimKey(0, 'nosuchcam', 0);
-            assertEqual(typeof unknown, 'string', 'unknown camera falls back to a string key');
+            // A camera the session does not list packs like any other, and reads back.
+            s.setFrameIdentity(0, 'nosuchcam', 0, 7);
+            assertEqual(s.getFrameIdentityValue(0, 'nosuchcam', 0), 7, 'unlisted camera reads back');
+            assertEqual(s.exportFrameIdentityEntries()[0][0], '0:nosuchcam:0', 'and is saved under its name');
+            s.deleteFrameIdentity(0, 'nosuchcam', 0);
 
             s.setFrameIdentity(0, 'camA', 999999, 42);
             assertEqual(s.getFrameIdentityValue(0, 'camA', 999999), 42,

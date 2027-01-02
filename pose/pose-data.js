@@ -56,7 +56,10 @@ function swapKey(startFrame, endFrame, identityA, identityB, cameraName) {
  * Bit budget (total 53, the exact-integer limit for IEEE-754 doubles):
  *   - low  17 bits: `trackIdx + 1`, so the -1 "untracked/no-identity" sentinel
  *     encodes as 0. Range trackIdx in [-1, 131070].
- *   - next  6 bits: camera INDEX into `session.cameras` (up to 64 cameras).
+ *   - next  6 bits: the camera's NUMBER in this session (up to 64 names), given
+ *     out as names come up (`Session._fimCamIdx`). It is not a place in
+ *     `session.cameras`: that list is replaced, sorted and added to, and an entry
+ *     must stay with its camera.
  *   - top  30 bits: frameIdx (up to 1,073,741,823 frames).
  *
  * Anything outside those ranges cannot be encoded; `Session._fimKey` returns
@@ -1954,6 +1957,9 @@ export class Session {
         // A FrameIdentityMap (typed-array storage, Map semantics) — see the
         // accessor below; assigning a plain Map converts it.
         this.frameIdentityMap = new FrameIdentityMap();
+        // The camera numbers in its keys (`_fimCamIdx`): number -> name, and back.
+        this._fimCamNames = [];
+        this._fimCamNumbers = new Map();
         /**
          * @type {Object<string, number>} cameraName -> contrast setting, an
          * integer in [-100, 100]. Display-only (a CSS filter on the view
@@ -2953,39 +2959,65 @@ export class Session {
      * this file for the bit budget and the on-disk compatibility contract.
      */
 
-    /** camera name -> index into `this.cameras`, memoized. */
+    /**
+     * camera name -> its number in this session's keys. A name gets the next free one
+     * the first time it comes up and keeps it, in `cameras` or not, so nothing done to
+     * that list can hand a camera's identities to another (Load Calibration with the
+     * cameras in another order did). -1 past the 64 names a key has room for: those
+     * entries keep a string key.
+     */
     _fimCamIdx(cameraName) {
-        var cache = this._fimCamIdxCache;
-        if (!cache || cache.size !== this.cameras.length) {
-            cache = this._fimCamIdxCache = new Map();
-            for (var i = 0; i < this.cameras.length; i++) cache.set(this.cameras[i].name, i);
-        }
-        var idx = cache.get(cameraName);
-        return idx === undefined ? -1 : idx;
+        var number = this._fimCamNumbers.get(cameraName);
+        if (number !== undefined) return number;
+        if (typeof cameraName !== 'string' || this._fimCamNames.length > FIM_MAX_CAM) return -1;
+        number = this._fimCamNames.push(cameraName) - 1;
+        this._fimCamNumbers.set(cameraName, number);
+        return number;
     }
 
     /**
-     * Take a camera out of `cameras`. An identity's key holds its camera's place in that
-     * list, so the keys of the cameras after it move up with them, or each would read the
-     * identities of the one before it. The camera's own entries go.
+     * Take a camera out of `cameras`, and its identities with it, so that a camera added
+     * under its name later starts with none.
      * @param {string} cameraName
      */
     removeCamera(cameraName) {
-        var gone = this._fimCamIdx(cameraName);
-        if (gone < 0) return;
         this.cameras = this.cameras.filter(function (c) { return c.name !== cameraName; });
-        this._fimCamIdxCache = null;
         if (!this.frameIdentityMap) return;
-        var kept = new FrameIdentityMap();
+        var self = this, kept = new FrameIdentityMap();
         this.frameIdentityMap.forEachKeyValue(function (key, identityId) {
-            if (!_fimIsPacked(key)) {
-                var parts = _parseFrameIdentityKey(String(key));
-                if (!parts || parts.camName !== cameraName) kept.set(key, identityId);
-                return;
-            }
-            var u = _fimUnpack(key);
-            if (u.camIdx === gone) return;
-            kept.set(u.camIdx > gone ? _fimPack(u.frameIdx, u.camIdx - 1, u.trackIdx) : key, identityId);
+            if (!self._fimPartsIn(key, cameraName)) kept.set(key, identityId);
+        });
+        this.frameIdentityMap = kept;
+    }
+
+    /** A key's parts (`_fimDecode`) when it is an entry of `cameraName`, else null. */
+    _fimPartsIn(key, cameraName) {
+        if (_fimIsPacked(key) && this._fimCamNames[_fimUnpack(key).camIdx] !== cameraName) return null;
+        var parts = this._fimDecode(key);
+        return parts && parts.camName === cameraName ? parts : null;
+    }
+
+    /**
+     * The identities of `oldName` are `newName`'s from now on (`renameCameraInAllData`).
+     * Where `newName` has an entry for the same frame and track, that one stays.
+     */
+    _renameFrameIdentityCamera(oldName, newName) {
+        var number = this._fimCamNumbers.get(oldName);
+        if (number !== undefined && !this._fimCamNumbers.has(newName)) {
+            // The number takes the new name, and every packed entry with it.
+            this._fimCamNames[number] = newName;
+            this._fimCamNumbers.delete(oldName);
+            this._fimCamNumbers.set(newName, number);
+        }
+        var self = this, map = this.frameIdentityMap, moved = false;
+        if (!map) return;
+        map.forEachKeyValue(function (key) { moved = moved || !!self._fimPartsIn(key, oldName); });
+        if (!moved) return;
+        var kept = new FrameIdentityMap();
+        map.forEachKeyValue(function (key, identityId) {
+            var parts = self._fimPartsIn(key, oldName);
+            if (parts) key = self._fimKey(parts.frameIdx, newName, parts.trackIdx);
+            if (!parts || !map.has(key)) kept.set(key, identityId);
         });
         this.frameIdentityMap = kept;
     }
@@ -3009,8 +3041,8 @@ export class Session {
     _fimDecode(key) {
         if (!_fimIsPacked(key)) return _parseFrameIdentityKey(String(key));
         var u = _fimUnpack(key);
-        var cam = this.cameras[u.camIdx];
-        return { frameIdx: u.frameIdx, camName: cam ? cam.name : String(u.camIdx), trackIdx: u.trackIdx };
+        var camName = this._fimCamNames[u.camIdx];
+        return { frameIdx: u.frameIdx, camName: camName === undefined ? String(u.camIdx) : camName, trackIdx: u.trackIdx };
     }
 
     /**
@@ -3031,8 +3063,8 @@ export class Session {
                 var frameIdx = Math.floor(key / FIM_CAM_STRIDE);
                 var rem = key - frameIdx * FIM_CAM_STRIDE;
                 var camIdx = Math.floor(rem / FIM_TRACK_STRIDE);
-                var cam = self.cameras[camIdx];
-                cb(frameIdx, cam ? cam.name : String(camIdx), (rem - camIdx * FIM_TRACK_STRIDE) - 1, identityId);
+                var camName = self._fimCamNames[camIdx];
+                cb(frameIdx, camName === undefined ? String(camIdx) : camName, (rem - camIdx * FIM_TRACK_STRIDE) - 1, identityId);
                 return;
             }
             var parts = self._fimDecode(key);
@@ -3476,7 +3508,6 @@ export class Session {
             return { entries: 0, groups: 0, frames: 0 };
         }
         var camIdx = this._fimCamIdx(cameraName);
-        if (camIdx < 0) return { entries: 0, groups: 0, frames: 0 };
         // Only VALUES change, so mutating during iteration is safe (no key is
         // added or removed) — same argument as `swapIdentitiesForward`. The
         // frame AND camera filters are pure arithmetic on a packed key (no
@@ -3831,7 +3862,8 @@ export class Session {
     }
 
     /**
-     * Rename a camera key in all data structures (FrameGroups, UnlinkedInstances, InstanceGroups).
+     * Rename a camera key in all data structures (FrameGroups, UnlinkedInstances, InstanceGroups,
+     * the per-frame identities).
      * Used when calibration is loaded and camera names change (e.g., "CamA" → "A").
      *
      * @param {string} oldName - The old camera name
@@ -3844,6 +3876,8 @@ export class Session {
             this.fileVideos.set(newName, this.fileVideos.get(oldName));
             this.fileVideos.delete(oldName);
         }
+
+        this._renameFrameIdentityCamera(oldName, newName);
 
         // Rename in all FrameGroups
         for (const fg of this.frameGroups.values()) {
