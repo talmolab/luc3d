@@ -271,7 +271,7 @@ async function tidy(now) {
 let idle = null;
 
 function startWorker() {
-    const worker = new Worker(new URL('./older-saves-worker.js?v=d8af11e885ae', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./older-saves-worker.js?v=0394fa5d19cb', import.meta.url), { type: 'module' });
     worker.onerror = () => { if (idle === worker) idle = null; };   // never came up: the next copy starts its own
     return worker;
 }

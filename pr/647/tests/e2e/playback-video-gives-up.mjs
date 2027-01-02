@@ -21,6 +21,9 @@
  *  2. Played to the end, it stops there, both cameras on the same last frame.
  *  3. From the start of the same videos, and with closed GOPs, the `<video>`s play and
  *     nothing is said.
+ *  4. A project whose poses are loaded as they are needed (`lazyLoader`): the poses of
+ *     each frame are there when it is drawn, and playback started again in one go
+ *     leaves one loading loop running, not one more each time.
  *
  * Where Chrome decodes the clip with the graphics card its `<video>` does play it; the
  * same must hold then, without the message. The cases no video makes on demand are in
@@ -154,6 +157,44 @@ try {
     console.log('\n• Two videos every player can play');
     const page = await open(recording('fine', ['closed', 'closed']));
     for (const from of [0, 30]) plays(`from frame ${from}`, await play(page, { from }), null);
+
+    console.log('\n• Poses loaded as they are needed');
+    const lazy = await open(recording('lazy', ['closed', 'open']));
+    const r = await lazy.evaluate(async (N) => {
+        const { SioLazyLoader } = await import('/loading/sio-lazy-loader.js');
+        const { state, videoController: vc } = await import('/ui/app-state.js');
+        const SIO = window.SleapIO, loader = new SioLazyLoader(), sleep = (ms) => new Promise(r => setTimeout(r, ms));
+        for (const cam of state.session.cameras.map(c => c.name)) {
+            const skeleton = new SIO.Skeleton({ name: 'sk', nodes: ['a', 'b'] }), track = new SIO.Track('t');
+            const video = new SIO.Video({ filename: cam + '.mp4', shape: [N, 256, 384, 1] });
+            const labeledFrames = Array.from({ length: N }, (_, f) => new SIO.LabeledFrame({ video, frameIdx: f,
+                instances: [new SIO.PredictedInstance({ points: [[20 + f, 40], [60 + f, 80]], skeleton, track, score: 0.9 })] }));
+            await loader.open(cam, new File([await SIO.saveSlpToBytes(new SIO.Labels({ skeletons: [skeleton], videos: [video], tracks: [track], labeledFrames }))], cam + '.slp'));
+        }
+        state.session.lazyLoader = loader;
+        state.session.frameGroups.clear();
+        const before = state.session.frameGroups.size, draw = vc.callbacks.drawOverlays;
+        let draws = 0, without = 0;
+        await vc.seekToFrame(30);
+        vc.callbacks.drawOverlays = function (f) { const d = draw.apply(this, arguments); if (state.isPlaying) { draws++; if (!state.session.frameGroups.has(f)) without++; } return d; };
+        vc.startPlayback();
+        for (let k = 0; k < 200 && draws < 15; k++) await sleep(20);
+        const out = { before, draws, without, playing: state.isPlaying, status: document.getElementById('statusText').textContent };
+        // the loading loop rests 100 ms at a time once everything near is loaded: count the rests
+        for (let k = 0; k < 4; k++) { vc.stopPlayback(); vc.startPlayback(); }
+        await sleep(300);
+        const set = window.setTimeout;
+        let rests = 0;
+        window.setTimeout = function (fn, ms) { if (ms === 100) rests++; return set.apply(window, arguments); };
+        await sleep(1000);
+        window.setTimeout = set;
+        vc.pausePlayback();
+        vc.callbacks.drawOverlays = draw;
+        return { ...out, rests };
+    }, N);
+    check(r.playing && r.draws >= 15 && r.before === 0, 'plays on from frame 30', r);
+    check(r.without === 0, '…with the poses of every frame it draws', r);
+    check(r.rests >= 1 && r.rests <= 14, `…and one loading loop, however often playback was started again (${r.rests} rests in a second; one loop has 10)`, r);
 } finally {
     if (browser) await browser.close().catch(() => {});
     server.close();

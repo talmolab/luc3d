@@ -10,9 +10,9 @@
 // Also: what it says when a `<video>` can't play a video whose file is fine
 // (`videoDiedText`).
 
-import { state, videoController } from './app-state.js?v=d8af11e885ae';
-import { setStatus } from '../import-export/save-load.js?v=d8af11e885ae';
-import { EmbeddedVideoDecoder, setVideoReadListener, setVideoDiedListener } from '../loading/video.js?v=d8af11e885ae';
+import { state, videoController } from './app-state.js?v=0394fa5d19cb';
+import { setStatus } from '../import-export/save-load.js?v=0394fa5d19cb';
+import { EmbeddedVideoDecoder, setVideoReadListener, setVideoDiedListener } from '../loading/video.js?v=0394fa5d19cb';
 
 /** Names listed in the status bar; a project can have 18 cameras. */
 const NAMES_SHOWN = 3;
