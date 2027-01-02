@@ -21,9 +21,9 @@
  * pose/id-switch-check.js (planKeyframeSamples).
  */
 
-import { state } from './app-state.js?v=5092a840b0f9';
-import { skeletonIndex, mapFrameInstances, streamingReader, keyframeIndices } from './image-embedder.js?v=5092a840b0f9';
-import { planKeyframeSamples } from '../pose/id-switch-check.js?v=5092a840b0f9';
+import { state } from './app-state.js?v=69f5051fa88d';
+import { skeletonIndex, mapFrameInstances, streamingReader, keyframeIndices } from './image-embedder.js?v=69f5051fa88d';
+import { planKeyframeSamples } from '../pose/id-switch-check.js?v=69f5051fa88d';
 
 /** Percentiles of the body keypoints' brightness that make up the vector (plus their mean). */
 export const BRIGHTNESS_QUANTILES = [0.1, 0.5, 0.9];

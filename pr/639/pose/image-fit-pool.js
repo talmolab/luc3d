@@ -21,7 +21,7 @@
  * then fitted in the page, so a worker never costs a check. An abort
  * (`o.signal`) stops the workers and rejects with an AbortError.
  */
-import { fitFeatureView, sizeScoreOptions } from './id-switch-check.js?v=5092a840b0f9';
+import { fitFeatureView, sizeScoreOptions } from './id-switch-check.js?v=69f5051fa88d';
 
 /** How long the workers have to load before the page fits the cameras still waiting. */
 export const IMAGE_FIT_READY_MS = 10000;
@@ -111,7 +111,7 @@ export function fitViewsOffThread(views, ctx, onFitted) {
         for (var k = 0; k < nw; k++) {
             var w = { worker: null, ready: false, dead: false, busy: null };
             try {
-                w.worker = new Worker(new URL('pose/image-fit-worker.js?v=5092a840b0f9', document.baseURI), { type: 'module' });
+                w.worker = new Worker(new URL('pose/image-fit-worker.js?v=69f5051fa88d', document.baseURI), { type: 'module' });
             } catch (e) {
                 continue;
             }
