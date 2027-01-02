@@ -1092,8 +1092,9 @@ shape as "no calibration" (`ui/view-align-modal.js` `isCalibrated`,
 gate). No loader sets up the 3D viewer for placeholders only (folder loaders,
 `handleLoadSlpFile`, `handleLoadProjectSlpLazy`), tracking refuses with the
 Calibration Required popup, a new group is not auto-triangulated
-(`reTriangulateGroup`), and `handleLoadCalibration` replaces them when a real
-calibration is loaded.
+(`reTriangulateGroup`), nor is one that loses a view to another session
+(`moveVideosToSession`, which asks about the group's own cameras), and
+`handleLoadCalibration` replaces them when a real calibration is loaded.
 
 **Key exports.**
 - `makePlaceholderCamera(name, width?, height?)`.
@@ -1130,7 +1131,7 @@ loaders; `handleLoadProjectSlpLazy`'s 3D gate), `loading/sio-lazy-loader.js`
 (`buildSlpBytes`, for every session before writing), `import-export/slp-import.js`
 (`handleLoadSlpFile`'s 3D gate and names), `pose/calibration-compare.js` (placeholder-only
 sessions are not compared), `pose/tracker.js` and `ui/track-range-modal.js`
-(tracking needs a real calibration).
+(tracking needs a real calibration), `ui/sessions-panes.js` (a moved video's groups).
 
 **Tests.** `tests/test-placeholder-cameras.mjs`;
 `tests/e2e/nocalib-folder-save-reopen.mjs` (per-camera folder with no `.toml`:

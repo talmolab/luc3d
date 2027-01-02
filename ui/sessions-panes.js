@@ -31,6 +31,7 @@ import {
 } from './app-state.js';
 import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js';
 import { movePoses, moveRefusal } from '../pose/move-poses.js';
+import { hasRealCalibration } from '../pose/placeholder-cameras.js';
 import { setPageProject } from './page-title.js';
 import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js';
 import {
@@ -1600,7 +1601,11 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
                         var groupCameras = fromSession.cameras.filter(function (c) {
                             return group.cameraNames.indexOf(c.name) >= 0;
                         });
-                        if (groupCameras.length >= 2) {
+                        // Cameras with no calibration all sit at the origin (pose/placeholder-cameras.js),
+                        // and "3D" solved from them is points near (0,0,0) that the next save writes.
+                        // Asked of the group's own cameras: a partly calibrated session can leave it
+                        // two that are not.
+                        if (groupCameras.length >= 2 && hasRealCalibration({ cameras: groupCameras })) {
                             // Losing a view genuinely invalidates this group's 3D,
                             // so it must be re-solved — but with the SAME method it
                             // was solved with (falling back to the user's Settings
