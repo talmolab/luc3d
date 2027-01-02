@@ -10737,7 +10737,7 @@ multi-video docking layout.
   groups' 3D).
 - `../pose/move-poses.js` — `movePoses`, `moveRefusal`.
 - `../pose/lazy-residency.js` — `hydrateFrameMembers2d`, `releaseFrameMembers2d`,
-  `dropGroupDerivedReprojections`. **The move keeps only the re-solved 3D**: each
+  `dropGroupDerivedReprojections`. **The move keeps only the 3D**: each
   group losing the view drops its reprojections, reprojected instances and its
   entry in the frame's results, and the display fill (`ui/rendering.js`)
   re-derives them when the frame is shown, keeping the move's derived state
@@ -10750,8 +10750,11 @@ multi-video docking layout.
   warning. So it goes even where nothing can ever solve it again, as 3D read
   from a file in a project with no calibration: the dialog lists it under
   Lost. Null, never all-NaN, which the frame counters and the save take for 3D.
-  3D the moved view had no part in is never dropped: a group is also re-solved
-  for a mere reprojection in that view, and keeps its 3D when that fails.
+  **A group with no pose in a moved view keeps its 3D as it is**, whether or not
+  the view had shown its reprojection (only on frames that had been on screen): a
+  re-solve would replace 3D read from a file, or smoothed, by another answer. Only
+  its derived reprojections go, or not even those when it was edited since its
+  last solve: it shows its old ones until it is triangulated again.
   Test: `tests/e2e/move-video-3d.mjs`.
   On a lazy project a member of a non-resident frame is a `_lazy2d`
   placeholder, which triangulates to nothing, so each affected frame's members

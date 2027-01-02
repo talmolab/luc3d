@@ -7,7 +7,10 @@
  *  - with no calibration every camera sits at the origin, so a group made by hand got points near
  *    (0,0,0) where it had no 3D, and the save wrote them;
  *  - when the solve found no point (no body part that two of the cameras left see) the group kept
- *    the 3D solved with the video that had gone, and was counted in "Re-triangulated N group(s)".
+ *    the 3D solved with the video that had gone, and was counted in "Re-triangulated N group(s)";
+ *  - a group with no pose in the video was solved again too when the video had shown its
+ *    reprojection, which is only on frames that had been on screen: 3D from a file, or smoothed,
+ *    was replaced there, and kept on the other frames.
  *
  * All of it is the app's own: a drop on the session strip, the dialog, File ▸ Save, and the file
  * it downloads read back.
@@ -19,7 +22,8 @@
  *  3. A group the cameras left cannot solve has no 3D: not in the app, the 3D view or the file.
  *  4. The same with no calibration, for 3D that came from a file.
  *  5. Two videos at once: each group is re-solved and counted once.
- *  6. 3D that the moved video had no part in stays.
+ *  6. 3D that the moved video had no part in stays as it is, whether or not its frame had been on
+ *     screen: from a file, smoothed, or of a group edited since, which still waits for Triangulate.
  *  7. A project opened lazily: the same on frames that are not in memory.
  *
  * Run: node tests/e2e/move-video-3d.mjs
@@ -42,8 +46,8 @@ try {
     const page = await sessionPage(browser, server.port);
     page.on('pageerror', e => { console.log('  [pageerror] ' + String(e).slice(0, 300)); fails++; });
     await page.evaluate(async () => {
-        const [pd, tri, app, init, rendering] = await Promise.all(['/pose/pose-data.js', '/pose/triangulation.js', '/ui/app-state.js', '/pose/initialization.js',
-            '/ui/rendering.js'].map(m => import(m)));
+        const [pd, tri, app, init, rendering, residency] = await Promise.all(['/pose/pose-data.js', '/pose/triangulation.js', '/ui/app-state.js', '/pose/initialization.js',
+            '/ui/rendering.js', '/pose/lazy-residency.js'].map(m => import(m)));
         const { state } = window.__lucid;
         const BODY = [[0, 0, 40], [0.9, 0.4, 41], [-0.8, 0.6, 40.5]];      // nose, back, tail
         const list = (p) => p ? Array.from(p, v => Number.isNaN(v) ? null : v) : null;
@@ -51,8 +55,9 @@ try {
             /**
              * An animal labelled by hand and grouped over the cameras of `sees` (camera -> the nodes it
              * sees), then solved as the app solves a group just made by hand. `from3d`: 3D from a file instead.
+             * `smoothed`: the solve moved by 0.25, left as Temporal Smoothing leaves its own. `edited`: a node moved since.
              */
-            group(frame, sees, { method, from3d } = {}) {
+            group(frame, sees, { method, from3d, smoothed, edited } = {}) {
                 const session = state.session, group = new pd.InstanceGroup(session.instanceGroups.size + 1, -1);
                 if (!session.frameGroups.has(frame)) session.addFrameGroup(new pd.FrameGroup(frame));
                 for (const [name, nodes] of Object.entries(sees)) {
@@ -68,6 +73,9 @@ try {
                 group.triangulationMethod = method;
                 if (from3d) { group.points3d = pd.pooledPoints3d(Float64Array.from(from3d)); pd.markPoints3dFromFile(group.points3d); }
                 else tri.reTriangulateGroup(group);
+                if (smoothed) { const source = Float64Array.from(group.points3d); group.points3d = pd.pooledPoints3d(source.map(v => v + 0.25)); pd.markPoints3dSmoothed(group.points3d, source);
+                    residency.dropGroupDerivedReprojections(group, frame, state.triangulationResults); }
+                if (edited) { const inst = [...group.instances.values()][0]; inst.setPoint(0, inst.getX(0) + 6, inst.getY(0)); group.markDirty(); }
             },
             /** Each group's 3D of a session, in order: its points, null for a point it lacks, or null for no 3D. */
             points: (s = 0) => [...state.sessions[s].instanceGroups.values()].flat().map(g => list(g.points3d)),
@@ -84,6 +92,12 @@ try {
                 rendering.drawAllOverlays(state.currentFrame);
                 return state.session.instanceGroups.get(state.currentFrame).map(g => !g.instances.has(cam) && g.reprojectedInstances.has(cam));
             },
+            /** Per group of the frame on screen: where its 3D comes from, whether it waits for Triangulate, and whether `cam` shows that 3D. */
+            kept: (cam) => state.session.instanceGroups.get(state.currentFrame).map(g => {
+                const want = tri.reprojectPointsCamera(g.points3d, state.session.cameras.find(c => c.name === cam));
+                return [pd.isPoints3dFromFile(g.points3d) ? 'file' : pd.isPoints3dSmoothed(g.points3d) ? 'smoothed' : 'solved', g.dirty,
+                    !!g.reprojections && JSON.stringify(g.reprojections[cam]) === JSON.stringify(want)];
+            }),
             /** How many animals the 3D view shows. */
             shown: () => app.viewport3d ? app.viewport3d._skeletonGroup.children.length : 0,
             show: () => init.update3DViewport(state.currentFrame),
@@ -121,8 +135,8 @@ try {
     await drag(page, ['cam3'], 1);
     same(await m('points'), want, 'each group has exactly the 3D the app solves from the cameras left');
     same(await m('methods'), ['ba', 'dlt', 'dlt'], 'by the method it was solved with');
-    // The third is not in cam3, which showed its reprojection: it is solved again, to the same 3D.
-    same(await m('status'), ['Moved cam3 to Evening. Re-triangulated 3 group(s).', 'success'], 'the status bar counts the groups that were solved again');
+    // The third has no pose in cam3: its 3D stays as it is, and it is not counted.
+    same(await m('status'), ['Moved cam3 to Evening. Re-triangulated 2 group(s).', 'success'], 'the status bar counts the groups that were solved again');
     same(await saved(), want, 'and the saved file has that 3D');
 
     console.log('\n3. A group the cameras left cannot solve');
@@ -157,13 +171,24 @@ try {
 
     console.log('\n6. 3D that the moved video had no part in');
     const file3d = [1, 2, 43, 4, 5, 46, 7, 8, 49];
-    await open(from(), to);
-    await m('group', 0, { cam1: [0], cam2: [1, 2] }, { from3d: file3d });
-    await m('group', 0, { cam1: ALL }, { from3d: file3d });
-    same(await m('draw', 'cam3'), [true, true], 'cam3 shows both groups as reprojections only');
-    await drag(page, ['cam3'], 1);
-    same(await m('points'), [file3d, file3d], 'their 3D stays');
-    same(await m('status'), ['Moved cam3 to Evening.', 'success'], 'and nothing is said about it');
+    for (const shown of [true, false]) {
+        await open(from(), to);
+        await m('group', 0, { cam1: [0], cam2: [1, 2] }, { from3d: file3d });
+        await m('group', 0, { cam1: ALL }, { from3d: file3d });
+        await m('group', 0, { cam1: ALL, cam2: ALL }, { from3d: file3d });             // its cameras can solve it, to other 3D
+        await m('group', 0, { cam1: ALL, cam2: ALL }, { smoothed: true });
+        if (shown) await m('group', 0, { cam1: ALL, cam2: ALL }, { edited: true });
+        const was = await m('points'), again = await m('solved', []);
+        same(was.slice(2).map((p, i) => JSON.stringify(p) === JSON.stringify(again[i + 2])), was.slice(2).map(() => false), 'a new solve would give other 3D to all but the first two');
+        if (shown) same(await m('draw', 'cam3'), was.map(() => true), 'cam3 shows every group as a reprojection only');
+        await drag(page, ['cam3'], 1);
+        same(await m('points'), was, `their 3D stays, when the frame had ${shown ? '' : 'not '}been on screen`);
+        same(await m('status'), ['Moved cam3 to Evening.', 'success'], 'and nothing is said about it');
+        await m('draw', 'cam1');
+        same(await m('kept', 'cam1'), [['file', false, true], ['file', false, true], ['file', false, true], ['smoothed', false, true], ['solved', true, true]].slice(0, was.length),
+            'the views left show that 3D' + (shown ? ', and the edited group still waits for Triangulate' : ''));
+        same(await saved(), was, 'and the saved file has it');
+    }
 
     console.log('\n7. A project opened lazily');
     await open(from());
