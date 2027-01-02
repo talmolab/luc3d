@@ -5,50 +5,50 @@
 
 import {
     Skeleton, Camera, Session,
-} from '../pose/pose-data.js?v=413589e8cc53';
-import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=413589e8cc53';
-import { meanNodeScore } from '../pose/detection-filter-stats.js?v=413589e8cc53';
-import { setInfoTip } from './info-tip.js?v=413589e8cc53';
-import { rotationVectorOf } from '../pose/origin-frame.js?v=413589e8cc53';
-import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=413589e8cc53';
-import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=413589e8cc53';
-import { isInteractiveClickTarget } from './interaction.js?v=413589e8cc53';
-import { persistSectionState } from './section-state.js?v=413589e8cc53';
-import { renderRecordingInfo } from './recording-info.js?v=413589e8cc53';
-import { buildLazySelect } from './lazy-select.js?v=413589e8cc53';
+} from '../pose/pose-data.js?v=b753c2805d1c';
+import { getInstanceGroupsForFrame } from '../pose/triangulation.js?v=b753c2805d1c';
+import { meanNodeScore } from '../pose/detection-filter-stats.js?v=b753c2805d1c';
+import { setInfoTip } from './info-tip.js?v=b753c2805d1c';
+import { rotationVectorOf } from '../pose/origin-frame.js?v=b753c2805d1c';
+import { REPROJECTION_COLOR, NULL_ID_COLOR, getTrackColor, getGroupColor } from './overlays.js?v=b753c2805d1c';
+import { drawAllOverlays, updateFrameCounters } from './rendering.js?v=b753c2805d1c';
+import { isInteractiveClickTarget } from './interaction.js?v=b753c2805d1c';
+import { persistSectionState } from './section-state.js?v=b753c2805d1c';
+import { renderRecordingInfo } from './recording-info.js?v=b753c2805d1c';
+import { buildLazySelect } from './lazy-select.js?v=b753c2805d1c';
 import { confirmSkeletonEdit, isSkeletonEditWarningSuppressed,
-         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=413589e8cc53';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=413589e8cc53';
-import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=413589e8cc53';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=413589e8cc53';
-import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=413589e8cc53';
-import { createVideoTableCounter, compactCount } from './video-table-counts.js?v=413589e8cc53';
+         setSkeletonEditWarningSuppressed } from './skeleton-edit-warning.js?v=b753c2805d1c';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=b753c2805d1c';
+import { refreshSuggestedFrameMarks } from './suggested-frame-nav.js?v=b753c2805d1c';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=b753c2805d1c';
+import { isInfoPanelVisible, markInfoPanelStale } from './panel-visibility.js?v=b753c2805d1c';
+import { createVideoTableCounter, compactCount } from './video-table-counts.js?v=b753c2805d1c';
 import { state, timeline, interactionManager, rememberSkeleton, buildRememberedSkeleton,
-         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=413589e8cc53';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=413589e8cc53';
-import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=413589e8cc53';
+         setProjectSkeleton, getProjectSkeleton } from './app-state.js?v=b753c2805d1c';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=b753c2805d1c';
+import { buildSkeletonJSON, parseSkeletonJSON } from '../import-export/skeleton-json.js?v=b753c2805d1c';
 import {
     handleLoadVideos, handleLoadCalibration, autoAssignVideosToCameras,
     createViewForVideoFile, rebuildVideoController, fitCanvasesToCells,
     loadSingleSessionFromCache, removeVideoFile,
-} from '../loading/session-loader.js?v=413589e8cc53';
+} from '../loading/session-loader.js?v=b753c2805d1c';
 
 // Circular import — these are still defined in app.js for now. They will be
 // retargeted as later passes land:
 // - swapAssignTrack, propagateIdentityForward, unlinkGroup, showGroupContextMenu
 //   → ui/identity-assignment.js (Pass 3f)
 // Pass 3e-1: unlinkGroup + showGroupContextMenu moved to ui-wiring.js.
-import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=413589e8cc53';
+import { unlinkGroup, showGroupContextMenu } from './ui-wiring.js?v=b753c2805d1c';
 // Pass 3f: swapAssignTrack + propagateIdentityForward moved to identity-assignment.js.
 // luc3d #172: every manual identity switch routes through applyIdentitySwitch,
 // which subsumes this file's former direct propagateIdentityForward calls.
 import {
     swapAssignTrack, applyIdentitySwitch, describeIdentitySwitch,
-} from './identity-assignment.js?v=413589e8cc53';
+} from './identity-assignment.js?v=b753c2805d1c';
 // Pass 3h: populateSessionsPanel / populateViewStrip / populateSessionStrip moved to sessions-panes.js.
 import {
     populateSessionsPanel, populateViewStrip, populateSessionStrip,
-} from './sessions-panes.js?v=413589e8cc53';
+} from './sessions-panes.js?v=b753c2805d1c';
 // Block 2 (Prompt 4): per-session timeline visibility toggles.
 import {
     toggleCameraVisibility,
@@ -57,7 +57,7 @@ import {
     getCameraVisibilityList,
     getTrackVisibilityList,
     getIdentityVisibilityList,
-} from './timeline-visibility.js?v=413589e8cc53';
+} from './timeline-visibility.js?v=b753c2805d1c';
 
 // ============================================
 // Inline name entry for "+ New Track" / "+ New Identity"
@@ -1828,6 +1828,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                     if (newTrack < 0) {
                         // "(none)" → make the whole group trackless.
                         for (var [cnN, ginstN] of g.instances) ginstN.trackIdx = null;
+                        state.session.noteHandTrackChange();
                         state.session.assignIdentityToGroup(g, -1);
                         setStatus('Track → (none)', 'success');
                         drawAllOverlays(state.currentFrame);
@@ -2230,6 +2231,7 @@ export function updateFrameInfo(frameIdx, instanceGroups) {
                             // User explicitly chose "None" — leave trackless.
                             if (inst.trackIdx == null) return;
                             inst.trackIdx = null;
+                            state.session.noteHandTrackChange();
                             setStatus('Track → (none) on ' + camNameForUl, 'success');
                             drawAllOverlays(state.currentFrame);
                             updateInfoPanel();

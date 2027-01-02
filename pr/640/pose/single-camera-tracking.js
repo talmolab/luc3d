@@ -46,9 +46,9 @@
  * DOM-free. Depends on: pose/sleap-tracker.js, pose/detection-filter-stats.js, pose/hand-identities.js.
  */
 
-import { runSleapTrackerAsync } from './sleap-tracker.js?v=413589e8cc53';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=413589e8cc53';
-import { identitiesToAskAbout } from './hand-identities.js?v=413589e8cc53';
+import { runSleapTrackerAsync } from './sleap-tracker.js?v=b753c2805d1c';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=b753c2805d1c';
+import { identitiesToAskAbout } from './hand-identities.js?v=b753c2805d1c';
 
 /** Why a lazy single-camera project is not tracked (shown in the status bar). */
 /** Why a lazy single-camera project is refused, and what to do instead (shown after "Track All: " and by the checks). */
@@ -1024,6 +1024,8 @@ function identityLosses(session, cam) {
  * these is there (`ui/retrack-warning.js`):
  *   - `names`: tracks named by a person (anything but `track_<n>`, e.g. a
  *     proofread file's subject / partner), on `namedDetections` detections;
+ *   - `handTracks`: how often a person changed which track a detection is on since
+ *     Track All last made them (`Session.noteHandTrackChange`, saved);
  *   - `user`: hand-labelled instances that are on a track;
  *   - `identities`: `{names, changes}` when a person renamed or corrected
  *     identities since tracking last ran (`changes` times), or may have before
@@ -1034,7 +1036,7 @@ function identityLosses(session, cam) {
  * Not seen: tracks proofread in SLEAP that kept SLEAP's `track_<n>` names on
  * predicted instances; nothing in the file tells them from raw predictions,
  * and asking on every raw predictions file would teach users to click through.
- * Returns {names, namedDetections, user, identities, fixes, reviewed, any}; null when the
+ * Returns {names, namedDetections, handTracks, user, identities, fixes, reviewed, any}; null when the
  * session is not single-camera.
  */
 export function retrackLosses(session) {
@@ -1061,7 +1063,7 @@ export function retrackLosses(session) {
     var reviewed = st && st.reviewed ? (st.reviewed.size != null ? st.reviewed.size : st.reviewed.length || 0) : 0;
     var namedDetections = 0;
     named.forEach(function (n) { namedDetections += n; });
-    var identities = identityLosses(session, cam);
-    return { names: Array.from(named.keys()), namedDetections: namedDetections, user: user, identities: identities, fixes: fixes,
-             reviewed: reviewed, any: named.size > 0 || user > 0 || !!identities || fixes > 0 || reviewed > 0 };
+    var identities = identityLosses(session, cam), handTracks = session.handTrackChanges || 0;
+    return { names: Array.from(named.keys()), namedDetections: namedDetections, handTracks: handTracks, user: user, identities: identities,
+             fixes: fixes, reviewed: reviewed, any: named.size > 0 || handTracks > 0 || user > 0 || !!identities || fixes > 0 || reviewed > 0 };
 }

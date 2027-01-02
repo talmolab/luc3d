@@ -3,7 +3,7 @@
 // per-session state that belongs in the project file: the ID Switches tab's
 // review checklist (`idSwitchReview`, ui/id-switch-review.js), the number of
 // animals tracking uses (`numAnimals`, `Session.numAnimals`, the toolbar's
-// Animals field) and the data file each camera was loaded from when the user
+// Animals field), how often tracks were changed by hand (`handTracks`) and the data file each camera was loaded from when the user
 // chose it (`dataFileChoices`, `Session.dataFileChoices`, #413).
 //
 // ## What this covers, and what it deliberately does not
@@ -52,10 +52,10 @@ import {
     serializeVideoContrast, ingestVideoContrast,
     serializeVideoBrightness, ingestVideoBrightness,
     serializeVideoRotation, ingestVideoRotation,
-} from '../ui/video-filters.js?v=413589e8cc53';
-import { serializeHiddenSets, ingestHiddenSets } from '../ui/timeline-visibility.js?v=413589e8cc53';
-import { serializeIdSwitchReview, ingestIdSwitchReview } from '../ui/id-switch-review.js?v=413589e8cc53';
-import { ingestModelChoice } from '../pose/image-model-manifest.js?v=413589e8cc53';
+} from '../ui/video-filters.js?v=b753c2805d1c';
+import { serializeHiddenSets, ingestHiddenSets } from '../ui/timeline-visibility.js?v=b753c2805d1c';
+import { serializeIdSwitchReview, ingestIdSwitchReview } from '../ui/id-switch-review.js?v=b753c2805d1c';
+import { ingestModelChoice } from '../pose/image-model-manifest.js?v=b753c2805d1c';
 
 /**
  * Every `metadata.lucid` key this module may write. Exported so tests (and the
@@ -77,6 +77,7 @@ export const VISIBILITY_METADATA_KEYS = [
     'identityMarks',
     'imageModel',
     'dataFileChoices',
+    'handTracks',
 ];
 
 // `Session.numAnimals` <-> `metadata.lucid.numAnimals`: a positive integer, or
@@ -196,6 +197,8 @@ export function writeVisibilityMetadata(lucid, session) {
     if (model) lucid.imageModel = model;
     var dataFiles = serializeDataFileChoices(session);
     if (dataFiles) lucid.dataFileChoices = dataFiles;
+    // Tracks a person changed on one camera (`Session.noteHandTrackChange`): absent when there are none.
+    if (session.handTrackChanges > 0) lucid.handTracks = session.handTrackChanges;
 
     return lucid;
 }
@@ -222,5 +225,6 @@ export function readVisibilityMetadata(session, lucid) {
     session.identityMarks = serializeIdentityMarks(src.identityMarks);
     session.imageModel = ingestModelChoice(src.imageModel);
     ingestDataFileChoices(session, src.dataFileChoices);
+    session.handTrackChanges = (Number.isInteger(src.handTracks) && src.handTracks >= 1) ? src.handTracks : 0;
     return session;
 }

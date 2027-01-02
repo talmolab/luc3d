@@ -168,11 +168,11 @@ export function deleteTrackAt(session, idx) {
     // shortened array. A `seen` set guards against processing a shared instance
     // twice: grouped (instanceGroups) instances normally share object refs with
     // frameGroups, and double-decrementing would corrupt their trackIdx.
-    var seen = new Set();
+    var seen = new Set(), freed = 0;
     function retrack(inst) {
         if (!inst || seen.has(inst)) return;
         seen.add(inst);
-        if (inst.trackIdx === idx) inst.trackIdx = null;
+        if (inst.trackIdx === idx) { inst.trackIdx = null; freed++; }
         else if (inst.trackIdx > idx) inst.trackIdx--;
     }
     for (var [, fg] of session.frameGroups) {
@@ -192,6 +192,7 @@ export function deleteTrackAt(session, idx) {
             }
         }
     }
+    if (freed && session.noteHandTrackChange) session.noteHandTrackChange();
     // Per-frame identities are keyed "frame:cam:trackIdx", so they must follow
     // the same trackIdx remap or they'd orphan/misattribute: an instance keeps
     // its identity when it loses its track. Entries on the deleted track move to

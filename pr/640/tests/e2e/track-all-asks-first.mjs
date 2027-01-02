@@ -19,7 +19,8 @@
  *   8. one camera (SLEAP's tracker, ui/retrack-warning.js): raw predictions and its
  *      own result ask nothing, also saved and reopened; a renamed identity and one
  *      corrected apart from its track are named in its one question, before and
- *      after a save; a script's `trackAll()` runs.
+ *      after a save; a script's `trackAll()` runs; a track changed by hand (the
+ *      panel's menu, "(none)", Shift+2, Swap Tracks, Delete Track) asks too.
  *
  * Without the question, Track All replaced a swap over 30 frames and a renamed
  * identity with no word but "Assigned 2 identities", and Cmd+Z had nothing to undo.
@@ -410,6 +411,60 @@ try {
     const script1 = await one.evaluate(async () => (await import('/pose/tracker.js')).trackAll());
     await one.click('#trackSummaryClose');
     check(script1.ok && await ids1() === own, 'trackAll() from a script runs to its end, with no question');
+
+    const goto31 = async () => {
+        await one.evaluate(async (N) => { window.__lucid.state.totalFrames = N; (await import('/pose/initialization.js')).navigateToFrame(30); }, N);
+        await one.waitForTimeout(150);
+    };
+    /** Pick `to` in the track menu of the pose on `from`, on the frame shown. */
+    const pickTrack = (from, to) => one.evaluate(([from, to]) => {
+        const text = (s) => s.options[s.selectedIndex] && s.options[s.selectedIndex].textContent.trim();
+        const all = [...document.querySelectorAll('#infoPanel select')], sel = all.find(s => text(s) === from);
+        if (!sel) throw new Error('no track menu on ' + from + ': ' + all.map(text).join());
+        sel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));         // the menu is filled when it is opened
+        sel.value = [...sel.options].find(o => o.textContent.trim() === to).value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }, [from, to]);
+    /** The tracks of frame 31's two poses, left one first. */
+    const on31 = () => one.evaluate(() => { const s = window.__lucid.state.session;
+        return s.frameGroups.get(30).getUnlinkedInstances(s.cameras[0].name).map(u => u.instance).sort((a, b) => a.getPoint(0)[0] - b.getPoint(0)[0])
+            .map(i => i.trackIdx).join(); });
+    const before31 = await on31();
+    /** One way to change a track: it changed, Track All asks (`n` changes) and Esc keeps it; then replace, and the next run asks nothing. */
+    const asksAfter = async (what, change, n = 1) => {
+        await goto31(); await change();
+        const changed = await on31(), said = await press1();
+        check(changed !== before31 && said.includes('tracks changed by hand ' + (n === 1 ? 'once' : n + ' times')) && await on31() === changed,
+            what + ': it asks, and Esc keeps it: ' + before31 + ' -> ' + changed + ' · ' + said);
+    };
+    const replaced = async (what) => { await press1(true); check(await press1() === 'ran', what + ', replaced: the next run asks nothing'); };
+    await asksAfter('the panel\'s track menu', () => pickTrack('track_0', 'track_1'));
+    await reopen1();
+    const q5 = await press1();
+    check(q5 === 'tracks changed by hand once', '…also once saved and reopened: ' + q5);
+    await asksAfter('a second change', () => pickTrack('track_0', '(none)'), 2);
+    await replaced('both');
+    await asksAfter('Shift+2', async () => {
+        await one.evaluate(async () => {
+            const AS = await import('/ui/app-state.js'), s = AS.state.session, cam = s.cameras[0].name;
+            AS.interactionManager.selectedInstanceGroup = null;
+            AS.interactionManager.selectedUnlinked = s.frameGroups.get(30).getUnlinkedInstances(cam).find(u => u.instance.trackIdx === 0);
+        });
+        await one.keyboard.press('Shift+Digit2');
+    });
+    await replaced('that');
+    await asksAfter('Swap Tracks', async () => {
+        const answers = ['1', '2', '11', '41'], answer = d => d.accept(answers.shift());
+        one.on('dialog', answer);
+        await one.evaluate(() => document.getElementById('menuSwapTracks').click());
+        one.off('dialog', answer);
+    });
+    await replaced('that');
+    await asksAfter('Delete Track', async () => {
+        await one.evaluate(() => document.getElementById('menuDeleteTrack').click());
+        await one.click('#deleteApply');
+    });
+    await replaced('that');
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } catch (e) {
     console.log('  ✗ ' + (e && e.stack || e)); fails++;
