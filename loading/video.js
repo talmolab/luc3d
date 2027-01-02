@@ -930,6 +930,35 @@ export function sumSampleDurations(samples) {
 // ---------------------------------------------------------------------------
 // OnDemandVideoDecoder
 // ---------------------------------------------------------------------------
+/**
+ * When a `<video>` shows an MP4's first frame, in seconds of its own clock.
+ *
+ * Usually 0, but not always. With B-frames (stored out of order) the first one is
+ * stamped a frame or two late, and an "edit list" in the file says to start there. A
+ * file without one starts late (ffmpeg's `empty_moov` without `delay_moov`, or
+ * `-use_editlist 0`: 0.067 s at 30 fps). One cut without encoding it again starts
+ * early: it holds the frames from the keyframe before the cut, which no player shows
+ * (`ffmpeg -ss 1 -c copy`: -0.2 s). Playback that took the clock times the frame rate
+ * for the frame number drew those pictures 2 frames behind their poses, and 6 ahead.
+ *
+ * From the file, as the players do it (Chrome 159 and WebKit 26.6 agree on twelve
+ * layouts). Not from mediabunny's frame times: it leaves out the edit list of a
+ * fragmented file, campy's kind, and is 2 frames off there.
+ * @param {Array<{cts: number}>} samples  in stored order
+ * @param {object} trak  mp4box's track box
+ */
+export function firstFrameTime(samples, trak, timescale, movieTimescale) {
+    var first = Infinity;
+    for (var i = 0; i < samples.length && i < 64; i++) first = Math.min(first, samples[i].cts);   // reordering reaches 16 back at most
+    if (!(timescale > 0) || !isFinite(first)) return 0;
+    var edits = (trak && trak.edts && trak.edts.elst && trak.edts.elst.entries) || [], wait = 0, start = 0;
+    for (var e = 0; e < edits.length; e++) {
+        if (edits[e].media_time !== -1) { start = edits[e].media_time; break; }
+        if (movieTimescale > 0) wait += edits[e].segment_duration / movieTimescale;   // nothing shown for so long
+    }
+    return wait + (first - start) / timescale;
+}
+
 export class OnDemandVideoDecoder {
     constructor(options = {}) {
         this.cacheSize = options.cacheSize || 30;
@@ -965,6 +994,7 @@ export class OnDemandVideoDecoder {
         this._html5SeekLock = null; // Prevent concurrent HTML5 seeks
         this._html5Moved = false;   // <video> played or frame-start-seeked since _getFrameHTML5 last positioned it
         this._frameLimit = null; // frames in a truncated fragmented MP4 (see _initMp4box), else null
+        this._firstTime = 0;     // when the <video> shows frame 0, in s (see firstFrameTime)
         this._mbBackend = null; // Optional mediabunny frame-accurate backend (issue #115)
         this._mbUnavailable = null; // why there is no _mbBackend: { reason: 'codec'|'init', ... } (see _initMediabunny)
         this._stepCursor = null; // open decode stream for paused forward steps (see _mbGetFrame)
@@ -1566,6 +1596,7 @@ export class OnDemandVideoDecoder {
     async _initMp4box() {
         var self = this;
         this._frameLimit = null;
+        this._firstTime = 0;
         this.mp4boxFile = MP4Box.createFile(false);
 
         var info = null;
@@ -1649,6 +1680,7 @@ export class OnDemandVideoDecoder {
             }
         }
         if (mp4Samples && mp4Samples.length > 0) {
+            this._firstTime = firstFrameTime(mp4Samples, trak, videoTrackInfo.timescale, info.timescale);
             // Update frame count and FPS from real sample data
             var realFrameCount = mp4Samples.length;
             // A fragmented MP4's container duration is 0 (empty moov, usually
@@ -1656,10 +1688,13 @@ export class OnDemandVideoDecoder {
             // `videoTrack` the duration they add up to, since the fps readers
             // (updateTotalFrames, playback's nativeFps) divide by it and fall
             // back to 30 when it is 0.
-            var sampleSpan = (videoTrackInfo.duration > 0) ? 0 : sumSampleDurations(mp4Samples);
+            // The same for a file whose first frame is not at zero: its player's length
+            // is not the time its frames take (a cut one has frames it never shows).
+            var noDuration = !(videoTrackInfo.duration > 0);
+            var sampleSpan = (noDuration || Math.abs(this._firstTime) > 0.001) ? sumSampleDurations(mp4Samples) : 0;
             if (sampleSpan > 0 && videoTrackInfo.timescale > 0) {
                 this._fps = realFrameCount / (sampleSpan / videoTrackInfo.timescale);
-                videoTrackInfo = Object.assign({}, videoTrackInfo, { duration: sampleSpan });
+                if (noDuration) videoTrackInfo = Object.assign({}, videoTrackInfo, { duration: sampleSpan });
             } else if (this._videoEl && this._videoEl.duration > 0) {
                 this._fps = realFrameCount / this._videoEl.duration;
             }
@@ -2342,11 +2377,22 @@ export class OnDemandVideoDecoder {
 
     /**
      * The `<video>.currentTime` a stepping seek to `frameIndex` sets: the middle
-     * of the frame's presentation interval, `(i + 0.5) / fps` (why: _getFrameHTML5).
+     * of the frame's presentation interval, `(i + 0.5) / fps` (why: _getFrameHTML5)
+     * after the first frame's time. Never before 0.
      */
     html5SeekTime(frameIndex) {
         var fps = this._fps > 0 ? this._fps : 30;
-        return (frameIndex + 0.5) / fps;
+        return Math.max(0, (frameIndex + 0.5) / fps + this._firstTime);
+    }
+
+    /** The `<video>` time frame `frameIndex` begins at, never before 0. */
+    html5FrameStart(frameIndex) {
+        return Math.max(0, frameIndex / this._fps + this._firstTime);
+    }
+
+    /** The frame shown at `<video>` time `seconds`, as a fraction; never below 0. */
+    html5FrameAt(seconds) {
+        return Math.max(0, (seconds - this._firstTime) * this._fps);
     }
 
     /**
@@ -2687,7 +2733,7 @@ export class OnDemandVideoDecoder {
         if (!el || el.readyState < 2 || typeof VideoFrame !== 'function') return null;
         try {
             var frame = new VideoFrame(el);
-            return { frame: frame, index: Math.round((frame.timestamp / 1e6) * this._fps) };
+            return { frame: frame, index: Math.round(this.html5FrameAt(frame.timestamp / 1e6)) };
         } catch (e) {
             return null;
         }
@@ -2707,7 +2753,7 @@ export class OnDemandVideoDecoder {
      */
     getCurrentFrameIndex() {
         if (!this._videoEl) return 0;
-        return Math.floor(this._videoEl.currentTime * this._fps + 1e-6);
+        return Math.floor(this.html5FrameAt(this._videoEl.currentTime) + 1e-6);
     }
 
     /**
@@ -2739,7 +2785,7 @@ export class OnDemandVideoDecoder {
     seekNative(frameIndex) {
         if (this._videoEl) {
             this._html5Moved = true;
-            this._videoEl.currentTime = frameIndex / this._fps;
+            this._videoEl.currentTime = this.html5FrameStart(frameIndex);
         }
     }
 
@@ -2763,7 +2809,7 @@ export class OnDemandVideoDecoder {
             var el = self._videoEl;
             if (!el) return resolve();
             self._reviveVideoEl();
-            var time = frameIndex / self._fps;
+            var time = self.html5FrameStart(frameIndex);
             var framePeriod = (self._fps > 0) ? (1 / self._fps) : (1 / 30);
             // Also already there when _getFrameHTML5 parked the element on this
             // frame's middle: (i+0.5)/fps - i/fps comes out a hair over half a
@@ -2813,9 +2859,11 @@ export class OnDemandVideoDecoder {
         var fps = this._fps, last = this.samples.length - 1;
         if (at == null || !(fps > 0) || at > last) return false;
         // Right after `seeked` Chrome's `currentTime` still says the target when the
-        // element is at the end; `ended` knows.
-        if (el.ended) return at < last;
-        return !el.seeking && Math.abs(el.currentTime - at / fps) > Math.max(0.25, 2 / fps);
+        // element is at the end; `ended` knows. A video that starts late can have its
+        // last frames after the duration its file gives: sent there, it ends too.
+        var target = this.html5FrameStart(at);
+        if (el.ended) return at < last && !(target >= el.duration - 1 / fps);
+        return !el.seeking && Math.abs(el.currentTime - target) > Math.max(0.25, 2 / fps);
     }
 
     /**
@@ -3562,7 +3610,8 @@ function judgeVideoFrameTimestamps(dec, cap) {
     var el = dec._videoEl;
     if (!el || !cap || !cap.frame) return undefined;
     var fps = dec._fps || 30;
-    var ctIdx = Math.floor(el.currentTime * fps + 1e-6);
+    var first = dec._firstTime || 0;
+    var ctIdx = Math.floor((el.currentTime - first) * fps + 1e-6);
     var chk = dec._vfTsCheck;
     if (!chk || ctIdx < chk.ct) {   // first look (or the clock went back: a seek) — start over
         dec._vfTsCheck = { ts: cap.frame.timestamp, ct: ctIdx, t0: performance.now(), lagging: false };
@@ -3572,7 +3621,7 @@ function judgeVideoFrameTimestamps(dec, cap) {
     var ts = cap.frame.timestamp;
     var moved = ts !== chk.ts;
     var agrees = Math.abs(cap.index - ctIdx) <= Math.max(3, Math.ceil(0.05 * fps));
-    var pos = ts / 1e6 * fps;
+    var pos = (ts / 1e6 - first) * fps;
     var isClock = Math.abs(ts - el.currentTime * 1e6) < 1 && Math.abs(pos - Math.round(pos)) > 0.02;
     var win = (typeof window !== 'undefined' && window.LUCID_VF_JUDGE_MS != null) ? +window.LUCID_VF_JUDGE_MS : VF_JUDGE_WINDOW_MS;
     var why = null;
@@ -4509,7 +4558,7 @@ export class VideoController {
                     if (fallback[j] !== f || !self.state.isPlaying) return;
                     f.mt = md && typeof md.mediaTime === 'number' ? md.mediaTime : el.currentTime;
                     var fps = dec._fps || self.state.fps || 30;
-                    var vi = Math.round(f.mt * fps);
+                    var vi = Math.round(Math.max(0, f.mt - (dec._firstTime || 0)) * fps);
                     if (f.clock) {
                         f.clock.observe(cbNow, vi, md && md.expectedDisplayTime,
                             fps * (el.playbackRate || 1) / 1000, refreshMs);
@@ -4748,15 +4797,16 @@ export class VideoController {
             // "the tracking leads the video during playback" (issue #115 followup).
             if (primaryEl && typeof primaryEl.requestVideoFrameCallback === 'function') {
                 videoLog('Playback loop: requestVideoFrameCallback (presented-frame accurate)');
+                var first = primaryDec._firstTime || 0;
                 var onVF = function (now, metadata) {
                     if (!self.state.isPlaying) return;
                     var t = (metadata && typeof metadata.mediaTime === 'number')
                         ? metadata.mediaTime : primaryEl.currentTime;
                     if (typeof window !== 'undefined' && window.LUCID_PLAYBACK_DEBUG) {
                         videoLog('rVFC mediaTime=' + t.toFixed(4) + ' currentTime=' + primaryEl.currentTime.toFixed(4)
-                            + ' → frame ' + Math.round(t * fps));
+                            + ' → frame ' + Math.round((t - first) * fps));
                     }
-                    if (drawPlaybackFrame(Math.round(t * fps))) {
+                    if (drawPlaybackFrame(Math.round(Math.max(0, t - first) * fps))) {
                         self._playRVFCEl = primaryEl;
                         self._playRVFC = primaryEl.requestVideoFrameCallback(onVF);
                     }

@@ -17727,6 +17727,22 @@ next `_getFrameHTML5` seek and by `switchSource`): after playback the picture
 need not match `currentTime`, and skipping the seek on a pause re-decode drew
 the NEXT frame.
 
+**A `<video>`'s clock need not say 0 at the first frame (`firstFrameTime`,
+`_firstTime`).** With frames stored out of order the first is stamped late, and the
+file's edit list corrects for it. Without one it starts late (2 frames, or as much as
+was written); a file cut without encoding it again starts early, as it holds frames
+from the keyframe before the cut that no player shows. Worked out from mp4box's edit
+list and the first samples, as Chrome and WebKit do (twelve layouts measured), and
+used by everything that turns the clock into a frame or back (`html5SeekTime`,
+`html5FrameStart`, `html5FrameAt`, `judgeVideoFrameTimestamps`, `playbackVideoDead`,
+both playback loops). Never `time * _fps`, and never mediabunny's `_frameTimes[0]`
+for it: mediabunny ignores the edit list of a FRAGMENTED file, campy's kind, and says
+0.067 s where the players say 0. Stepping uses `_frameTimes` and needs none of this.
+For such a file the fps comes from the frames' durations, not the player's length. Left
+as it is: without an edit list Chrome's own seek goes to the keyframe for the frame
+just before it. Tests: `tests/e2e/playback-first-frame-time.mjs`,
+`tests/test-playback-frame-sync.js`.
+
 **A `<video>` seek is drawn only once its frame is presented
 (`seekVideoFrame(el, time, fps)`, used by `_getFrameHTML5` and `_peekHTML5`).**
 Chrome fires `seeked` before the new frame reaches the element, and a
