@@ -3,8 +3,10 @@
  * one colour, for the tests that move videos between sessions and remove sessions.
  *
  * `sessionPage(browser, port)` opens the app and puts these on `window.__sp`:
- *  - `open(specs)`: a project of these sessions (`{name, cams, tracks, nodes, calibrated}`), the first one
- *    opened by the app's own `switchSession`, as a just-saved project;
+ *  - `open(specs)`: a project of these sessions (`{name, cams, tracks, nodes, calibrated, arc}`), the first one
+ *    opened by the app's own `switchSession`, as a just-saved project. `calibrated: false` leaves every camera
+ *    without a calibration, a list all but those it names; `arc: true` stands the calibrated ones on an arc
+ *    round (0, 0, 40), so that they can solve 3D (all at one place without it);
  *  - `pose(session, frame, cam, x, track, type, linked)`: a pose, known by its first node's x;
  *  - `files(cams)`: these cameras' videos, for a file chooser;
  *  - `views()`: the shown videos and the colour each shows (its camera's number, or null for
@@ -38,8 +40,9 @@ export async function sessionPage(browser, port) {
                 state.sessions = []; state.videoFiles = []; state.views = []; state.decoderPool = []; state._decoderPoolCold = [];
                 for (const spec of specs) {
                     const nodes = spec.nodes || ['nose', 'tail'];
+                    const turn = (n) => spec.calibrated === false || (spec.calibrated && !spec.calibrated.includes(n)) ? 0 : 0.2 * camNumber(n);
                     const session = new pd.Session(spec.cams.map(n => new pd.Camera(n, [[900, 0, 48], [0, 900, 32], [0, 0, 1]], [0, 0, 0, 0, 0],
-                        [0, spec.calibrated === false ? 0 : 0.2 * camNumber(n), 0], [0, 0, 0], [96, 64])), new pd.Skeleton('mouse', nodes, [[0, 1]]), spec.tracks || ['track_0'], spec.name);
+                        [0, turn(n), 0], spec.arc ? [-40 * Math.sin(turn(n)), 0, 40 * (1 - Math.cos(turn(n)))] : [0, 0, 0], [96, 64])), new pd.Skeleton('mouse', nodes, [[0, 1]]), spec.tracks || ['track_0'], spec.name);
                     for (const cam of spec.cams) {
                         const file = new File([await video(camNumber(cam))], `${spec.name}-${cam}.mp4`, { type: 'video/mp4' });
                         session.videoFileIndices.push(state.videoFiles.push({ file, name: cam, assignedCamera: cam, videoPath: file.name,

@@ -28,27 +28,28 @@ import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setPaneManager,
-} from './app-state.js?v=0c3888db8fc5';
-import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=0c3888db8fc5';
-import { movePoses, moveRefusal } from '../pose/move-poses.js?v=0c3888db8fc5';
-import { setPageProject } from './page-title.js?v=0c3888db8fc5';
-import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=0c3888db8fc5';
+} from './app-state.js?v=6d4a25536558';
+import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js?v=6d4a25536558';
+import { movePoses, moveRefusal } from '../pose/move-poses.js?v=6d4a25536558';
+import { hasRealCalibration } from '../pose/placeholder-cameras.js?v=6d4a25536558';
+import { setPageProject } from './page-title.js?v=6d4a25536558';
+import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js?v=6d4a25536558';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
-} from '../pose/triangulation.js?v=0c3888db8fc5';
+} from '../pose/triangulation.js?v=6d4a25536558';
 import {
     cellResizeObserver,
     createViewForVideoFile,
     rebuildVideoController,
     fitCanvasesToCells,
     updateTotalFrames,
-} from '../loading/session-loader.js?v=0c3888db8fc5';
-import { withOutOfStep } from '../loading/frame-alignment.js?v=0c3888db8fc5';
-import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=0c3888db8fc5';
-import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=0c3888db8fc5';
-import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=0c3888db8fc5';
-import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=0c3888db8fc5';
+} from '../loading/session-loader.js?v=6d4a25536558';
+import { withOutOfStep } from '../loading/frame-alignment.js?v=6d4a25536558';
+import { OnDemandVideoDecoder, ZOOM_PRESET_PERCENTS, zoomRatioLabel, closeEmbeddedFrames } from '../loading/video.js?v=6d4a25536558';
+import { setStatus, showLoading, hideLoading, markDirty } from '../import-export/save-load.js?v=6d4a25536558';
+import { moveKeptSuggestions } from '../import-export/kept-suggestions.js?v=6d4a25536558';
+import { moveKeptCameraPoses } from '../import-export/outside-frames.js?v=6d4a25536558';
 import {
     CONTRAST_MIN, CONTRAST_MAX, clampContrast,
     BRIGHTNESS_MIN, BRIGHTNESS_MAX, clampBrightness,
@@ -56,26 +57,26 @@ import {
     buildVideoFilter, getSessionContrast, setSessionContrast,
     getSessionBrightness, setSessionBrightness,
     getSessionRotation, setSessionRotation,
-} from './video-filters.js?v=0c3888db8fc5';
+} from './video-filters.js?v=6d4a25536558';
 // `clampRotation` moved to the dependency-free `video-filters.js` so the test
 // runners can bridge it; re-exported here because `ui/ui-wiring.js` (and the
 // module map) have always imported it from this module.
 export { clampRotation };
-import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=0c3888db8fc5';
+import { drawAllOverlays, setReprojErrorVisible } from './rendering.js?v=6d4a25536558';
 // `ui/ui-wiring.js` imports this module, so this is a cycle — hoist-safe
 // because the only read is inside the view strip's click handler, which cannot
 // run during module evaluation.
-import { setSoloView } from './ui-wiring.js?v=0c3888db8fc5';
-import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=0c3888db8fc5';
-import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=0c3888db8fc5';
-import { refreshIdSwitchPanel } from './id-switch-modal.js?v=0c3888db8fc5';
-import { refreshOutlinePanel } from './outline-flags-panel.js?v=0c3888db8fc5';
-import { wireMenuReturn } from './toolbar-menu-keys.js?v=0c3888db8fc5';
+import { setSoloView } from './ui-wiring.js?v=6d4a25536558';
+import { clearReadout, refreshReadoutTotals } from './frame-readout.js?v=6d4a25536558';
+import { updateInfoPanel, populateTimelineVisibility } from './info-panel.js?v=6d4a25536558';
+import { refreshIdSwitchPanel } from './id-switch-modal.js?v=6d4a25536558';
+import { refreshOutlinePanel } from './outline-flags-panel.js?v=6d4a25536558';
+import { wireMenuReturn } from './toolbar-menu-keys.js?v=6d4a25536558';
 
 // Pass 3i-3: setup3DViewport moved to pose/initialization.js.
-import { setup3DViewport } from '../pose/initialization.js?v=0c3888db8fc5';
-import { getLoadingProgressModal } from './loading-progress-modal.js?v=0c3888db8fc5';
-import { refreshSuggestionsPanel } from './suggestions-panel.js?v=0c3888db8fc5';
+import { setup3DViewport } from '../pose/initialization.js?v=6d4a25536558';
+import { getLoadingProgressModal } from './loading-progress-modal.js?v=6d4a25536558';
+import { refreshSuggestionsPanel } from './suggestions-panel.js?v=6d4a25536558';
 
 // ============================================
 // Dockview Pane Manager
@@ -1511,7 +1512,6 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
         setStatus('Nothing moved: ' + refusal, 'error');
         return;
     }
-    var totalRetriangulated = 0;
     // The origin session's per-frame results: the live map while it is the
     // session on screen, its own stash otherwise (see switchToSession).
     var fromResults = fromSession === state.session
@@ -1555,77 +1555,14 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
     });
     movePoses(fromSession, toSession, viewNames);
 
+    // 2. The groups they leave behind, re-solved without them
+    var groupsLeft = takeViewsFromGroups(fromSession, viewNames, fromResults);
+
     for (var vni = 0; vni < viewNames.length; vni++) {
         var viewName = viewNames[vni];
 
         moveKeptSuggestions(fromSession, toSession, viewName);
         moveKeptCameraPoses(fromSession, toSession, viewName);
-
-        // 2. Remove view from InstanceGroups and re-triangulate
-        for (var [frameIdx2, groups] of fromSession.instanceGroups) {
-            // The re-solve below reads the REMAINING members' 2D. On a lazy
-            // project a member of a frame that is not resident is a `_lazy2d`
-            // placeholder whose 2D is all-NaN — after a reopen, and since #280
-            // after Track All / Triangulate All too (`releaseFrameMembers2d`).
-            // Triangulating placeholders finds no 3D, so the group silently KEPT
-            // its old points3d — solved WITH the view that just moved — and was
-            // still marked clean. Hydrate this frame's members from the store for
-            // the re-solve (only when one of its groups loses the view), and give
-            // the 2D back after, exactly as the image ID-switch check does.
-            var hydrated2d = false;
-            for (var hgi = 0; hgi < groups.length; hgi++) {
-                if (groups[hgi].instances.has(viewName) || groups[hgi].reprojectedInstances.has(viewName)) {
-                    hydrated2d = hydrateFrameMembers2d(fromSession, frameIdx2) > 0;
-                    break;
-                }
-            }
-            for (var gi = 0; gi < groups.length; gi++) {
-                var group = groups[gi];
-                if (group.instances.has(viewName) || group.reprojectedInstances.has(viewName)) {
-                    group.instances.delete(viewName);
-                    // Whatever happens to its 3D below, the group's derived
-                    // state — its reprojections, reprojected instances and its
-                    // entry in this frame's results — described the group WITH
-                    // the moved view, so it goes. The display fill re-derives it
-                    // from the new 3D when the frame is shown
-                    // (`fillLazyReprojections`, ui/rendering.js). This used to
-                    // store the re-solve's reprojections and a reprojected
-                    // Instance per camera for EVERY group holding the view —
-                    // every frame of the session, ~75 KB per frame per animal
-                    // on a 17-camera, 34-node project — and left the frame's
-                    // results naming the moved view's errors.
-                    dropGroupDerivedReprojections(group, frameIdx2, fromResults);
-
-                    if (group.cameraNames.length >= 2) {
-                        var groupCameras = fromSession.cameras.filter(function (c) {
-                            return group.cameraNames.indexOf(c.name) >= 0;
-                        });
-                        if (groupCameras.length >= 2) {
-                            // Losing a view genuinely invalidates this group's 3D,
-                            // so it must be re-solved — but with the SAME method it
-                            // was solved with (falling back to the user's Settings
-                            // choice), never a silent DLT. Otherwise moving a view
-                            // between sessions downgraded every bundle-adjusted
-                            // group in the origin session to DLT, changing both the
-                            // displayed 3D and what a later save/export writes.
-                            var result = triangulateAndReproject(group, groupCameras,
-                                { method: resolveTriangulationMethod(group) });
-                            var valid = someValidPoint3d(result.points3d);
-                            if (valid) {
-                                group.points3d = pooledPoints3d(result.points3d);
-                                group.triangulationMethod = result.method;
-                                group.solveSettings = triangulationSettingsKey(fromSession.cameras);
-                            }
-                            group.markClean();
-                            totalRetriangulated++;
-                        }
-                    } else if (group.cameraNames.length < 2) {
-                        group.points3d = null;
-                    }
-                }
-            }
-            if (hydrated2d) releaseFrameMembers2d(fromSession, frameIdx2);
-        }
 
         // 3. Move video file reference (only search within origin session's indices)
         for (var fii = 0; fii < fromSession.videoFileIndices.length; fii++) {
@@ -1691,7 +1628,83 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
     var label = viewNames.length > 1
         ? 'Moved ' + viewNames.length + ' videos to ' + toSession.name
         : 'Moved ' + viewNames[0] + ' to ' + toSession.name;
-    setStatus(label + (totalRetriangulated > 0 ? '. Re-triangulated ' + totalRetriangulated + ' group(s).' : '.'), 'success');
+    if (groupsLeft.solved > 0) label += '. Re-triangulated ' + groupsLeft.solved.toLocaleString('en-US') + ' group(s)';
+    if (groupsLeft.lost > 0) {
+        label += '. ' + groupsLeft.lost.toLocaleString('en-US') + ' group(s) now have no 3D: the cameras left cannot solve it';
+    }
+    setStatus(label + '.', groupsLeft.lost > 0 ? 'warning' : 'success');
+}
+
+/**
+ * Take the moved views out of every group of the session they leave, and re-solve each group
+ * that had one from the cameras it has left: once, however many of its views move.
+ *
+ * A group never keeps 3D solved with a view it has lost. When its cameras left cannot solve it
+ * (fewer than two, no body part that two of them see, or no calibration) it has no 3D from then
+ * on. That is `null`, as before it was ever solved, never an array of NaN, which the frame
+ * counters and the save read as 3D. 3D the moved view had no part in is never dropped: a group
+ * is also re-solved for a mere reprojection in that view, and keeps its 3D when that fails.
+ *
+ * @param {Session} session
+ * @param {string[]} viewNames
+ * @param {Map|null} results - the session's per-frame triangulation results
+ * @returns {{solved: number, lost: number}} groups re-solved, and groups that had 3D and now have none
+ */
+function takeViewsFromGroups(session, viewNames, results) {
+    var solved = 0, lost = 0;
+    for (var [frameIdx, groups] of session.instanceGroups) {
+        var touched = groups.filter(function (group) {
+            return viewNames.some(function (name) { return group.instances.has(name) || group.reprojectedInstances.has(name); });
+        });
+        if (touched.length === 0) continue;
+        // The re-solve reads the REMAINING members' 2D. On a lazy project a member of a frame
+        // that is not resident is a `_lazy2d` placeholder whose 2D is all-NaN — after a reopen,
+        // and since #280 after Track All / Triangulate All too (`releaseFrameMembers2d`) — and
+        // placeholders solve to nothing. So hydrate this frame's members from the store, and give
+        // the 2D back after, exactly as the image ID-switch check does.
+        var hydrated2d = hydrateFrameMembers2d(session, frameIdx) > 0;
+        for (var gi = 0; gi < touched.length; gi++) {
+            var group = touched[gi];
+            var lostView = false;
+            for (var vi = 0; vi < viewNames.length; vi++) {
+                if (group.instances.delete(viewNames[vi])) lostView = true;
+            }
+            // Whatever happens to its 3D below, the group's derived state — its reprojections,
+            // reprojected instances and its entry in this frame's results — described the group
+            // WITH the moved view, so it goes. The display fill re-derives it from the new 3D when
+            // the frame is shown (`fillLazyReprojections`, ui/rendering.js). This used to store the
+            // re-solve's reprojections and a reprojected Instance per camera for EVERY group holding
+            // the view — every frame of the session, ~75 KB per frame per animal on a 17-camera,
+            // 34-node project — and left the frame's results naming the moved view's errors.
+            dropGroupDerivedReprojections(group, frameIdx, results);
+
+            var camerasLeft = session.cameras.filter(function (c) { return group.instances.has(c.name); });
+            // Cameras with no calibration all sit at the origin (pose/placeholder-cameras.js), and
+            // "3D" solved from them is points near (0,0,0) that the next save writes. Asked of the
+            // group's own cameras: a partly calibrated session can leave it two that are not.
+            var canSolve = camerasLeft.length >= 2 && hasRealCalibration({ cameras: camerasLeft });
+            // Losing a view genuinely invalidates this group's 3D, so it must be re-solved — but with
+            // the SAME method it was solved with (falling back to the user's Settings choice), never a
+            // silent DLT. Otherwise moving a view between sessions downgraded every bundle-adjusted
+            // group in the origin session to DLT, changing both the displayed 3D and what a later
+            // save/export writes.
+            var result = canSolve
+                ? triangulateAndReproject(group, camerasLeft, { method: resolveTriangulationMethod(group) }) : null;
+            if (result && someValidPoint3d(result.points3d)) {
+                group.points3d = pooledPoints3d(result.points3d);
+                group.triangulationMethod = result.method;
+                group.solveSettings = triangulationSettingsKey(session.cameras);
+                group.markClean();
+                solved++;
+            } else if (lostView) {
+                if (someValidPoint3d(group.points3d)) lost++;
+                group.points3d = null;
+                group.usedCameras = null;
+            }
+        }
+        if (hydrated2d) releaseFrameMembers2d(session, frameIdx);
+    }
+    return { solved: solved, lost: lost };
 }
 
 export function removeSession(idx) {
