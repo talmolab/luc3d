@@ -125,6 +125,11 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
 
 ## Tests
 
+- **`checks-video-gone.mjs`** — what reads the videos for a check doesn't pass a
+  video it read only part of: a real file moved away during Track All's tail-mark
+  pass and during the image ID-switch check (each fails, naming the camera and the
+  frame, and changes nothing), and a video with two damaged packets (only the
+  frames that need them are missing). Needs ffmpeg.
 - **`video-file-gone.mjs`** — a video file that goes away while the project is
   open (real files moved by `rename`, in the real app): the view goes blank and
   never shows another frame's picture, the status bar says so, stepping costs
