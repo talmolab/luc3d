@@ -481,11 +481,18 @@ function bodyLengthOf(frames) {
  * the stretch before the hop keeps the other one.
  *
  * "Together": a frame with two tracked detections both at least `score` x the
- * median detection score (a missing score, a user instance, passes) and centroids
+ * median score of the predictions (a missing score passes, and so does a user
+ * instance: the loaders give it score 0, which says nothing about it) and centroids
  * more than `apart` body lengths apart (`bodyLengthOf`) — low enough that huddled
  * animals count, while a duplicate of one animal (near-identical keypoints) does
  * not. The shared phase starts at the first such frame from which they fill at
- * least `fill` of the next `holdSeconds`. The lone phase ends EARLIER, where that
+ * least `fill` of the next `holdSeconds`, counted in the file's own spacing: the
+ * median step between frames with a detection (5 on a file predicted on every 5th
+ * frame), or 1 when a quarter of the steps are 1, so a file predicted on every
+ * frame counts video frames however often an animal is missed. It is the whole
+ * file's step, never the frames present in that window: a frame with no detection
+ * has no entry, so a blip of two animals before an empty stretch would fill its
+ * window. The lone phase ends EARLIER, where that
  * arrival's cluster starts: the first two-animal frame in the `clusterSeconds`
  * before it. From there on the tracker's own tracks stand, through the arrival
  * (while the second animal is being put in, the lone one is often undetected for a
@@ -519,7 +526,7 @@ export function loneAnimalPhase(frames, out, fps, opts) {
     if (!frames.length) return none;
     var body = bodyLengthOf(frames), H = Math.max(1, Math.round(o.holdSeconds * (fps || 30)));
     var scores = [];
-    frames.forEach(function (fr) { fr.dets.forEach(function (d) { if (d.score === d.score) scores.push(d.score); }); });
+    frames.forEach(function (fr) { fr.dets.forEach(function (d) { if (!d.isUser && d.score === d.score) scores.push(d.score); }); });
     scores.sort(function (x, y) { return x - y; });
     var minScore = scores.length ? o.score * scores[scores.length >> 1] : -Infinity;
     var cents = frames.map(function (fr) { return fr.dets.map(function (d) { return pointsCentroid(d.points); }); });
@@ -527,19 +534,23 @@ export function loneAnimalPhase(frames, out, fps, opts) {
     // the frames (positions) with two animals together
     var twoAt = [];
     for (var p = 0; p < frames.length; p++) {
-        var ks = tracked(p).filter(function (q) { var s = frames[p].dets[q].score; return !(s === s) || s >= minScore; }), two = null;
+        var ks = tracked(p).filter(function (q) { var d = frames[p].dets[q]; return d.isUser || !(d.score === d.score) || d.score >= minScore; }), two = null;
         for (var i = 0; i < ks.length && !two; i++) for (var j = i + 1; j < ks.length && !two; j++) {
             var a = cents[p][ks[i]], b = cents[p][ks[j]];
             if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) > o.apart * body) two = [ks[i], ks[j]];
         }
         if (two) twoAt.push({ p: p, f: frames[p].frameIdx, pair: two });
     }
-    // the shared phase: the first two-animal frame from which two-animal frames fill `fill` of the next H frames
-    var start = null;
+    // the shared phase: the first two-animal frame from which two-animal frames fill `fill` of the next H frames,
+    // of which the file holds one in `step`
+    var steps = [];
+    for (var p0 = 1; p0 < frames.length; p0++) steps.push(frames[p0].frameIdx - frames[p0 - 1].frameIdx);
+    steps.sort(function (x, y) { return x - y; });
+    var step = steps.length && steps[(steps.length - 1) >> 2] > 1 ? steps[(steps.length - 1) >> 1] : 1, start = null;
     for (var s = 0, e = 0; s < twoAt.length && !start; s++) {
         if (e < s) e = s;
         while (e + 1 < twoAt.length && twoAt[e + 1].f < twoAt[s].f + H) e++;
-        if (e - s + 1 >= o.fill * H) start = twoAt[s];
+        if (e - s + 1 >= o.fill * H / step) start = twoAt[s];
     }
     var until = start ? start.f : Infinity, firstP = -1;
     for (var p1 = 0; p1 < frames.length && firstP < 0; p1++) if (tracked(p1).length) firstP = p1;

@@ -2983,8 +2983,11 @@ nodes reach the tracker as missing (SLEAP's invisible points are NaN in sleap-nn
   85.8% -> 93.6% correct (tuned and scored on the same videos; 0.15 93.1%, 0.5 75.1%).
 - **The lone-animal rule** (`loneAnimalPhase`, Wizard `scLoneAnimal`). Until two
   animals are in view together (`LONE_DEFAULTS`: two tracked detections of at least
-  0.4 x the median score, more than 0.15 body lengths apart, on half the frames of
-  1 s, so huddled animals count and a duplicate does not), the one animal is followed
+  0.4 x the predictions' median score, more than 0.15 body lengths apart, on half the
+  frames of 1 s, so huddled animals count and a duplicate does not; a hand label
+  always passes the score test, and the frames of 1 s are counted in the file's own
+  median step, so a file predicted on every 5th frame needs 3 of 6; a file with a
+  quarter of its steps at 1 counts as predicted on every frame), the one animal is followed
   by position and keeps one track; other detections lose theirs. The phase ends
   where the arrival's cluster starts (the first two-animal frame in the 5 s before
   it), and the review list gets an 'arrival' row there. It rewrites the tracker's

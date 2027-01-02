@@ -48,6 +48,8 @@
  *     newcomer put down beside it keeps its own track), stray detections lose
  *     theirs, and an 'arrival' review row marks the arrival; nothing changes with two animals from the start (huddled ones
  *     included), for a duplicate, or for a lone phase under a second.
+ *     Hand labels (score 0) and detections with no score count as animals, and
+ *     a file predicted on every Nth frame gets the answer a dense one does.
  *
  * Run:  node tests/test-single-camera-tracking.mjs
  */
@@ -771,6 +773,112 @@ group('12. The lone-animal rule: one track while one animal is in view, a review
     ok(arr.length === 1 && arr[0].frame === ENTER && arr[0].startFrame === ENTER, `one 'arrival' review row at the entry (${arr.map(m => m.frame)})`);
     ok(on.review.every((m, i, a) => i === 0 || a[i - 1].frame <= m.frame), 'the review rows stay sorted by frame');
     ok(!on.review.some(m => m.frame < ENTER && m.cues.includes('handover')), 'no handover rows left in the lone phase (it has one track)');
+}
+
+group('12b. The lone-animal rule on hand labels and on files not predicted on every frame');
+{
+    const at = (cx, cy) => NODES.map(n => [cx + T[n][0], cy + T[n][1]]), P = pts => Float64Array.from(pts.flat());
+    // frames: [{frameIdx, dets}], out: track per det; `spec(f)` -> [[x, y, track, score, isUser?], ...] on the frames of `list`
+    const make = (list, spec) => { const frames = [], out = [];
+        for (const f of list) { const s = spec(f); if (!s.length) continue;
+            frames.push({ frameIdx: f, dets: s.map(d => ({ points: P(at(d[0], d[1])), score: d[3], isUser: !!d[4] })) }); out.push(s.map(d => d[2])); }
+        return { frames, out }; };
+    const upTo = (n, every = 1) => Array.from({ length: Math.ceil(n / every) }, (_, i) => i * every);
+    const walk = f => 300 + 100 * Math.sin(f / 40);
+    let seed = 7; const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };   // mulberry32
+    // through Track All: two animals 600 px apart in view on every frame of `list`; `spec(f)` -> their [type, score]
+    const session = (list, spec) => {
+        const c = new PD.Camera(CAM, [[600, 0, 320], [0, 600, 240], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [1280, 480]);
+        const S = new PD.Session([c], new PD.Skeleton('mouse', NODES, []), ['t0', 't1'], 'labels');
+        for (const f of list) for (const x of [300 + 20 * Math.sin(f / 40), 900 + 20 * Math.cos(f / 50)]) S.addUnlinkedInstance(f, CAM, new PD.Instance(at(x, 240), null, ...spec(f)));
+        S.identities = []; S.frameIdentityMap = new Map();
+        return S;
+    };
+    const cfg2 = SCT.singleCameraTrackerConfig(2, {});
+    // detections with no track, and the tracks each animal held
+    const tracksOf = S => { const t = [new Set(), new Set()]; let none = 0;
+        for (const fg of S.frameGroups.values()) fg.getUnlinkedInstances(CAM).forEach((u, i) => { if (u.instance.trackIdx == null) none++; else t[i].add(u.instance.trackIdx); });
+        return { none, t }; };
+    const keptBoth = (r, S) => { const k = tracksOf(S); return r.lone === null && k.none === 0 && r.numIdentities === 2 && k.t.every(s => s.size === 1); };
+
+    // --- hand labels (every loader gives a user instance score 0) ---
+    let S = session(upTo(900), f => f < 300 ? ['user', 0] : ['predicted', 0.9]);
+    let r = await SCT.trackSingleCamera(S, cfg2, { fps: FPS, lone: true });
+    ok(keptBoth(r, S), `two hand-labelled animals in view from the start, predictions later: both keep their track (${tracksOf(S).none} detections lost theirs, lone ${JSON.stringify(r.lone)})`);
+    // mostly hand labels of one animal, then predictions: a weak stray detection far away (frames 640-680) is not a second animal
+    let F = make(upTo(900), f => f < 600 ? [[walk(f), 200, 0, 0, true]]
+        : [[walk(f), 200, 0, 0.9], ...(f >= 640 && f <= 680 ? [[900, 400, 1, 0.1]] : []), ...(f >= 800 ? [[900, 380, 1, 0.9]] : [])]);
+    r = SCT.loneAnimalPhase(F.frames, F.out, FPS);
+    ok(r.fired && r.until === 800 && r.untracked === 41, `hand labels' score 0 does not lower what a prediction must reach: the stray is no arrival (until ${r.until}, ${r.untracked} strays untracked)`);
+    // a hand label in the lone phase, a prediction with a high score beside it on the same frame: the label keeps the track
+    S = session(upTo(300), () => ['predicted', 0.9]);
+    for (const fg of S.frameGroups.values()) {
+        const u = fg.getUnlinkedInstances(CAM);
+        if (fg.frameIdx !== 150) { u[1].instance.type = 'reprojected'; continue; }   // one animal in view…
+        u[0].instance.type = 'user'; u[0].instance.score = 0;                         // …hand-labelled on frame 150
+    }
+    r = await SCT.trackSingleCamera(S, cfg2, { fps: FPS, lone: true });
+    const [label, beside] = S.frameGroups.get(150).getUnlinkedInstances(CAM).map(u => u.instance);
+    const before = S.frameGroups.get(149).getUnlinkedInstances(CAM)[0].instance;
+    ok(r.lone && label.trackIdx !== null && label.trackIdx === before.trackIdx && beside.trackIdx == null,
+        `a hand label in the lone phase keeps the animal's track, not the prediction beside it (${label.trackIdx}, ${beside.trackIdx})`);
+    // detections with no score pass the score test, among themselves and beside scored ones
+    for (const [name, a, b] of [['no detection has a score', NaN, NaN], ['one animal\'s have none', 0.9, NaN]]) {
+        F = make(upTo(300), f => [[walk(f), 200, 0, a], [900, 400, 1, b]]);
+        const was = JSON.stringify(F.out);
+        r = SCT.loneAnimalPhase(F.frames, F.out, FPS);
+        ok(!r.fired && JSON.stringify(F.out) === was, `${name}: two animals in view from the start are two, nothing changes`);
+        F = make(upTo(600), f => [[walk(f), 200, f < 100 ? 1 : 0, a], ...(f >= 300 ? [[900, 400, 1, b]] : [])]);
+        r = SCT.loneAnimalPhase(F.frames, F.out, FPS);
+        ok(r.fired && r.until === 300 && r.relabelled === 100 && r.untracked === 0, `${name}: one animal, then a second: the lone phase ends where it arrives (until ${r.until})`);
+    }
+
+    // --- predicted on every Nth frame, N up to longer than the rule's 1 s ---
+    for (const every of [1, 2, 3, 5, 10, 20, 45]) {
+        S = session(upTo(1800, every), () => ['predicted', 0.9]);
+        r = await SCT.trackSingleCamera(S, cfg2, { fps: FPS, lone: true });
+        ok(keptBoth(r, S), `every ${every} frame(s), two animals in view throughout: both keep their track (${tracksOf(S).none} detections lost theirs)`);
+        F = make(upTo(1800, every), f => [[walk(f), 200, f < 360 ? 1 : 0, 0.9], ...(f >= 900 ? [[900, 400, 1, 0.9]] : [])]);
+        r = SCT.loneAnimalPhase(F.frames, F.out, FPS);
+        ok(r.fired && r.until === 900 && r.arrival && r.arrival.frame === 900 && r.untracked === 0 && F.out.every(o => o[0] === 0 && (o.length < 2 || o[1] === 1)),
+            `every ${every} frame(s), one animal, a second from frame 900: one track before it, an arrival row there (until ${r.until}, ${r.untracked} lost their track)`);
+    }
+    // …with hand-labelled frames in between, which do not change the file's spacing
+    S = session([...new Set([...upTo(1800, 5), ...upTo(1800, 37)])].sort((a, b) => a - b), f => f % 5 ? ['user', 0] : ['predicted', 0.9]);
+    r = await SCT.trackSingleCamera(S, cfg2, { fps: FPS, lone: true });
+    ok(keptBoth(r, S), `every 5th frame and hand labels in between: both keep their track (${tracksOf(S).none} detections lost theirs)`);
+
+    // …and on random frames, one in 12 (SLEAP's random suggestions)
+    S = session(upTo(3600).filter(() => rnd() < 1 / 12), () => ['predicted', 0.9]);
+    r = await SCT.trackSingleCamera(S, cfg2, { fps: FPS, lone: true });
+    ok(tracksOf(S).none === 0 && r.numIdentities === 2, `${S.frameGroups.size} random frames of 3,600: both keep their track (${tracksOf(S).none} detections lost theirs)`);
+
+    // a blip of two animals before a stretch with no detection (such frames have no entry at all) is no arrival
+    for (const [every, blip] of [[1, 14], [5, 10]]) {
+        F = make(upTo(900, every), f => f >= 200 + blip && f < 300 ? [] : [[walk(f), 200, 0, 0.9], ...((f >= 200 && f < 200 + blip) || f >= 600 ? [[900, 400, 1, 0.9]] : [])]);
+        r = SCT.loneAnimalPhase(F.frames, F.out, FPS);
+        ok(r.fired && r.until === 600, `every ${every} frame(s): ${blip / every} frames of two animals, then nothing for ~3 s, are not the arrival (until ${r.until})`);
+    }
+
+    // Predicted on every frame, the arrival is where two animals fill half of the next 30 VIDEO frames, whatever is
+    // missing: 300 random recordings (blips, long gaps, up to 6 in 10 detections missed) against that count made here
+    let wrong = 0, arrivals = 0, nones = 0;
+    for (let k = 0; k < 300; k++) {
+        const runs = [], miss = 0.6 * rnd(); let n = 0;
+        while (n < 900) { const len = 1 + Math.floor(rnd() * (rnd() < 0.5 ? 25 : 200)), kind = rnd(); runs.push([n + len, kind < 0.2 ? 0 : kind < 0.75 ? 1 : 2]); n += len; }
+        const two = new Set(); let first = -1, i = 0;
+        F = make(upTo(n), f => { while (f >= runs[i][0]) i++;
+            const d = [[walk(f), 200, 0, 0.9], [900, 400, 1, 0.9]].slice(0, runs[i][1]).filter(() => rnd() >= miss);
+            if (d.length && first < 0) first = f;
+            if (d.length === 2) two.add(f);
+            return d; });
+        const want = [...two].find(f => { let c = 0; for (let g = f; g < f + 30; g++) if (two.has(g)) c++; return c >= 15; });
+        const expected = want === undefined || want - first < 30 ? null : want;
+        r = SCT.loneAnimalPhase(F.frames, F.out, FPS);
+        if ((r.arrival ? r.arrival.frame : null) !== expected || (want !== undefined && want - first < 30 && r.fired)) wrong++;
+        if (expected === null) nones++; else arrivals++;
+    }
+    ok(wrong === 0 && arrivals > 50 && nones > 50, `predicted on every frame, gaps and all: the arrival is counted in video frames (${wrong} of 300 wrong; ${arrivals} with an arrival, ${nones} without)`);
 }
 
 group('13. Check rows at the start and the end of the tracking, and the pair encounters "Earlier encounter" steps through');
