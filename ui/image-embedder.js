@@ -47,7 +47,7 @@
  * the crops whose keypoints or masks changed are decoded, cut and embedded again.
  *
  * Depends on: ui/app-state.js (state.views, state.sessions), pose/id-switch-check.js
- * (planKeyframeSamples, KEYFRAME_GAP_TOLERANCE), pose/embedding-cache.js, ui/load-graph.js (the busy clock, the
+ * (planKeyframeSamples, KEYFRAME_GAP_TOLERANCE), loading/cold-read-guard.js (isWatchedReadFailure), pose/embedding-cache.js, ui/load-graph.js (the busy clock, the
  * load meter and the CPU line, for the progress dialog), mediabunny (EncodedPacketSink, VideoSampleSink, imported lazily: the keyframe index, `referenceFormat`);
  * spawns ui/image-crop-worker.js and ui/image-model-worker.js.
  */
@@ -57,6 +57,7 @@ import { planKeyframeSamples, KEYFRAME_GAP_TOLERANCE } from '../pose/id-switch-c
 import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js';
 import { createLoadMeter, createBusyClock, formatCpuLoad, LOAD_WINDOW_MS } from './load-graph.js';
 import { EmbeddingCache, cropKeyHash, hullsReachingCrop } from '../pose/embedding-cache.js';
+import { isWatchedReadFailure } from '../loading/cold-read-guard.js';
 import { installModelPackageFetch, withPackageCachePolicy, modelPackageTransfer, checkCachedPackageFiles } from './image-model-package.js';
 
 // The load meter now lives in ui/load-graph.js (shared with the loading overlay); still exported from here.
@@ -886,6 +887,13 @@ export function skippingSamples(skipper, ts, count) {
  * (skippingSamples, counted in `count.skipped`). Returns null when the
  * decoder has no mediabunny backend (the HTML5 fallback), so the caller uses
  * `getFrame`.
+ *
+ * One packet that doesn't decode ends mediabunny's whole stream, with the samples it
+ * had decoded ahead, and every later `next()` throws the same error. So after one the
+ * frame asked for is decoded on its own, and the next one that decodes starts a new
+ * stream: only the frames that need the damaged packet are lost. A failed READ is the
+ * file's, not a frame's: nothing is tried again, and that `get` and all later ones reject
+ * with its error.
  */
 export function streamingReader(decoder, frames, decode, skipper, count) {
     decode = decode || frames;
@@ -893,27 +901,101 @@ export function streamingReader(decoder, frames, decode, skipper, count) {
     const be = decoder._mbBackend;
     const ts = decode.map(function (f) { return be._frameTimes[f]; });
     const pos = new Map(frames.map(function (f, i) { return [f, i]; }));
-    const it = (skipper ? skippingSamples(skipper, ts, count) : be.sink.samplesAtTimestamps(ts))[Symbol.asyncIterator]();
-    let ptr = 0, chain = Promise.resolve();
+    const open = function (list) { return (skipper ? skippingSamples(skipper, list, count) : be.sink.samplesAtTimestamps(list))[Symbol.asyncIterator](); };
+    const end = function (iter) { try { const p = iter.return && iter.return(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ } };
+    // ptr: the first index not asked for yet, which is also the next one the open stream gives
+    let it = open(ts), ptr = 0, chain = Promise.resolve(), closed = false;
+    let damaged = false, readError = null;   // the last frame asked for didn't decode; the read that failed
+    const fromStream = async function (want) {
+        if (!it) { it = open(ts.slice(want)); ptr = want; }
+        while (ptr < want) { const r = await it.next(); ptr++; if (r.value) r.value.close(); }   // skipped
+        const r = await it.next();
+        return r.value || null;
+    };
+    const alone = async function (want) {
+        const one = open([ts[want]]);
+        try { return (await one.next()).value || null; } finally { end(one); }
+    };
+    // `decoding`'s sample; a failed read is kept, so every later frame fails with it
+    const orReadError = function (decoding) {
+        return decoding.catch(function (e) {
+            if (isWatchedReadFailure(e) || decoder.fileUnreadable) readError = e;
+            throw e;
+        });
+    };
     return {
         /** The frame decoded (and to crop keypoints from) for requested `frame`. */
         decodedFrame: function (frame) { const i = pos.get(frame); return i == null ? frame : decode[i]; },
-        // resolves to a VideoFrame (caller closes it) or null; frames must be requested in order
+        // resolves to a VideoFrame (caller closes it) or null; rejects for a frame that doesn't decode; frames must be requested in order
         get: function (frame) {
             const want = pos.get(frame);
             const p = chain.then(async function () {
-                if (want == null || want < ptr) return null;
-                while (ptr < want) { const r = await it.next(); ptr++; if (r.value) r.value.close(); }   // skipped
-                const r = await it.next(); ptr++;
-                if (!r.value) return null;
-                const vf = r.value.toVideoFrame(); r.value.close();
+                if (readError) throw readError;
+                if (closed || want == null || want < ptr) return null;
+                let sample = null;
+                try {
+                    try {
+                        if (!damaged) sample = await orReadError(fromStream(want));
+                    } catch (e) {
+                        if (it) end(it);
+                        it = null;
+                        if (readError || closed) throw e;
+                        damaged = true;
+                    }
+                    if (damaged) { sample = await orReadError(alone(want)); damaged = false; }
+                } finally { ptr = want + 1; }
+                if (!sample) return null;
+                const vf = sample.toVideoFrame(); sample.close();
                 return vf;
             });
             chain = p.catch(function () {});
             return p;
         },
-        close: function () { try { if (it.return) it.return(); } catch (e) { /* ignore */ } },
+        close: function () { closed = true; if (it) end(it); },
     };
+}
+
+/**
+ * The error that ends a check when a view gave no picture of `frame` because its file can't be read: it
+ * was moved, or its drive dropped (`fileUnreadable`, loading/video.js). null when only that frame has none.
+ * Skipping the frame instead would skip the rest of the video with it, and a check that saw a third of the
+ * video would read "nothing flagged". `err` is what the read threw: a file that is back by now counts too,
+ * since a streaming reader gives nothing more after a failed read.
+ * @param {{decoder: object}} view
+ * @param {?string} camera  its name, when several views are read
+ * @returns {?Error}
+ */
+export function unreadableVideo(view, camera, frame, err) {
+    if (!view.decoder.fileUnreadable && !isWatchedReadFailure(err)) return null;
+    return new Error((camera ? camera + '\'s' : 'the') + ' video can\'t be read from about frame ' + (frame + 1).toLocaleString('en-US') +
+        ' on (its file was moved or changed, or its drive isn\'t answering)');
+}
+
+/**
+ * Frame `frame` of every view, from its streaming reader where it has one, else `getFrame`. A view whose
+ * picture doesn't decode gives null; one whose FILE can't be read any more ends the lot: it rejects with
+ * `unreadableVideo`'s error, which names the camera when there are several.
+ * @param {Array<{decoder: object, cameraName?: string, name?: string}>} views
+ * @param {?Array} readers  per view, a streamingReader or null
+ * @param {number} frame
+ * @param {function(number): boolean} [wanted]  by view index: false = not read, null. Default: all
+ * @returns {Promise<Array<?{img: object, owned: boolean}>>}  `owned`: a streamed frame, the caller's to close;
+ *   a getFrame one belongs to the decoder's cache
+ */
+export async function readPictures(views, readers, frame, wanted) {
+    const got = await Promise.all(views.map(async function (v, vi) {
+        if (wanted && !wanted(vi)) return null;
+        const r = readers && readers[vi];
+        let img = null, err = null;
+        try { img = r ? await r.get(frame) : await v.decoder.getFrame(frame); } catch (e) { err = e; }
+        if (img) return { img: img, owned: !!r };
+        const gone = unreadableVideo(v, views.length > 1 ? v.cameraName || v.name : null, frame, err);
+        return gone && { gone: gone };
+    }));
+    const lost = got.find(function (p) { return p && p.gone; });
+    if (!lost) return got;
+    got.forEach(function (p) { if (p && p.owned && p.img.close) p.img.close(); });
+    throw lost.gone;
 }
 
 /** Can `streamingReader` stream these frames from this decoder (a mediabunny backend that knows every one's timestamp)? */
@@ -1449,7 +1531,9 @@ function assembleItems(nItems, entries, cams) {
  * streamed, so time scales with the number of crops.
  * `opts.cache` (default true; `window.LUCID_IMAGE_CACHE = 0` also turns it off)
  * reuses the embeddings of crops cut identically on an earlier run (see the
- * cache section below). `opts.model` (tests, benchmarks) replaces the model: an
+ * cache section below). `getEmbeddings` skips a view whose picture doesn't decode, and
+ * rejects when a view's file can't be read any more (readPictures), which ends the
+ * check as failed. `opts.model` (tests, benchmarks) replaces the model: an
  * async `(data, n) -> n vectors`, tagged 'test' in the cache.
  * @param {Session} session
  * @param {{onStatus?: function(string), maxViewsPerAnimal?: number, webnn?: boolean|'force',
@@ -1691,16 +1775,9 @@ export async function createImageEmbedder(session, opts) {
             if (!byView.has(c.vi)) byView.set(c.vi, []);
             byView.get(c.vi).push(c);
         });
-        // fetch only the cameras with a crop to cut (a streamed reader steps past a frame nobody asks for);
-        // a streamed frame is ours to hand over and close, a getFrame one belongs to the decoder's cache
-        const images = await Promise.all(views.map(async function (v, vi) {
-            if (!byView.has(vi)) return null;
-            try {
-                const r = readers && readers[vi];
-                const img = r ? await r.get(frame) : await views[vi].decoder.getFrame(frame);
-                return img ? { img: img, owned: !!r } : null;
-            } catch (e) { return null; }
-        }));
+        // fetch only the cameras with a crop to cut (a streamed reader steps past a frame nobody asks for). Rejects, and
+        // so ends the check, when one of their files can't be read any more
+        const images = await readPictures(views, readers, frame, function (vi) { return byView.has(vi); });
         const tFrames = performance.now();
         tm.decodeMs += tFrames - tStart;
         // per view: the crops to cut there

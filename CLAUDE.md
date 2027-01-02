@@ -443,6 +443,7 @@ A file that was moved, or whose share dropped, fails like a cloud file still dow
 - **A `<video>` gives no signal in time:** playing, it plays on from what it has read, and in Chrome only ~64 s later fires `error`. So while playing each decoder asks the file every `FILE_RECHECK_MS` (`_checkWhilePlaying`), and playback stops on failure and is refused while a shown view's file is gone.
 - **Never draw a `<video>` with `.error` set:** in Chrome after ~30 s of failed reads it fires `error` (code 2), stays dead until `load()` (`_reviveVideoEl`), and taints any canvas it is drawn on, for good.
 - Any new path to a frame of a File must read through the decoder's watch, or check `fileUnreadable`.
+- **A check that reads many frames fails when a file goes, and skips only a picture that doesn't decode** (`readPictures` / `unreadableVideo`, `ui/image-embedder.js`): a check over part of a video reads as "nothing flagged". Tests: `tests/test-unreadable-video.mjs`, `tests/e2e/checks-video-gone.mjs`.
 Tests: `tests/test-cold-read-guard.mjs` §6, `tests/e2e/video-file-gone.mjs`.
 
 ## Native resolution (1:1)
