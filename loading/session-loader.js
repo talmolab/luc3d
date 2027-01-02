@@ -109,7 +109,7 @@ import { noteRecent } from './recent-projects.js';
 
 // Status UI moved to import-export/save-load.js in Pass 3c-1.
 import {
-    setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad, noteProjectOrigin, newProject,
+    setStatus, showLoading, hideLoading, ensureNo3dImportBlockingLoad, noteProjectOrigin, newProject, markDirty,
 } from '../import-export/save-load.js';
 import { showLoadingProgress, createProgressPacer, yieldToPaint } from '../ui/loading-overlay.js';
 
@@ -183,6 +183,9 @@ export async function handleLoadCalibration() {
         if (state.session) {
             var oldCameras = state.session.cameras;
             state.session.cameras = cameras;
+            // Unsaved from here on. Not in the branch below: a session this calibration
+            // starts holds nothing but that file, like one Load Videos starts.
+            markDirty();
             // A campy cage is measured in the calibration it was made with. It
             // stays when the new cameras are the old ones (the same file again)
             // or the old ones moved together (a re-based calibration), moved
@@ -235,6 +238,13 @@ export async function handleLoadCalibration() {
                         if (oldName !== vf2.assignedCamera) {
                             console.log('[calibration] Renaming view "' + oldName + '" -> "' + vf2.assignedCamera + '"');
                             state.views[vIdx].name = vf2.assignedCamera;
+                            // Rename camera keys in all session data (FrameGroups, InstanceGroups, etc.).
+                            // Before the pane below: renaming that rebuilds its picture with the
+                            // rotation, brightness and contrast the session has for the new name.
+                            state.session.renameCameraInAllData(oldName, vf2.assignedCamera);
+                            if (interactionManager && interactionManager.lastInteractedView === oldName) {
+                                interactionManager.lastInteractedView = vf2.assignedCamera;
+                            }
                             // Update dock panel data attributes and tab titles
                             var cells = document.querySelectorAll('.video-cell[data-view-name="' + oldName + '"]');
                             cells.forEach(function (cell) {
@@ -249,16 +259,19 @@ export async function handleLoadCalibration() {
                                     }
                                 }
                             }
-                            // Rename camera keys in all session data (FrameGroups, InstanceGroups, etc.)
-                            if (state.session) {
-                                state.session.renameCameraInAllData(oldName, vf2.assignedCamera);
-                            }
+                            document.querySelectorAll('.view-strip-item[data-view-name="' + oldName + '"]').forEach(function (item) {
+                                item.setAttribute('data-view-name', vf2.assignedCamera);
+                                item.querySelector('.strip-label').textContent = vf2.assignedCamera;
+                            });
                         }
                         break;
                     }
                 }
             }
         }
+        // Which views are on screen is known by name too: a renamed one counted as not
+        // shown, and one not shown is not drawn.
+        paneManager.syncDockedViews();
 
         // 2D still under a name this calibration does not have, with no view to
         // rename it through: a plain SLEAP file's cameras are named after their

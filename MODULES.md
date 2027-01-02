@@ -1921,7 +1921,14 @@ loaded file and saves it as the `.slp`'s `suggestions_json`.
     (`propagateNodeAdded`/`propagateNodeRemoved`), camera-rename
     (`renameCameraInAllData`: resident frames, groups, and a lazy project's
     loader, `SioLazyLoader.renameCamera`, or its other frames and its save would
-    still be under the old name).
+    still be under the old name). Everything else kept by camera name goes through its
+    `_renameCameraSettings`: brightness, contrast, rotation, hidden rows, data-file
+    choices, placed planes, outline flags and corrections, the image check's cameras,
+    the views out of step. **A new field kept by camera name goes there too**, or a
+    rename leaves it behind and the next save writes it for a camera the project lacks;
+    `tests/test-rename-camera-settings.mjs` fails on a new `metadata.lucid` key nobody
+    has sorted. Where the new name has a value, the renamed camera's wins: its view is
+    the one on screen.
 
   **Skeleton propagation re-shapes the 2D, the `nulledNodes` sets and the 3D
   together**, because all three are indexed by the same node index and anything
@@ -16651,6 +16658,14 @@ file, one video frame listed twice, not exactly one skeleton, a session with a
 calibration linking no camera to a video). The loader is closed first, and the
 final status says the file opened in full and why.
 `tests/e2e/lazy-open-plain-slp.mjs`.
+
+**`handleLoadCalibration` marks the project unsaved** as soon as the cameras are replaced
+(a cancelled picker or a file with no cameras marks nothing; nor does one that starts a
+session of its own). **For a view it renames, the session's data goes first, then the
+pane:** the pane builds a new canvas under its new name and takes rotation, brightness and
+contrast from the session. `syncDockedViews` last: `dockedViews` is by view name, and a
+view it does not list is not drawn.
+`tests/e2e/load-calibration-unsaved-and-settings.mjs`.
 
 **`handleLoadCalibration` renames 2D too, with or without a video.** A plain file's
 cameras are named after its videos, so a calibration's are usually different. A

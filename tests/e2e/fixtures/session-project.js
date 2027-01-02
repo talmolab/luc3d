@@ -10,7 +10,11 @@
  *  - `views()`: the shown videos and the colour each shows (its camera's number, or null for
  *    a picture that is no camera's).
  * `drag(page, cams, to)` drops videos on a session in the strip and answers the dialog.
+ * `loadCalibration(page, names)` is File ▸ Load Calibration, `saveProject(page)` File ▸ Save,
+ * and `reopen(page)` opens the file it downloaded.
  */
+import fs from 'node:fs';
+
 export async function sessionPage(browser, port) {
     const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
     page.on('dialog', d => { if (d.type() !== 'beforeunload') d.accept(); });
@@ -70,6 +74,43 @@ export async function sessionPage(browser, port) {
         };
     });
     return page;
+}
+
+/** File ▸ Load Calibration with these cameras, in this order; or with `file`, as Playwright's `setFiles` takes it. */
+export async function loadCalibration(page, names, file) {
+    const toml = names.map((name, i) => `[cam_${i}]\nname = "${name}"\nsize = [ 96, 64,]\n` +
+        'matrix = [ [ 900.0, 0.0, 48.0,], [ 0.0, 900.0, 32.0,], [ 0.0, 0.0, 1.0,],]\ndistortions = [ 0.0, 0.0, 0.0, 0.0, 0.0,]\n' +
+        `rotation = [ 0.0, ${0.2 * (i + 1)}, 0.0,]\ntranslation = [ 0.0, 0.0, 500.0,]\n`).join('\n');
+    // The chooser needs the evaluate's user gesture, which an import can outlast.
+    await page.evaluate(async () => { window.__loader = await import('/loading/session-loader.js'); });
+    const chooser = page.waitForEvent('filechooser');
+    await page.evaluate(() => { window.__loading = window.__loader.handleLoadCalibration(); });
+    await (await chooser).setFiles(file || { name: 'calibration.toml', mimeType: 'text/plain', buffer: Buffer.from(toml) });
+    await page.evaluate(() => window.__loading);
+}
+
+/** File ▸ Save: the file it downloads goes on `window.__file`, and its first session's own metadata comes back. */
+export async function saveProject(page) {
+    const download = page.waitForEvent('download');
+    await page.evaluate(async () => { await (await import('/import-export/save-load.js')).saveProjectSlp(); });
+    const b64 = fs.readFileSync(await (await download).path()).toString('base64');
+    return page.evaluate(async (b64) => {
+        window.__file = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'saved.slp');
+        const labels = await window.SleapIO.readSlpStreaming(window.__file,
+            { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
+        return labels.sessions[0].metadata.lucid;
+    }, b64);
+}
+
+/** Open that file, whole or `lazy`, without its videos. -> whether it opened. */
+export async function reopen(page, lazy = false) {
+    await page.evaluate(async (lazy) => {
+        const open = lazy ? (await import('/loading/session-loader.js')).handleLoadProjectSlpLazy : (await import('/import-export/slp-import.js')).handleLoadSlpFile;
+        window.__opening = open(window.__file);
+    }, lazy);
+    await page.waitForSelector('#videoSelectOverlay');
+    await page.keyboard.press('Escape');
+    return page.evaluate(async () => (await window.__opening) !== false);
 }
 
 export async function drag(page, cams, to) {
