@@ -1092,9 +1092,14 @@ shape as "no calibration" (`ui/view-align-modal.js` `isCalibrated`,
 gate). No loader sets up the 3D viewer for placeholders only (folder loaders,
 `handleLoadSlpFile`, `handleLoadProjectSlpLazy`), tracking refuses with the
 Calibration Required popup, a new group is not auto-triangulated
-(`reTriangulateGroup`), nor is one that loses a view to another session
-(`moveVideosToSession`, which asks about the group's own cameras), and
-`handleLoadCalibration` replaces them when a real calibration is loaded.
+(`reTriangulateGroup`), and `handleLoadCalibration` replaces them when a real
+calibration is loaded.
+
+**In a session where only some cameras are calibrated**, a group can be over
+others only. Everything that stores an animal's 3D asks about its own cameras
+(`hasOnlyUncalibratedViews`, `pose/triangulate-all-core.js`), never only about
+the session. A group over an all-zero camera and a calibrated one is solved: a
+calibration's reference camera is all-zero too.
 
 **Key exports.**
 - `makePlaceholderCamera(name, width?, height?)`.
@@ -1131,7 +1136,8 @@ loaders; `handleLoadProjectSlpLazy`'s 3D gate), `loading/sio-lazy-loader.js`
 (`buildSlpBytes`, for every session before writing), `import-export/slp-import.js`
 (`handleLoadSlpFile`'s 3D gate and names), `pose/calibration-compare.js` (placeholder-only
 sessions are not compared), `pose/tracker.js` and `ui/track-range-modal.js`
-(tracking needs a real calibration), `ui/sessions-panes.js` (a moved video's groups).
+(tracking needs a real calibration), `pose/triangulate-all-core.js`
+(`hasOnlyUncalibratedViews`).
 
 **Tests.** `tests/test-placeholder-cameras.mjs`;
 `tests/e2e/nocalib-folder-save-reopen.mjs` (per-camera folder with no `.toml`:
@@ -2652,7 +2658,8 @@ the benchmark harness (`scripts/bench/speed_test.mjs`, `bench_driver.mjs`) and
 **Purpose.** Track All's tracking pass without the page: build each frame's
 detections (`buildTrackerDetections`, honouring the detection filter), step the
 `CrossViewTracker`, and commit its targets as identities, per-frame identity
-entries and InstanceGroups (`commitTrackedFrame`). Split out of
+entries and InstanceGroups (`commitTrackedFrame`; a group over uncalibrated
+cameras only gets no 3D, `hasOnlyUncalibratedViews`). Split out of
 `pose/tracker.js` unchanged, so the app and the command-line LUCID
 (`cli/track.mjs`) run the same code; `pose/tracker.js` keeps the dialog, the
 progress card, the tracker worker and the summary box. DOM-free.
@@ -2668,8 +2675,8 @@ All's reset), `clearTrackingStateInRange(session, lo, hi)` and
 `trackableFrameBounds(session)` (Track Frame Range).
 
 **Imports.** `./cross-view-tracker.js`, `./pose-data.js`,
-`./detection-filter-stats.js`, `../ui/settings.js` (DOM-free). **Imported by**
-`pose/tracker.js` (re-exports `commitTrackedFrame`, `trackableFrameBounds`),
+`./detection-filter-stats.js`, `./triangulate-all-core.js`, `../ui/settings.js`
+(DOM-free). **Imported by** `pose/tracker.js` (re-exports `commitTrackedFrame`, `trackableFrameBounds`),
 `cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
 `tests/e2e/cli-parity.mjs`, `tests/e2e/track-all-worker.mjs`.
 
@@ -3384,7 +3391,7 @@ DIGEST_OPS=1` digests).** `cameraCenter` and `backProjectToRay(s)` are memoized
 per P array (`_pGeometry` / `_rayBasis`, a WeakMap) and VALIDATED on every
 hit against a snapshot of P's 12 entries, so an in-place-mutated P recomputes;
 returned centres are copies. Triangulate All's per-group step is split into
-`_prepareGroupStep` (camera fix-ups, >=2-usable-views gate, `usedCameras`) /
+`_prepareGroupStep` (camera fix-ups, the usable-views gate, `usedCameras`) /
 solve / `_applyGroupStep`, so `triangulateAllFrames` (eager and the windowed
 `sweepTriangulateAllFrames`) submit solves to `pose/triangulation-pool.js` and
 apply results in submission order; `_triangulateGroupStep` (prepare + inline
@@ -3522,7 +3529,7 @@ Covered by `tests/e2e/bulk-triangulation-bounded-derived-state.mjs`.
 On the windowed path `points3d` is deliberately *not* wiped up front but replaced
 per group as the sweep reaches it, so an interrupted sweep never leaves groups
 with no 3D. `_prepareGroupStep` / `_applyGroupStep` (and `_triangulateGroupStep`)
-hold the camera-name fixup + `>=2`-usable-view gate + store shared by both paths
+hold the camera-name fixup + usable-views gate + store shared by both paths
 so they cannot drift; `_fgHasUserInstances` and `_encourageGC` are
 module-private helpers of `sweepLazyFrameWindows`.
 
@@ -3925,9 +3932,12 @@ projects in `slp-import.js` and JSON/v2/v3 projects in `save-load.js`
   paths and Group by Track call it before they start),
   `reTriangulateGroup` (preserves the group's existing method via
   `resolveTriangulationMethod`; the auto-triangulation of a group created by
-  Shift+G — does nothing without a real calibration, `sessionHasCalibration()`,
-  so placeholder cameras never produce 3D that would be saved and exported),
-  `triangulateCurrentFrame(method)`, `triangulateAllFrames(method)`
+  Shift+G — does nothing without a real calibration, in the session
+  (`sessionHasCalibration()`) or among the group's own cameras
+  (`hasOnlyUncalibratedViews`), so placeholder cameras never produce 3D that
+  would be saved and exported),
+  `triangulateCurrentFrame(method)` (the status bar counts the groups it left out
+  for that reason), `triangulateAllFrames(method)`
   (`method` defaults to `'dlt'`), `sessionHasCalibration`,
   `showCalibrationRequiredPopup`,
   `ensureGroupsFromIdentities(session, frameIdx)` — auto-creates a frame's
@@ -4003,12 +4013,14 @@ loading, "Triangulation needed" badge.
 ### pose/triangulate-all-core.js
 
 **Purpose.** Triangulate All without the page. The per-group step
-(`prepareGroupStep`: camera-name fix-ups and the >=2-usable-views gate;
+(`prepareGroupStep`: camera-name fix-ups and the gate, >=2 usable views and not
+all of them uncalibrated;
 `applyGroupStep`, which also sets `volumeFused` / `skeletonRepaired`;
 `triangulateGroupStep(group, cameras, method, volume?, skeletonCheck?)`), the solve-settings key
 (`triangulationSettingsKey`), identity grouping after Track All
 (`ensureGroupsFromIdentities`), adoption of an identical prior group's 3D
-(`findEquivalentPriorGroup`, `adoptPrior3d`), the eager Triangulate All sweep
+(`findEquivalentPriorGroup`, `adoptPrior3d`; `keepPrior3d` for a rebuilt group
+nothing can solve), the eager Triangulate All sweep
 (`framesToTriangulate`, `dropGroupsDerivedReprojections`,
 `triangulateFramesEager(session, cameras, frames, solver, hooks)`; the app's
 hooks give each frame's volume, `volumeFor`, and mark landed frames for the
@@ -4024,10 +4036,23 @@ and the command-line LUCID (`cli/track.mjs`) run the same code. Importing it
 registers the solver core's settings hooks (as `pose/triangulation.js` did).
 DOM-free.
 
-**Imports.** `./pose-data.js`, `./triangulation-core.js`, `../ui/settings.js`.
+**`hasOnlyUncalibratedViews(group, cameras)`: would a solve make this group's 3D
+up?** True when two or more cameras give it 2D the solve reads (labelled, and
+included in tracking) and none has a calibration: they all stand at the origin,
+and the solve puts the animal near (0,0,0). **Every path that stores an animal's
+solved 3D asks it first**: `reTriangulateGroup`, This frame,
+`prepareGroupStep` (both Triangulate All sweeps, Range, the skeleton check),
+Group by Identity, Group by Track, Track All's `commitTrackedFrame`, a moved
+video's groups. Such a group keeps the 3D it has, from a file say. Never true in
+a calibrated project, where at most one camera is all-zero. Set environment
+(`ui/ui-wiring.js`) does not ask: its 3D is only shown, never saved.
+
+**Imports.** `./pose-data.js`, `./triangulation-core.js`,
+`./placeholder-cameras.js`, `../ui/settings.js`.
 **Imported by** `pose/triangulation.js` (re-exports `triangulationSettingsKey`,
 `ensureGroupsFromIdentities`, `findEquivalentPriorGroup`, `adoptPrior3d`),
-`ui/export-modals.js`, `ui/ui-wiring.js` (`triangulateAllRoute`),
+`pose/track-all-core.js`, `ui/export-modals.js`, `ui/sessions-panes.js`,
+`ui/ui-wiring.js` (`triangulateAllRoute`),
 `cli/track.mjs`. **Tests.** `tests/test-track-triangulate-cores.mjs`,
 `tests/e2e/cli-parity.mjs`.
 
@@ -10711,8 +10736,6 @@ multi-video docking layout.
 - `../pose/pose-data.js` — `Camera`, `someValidPoint3d`, `pooledPoints3d` (the re-solved
   groups' 3D).
 - `../pose/move-poses.js` — `movePoses`, `moveRefusal`.
-- `../pose/placeholder-cameras.js` — `hasRealCalibration`: no 3D from a group's
-  cameras left when none of them has a calibration.
 - `../pose/lazy-residency.js` — `hydrateFrameMembers2d`, `releaseFrameMembers2d`,
   `dropGroupDerivedReprojections`. **The move keeps only the re-solved 3D**: each
   group losing the view drops its reprojections, reprojected instances and its
@@ -10742,6 +10765,8 @@ multi-video docking layout.
   strips a camera from are re-solved with `resolveTriangulationMethod(group)`
   and the result's method stamped back, so a bundle-adjusted group is not
   silently downgraded to DLT.
+- `../pose/triangulate-all-core.js` — `hasOnlyUncalibratedViews`: no 3D from a
+  group's cameras left when none of them has a calibration.
 - `../loading/session-loader.js` — `cellResizeObserver`,
   `createViewForVideoFile`, `rebuildVideoController`,
   `fitCanvasesToCells`, `updateTotalFrames`.

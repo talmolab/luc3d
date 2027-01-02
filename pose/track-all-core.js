@@ -17,12 +17,13 @@
  * pose/tracker.js, which shares it.
  *
  * Depends on: pose/pose-data.js, pose/cross-view-tracker.js,
- *             pose/detection-filter-stats.js, ui/settings.js
+ *             pose/detection-filter-stats.js, pose/triangulate-all-core.js, ui/settings.js
  */
 
 import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js';
 import { InstanceGroup, pooledPoints3d } from './pose-data.js';
 import { passesDetectionFilter } from './detection-filter-stats.js';
+import { hasOnlyUncalibratedViews } from './triangulate-all-core.js';
 import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js';
 
 // User-editable tracking thresholds for the current run (Tracking Wizard),
@@ -236,6 +237,8 @@ export function commitTrackedFrame(session, trk, frameIdx, trackToIdentity, iden
                 session.setFrameIdentity(frameIdx, camName, inst.trackIdx, identityId);
             }
         }
+        // Triangulate leaves such a group out, so made-up 3D from here would stay.
+        if (group.points3d && hasOnlyUncalibratedViews(group, session.cameras)) group.points3d = null;
         if (!session.instanceGroups.has(frameIdx)) session.instanceGroups.set(frameIdx, []);
         session.instanceGroups.get(frameIdx).push(group);
     }

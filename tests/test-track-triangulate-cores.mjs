@@ -15,7 +15,9 @@
  *  6. Group by Identity & Triangulate: `groupFrameByIdentity` regroups a
  *     frame by identity, leaves a frame it cannot group alone, and the
  *     resident sweep visits frames in order within `start`/`end`;
- *  7. `moveInstancesToUnlinked` moves every linked pose, in order.
+ *  7. `moveInstancesToUnlinked` moves every linked pose, in order;
+ *  8. a session where only some cameras have a calibration: no path gives a
+ *     group over the others 3D, and none takes away what it has from a file.
  */
 let passed = 0, failed = 0;
 const check = (cond, msg, extra) => {
@@ -146,6 +148,67 @@ s7.addFrameGroup(fg7);
 const n7 = B.moveInstancesToUnlinked(s7);
 check(n7.user === 1 && n7.predicted === 1 && fg7.instances.get('back').length === 0 &&
     fg7.unlinkedInstances.get('back').map(x => x.instance.getX(0)).join(',') === '1,3', 'moveInstancesToUnlinked: all, in order');
+
+console.log('-- 8. a partly calibrated session --');
+const { makePlaceholderCamera } = await import('../pose/placeholder-cameras.js');
+const P1 = makePlaceholderCamera('p1'), P2 = makePlaceholderCamera('p2');
+const [C1, C2] = cams;
+const seen = { p1: [[100, 90], [140, 80]], p2: [[320, 260], [300, 310]],
+    [C1.name]: [[0, 0, 0], [5, 1, 0]].map(q => C1.project(q)), [C2.name]: [[0, 0, 0], [5, 1, 0]].map(q => C2.project(q)) };
+const FILE3D = [1, 2, 3, 4, 5, 6];
+/** One frame with one group per list of cameras, each its own track and identity; `from3d`: the first has 3D from a file. */
+function partly(lists, from3d) {
+    const s = new pd.Session([P1, P2, C1, C2], new pd.Skeleton('two', ['a', 'b'], [[0, 1]]), lists.map((_, t) => 't' + t), 'partly');
+    const fg = new pd.FrameGroup(0);
+    s.addFrameGroup(fg);
+    s.instanceGroups.set(0, lists.map((names, t) => {
+        const g = new pd.InstanceGroup(t, s.addIdentity('id_' + t).id);
+        for (const n of names) {
+            const inst = new pd.Instance(seen[n].map(p => p.slice()), t, 'predicted', 1);
+            fg.addInstance(n, inst); g.addInstance(n, inst); s.setFrameIdentity(0, n, t, g.identityId);
+        }
+        if (from3d && t === 0) { g.points3d = pd.pooledPoints3d(Float64Array.from(from3d)); pd.markPoints3dFromFile(g.points3d); }
+        return g;
+    }));
+    return s;
+}
+const solverFor = (s) => createGroupSolver(s.cameras, { method: 'dlt', triangulateOnly: true });
+const threeD = (s) => s.instanceGroups.get(0).map(g => g.points3d && Array.from(g.points3d).map(v => +v.toFixed(3) + 0).join());
+const truth = '0,0,0,5,1,0';
+for (const from3d of [null, FILE3D]) {
+    const keeps = from3d ? FILE3D.join() : null, what = from3d ? 'keeps its 3D from the file' : 'gets no 3D';
+    let s = partly([['p1', 'p2'], [C1.name, C2.name]], from3d);
+    const st = await G.triangulateFramesEager(s, s.cameras, [0], solverFor(s));
+    check(JSON.stringify(threeD(s)) === JSON.stringify([keeps, truth]) && st.totalGroups === 1, 'Triangulate All: the group over them ' + what + ', the other is solved', threeD(s));
+    s = partly([['p1', 'p2'], [C1.name, C2.name]], from3d);
+    const r = await G.groupByIdentityAndTriangulateResident(s, s.cameras, 'dlt', solverFor(s), {});
+    check(JSON.stringify(threeD(s)) === JSON.stringify([keeps, truth]) && r.totalGrouped === 2 && r.totalTriangulated === 1 && r.solvedDlt === 1,
+        'Group by Identity: the same', { d: threeD(s), g: r.totalGrouped, t: r.totalTriangulated });
+    if (from3d) check(pd.isPoints3dFromFile(s.instanceGroups.get(0)[0].points3d), '...and it still counts as read from the file');
+}
+{
+    // Track All's own 3D, from a target over each pair of cameras (what the tracker hands over).
+    const s = partly([['p1', 'p2'], [C1.name, C2.name]]), made = s.instanceGroups.get(0);
+    s.instanceGroups.clear();
+    const targets = made.map((g, t) => ({ trackId: 'T' + t, points3d: Float64Array.from([7, 7, 7, 8, 8, 8]),
+        detsByCam: new Map([...g.instances].map(([n, instance]) => [n, { frameIdx: 0, instance, unlinkedId: null }])) }));
+    T.commitTrackedFrame(s, { targets }, 0, new Map());
+    check(JSON.stringify(threeD(s)) === JSON.stringify([null, '7,7,7,8,8,8']), 'Track All: a group over them has no 3D, the other has the tracker\'s', threeD(s));
+}
+// The question they all ask.
+const only = (names, change) => {
+    const s = partly([names]), g = s.instanceGroups.get(0)[0];
+    if (change) change(g);
+    return G.hasOnlyUncalibratedViews(g, s.cameras);
+};
+const hide = (n) => (g) => { const i = g.getInstance(n); i.nulledNodes = new Set([0, 1]); };
+check(only(['p1', 'p2']) === true, 'two cameras with no calibration: a solve would make the 3D up');
+check(only([C1.name, C2.name]) === false && only(['p1', C1.name]) === false, 'two calibrated ones, or a calibration\'s all-zero reference camera and another: it can be solved');
+check(only(['p1', 'p2', C1.name]) === false && only(['p1', 'p2', C1.name], hide(C1.name)) === true, 'a calibrated camera counts only with a label the solve reads');
+check(only(['p1']) === false && only(['p1', 'p2'], hide('p2')) === false, 'under two labelled views nothing is made up: the other checks answer that');
+S.useSettingsSnapshot({ cameraWeights: { [C1.name]: 0 } });
+check(only(['p1', 'p2', C1.name]) === true && only(['p1', C1.name]) === false, 'nor does a calibrated camera left out of tracking, which the solve does not read');
+S.useSettingsSnapshot(null);
 
 console.warn = realWarn;
 console.log(`\n${passed} passed, ${failed} failed`);

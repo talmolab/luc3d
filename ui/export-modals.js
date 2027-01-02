@@ -35,7 +35,7 @@ import { updateInfoPanel } from './info-panel.js';
 import { showLoading, hideLoading, setStatus } from '../import-export/save-load.js';
 import { showLoadingProgress, yieldToPaint, createProgressPacer } from './loading-overlay.js';
 import { createGroupSolver } from '../pose/triangulation-pool.js';
-import { createIdentityGroupingRun, groupFrameByIdentity } from '../pose/triangulate-all-core.js';
+import { createIdentityGroupingRun, groupFrameByIdentity, hasOnlyUncalibratedViews, keepPrior3d } from '../pose/triangulate-all-core.js';
 import {
     exportSlpClientSide,
     exportSlpMultiSession,
@@ -619,6 +619,10 @@ async function groupByTrackAndTriangulateAll(selectedTrackIndices, selectedCamer
                 // is not recomputed here. `ui/rendering.js`'s lazy fill derives
                 // them (with the adopted method) for the frame being viewed —
                 // the same contract as for a solved group.
+                continue;
+            }
+            if (hasOnlyUncalibratedViews(group, groupCameras)) {
+                keepPrior3d(group, priorT);   // a solve would make its 3D up
                 continue;
             }
 

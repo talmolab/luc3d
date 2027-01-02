@@ -31,13 +31,13 @@ import {
 } from './app-state.js';
 import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js';
 import { movePoses, moveRefusal } from '../pose/move-poses.js';
-import { hasRealCalibration } from '../pose/placeholder-cameras.js';
 import { setPageProject } from './page-title.js';
 import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
 } from '../pose/triangulation.js';
+import { hasOnlyUncalibratedViews } from '../pose/triangulate-all-core.js';
 import {
     cellResizeObserver,
     createViewForVideoFile,
@@ -1679,10 +1679,7 @@ function takeViewsFromGroups(session, viewNames, results) {
             dropGroupDerivedReprojections(group, frameIdx, results);
 
             var camerasLeft = session.cameras.filter(function (c) { return group.instances.has(c.name); });
-            // Cameras with no calibration all sit at the origin (pose/placeholder-cameras.js), and
-            // "3D" solved from them is points near (0,0,0) that the next save writes. Asked of the
-            // group's own cameras: a partly calibrated session can leave it two that are not.
-            var canSolve = camerasLeft.length >= 2 && hasRealCalibration({ cameras: camerasLeft });
+            var canSolve = camerasLeft.length >= 2 && !hasOnlyUncalibratedViews(group, camerasLeft);
             // Losing a view genuinely invalidates this group's 3D, so it must be re-solved — but with
             // the SAME method it was solved with (falling back to the user's Settings choice), never a
             // silent DLT. Otherwise moving a view between sessions downgraded every bundle-adjusted

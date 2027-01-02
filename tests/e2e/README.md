@@ -147,6 +147,11 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
   frame — no group may keep its stale 3D, and the members must be placeholders
   again afterwards. (Fails against `moveVideosToSession` without the hydration:
   0/10 non-resident groups re-solved, all 10 kept their stale 3D.)
+- **`partly-calibrated-3d.mjs`** — in a session where only some cameras have a
+  calibration, a group over the others gets no 3D made up: not by Shift+G, not by any
+  Triangulate run (This frame, All frames by each route, a range, Group by Track, a lazy
+  project), not in the saved file. 3D it has from a file stays, and a group over calibrated
+  cameras gets exactly the app's own solve.
 - **`move-video-3d.mjs`** — after a video moves to another session, no group of the
   session it left holds 3D that the cameras left there did not solve: none made up
   without a calibration, none kept when the re-solve finds no point, in the app, the

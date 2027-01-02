@@ -12,8 +12,8 @@
  *  - `views()`: the shown videos and the colour each shows (its camera's number, or null for
  *    a picture that is no camera's).
  * `drag(page, cams, to)` drops videos on a session in the strip and answers the dialog.
- * `loadCalibration(page, names)` is File ▸ Load Calibration, `saveProject(page)` File ▸ Save,
- * and `reopen(page)` opens the file it downloaded.
+ * `loadCalibration(page, names)` is File ▸ Load Calibration, `saveProject(page)` File ▸ Save, and
+ * `saved3d(page)` File ▸ Save and each group's 3D in that file; `reopen(page)` opens the file it downloaded.
  */
 import fs from 'node:fs';
 
@@ -103,6 +103,17 @@ export async function saveProject(page) {
             { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
         return labels.sessions[0].metadata.lucid;
     }, b64);
+}
+
+/** File ▸ Save, and each group's 3D in the first session of the file: its points, null for a point it lacks, or null for no 3D. */
+export async function saved3d(page) {
+    await saveProject(page);
+    return page.evaluate(async () => {
+        const labels = await window.SleapIO.readSlpStreaming(window.__file,
+            { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
+        return [...labels.sessions[0].frameGroups.values()].flatMap(fg => fg.instanceGroups).map(g =>
+            g.instance3d ? Array.from(g.instance3d.points.flat ? g.instance3d.points.flat() : g.instance3d.points, v => Number.isNaN(v) ? null : v) : null);
+    });
 }
 
 /** Open that file, whole or `lazy`, without its videos. -> whether it opened. */

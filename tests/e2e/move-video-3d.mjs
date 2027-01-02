@@ -26,7 +26,7 @@
  */
 import fs from 'node:fs';
 import { startServer, launchBrowser, repoRoot } from './lib/harness.mjs';
-import { sessionPage, drag, openSession, saveProject, reopen } from './fixtures/session-project.js';
+import { sessionPage, drag, openSession, saveProject, saved3d, reopen } from './fixtures/session-project.js';
 
 let fails = 0;
 const same = (got, want, m) => {
@@ -94,16 +94,7 @@ try {
     const open = (...specs) => page.evaluate((specs) => window.__sp.open(specs), specs);
     const from = (more) => ({ name: 'Morning', cams: ['cam1', 'cam2', 'cam3', 'cam4'], nodes: ['nose', 'back', 'tail'], arc: true, ...more });
     const to = { name: 'Evening', cams: ['cam9'], nodes: ['nose', 'back', 'tail'] };
-    /** File ▸ Save, and each group's 3D in the first session of the file it downloads. */
-    const saved = async () => {
-        await saveProject(page);
-        return page.evaluate(async () => {
-            const labels = await window.SleapIO.readSlpStreaming(window.__file,
-                { lazy: false, openVideos: false, h5wasmUrl: new URL('lib/h5wasm/h5wasm.iife.js', document.baseURI).href });
-            return [...labels.sessions[0].frameGroups.values()].flatMap(fg => fg.instanceGroups).map(g =>
-                g.instance3d ? Array.from(g.instance3d.points.flat ? g.instance3d.points.flat() : g.instance3d.points, v => Number.isNaN(v) ? null : v) : null);
-        });
-    };
+    const saved = () => saved3d(page);
     const ALL = [0, 1, 2];
 
     console.log('\n1. No calibration: no 3D is made up');
