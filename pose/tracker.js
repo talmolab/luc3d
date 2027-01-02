@@ -1701,7 +1701,7 @@ async function runSingleCameraTrackAll(session, bail, askFirst) {
         if (!(await askTrackSetup(session, 'Track All', true, true))) return bail;
     }
     // This run replaces every track and clears the ID Switches tab: ask first when a person made any of it
-    // (named tracks, hand-labelled instances, identities, fixes or ticked rows). Raw predictions never ask, nor
+    // (named or changed tracks, hand-labelled instances, identities, fixes or ticked rows). Raw predictions never ask, nor
     // does a script's `trackAll()`.
     var losses = askFirst ? retrackLosses(session) : null;
     if (losses && losses.any && !(await confirmRetrack(losses))) {
@@ -1749,6 +1749,7 @@ async function runSingleCameraTrackAll(session, bail, askFirst) {
             onProgress: async function (done, n) { showLoadingProgress('Tracking (SLEAP tracker)', done, n); await yieldToPaint(); },
         });
         var trackMs = performance.now() - trackT0;
+        session.handTrackChanges = 0;          // only now: a run that fails leaves the old tracks, hand changes included
         hideLoading();
         // Where else a switch could be (not saved: the input tracklets they come from are rewritten).
         session._idSwitchCandidates = res.moments;

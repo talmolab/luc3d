@@ -359,6 +359,32 @@ group('5b. A fix counts until Track All replaces it, also once the ID Switches l
     eq(bad, 0, 'a malformed count is ignored');
 }
 
+group('5c. Tracks a person changed count, and only on one camera');
+{
+    const t = build();
+    t.frameGroups.get(900).getUnlinkedInstances(CAM).forEach(x => { x.instance.type = 'predicted'; });
+    const VM = await imp('import-export/visibility-metadata.js'), OPS = await imp('ui/track-identity-ops.js');
+    const saved = (s) => JSON.parse(JSON.stringify(VM.writeVisibilityMetadata({}, s)));
+    ok(!SCT.retrackLosses(t).any && !('handTracks' in saved(t)), 'nothing changed: no question, and nothing in the file');
+    t.noteHandTrackChange(); t.noteHandTrackChange();
+    const a = SCT.retrackLosses(t);
+    ok(a.any && a.handTracks === 2, 'two changes: asks, and says two (' + a.handTracks + ')');
+    const back = VM.readVisibilityMetadata(build(), saved(t));
+    eq(SCT.retrackLosses(back).handTracks, 2, 'saved and reopened: still counted');
+    let bad = 0;
+    for (const junk of [-1, 0, 1.5, NaN, 'two', null, {}]) if (VM.readVisibilityMetadata(build(), { handTracks: junk }).handTrackChanges !== 0) bad++;
+    eq(bad, 0, 'a malformed count is ignored');
+    const d = build(); d.tracks.push('track_empty');
+    OPS.deleteTrackAt(d, d.tracks.length - 1);
+    eq(d.handTrackChanges, 0, 'a track with nothing on it deleted: nothing of anyone\'s is lost');
+    OPS.deleteTrackAt(d, 0);
+    eq(d.handTrackChanges, 1, 'a track with detections deleted: counted once');
+    const K = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], z = [0, 0, 0];
+    const two = new PD.Session(['a', 'b'].map(n => new PD.Camera(n, K, [0, 0, 0, 0, 0], z, z, [10, 10])), new PD.Skeleton('m', NODES, []), [], 'two');
+    two.noteHandTrackChange();
+    ok(two.handTrackChanges === 0 && !('handTracks' in saved(two)), 'several cameras, where Track All leaves the tracks alone: not counted, not saved');
+}
+
 group('4. Not single-camera, or lazy');
 {
     const two = new PD.Session([new PD.Camera('a', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [10, 10]),
