@@ -132,6 +132,11 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
   and everything recovers by itself, frame-accurate, when the file is back. Also
   without the frame-accurate backend, when the `<video>` has given up, with a read
   that hangs, and for images embedded in a `.slp`. Needs ffmpeg. A few minutes.
+- **`checks-video-gone.mjs`** — what reads the videos for a check doesn't pass a
+  video it read only part of: a real file moved away during Track All's tail-mark
+  pass and during the image ID-switch check (each fails, naming the camera and the
+  frame, and changes nothing), and a video with two damaged packets (only the
+  frames that need them are missing). Needs ffmpeg.
 - **`move-video-lazy-members.mjs`** — moving a view to another session must
   re-solve the origin session's groups from REAL 2D on a lazy project. A
   synthetic 4-camera project is reopened lazily (so non-resident frames' group

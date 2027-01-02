@@ -6,10 +6,14 @@
  *
  * On a lazy project a group's members hold no 2D unless the frame is resident, so
  * each read is bracketed by `hydrateFrameMembers2d` / `releaseFrameMembers2d`.
+ *
+ * A picture that doesn't decode is skipped. A video whose file can't be read any more makes
+ * the read reject (`readPictures`), which ends the pass: every read comes before the first
+ * label is swapped, so the labels stay as tracked.
  */
 
 import { state } from './app-state.js';
-import { keyframeIndices, streamingReader, canStream, identityGroupsAt } from './image-embedder.js';
+import { keyframeIndices, streamingReader, canStream, identityGroupsAt, readPictures } from './image-embedder.js';
 import { hydrateFrameMembers2d, releaseFrameMembers2d } from '../pose/lazy-residency.js';
 import { tailMarkNodeIndices, readTailProfile, normalizeTailProfile, planTailMarkSamples } from '../pose/tail-mark.js';
 
@@ -116,23 +120,19 @@ export function createTailMarkReader(session, fps, read) {
         },
         // Decoding is parallel across the cameras; scoring is one view at a time, on one canvas.
         next: async function (frame) {
-            var images = await Promise.all(views.map(function (v, vi) {
-                var r = readers && readers[vi];
-                return (r ? r.get(frame) : v.decoder.getFrame(frame)).catch(function () { return null; });
-            }));
+            var images = await readPictures(views, readers, frame);
             var scores = new Map();
-            images.forEach(function (img, vi) {
-                try { addScores(scores, img, camOf(views[vi]), frame); }
-                finally { if (img && readers && readers[vi] && img.close) img.close(); }
+            images.forEach(function (p, vi) {
+                if (!p) return;
+                try { addScores(scores, p.img, camOf(views[vi]), frame); }
+                finally { if (p.owned && p.img.close) p.img.close(); }
             });
             return { scores: scores };
         },
         at: async function (frame) {
             var scores = new Map();
-            var images = await Promise.all(views.map(function (v) {
-                return Promise.resolve(v.decoder.getFrame(frame)).catch(function () { return null; });
-            }));
-            images.forEach(function (img, vi) { addScores(scores, img, camOf(views[vi]), frame); });
+            var images = await readPictures(views, null, frame);
+            images.forEach(function (p, vi) { if (p) addScores(scores, p.img, camOf(views[vi]), frame); });
             return { scores: scores };
         },
         close: function () {

@@ -11510,6 +11510,21 @@ in the pool and each worker takes one at a time, idling after it. A failed
 worker drops that one view of that frame and the rest of the run crops inline;
 `window.LUCID_CROP_WORKERS = 0` forces inline. `writeInputTensor`'s 160 -> INPUT
 sample positions are a precomputed table (same arithmetic, bit-identical).
+**A picture that doesn't decode, and a file that can't be read.** `readPictures` fetches
+one frame of every view, for this check and the tail-mark pass. A view whose picture
+doesn't decode gives null and is skipped. One whose FILE can't be read any more
+(`decoder.fileUnreadable`, or a read that failed after all its retries,
+`isWatchedReadFailure`) makes it reject with `unreadableVideo`'s error, which names the
+camera and about which frame: `getEmbeddings` rejects, the check ends as "failed", no
+result is recorded and the earlier one stays. Skipping it too gave "nothing flagged" for
+a video read only part of the way. One camera of several is enough, since the others
+alone may not show the switch. Crops already embedded stay in the cache; an unread frame has no
+crop, so nothing to cache. A run answered wholly from the cache needs no file.
+A packet that doesn't decode ends mediabunny's stream for good, with the samples
+decoded ahead, so `streamingReader` decodes the frame asked for on its own after one and
+opens a new stream once a frame decodes again: only the frames that need the damaged
+packet are lost, not the rest of the video. After a failed read it tries nothing again.
+
 **GPU feeding.** (1) The model's output stays on the GPU
 (`preferredOutputLocation: 'gpu-buffer'`; its ONLY output is `last_hidden_state`
 [n, 145, 384] at the 168-px input) and `clsFromGpu` copies just token 0 of each crop into a staging
@@ -11682,6 +11697,9 @@ Promise<Float32Array[]>, terminate()}`; `createCropPool(clock?, maxCpuPct?)` -> 
 after a failure); `cannotRun(reason, cause)` (an Error whose message is the reason
 the check cannot run, flagged `cannotRun`); `asModelDownloadFailure(err)` (a failed
 download as `MODEL_OFFLINE_REASON`, else `err` unchanged); `MODEL_OFFLINE_REASON`;
+`streamingReader(decoder, frames, decode, skipper, count)` -> `{decodedFrame, get, close}` | null, `canStream(decoder, decode)`;
+`readPictures(views, readers, frame, wanted?)` -> per view `{img, owned}` | null (rejects when a file can't be read),
+`unreadableVideo(view, camera, frame, err)` -> that Error | null;
 `selectViews(geos, maxViews)`; `referenceFormat(config)` -> `{codec: 'hevc'|'avc', lengthSize, maxTid}` | null,
 `isUnreferenced(data, fmt)`, `unreferencedSkipper(decoder)` -> Promise<`{VideoSampleSink, track, fmt}` | null>,
 `skippingSamples(skipper, ts, count)` (unreferenced frames, above); `EMBED_MAX_BATCH`, `EMBED_IN_FLIGHT`;
@@ -11818,6 +11836,7 @@ any version bump.
 **Imports from project modules.** `ui/app-state.js` (`state.views`, `state.sessions`),
 `pose/id-switch-check.js` (`planKeyframeSamples`, `KEYFRAME_GAP_TOLERANCE`),
 `pose/embedding-cache.js` (`EmbeddingCache`, `cropKeyHash`),
+`loading/cold-read-guard.js` (`isWatchedReadFailure`),
 `ui/image-model-package.js` (`installModelPackageFetch`, `withPackageCachePolicy`,
 `modelPackageTransfer`, `checkCachedPackageFiles` — `createCpuModelPool` checks a URL
 package's cached files once before its workers start),
@@ -11830,9 +11849,12 @@ import would break this module in Node tests and in the crop worker, which has n
 importmap). Spawns `ui/image-crop-worker.js` and `ui/image-model-worker.js`.
 
 **Imported by.** `ui/id-switch-modal.js`, `ui/image-crop-worker.js`,
-`ui/image-model-worker.js`, `ui/image-model-dialog.js` (`BUILTIN_IMAGE_MODEL`).
+`ui/image-model-worker.js`, `ui/image-model-dialog.js` (`BUILTIN_IMAGE_MODEL`),
+`ui/tail-mark-reader.js`.
 
-**Coverage.** Crop geometry, `selectViews`, `chooseBackend`, the resize table,
+**Coverage.** A frame that doesn't decode and a file that can't be read in
+`tests/test-unreadable-video.mjs` (stand-ins) and `tests/e2e/checks-video-gone.mjs` (real
+videos, moved away or damaged). Crop geometry, `selectViews`, `chooseBackend`, the resize table,
 `formatEmbedTiming`'s keyframe line and the dialog's lines in
 `tests/test-id-switch-check.mjs` (the shared load helpers:
 `tests/test-load-graph.mjs`); `frameCropGeometry` on a released member in
@@ -13205,7 +13227,10 @@ sampled frame in every camera and read each identity's tail profile there. Keyfr
 through `streamingReader`, a change's exact frame through `decoder.getFrame`. On a
 lazy project each read is bracketed by `hydrateFrameMembers2d` /
 `releaseFrameMembers2d`. Pixels come through one OffscreenCanvas, only each tail's
-bounding box read back.
+bounding box read back. A picture that doesn't decode is skipped; when a camera's file
+can't be read any more both reads reject (`readPictures`, `ui/image-embedder.js`), which
+ends the pass ("tail marks not used: failed — cam1's video can't be read from about
+frame N on …"). Every read comes before the first swap, so the labels stay as tracked.
 
 **Key exports.** `createTailMarkReader(session, fps, read?)` -> the reader
 `resolveTailMarks` takes (`plan(frames, maxGapSeconds?)` passes the limit to
@@ -13216,10 +13241,13 @@ feature is `{wide, sharp}`: the default read, unchanged, plus a second read star
 percentile and width; both from one read-back of the box around the longer line.
 
 **Imports.** `./app-state.js`, `./image-embedder.js` (`keyframeIndices`,
-`streamingReader`, `canStream`, `identityGroupsAt`), `../pose/lazy-residency.js`,
+`streamingReader`, `canStream`, `identityGroupsAt`, `readPictures`), `../pose/lazy-residency.js`,
 `../pose/tail-mark.js`.
 
 **Imported by.** `pose/tracker.js`.
+
+**Coverage.** `tests/e2e/tail-mark-track-all.mjs`; a file that can't be read:
+`tests/test-unreadable-video.mjs`, `tests/e2e/checks-video-gone.mjs`.
 
 ### ui/identity-marks-modal.js
 
@@ -17525,7 +17553,8 @@ file is being opened must keep all its retries. Armed:
 
 **Imported by.** `loading/video.js` (mediabunny via `guardedRangeSource`;
 mp4box's scan via `readChunk`), `loading/video-codec-diagnosis.js`
-(`readRange`), `import-export/slp-import.js` (`handleLoadPoints3dH5`).
+(`readRange`), `import-export/slp-import.js` (`handleLoadPoints3dH5`),
+`ui/image-embedder.js` (`isWatchedReadFailure`).
 
 **Not covered.** The `<video>` element reads its blob URL natively, where no
 page code can reach (playback, and stepping only when there is no
