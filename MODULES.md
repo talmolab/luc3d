@@ -7849,16 +7849,17 @@ browser; an unusable preference falls back).
 ### ui/frame-copy.js
 
 **Purpose.** Whether a video export copies each frame to memory before encoding.
-Import-free, so Node tests load it. Yes only where the WebGL renderer says Vulkan
+No page work at import, so Node tests load it. Yes only where the WebGL renderer says Vulkan
 on a GPU (Linux Chrome started with Vulkan flags); elsewhere the copy would only
 cost speed.
 
 **Key exports.**
 - `rendererNeedsFrameCopy(renderer)` — Vulkan and not SwiftShader.
-- `frameCopyWanted()` — the same for this page (its renderer, read once), or
+- `frameCopyWanted()` — the same for this page, or
   `window.LUCID_VIDEO_FRAME_COPY` = `'on'` | `'off'`.
 
-**Imports from project modules.** None.
+**Imports from project modules.** `../loading/video-codec-diagnosis.js`
+(`graphicsRenderer`).
 
 **Imported by.** `ui/video-encode.js`.
 
@@ -17639,7 +17640,8 @@ browser claims support — the original error then stands.
   `hevc-hev1-tag`, `av1-unsupported`, `hevc-no-gpu`, `hevc-gpu-no-decode`,
   `hevc-unsupported`, `unsupported`, `encrypted`. The three HEVC-unsupported
   kinds carry `title`/`why`/`steps` for `ui/video-codec-notice.js`.
-- `graphicsRenderer()` — WebGL's unmasked renderer string, cached ('' unknown).
+- `graphicsRenderer()` — WebGL's unmasked renderer string, cached once read (''
+  unknown; a failed read is tried again at the next call).
 - `rendererHasGpu(renderer)` → true / false (software or virtual adapter) / null.
 - `diagnoseUnplayableVideo(source, fileName?, env?)` — sniff + explain.
 - `videoLoadFailureText(name, err)` — one-line reason for loaders' status

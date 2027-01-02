@@ -24,5 +24,14 @@ window.LUCID_VIDEO_FRAME_COPY = 'off';
 check(frameCopyWanted() === false, "LUCID_VIDEO_FRAME_COPY = 'off' forces no copy");
 delete globalThis.window;
 
+// The page's own renderer. Chrome can refuse a WebGL context for a while (its graphics process restarting):
+// that answer must not stick, or every later export on a Vulkan page comes out green.
+let gl = null;
+globalThis.document = { createElement: () => ({ getContext: () => gl }) };
+check(frameCopyWanted() === false, 'no WebGL context: no copy');
+gl = { getExtension: () => null, getParameter: () => cases[0][0] };
+check(frameCopyWanted() === true, 'WebGL back, with a Vulkan renderer: copies');
+delete globalThis.document;
+
 console.log(fails ? `\nFAIL (${fails})` : '\nPASS');
 process.exit(fails ? 1 : 0);

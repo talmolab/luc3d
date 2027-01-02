@@ -151,11 +151,12 @@ var cachedRenderer;
 
 /**
  * The graphics adapter the browser renders with (WebGL's unmasked renderer
- * string), or '' when it can't be read. Cached: one WebGL context per page.
+ * string), or '' when it can't be read. Cached once read: one WebGL context per
+ * page. A failed read is tried again at the next call.
  * @returns {string}
  */
 export function graphicsRenderer() {
-    if (cachedRenderer !== undefined) return cachedRenderer;
+    if (cachedRenderer) return cachedRenderer;
     cachedRenderer = '';
     try {
         var canvas = document.createElement('canvas');
