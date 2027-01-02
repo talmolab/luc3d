@@ -60,18 +60,18 @@
  * them (`SioLazyLoader.posesNotShownAt`), each on its own skeleton.
  */
 
-import { _buildSioPoints } from './file-io.js?v=c958d9a865a1';
-import { points3dNodeCount } from '../pose/pose-data.js?v=c958d9a865a1';
-import { rotationVectorOf } from '../pose/origin-frame.js?v=c958d9a865a1';
-import { headerVideoForOutsideFrames } from './outside-frames.js?v=c958d9a865a1';
-import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=c958d9a865a1';
-import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=c958d9a865a1';
-import { writeVisibilityMetadata } from './visibility-metadata.js?v=c958d9a865a1';
-import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c958d9a865a1';
-import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=c958d9a865a1';
-import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=c958d9a865a1';
-import { writePlaneMetadata } from './plane-metadata.js?v=c958d9a865a1';
-import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=c958d9a865a1';
+import { _buildSioPoints } from './file-io.js?v=413589e8cc53';
+import { points3dNodeCount } from '../pose/pose-data.js?v=413589e8cc53';
+import { rotationVectorOf } from '../pose/origin-frame.js?v=413589e8cc53';
+import { headerVideoForOutsideFrames } from './outside-frames.js?v=413589e8cc53';
+import { identityEntriesOfOpenSession, unopenedSessionsForSave, unopenedVideoIds } from './unopened-sessions.js?v=413589e8cc53';
+import { suggestionsForSave, suggestionsInFileOrder } from './kept-suggestions.js?v=413589e8cc53';
+import { writeVisibilityMetadata } from './visibility-metadata.js?v=413589e8cc53';
+import { writeOutlineFlagsMetadata } from './outline-flags-metadata.js?v=413589e8cc53';
+import { writeFrameIdentityMetadata } from './frame-identity-metadata.js?v=413589e8cc53';
+import { identityCatalogFinder, storeRowLabels, writeFileLabels } from './detection-labels.js?v=413589e8cc53';
+import { writePlaneMetadata } from './plane-metadata.js?v=413589e8cc53';
+import { writeSmoothingMetadata, smoothingSourceFor } from './smoothing-metadata.js?v=413589e8cc53';
 
 function numAt(arr, i, dflt) {
     if (!arr || i < 0 || i >= arr.length) return dflt === undefined ? 0 : dflt;

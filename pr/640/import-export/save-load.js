@@ -9,65 +9,65 @@ import {
     Skeleton, Camera, Instance, UnlinkedInstance, FrameGroup, Identity,
     InstanceGroup, Session,
     toBoxedPoints3d, pooledPoints3d,
-} from '../pose/pose-data.js?v=c958d9a865a1';
-import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=c958d9a865a1';
+} from '../pose/pose-data.js?v=413589e8cc53';
+import { ensurePlaceholderCameras } from '../pose/placeholder-cameras.js?v=413589e8cc53';
 import {
     getInstanceGroupsForFrame, storeReprojectedInstances, reprojectPoints,
-} from '../pose/triangulation.js?v=c958d9a865a1';
-import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=c958d9a865a1';
-import { readBlobRange } from '../loading/cold-read-guard.js?v=c958d9a865a1';
-import { createDemoSkeleton } from '../demo-data.js?v=c958d9a865a1';
+} from '../pose/triangulation.js?v=413589e8cc53';
+import { OnDemandVideoDecoder, closeEmbeddedFrames } from '../loading/video.js?v=413589e8cc53';
+import { readBlobRange } from '../loading/cold-read-guard.js?v=413589e8cc53';
+import { createDemoSkeleton } from '../demo-data.js?v=413589e8cc53';
 import {
     pickFiles, parseCalibrationJSON,
-} from './file-io.js?v=c958d9a865a1';
-import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=c958d9a865a1';
+} from './file-io.js?v=413589e8cc53';
+import { STORE_ROW_KEYED_FIELDS } from './detection-labels.js?v=413589e8cc53';
 import {
     state,
     videoController, interactionManager, viewport3d, timeline, paneManager,
     setVideoController, setInteractionManager,
-} from '../ui/app-state.js?v=c958d9a865a1';
+} from '../ui/app-state.js?v=413589e8cc53';
 import {
     autoAssignVideosToCameras, forceVideoSelection, showParentDirMatchSummary,
     forceVideoSelectionWithFolder, folderPickerStartFor, createViewForVideoFile, updateTotalFrames,
     adoptLabeledFrameCount, rebuildVideoController, fitCanvasesToCells,
-} from '../loading/session-loader.js?v=c958d9a865a1';
-import { assignFolderVideos, isFolderPick, isVideoFileName } from '../loading/video-file-pick.js?v=c958d9a865a1';
-import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=c958d9a865a1';
-import { updateInfoPanel } from '../ui/info-panel.js?v=c958d9a865a1';
+} from '../loading/session-loader.js?v=413589e8cc53';
+import { assignFolderVideos, isFolderPick, isVideoFileName } from '../loading/video-file-pick.js?v=413589e8cc53';
+import { drawAllOverlays, setReprojErrorVisible } from '../ui/rendering.js?v=413589e8cc53';
+import { updateInfoPanel } from '../ui/info-panel.js?v=413589e8cc53';
 // Pass 3i-3: setupInteraction / setup3DViewport / hideWelcomeOverlay moved to pose/initialization.js.
 import {
     setupInteraction, setup3DViewport, hideWelcomeOverlay,
-} from '../pose/initialization.js?v=c958d9a865a1';
+} from '../pose/initialization.js?v=413589e8cc53';
 // Pass 3h: populateViewStrip / populateSessionStrip moved to sessions-panes.js.
-import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=c958d9a865a1';
-import { slpHasEmbeddedImages } from './slp-import.js?v=c958d9a865a1';
-import { fitTimelineToData } from '../ui/timeline-controller.js?v=c958d9a865a1';
-import { handleLoadSlpFile } from './slp-import.js?v=c958d9a865a1';
+import { populateViewStrip, populateSessionStrip } from '../ui/sessions-panes.js?v=413589e8cc53';
+import { slpHasEmbeddedImages } from './slp-import.js?v=413589e8cc53';
+import { fitTimelineToData } from '../ui/timeline-controller.js?v=413589e8cc53';
+import { handleLoadSlpFile } from './slp-import.js?v=413589e8cc53';
 import {
     buildSessionSlpBytesStreaming, createProjectWriterContext, buildSessionRefGraph,
     openProjectWriter, streamSessionIntoWriter, finalizeProjectWriter,
-} from './slp-streaming-write.js?v=c958d9a865a1';
-import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=c958d9a865a1';
-import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=c958d9a865a1';
+} from './slp-streaming-write.js?v=413589e8cc53';
+import { SioLazyLoader } from '../loading/sio-lazy-loader.js?v=413589e8cc53';
+import { getLoadingProgressModal } from '../ui/loading-progress-modal.js?v=413589e8cc53';
 import {
     showLoading, hideLoading, showLoadingProgress, createProgressPacer, yieldToPaint,
-} from '../ui/loading-overlay.js?v=c958d9a865a1';
-import { clearReadout } from '../ui/frame-readout.js?v=c958d9a865a1';
-import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=c958d9a865a1';
-import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=c958d9a865a1';
-import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=c958d9a865a1';
-import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=c958d9a865a1';
-import { buildSaveProvenance } from './slp-provenance.js?v=c958d9a865a1';
-import { withUnopenedSessions } from './unopened-sessions.js?v=c958d9a865a1';
-import { buildProjectSlpLabels } from './slp-labels-build.js?v=c958d9a865a1';
-import { withCompactSave } from './compact-save.js?v=c958d9a865a1';
-import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=c958d9a865a1';
-import { fileSystemAccessHint } from '../ui/browser-hints.js?v=c958d9a865a1';
-import { readImagesFromSavedFile } from './slp-import.js?v=c958d9a865a1';
-import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js?v=c958d9a865a1';
-import { saveStartFolder } from '../loading/recording-folder.js?v=c958d9a865a1';
-import { startKeeping, readyCopyWorker, isRoomError, notKeptNote, olderSavesRoomNote, releaseOpenVersion } from './older-saves.js?v=c958d9a865a1';
-import { setPageDirty, setPageProject } from '../ui/page-title.js?v=c958d9a865a1';
+} from '../ui/loading-overlay.js?v=413589e8cc53';
+import { clearReadout } from '../ui/frame-readout.js?v=413589e8cc53';
+import { writeVisibilityMetadata, readVisibilityMetadata } from './visibility-metadata.js?v=413589e8cc53';
+import { writeOutlineFlagsMetadata, readOutlineFlagsMetadata } from './outline-flags-metadata.js?v=413589e8cc53';
+import { writeSmoothingMetadata, readSmoothingMetadata, smoothingSourceFor, adoptSmoothingSource } from './smoothing-metadata.js?v=413589e8cc53';
+import { writePlaneMetadata, readPlaneMetadata, resetPlaneState } from './plane-metadata.js?v=413589e8cc53';
+import { buildSaveProvenance } from './slp-provenance.js?v=413589e8cc53';
+import { withUnopenedSessions } from './unopened-sessions.js?v=413589e8cc53';
+import { buildProjectSlpLabels } from './slp-labels-build.js?v=413589e8cc53';
+import { withCompactSave } from './compact-save.js?v=413589e8cc53';
+import { showCompactSaveModal } from '../ui/compact-save-modal.js?v=413589e8cc53';
+import { fileSystemAccessHint } from '../ui/browser-hints.js?v=413589e8cc53';
+import { readImagesFromSavedFile } from './slp-import.js?v=413589e8cc53';
+import { anyEmbeddedVideo, noteEmbeddedVideos, adoptEmbeddedVideos, addImagesToSlp } from './slp-image-save.js?v=413589e8cc53';
+import { saveStartFolder } from '../loading/recording-folder.js?v=413589e8cc53';
+import { startKeeping, readyCopyWorker, isRoomError, notKeptNote, olderSavesRoomNote, releaseOpenVersion } from './older-saves.js?v=413589e8cc53';
+import { setPageDirty, setPageProject } from '../ui/page-title.js?v=413589e8cc53';
 
 /**
  * Confirmation modal shown when the user starts loading a real session while
@@ -396,7 +396,7 @@ function serializeSessionFrames(session) {
 async function ensureSleapIO() {
     if (window.SleapIO) return window.SleapIO;
     // Relative to THIS module (import-export/), not the page — hence `../`.
-    var mod = await import('../lib/sleap-io/index.browser.js?v=c958d9a865a1');
+    var mod = await import('../lib/sleap-io/index.browser.js?v=413589e8cc53');
     window.SleapIO = mod;
     return mod;
 }
@@ -1856,7 +1856,7 @@ export async function handleLoadProject(prePickedFile, fileHandle) {
             // and only the eager path shows them.
             if (ext === 'slp' && file.size > LARGE_SLP_BYTES && !(await slpHasEmbeddedImages(file))) {
                 // Dynamic import avoids a session-loader ↔ save-load import cycle.
-                var _sl = await import('../loading/session-loader.js?v=c958d9a865a1');
+                var _sl = await import('../loading/session-loader.js?v=413589e8cc53');
                 if (_sl && typeof _sl.handleLoadProjectSlpLazy === 'function') {
                     return _sl.handleLoadProjectSlpLazy(file, { fileHandle: fileHandle });
                 }

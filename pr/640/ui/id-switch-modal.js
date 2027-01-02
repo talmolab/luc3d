@@ -30,31 +30,31 @@
  * import-export/save-load.js (setStatus).
  */
 
-import { noteProgress } from './progress-delta.js?v=c958d9a865a1';
-import { state, getActiveSession } from './app-state.js?v=c958d9a865a1';
-import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=c958d9a865a1';
-import { showPanelTab } from './panel-rail.js?v=c958d9a865a1';
-import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=c958d9a865a1';
-import { setStatus, markDirty } from '../import-export/save-load.js?v=c958d9a865a1';
-import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=c958d9a865a1';
-import { getTrackingThreshold } from './settings.js?v=c958d9a865a1';
-import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js?v=c958d9a865a1';
-import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=c958d9a865a1';
-import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js?v=c958d9a865a1';
-import { formatFrameNumber } from './frame-readout.js?v=c958d9a865a1';
-import { fitViewsOffThread } from '../pose/image-fit-pool.js?v=c958d9a865a1';
+import { noteProgress } from './progress-delta.js?v=413589e8cc53';
+import { state, getActiveSession } from './app-state.js?v=413589e8cc53';
+import { setSeekbarSwitchMarkers } from './seekbar-markers.js?v=413589e8cc53';
+import { showPanelTab } from './panel-rail.js?v=413589e8cc53';
+import { setIdSwitchHighlight, updateIdSwitchHighlight, refreshIdSwitchHighlight, ID_SWITCH_SECTION_RGB } from './id-switch-highlight.js?v=413589e8cc53';
+import { setStatus, markDirty } from '../import-export/save-load.js?v=413589e8cc53';
+import { showLoading, hideLoading, yieldToPaint } from './loading-overlay.js?v=413589e8cc53';
+import { getTrackingThreshold } from './settings.js?v=413589e8cc53';
+import { checkSizeSwitches, checkImageSwitches, checkBrightnessSwitches } from '../pose/id-switch-check.js?v=413589e8cc53';
+import { scoreSizeGridOffThread } from '../pose/size-check-pool.js?v=413589e8cc53';
+import { singleCameraName, singleCameraCheckSession, swapSingleCameraIdentities, singleCameraFixSwapsTracks, singleCameraCheckOptions, pairEncounters } from '../pose/single-camera-tracking.js?v=413589e8cc53';
+import { formatFrameNumber } from './frame-readout.js?v=413589e8cc53';
+import { fitViewsOffThread } from '../pose/image-fit-pool.js?v=413589e8cc53';
 import { createImageEmbedder, IMAGE_MODEL_MB, formatEmbedTiming, formatEmbedDevice, formatEmbedCpu,
-         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=c958d9a865a1';
-import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine, wireTrainingPrompt } from './image-model-dialog.js?v=c958d9a865a1';
-import { prejudgeFor, prejudgeSettings, PREJUDGE_DEFAULTS, PREJUDGE_BUILTIN } from '../pose/image-prejudge.js?v=c958d9a865a1';
-import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=c958d9a865a1';
-import { renderBraveFingerprintingHint } from './browser-hints.js?v=c958d9a865a1';
-import { createBrightnessSampler } from './brightness-sampler.js?v=c958d9a865a1';
+         inputTensorToPixels, INPUT, setActiveImageModel } from './image-embedder.js?v=413589e8cc53';
+import { resolveSessionImageModel, imageModelLineHtml, wireImageModelLine, wireTrainingPrompt } from './image-model-dialog.js?v=413589e8cc53';
+import { prejudgeFor, prejudgeSettings, PREJUDGE_DEFAULTS, PREJUDGE_BUILTIN } from '../pose/image-prejudge.js?v=413589e8cc53';
+import { createLoadMeter, createLoadGraph, setLoadLine, cpuCores, createPressureWatch } from './load-graph.js?v=413589e8cc53';
+import { renderBraveFingerprintingHint } from './browser-hints.js?v=413589e8cc53';
+import { createBrightnessSampler } from './brightness-sampler.js?v=413589e8cc53';
 import { idSwitchRowKey as rowKey, idSwitchMarkers as markersOf, idSwitchOnsets as countOnsets,
          idSwitchEncounterCount as encounterCount, linkIdSwitchResults as tagAndLink,
          idSwitchFixPlan, idSwitchFixFor, idSwitchRenameForFix, ID_SWITCH_CUES, idSwitchIsSecondary,
          idSwitchPlaceOf, idSwitchPrevPlaceEnd, hasTrackedIdentities, idSwitchRows as listRows,
-         recordIdSwitchResults, idSwitchFixCount } from './id-switch-review.js?v=c958d9a865a1';
+         recordIdSwitchResults, idSwitchFixCount } from './id-switch-review.js?v=413589e8cc53';
 
 const CUE_LABEL = { size: 'body size', image: 'images', brightness: 'coat brightness', review: 'review list' };
 
