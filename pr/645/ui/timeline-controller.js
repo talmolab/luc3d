@@ -28,7 +28,7 @@
  * `app.js` — so this module can be safely bridged into the test runner.
  */
 
-import { state, timeline } from './app-state.js?v=9c935ad51a48';
+import { state, timeline } from './app-state.js?v=7295c2385cc5';
 
 // ----------------------------------------------------------------------------
 // Module-level state

@@ -2,8 +2,10 @@
  * h264-open-gop-seeks.mjs — in an H.264 video with open GOPs, every seek, step
  * back, jump, preview and image-check read gives the picture of its own frame.
  *
- * In an open GOP some B-frames shown BEFORE a keyframe are stored AFTER it, and
- * need the GOP before it ("leading" frames). mediabunny starts decoding at such a
+ * A GOP (group of pictures) is a keyframe, a picture stored whole, and the frames
+ * after it, stored as changes from other frames. A closed GOP stands on its own. In
+ * an open one some frames shown BEFORE the keyframe are stored AFTER it, and need
+ * the GOP before it too ("leading" frames). mediabunny starts decoding at such a
  * keyframe when the frame asked for is at or after it. It left the leading frames
  * out for HEVC, not for H.264: a hardware decoder dropped them without a word and
  * mediabunny, which gives the pictures that come out the times of the packets that
