@@ -111,13 +111,21 @@ describe('SLP Merge Helpers', function () {
             });
         });
 
-        it('a path that only ends the other, with another frame count, is asked about', function () {
+        it('a path without its root, with another frame count, is asked about', function () {
             var s = new Session([cam('mid')], new Skeleton('s', ['A'], []), []);
             s.slpVideoByCamera = { mid: 'mid/0.mp4' };          // a project made from the picked folder rec_a/mid
             s.slpVideoFramesByCamera = { mid: 60 };
             assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_b/mid/0.mp4' }, { 0: 50 }), [], 'rec_b\'s, perhaps: not certain');
             assertDeepEqual(camerasPerhapsInSession(s, { 0: '/data/rec_b/mid/0.mp4' }, { 0: 50 }), ['mid'], 'ask');
             assertDeepEqual(camerasAlreadyInSession(s, { 0: '/data/rec_a/mid/0.mp4' }, { 0: 60 }), ['mid'], 'the same count: certain');
+            // two recordings that both call theirs mid/0.mp4
+            assertDeepEqual(camerasAlreadyInSession(s, { mid: 'mid/0.mp4' }, { mid: 50 }), [], 'the same path without a root: not certain');
+            assertDeepEqual(camerasPerhapsInSession(s, { mid: 'mid/0.mp4' }, { mid: 50 }), ['mid'], 'ask');
+            assertDeepEqual(camerasAlreadyInSession(s, { mid: 'mid/0.mp4' }, { mid: 60 }), ['mid'], 'and the same count: certain');
+            ['/data/rec_a/mid/0.mp4', 'C:\\rec_a\\mid\\0.mp4', '\\\\nas\\rec_a\\mid\\0.mp4'].forEach(function (full) {
+                s.slpVideoByCamera = { mid: full };
+                assertDeepEqual(camerasAlreadyInSession(s, { mid: full }, { mid: 50 }), ['mid'], full + ', the same full path: certain whatever the counts');
+            });
         });
 
         it('still knows a camera\'s video after the camera is renamed (a calibration loaded later)', function () {

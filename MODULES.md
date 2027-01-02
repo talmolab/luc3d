@@ -21490,11 +21490,11 @@ compatibility check, track merging, frame merging, group rebuild.
   file wrote (the eager loader's `slpVideoByCamera`, or a lazy project's
   `lazyLoader.videos`), often just the video's name.
 - `camerasPerhapsInSession(session, incoming, incomingFrames?)` — same camera name
-  (or the `<name>_2` Load SLP made of it), and only the file name matches (`videoPathMatch` 'name'), unless both frame
-  counts are known and differ (under another camera name a bare name says
-  nothing: every campy camera has a `0.mp4`). Also a path that only ends the
-  other (`mid/0.mp4`) when both counts are known and differ, under any camera
-  name. A saved short name looks like this, and so does
+  (or the `<name>_2` Load SLP made of it), and only the file name matches
+  (`videoPathMatch` 'name'), unless both frame counts are known and differ (under
+  another camera name a bare name says nothing: every campy camera has a `0.mp4`).
+  Also a path without its root (`mid/0.mp4`, equal to the other or only ending it)
+  when both counts are known and differ, under any camera name. A saved short name looks like this, and so does
   another campy camera's `0.mp4`, so `handleAddSlp` asks ("The same video?",
   `ui/confirm-dialog.js`): Cancel treats it as the video already there, "Add as
   another camera" adds it.
