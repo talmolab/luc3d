@@ -17829,6 +17829,20 @@ reported upstream as sleap-io.js#262. Covered by
 `tests/e2e/mediabunny-bframe-decode-order.mjs` (fixture video + PNGs
 regenerated together by `tests/fixtures/bframes-test/make_fixture.sh`).
 
+**H.264 with open GOPs (`LUCID local patch (h264 leading)`, lib/mediabunny).**
+A GOP (group of pictures) is a keyframe and the frames that follow it. In an open
+one, some frames stored after the keyframe are shown before it and need the GOP
+before it too, so a decoder started on that keyframe cannot decode them. mediabunny left them out for HEVC only; for H.264 a
+hardware decoder dropped them silently and every later picture got an earlier
+frame's time (a seek to 60 showed 63), and a software decoder failed, so
+`getFrame` fell back to a `<video>` that often failed too and an old picture
+stayed up. Now they are left out for H.264 as well; a frame shown before a
+keyframe is decoded from the keyframe before that one, as always. Every user of
+the sink is covered (stepping, previews, outlines, overlay export, the image
+check's and the tail marks' reader); `<video>` playback is not. Covered by
+`tests/e2e/h264-open-gop-seeks.mjs`, under a normal Chrome user agent: a headless
+one takes another way (`lib/mediabunny/PROVENANCE.txt`).
+
 **The frame index is built metadata-only (`luc3d frame-index` patch).** The
 same walk passes `{ metadataOnly: true }` so it does not read every packet's
 payload (the whole video) just to collect timestamps — ~120 → ~28 ms per

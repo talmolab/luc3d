@@ -401,6 +401,18 @@ export function waitForAnimations(page, timeout = 10000) {
     return page.waitForFunction('!(' + ANIMATING_IN_PAGE + ')', null, { timeout });
 }
 
+/**
+ * The user agent of a normal, visible Chrome of this browser's version, for
+ * `newContext({ userAgent })`. A headless one says "HeadlessChrome/159", which
+ * the vendored mediabunny does not read as Chrome 159 (it looks for a word
+ * starting "Chrome/"), and it then decodes some H.264 another way than it does
+ * for a user (lib/mediabunny/PROVENANCE.txt, h264 leading).
+ */
+export function chromeUserAgent(browser) {
+    const os = { darwin: 'Macintosh; Intel Mac OS X 10_15_7', win32: 'Windows NT 10.0; Win64; x64' }[process.platform] || 'X11; Linux x86_64';
+    return `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${browser.version().split('.')[0]}.0.0.0 Safari/537.36`;
+}
+
 export async function launchBrowser(options) {
     // Imported here so the server half loads without Playwright (Node tests).
     const { chromium } = await import('playwright');
