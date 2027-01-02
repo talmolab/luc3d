@@ -32,51 +32,28 @@
  * Run: node tests/e2e/h264-open-gop-seeks.mjs
  */
 import { startServer, launchBrowser, chromeUserAgent } from './lib/harness.mjs';
-import { spawnSync } from 'node:child_process';
+import { W, x264, x265, makeNumberedVideo } from './fixtures/numbered-video.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const W = 96, H = 64, BLOCK = 16, BITS = 12;   // the picture before scaling: 6 x 4 blocks
 const N = 120, GOP = 24;
 
 let fails = 0;
 const check = (c, m, extra) => { console.log((c ? '  ✓ ' : '  ✗ ') + m + (c || !extra ? '' : '  ' + extra)); if (!c) fails++; };
 
-/** Frame i, gray: blocks 0–11 are the bits of i (white = 1), 12–23 their complement. */
-function numberedFrame(i) {
-    const img = Buffer.alloc(W * H);
-    for (let b = 0; b < 2 * BITS; b++) {
-        const on = b < BITS ? (i >> b) & 1 : 1 - ((i >> (b - BITS)) & 1);
-        if (!on) continue;
-        const x = (b % (W / BLOCK)) * BLOCK, y = Math.floor(b / (W / BLOCK)) * BLOCK;
-        for (let r = y; r < y + BLOCK; r++) img.fill(255, r * W + x, r * W + x + BLOCK);
-    }
-    return img;
-}
-
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lucid-open-gop-'));
-const raw = Buffer.concat(Array.from({ length: N }, (_, i) => numberedFrame(i)));
-function make(name, scale, enc) {
-    const out = path.join(tmp, name + '.mp4');
-    const r = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', '30', '-i', 'pipe:0',
-        '-vf', `scale=${W * scale}:${H * scale}:flags=neighbor`, ...enc, '-pix_fmt', 'yuv420p', out], { input: raw });
-    return r.status === 0 && fs.existsSync(out) ? out : null;
-}
-const x264 = (open) => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10',
-    '-x264-params', `open-gop=${open}:bframes=3:b-pyramid=normal:b-adapt=0:keyint=${GOP}:min-keyint=${GOP}:scenecut=0`];
-const x265 = (open) => ['-c:v', 'libx265', '-preset', 'fast', '-crf', '10', '-tag:v', 'hvc1',
-    '-x265-params', `open-gop=${open}:bframes=4:b-adapt=0:keyint=${GOP}:min-keyint=${GOP}:scenecut=0:log-level=error`];
+const make = (name, scale, encoder) => makeNumberedVideo(path.join(tmp, name + '.mp4'), { frames: N, scale, encoder });
 const h264 = [
-    ['H.264, closed GOPs', make('h264-closed', 4, x264(0)), false],
-    ['H.264, open GOPs', make('h264-open', 4, x264(1)), true],
-    ['H.264, open GOPs, 1152x768', make('h264-open-large', 12, x264(1)), true],
+    ['H.264, closed GOPs', await make('h264-closed', 4, x264(0, GOP)), false],
+    ['H.264, open GOPs', await make('h264-open', 4, x264(1, GOP)), true],
+    ['H.264, open GOPs, 1152x768', await make('h264-open-large', 12, x264(1, GOP)), true],
 ];
 const hevc = [
-    ['HEVC, closed GOPs', make('hevc-closed', 4, x265(0)), false],
-    ['HEVC, open GOPs', make('hevc-open', 4, x265(1)), true],
+    ['HEVC, closed GOPs', await make('hevc-closed', 4, x265(0, GOP)), false],
+    ['HEVC, open GOPs', await make('hevc-open', 4, x265(1, GOP)), true],
 ];
 if (h264.some(v => !v[1])) {
     console.log('SKIP — ffmpeg with libx264 is not installed');
@@ -85,7 +62,6 @@ if (h264.some(v => !v[1])) {
 }
 
 const server = await startServer(repoRoot);
-const expected = Array.from({ length: N }, (_, i) => numberedFrame(i).toString('base64'));
 
 async function openPage(browser) {
     const context = await browser.newContext({ userAgent: chromeUserAgent(browser) });
@@ -97,24 +73,20 @@ async function openPage(browser) {
 }
 
 /** Read the video through each path; what each path got wrong, its log lines, and what one seek cost. */
-const readVideo = (page, file) => page.evaluate(async ({ b64, expected, W, H, BLOCK, BITS, GOP }) => {
+const readVideo = (page, file) => page.evaluate(async ({ b64, W }) => {
     const V = await import('/loading/video.js'), E = await import('/ui/image-embedder.js'), mb = await import('mediabunny');
-    const bytes = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-    const want = expected.map(bytes), clip = new File([bytes(b64)], 'clip.mp4', { type: 'video/mp4' });
+    const { numberedFrame, numberReader } = await import('/tests/e2e/fixtures/numbered-video.js');
+    const clip = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'clip.mp4', { type: 'video/mp4' });
     const logs = [];
     window.logMessage = (m, level) => { if (level === 'warn' || level === 'error') logs.push(m); };
-    const ctx = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true });
+    const read = numberReader();
     /** '' when `img` is frame f's picture, else what it is. */
     const wrong = (img, f) => {
         if (!img) return `${f}: no picture`;
-        ctx.clearRect(0, 0, W, H); ctx.drawImage(img, 0, 0, W, H);
-        const px = ctx.getImageData(0, 0, W, H).data, cols = W / BLOCK;
-        const bit = (b) => px[4 * ((Math.floor(b / cols) * BLOCK + BLOCK / 2) * W + (b % cols) * BLOCK + BLOCK / 2)] > 128 ? 1 : 0;
-        let n = 0, sum = 0;
-        for (let b = 0; b < BITS; b++) { if (bit(b) === bit(b + BITS)) return `${f}: no frame's picture`; n |= bit(b) << b; }
-        if (n !== f) return `${f} shows ${n}`;
-        for (let i = 0; i < W * H; i++) sum += Math.abs(px[4 * i + 1] - want[f][i]);
-        return sum / (W * H) < 10 ? '' : `${f}: damaged`;
+        const { n, gray } = read(img);
+        if (n !== f) return n === -1 || n === 'blank' ? `${f}: no frame's picture` : `${f} shows ${n}`;
+        const want = numberedFrame(f);
+        return gray.reduce((sum, v, i) => sum + Math.abs(v - want[i]), 0) / gray.length < 10 ? '' : `${f}: damaged`;
     };
     const d = new V.OnDemandVideoDecoder({ cacheSize: 60, lookahead: 10 });
     await d.init(clip);
@@ -164,7 +136,7 @@ const readVideo = (page, file) => page.evaluate(async ({ b64, expected, W, H, BL
     out.seekDecodes = decoded;
     d.close();
     return out;
-}, { b64: fs.readFileSync(file).toString('base64'), expected, W, H, BLOCK, BITS, GOP });
+}, { b64: fs.readFileSync(file).toString('base64'), W });
 
 function report(name, r, h264Open) {
     console.log('\n• ' + name);

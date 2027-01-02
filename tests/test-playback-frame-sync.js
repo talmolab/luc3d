@@ -108,6 +108,18 @@
             assertEqual(el.seeks.length, 0, 'no redundant seek when already on the frame');
         });
 
+        it('resolves at once when the <video> fails instead (every camera waits for it)', async function () {
+            var d = new (getDecoderClass())({});
+            d._fps = 60;
+            var el = stubVideoEl(0), failed = [];
+            el.addEventListener = function (evt, cb) { if (evt === 'error') failed.push(cb); };
+            d._videoEl = el;
+            var t0 = performance.now(), p = d.seekNativeSettled(600);
+            failed.forEach(function (f) { f(); });
+            await p;
+            assertTrue(performance.now() - t0 < 1000, 'not after the 2 s limit');
+        });
+
         it('resolves when there is no video element', async function () {
             var d = new (getDecoderClass())({});
             d._fps = 60; d._videoEl = null;

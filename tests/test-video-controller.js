@@ -285,6 +285,142 @@
         });
     });
 
+    // A browser's player can give up on a video whose file is fine and whose frames
+    // decode (H.264 with open GOPs, in real videos: tests/e2e/playback-video-gives-up.mjs).
+    describe('VideoController - a <video> that gives up', function () {
+        var state, ctrl, told, sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+        /** Two cameras, both decodable frame by frame; `dead[i]` says that camera's <video> has given up. */
+        var dead;
+        beforeEach(function () {
+            dead = [false, false];
+            told = [];
+            state = createTestState(2, 100);
+            state.fps = 100;
+            state.views.forEach(function (v, i) {
+                v.decoder._mbBackend = {};
+                v.decoder._readWatch = { check: function () { return Promise.resolve(true); } };
+                v.decoder.playbackVideoDead = function () { return dead[i]; };
+                v.decoder.decoded = [];
+                v.decoder.getFrame = function (f) { this.decoded.push(f); return Promise.resolve(this._mockCanvas); };
+            });
+            ctrl = new VideoController(state, {
+                drawOverlays: function () {}, updateSeekbar: function () {},
+            });
+        });
+
+        /** Hear what the app would say, for the length of `fn`. */
+        async function listening(fn) {
+            var V = await import('../loading/video.js');
+            V.setVideoDiedListener(function (views, playsOn) { told.push([views.map(function (v) { return v.name; }), playsOn]); });
+            try { await fn(); } finally { V.setVideoDiedListener(null); ctrl.stopPlayback(); }
+        }
+        var listened = function (name, fn) { it(name, function () { return listening(fn); }); };
+
+        listened('at the start: plays on by decoding frames, in every camera, and names the one', async function () {
+            dead[1] = true;
+            state.currentFrame = 30;
+            ctrl.startPlayback();
+            await sleep(300);
+            assertTrue(state.isPlaying, 'still playing');
+            assertTrue(state.currentFrame > 32, 'the frame moves on (at ' + state.currentFrame + ')');
+            state.views.forEach(function (v, i) {
+                assertFalse(v.decoder.playingNative, 'camera ' + i + "'s <video> is not playing");
+                assertTrue(v.decoder.decoded.length > 2 && v.decoder.decoded[0] >= 30, 'camera ' + i + ' shows decoded frames from there on');
+            });
+            assertDeepEqual(state.views[0].decoder.decoded, state.views[1].decoder.decoded, 'both cameras show the same frames');
+            assertDeepEqual(told, [[[state.views[1].name], true]], 'told once: which one, and that playback goes on');
+            ctrl.stopPlayback();
+            var at = state.currentFrame;
+            await sleep(60);
+            assertEqual(state.currentFrame, at, 'and it stops when told to');
+        });
+
+        listened('midway: plays on from the frame on screen', async function () {
+            state.currentFrame = 40;
+            ctrl.startPlayback();
+            await sleep(50);
+            assertTrue(state.views[0].decoder.playingNative, 'the <video>s play at first');
+            state.currentFrame = 50;
+            dead[0] = true;
+            await sleep(300);
+            assertTrue(state.isPlaying && state.currentFrame > 52, 'goes on (at ' + state.currentFrame + ')');
+            assertTrue(state.views[1].decoder.decoded[0] >= 50, 'from frame 50 or after, not from the start');
+            assertFalse(state.views[1].decoder.playingNative, "the other camera's <video> stopped too: they stay together");
+            assertEqual(told.length, 1, 'told once');
+        });
+
+        listened('the next Play tries the <video>s again', async function () {
+            dead[1] = true;
+            ctrl.startPlayback();
+            await sleep(60);
+            ctrl.stopPlayback();
+            dead[1] = false;
+            ctrl.startPlayback();
+            await sleep(30);
+            assertTrue(state.views[0].decoder.playingNative && state.views[1].decoder.playingNative, 'both play on their <video>');
+            assertEqual(told.length, 1, 'nothing more to say');
+        });
+
+        listened("when its file can't be read: pauses, and leaves the saying to the file's own message", async function () {
+            dead[1] = true;
+            state.views[1].decoder._readWatch.check = function () { return Promise.resolve(false); };
+            ctrl.startPlayback();
+            await sleep(30);
+            assertFalse(state.isPlaying, 'paused');
+            assertEqual(told.length, 0);
+        });
+
+        listened('with no other way to decode that video: pauses, and says so', async function () {
+            dead[0] = true;
+            state.views[0].decoder._mbBackend = null;
+            ctrl.startPlayback();
+            await sleep(30);
+            assertFalse(state.isPlaying, 'paused');
+            assertDeepEqual(told, [[[state.views[0].name], false]]);
+        });
+
+        listened('paused while its file is being asked: stays paused', async function () {
+            dead[1] = true;
+            var answer;
+            state.views[1].decoder._readWatch.check = function () { return new Promise(function (r) { answer = r; }); };
+            ctrl.startPlayback();
+            await sleep(20);
+            ctrl.stopPlayback();
+            answer(true);
+            await sleep(30);
+            assertFalse(state.isPlaying);
+            assertEqual(told.length, 0);
+        });
+
+        it('the status line names the cameras, and says whether playback goes on', async function () {
+            var text = (await import('../ui/video-read-status.js')).videoDiedText;
+            var v = ['a', 'b', 'c', 'd', 'e'].map(function (n) { return { name: n }; });
+            assertTrue(/can't play a's video from here.*frame by frame/.test(text([v[0]], true)), text([v[0]], true));
+            assertTrue(/the videos of a, b, c and 2 more from here.*frame by frame/.test(text(v, true)), text(v, true));
+            assertTrue(/b's video from here, so playback stopped/.test(text([v[1]], false)), text([v[1]], false));
+        });
+
+        it('playbackVideoDead: an error, or a seek that ended elsewhere', async function () {
+            var Decoder = (await import('../loading/video.js')).OnDemandVideoDecoder;
+            var d = new Decoder({});
+            d._fps = 30;
+            d.samples = new Array(120);
+            var is = function (el, at) { d._videoEl = el; return d.playbackVideoDead(at); };
+            assertFalse(is(null), 'no <video>');
+            assertTrue(is({ error: { code: 3 }, currentTime: 0 }), 'a decode error');
+            assertFalse(is({ error: { code: 2 }, currentTime: 0 }, 30), "a failed read is the file's own case");
+            assertFalse(is({ error: null, seeking: false, currentTime: 1 }, 30), 'on the frame');
+            assertFalse(is({ error: null, seeking: false, currentTime: 30.5 / 30 }, 30), "on the frame's middle");
+            assertTrue(is({ error: null, seeking: false, ended: true, currentTime: 4 }, 30), 'sent to 1 s, at the end of the video');
+            assertFalse(is({ error: null, seeking: true, currentTime: 1 }, 30), 'still on its way');
+            assertFalse(is({ error: null, seeking: false, ended: true, currentTime: 4 }, 130), "a frame past this camera's end");
+            assertTrue(is({ error: null, seeking: false, ended: true, currentTime: 1 }, 30), 'at the end, and currentTime does not say so yet');
+            assertFalse(is({ error: null, seeking: false, ended: true, currentTime: 4 }, 119), 'sent to the last frame');
+            assertFalse(is({ error: null, ended: true, currentTime: 4 }), 'while playing only an error tells: another frame rate ends early');
+        });
+    });
+
     describe('VideoController - Playback', function () {
         var state, ctrl, playbackState;
 

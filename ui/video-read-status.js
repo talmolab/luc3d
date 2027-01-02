@@ -6,10 +6,13 @@
 // poses (`VideoController.seekToFrame`), so this line is the reason for the blank.
 // It is written again whenever a frame or Play runs into the same file, since any
 // other message can have replaced it.
+//
+// Also: what it says when a `<video>` can't play a video whose file is fine
+// (`videoDiedText`).
 
 import { state, videoController } from './app-state.js';
 import { setStatus } from '../import-export/save-load.js';
-import { EmbeddedVideoDecoder, setVideoReadListener } from '../loading/video.js';
+import { EmbeddedVideoDecoder, setVideoReadListener, setVideoDiedListener } from '../loading/video.js';
 
 /** Names listed in the status bar; a project can have 18 cameras. */
 const NAMES_SHOWN = 3;
@@ -42,8 +45,22 @@ export function unreadableVideosText(views) {
     return parts.join(' ');
 }
 
+/**
+ * The status-bar line when the browser's player gave up on these views' videos:
+ * playback goes on frame by frame (`playsOn`), or stopped.
+ */
+export function videoDiedText(views, playsOn) {
+    var names = views.map(function (v) { return v.name; });
+    var whose = names.length === 1 ? names[0] + "'s video" : 'the videos of ' + listed(names);
+    if (playsOn) return "The browser's player can't play " + whose + ' from here. Playing all cameras frame by frame instead, which can be slower.';
+    return "The browser can't play " + whose + ' from here, so playback stopped. Take ' + (names.length === 1 ? 'that view' : 'those views') + ' off screen to play the others.';
+}
+
 /** Once, at startup. */
 export function installVideoReadStatus() {
+    setVideoDiedListener(function (views, playsOn) {
+        setStatus(videoDiedText(views, playsOn), playsOn ? 'warning' : 'error');
+    });
     setVideoReadListener(function (decoder, failing) {
         var shownHere = state.views.some(function (v) { return v.decoder === decoder; });
         if (failing && shownHere && state.isPlaying && videoController) videoController.pausePlayback();
