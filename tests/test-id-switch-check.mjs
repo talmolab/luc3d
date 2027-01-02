@@ -390,6 +390,48 @@ group('Coat brightness check — the image machinery on brightness vectors (ui/b
     const none = await SC.checkBrightnessSwitches(session, { fps: 60, getEmbeddings: async (f, items) => items.map(() => []) });
     ok(!none.ok && /coat brightness/.test(none.reason), 'nothing sampled: says so (' + none.reason + ')');
 
+    // the real sampler over two cameras' stand-in decoders (flat grey pictures): a frame that doesn't decode is
+    // skipped, a file that can't be read ends the check
+    const AS = (await import(pathToFileURL(path.join(ROOT, 'ui', 'app-state.js')).href)).state;
+    const G = await import(pathToFileURL(path.join(ROOT, 'loading', 'cold-read-guard.js')).href);
+    globalThis.OffscreenCanvas = class {
+        constructor(w2, h2) { this.width = w2; this.height = h2; }
+        getContext() { return { clearRect() {}, drawImage() {}, getImageData: (x, y, w2, h2) => ({ data: new Uint8ClampedArray(w2 * h2 * 4).fill(120) }) }; }
+    };
+    session.instanceGroups.forEach(gs => gs.forEach(g => ['cA', 'cB'].forEach(cam =>
+        g.instances.set(cam, new PD.Instance(NODES.map((n, i) => [g.points3d[i * 3] + 500, g.points3d[i * 3 + 1] + 500]), 0, 'predicted', 1)))));
+    const camera = (name, getFrame) => {
+        const decoder = { asked: 0, fileUnreadable: false };
+        decoder.getFrame = async frame => { decoder.asked++; return getFrame ? getFrame(frame, decoder) : { width: 2000, height: 2000 }; };
+        return { name, decoder };
+    };
+    const picture = { width: 2000, height: 2000 }, GONE = 4000;
+    const sampled = async (...views) => {
+        AS.views = views;
+        const s2 = B.createBrightnessSampler(session, {});
+        try { return await SC.checkBrightnessSwitches(session, { fps: 60, getEmbeddings: s2.getEmbeddings, prepareFrames: s2.prepareFrames, releaseFrames: s2.releaseFrames, inFlight: s2.inFlight }); }
+        catch (e) { return { ok: false, threw: e.message }; }
+        finally { AS.views = []; }
+    };
+    const whole = await sampled(camera('cA'), camera('cB'));
+    const gaps = await sampled(camera('cA', f2 => { if (f2 % 5 === 0) throw new Error('Decoding error'); return f2 % 7 === 0 ? null : picture; }), camera('cB'));
+    ok(whole.ok && gaps.ok && gaps.crops > whole.crops / 2 && gaps.crops < whole.crops,
+        `frames that don't decode on a healthy file are skipped and the check goes on (${gaps.crops} of ${whole.crops} samples, ${gaps.threw || gaps.reason || 'ok'})`);
+    const goneAt = (f2, d) => { if (f2 >= GONE) { d.fileUnreadable = true; return null; } return picture; };
+    const one = await sampled(camera('cA', goneAt));
+    const frameIn = r2 => +((/from about frame ([\d,]+) on/.exec(r2.threw) || [])[1] || '').replace(/,/g, '');
+    ok(!one.ok && /^the video can't be read/.test(one.threw) && frameIn(one) > GONE && frameIn(one) <= GONE + 31,
+        `the video's file goes away partway: the check ends there and says from where (${one.threw || JSON.stringify({ ok: one.ok, crops: one.crops })})`);
+    const other = camera('cB');
+    const two = await sampled(camera('cA', goneAt), other);
+    ok(!two.ok && /^cA's video can't be read/.test(two.threw) && other.decoder.asked < whole.crops / 6,
+        `one camera of two goes away: the same, naming it, and the other isn't read to its end (${two.threw || JSON.stringify({ ok: two.ok, crops: two.crops })})`);
+    // the file answers again before anyone looks: the read that failed still says so (a streaming reader is over by then)
+    const watch = G.createReadWatch({ name: 'v.mp4', size: 1 }, { recheckMs: 1e6 }); watch.arm();
+    const readError = new Error('NotReadableError'); watch.noteFailed(0, 1, readError); watch.stop();
+    const blip = await sampled(camera('cA', f2 => { if (f2 === GONE) throw readError; return f2 > GONE ? null : picture; }));
+    ok(!blip.ok && /can't be read/.test(blip.threw), `a read that failed for good counts though the file is back (${blip.threw || JSON.stringify({ ok: blip.ok, crops: blip.crops })})`);
+
     // three checks: "Both" goes to the earlier one, and a later check links to the first free match
     const R = await import(pathToFileURL(path.join(ROOT, 'ui', 'id-switch-review.js')).href);
     const res3 = {

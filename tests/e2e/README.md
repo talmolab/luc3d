@@ -131,7 +131,8 @@ const browser = await launchBrowser();         // chromium.launch(), plus the CD
   almost nothing after the first failure, the seekbar preview and playback behave,
   and everything recovers by itself, frame-accurate, when the file is back. Also
   without the frame-accurate backend, when the `<video>` has given up, with a read
-  that hangs, and for images embedded in a `.slp`. Needs ffmpeg. A few minutes.
+  that hangs, and for images embedded in a `.slp`; and the coat-brightness ID-switch
+  check, which then fails and says so. Needs ffmpeg. A few minutes.
 - **`move-video-lazy-members.mjs`** — moving a view to another session must
   re-solve the origin session's groups from REAL 2D on a lazy project. A
   synthetic 4-camera project is reopened lazily (so non-resident frames' group

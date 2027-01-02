@@ -15,14 +15,19 @@
  * Disc radius: 1/35 of the animal's body extent (the largest distance between
  * two of its body keypoints), 1–8 px — 4 px for the ~140 px mice it was
  * calibrated on. Missing and occluded keypoints are skipped; an animal with
- * fewer than 4 sampled keypoints in a view gives no vector there.
+ * fewer than 4 sampled keypoints in a view gives no vector there. So does one
+ * frame that doesn't decode; a video whose file can't be read any more ends the
+ * check instead (`unreadableVideo`).
  *
  * Depends on: ui/app-state.js (state.views), ui/image-embedder.js,
- * pose/id-switch-check.js (planKeyframeSamples).
+ * ui/frame-readout.js (formatFrameNumber), loading/cold-read-guard.js
+ * (isWatchedReadFailure), pose/id-switch-check.js (planKeyframeSamples).
  */
 
 import { state } from './app-state.js';
 import { skeletonIndex, mapFrameInstances, streamingReader, keyframeIndices } from './image-embedder.js';
+import { formatFrameNumber } from './frame-readout.js';
+import { isWatchedReadFailure } from '../loading/cold-read-guard.js';
 import { planKeyframeSamples } from '../pose/id-switch-check.js';
 
 /** Percentiles of the body keypoints' brightness that make up the vector (plus their mean). */
@@ -123,11 +128,27 @@ export function sampleAnimals(image, animals, canvas) {
 }
 
 /**
+ * The error that ends the check when a view gave no picture of `frame` because its file can't be read: it
+ * was moved, or its drive dropped (`fileUnreadable`, loading/video.js). null when only that frame has none.
+ * Skipping the frame instead would skip the rest of the video with it, and a check that saw a third of the
+ * video would read "nothing flagged". `err` is what the read threw: a file that is back by now counts too,
+ * since a streaming reader gives nothing more after a failed read.
+ * @param {{decoder: object}} view
+ * @param {?string} camera  its name, when the check reads several views
+ */
+export function unreadableVideo(view, camera, frame, err) {
+    if (!view.decoder.fileUnreadable && !isWatchedReadFailure(err)) return null;
+    return new Error((camera ? camera + '\'s' : 'the') + ' video can\'t be read from about frame ' + formatFrameNumber(frame + 1) +
+        ' on (its file was moved or changed, or its drive isn\'t answering)');
+}
+
+/**
  * The provider `checkBrightnessSwitches` needs over the active session's loaded
  * videos: `getEmbeddings(frame, items)` -> per item [{camera, vector}], with
  * `prepareFrames(frames)` / `releaseFrames()` streaming each view's frames in
  * order (as the image check does) and `inFlight`. Every view the animal is
- * sampled in contributes (the check fits one classifier per view).
+ * sampled in contributes (the check fits one classifier per view). `getEmbeddings`
+ * rejects when one of their files can't be read (`unreadableVideo`).
  * @param {Session} session  the session the check reads (a single-camera stand-in is fine)
  * @param {{keyframes?: boolean|function}} [opts]  as for createImageEmbedder
  */
@@ -162,9 +183,13 @@ export function createBrightnessSampler(session, opts) {
             var out = items.map(function () { return []; });
             await Promise.all(views.map(async function (v, vi) {
                 if (!animals[vi].some(Boolean)) return;
-                var r = readers && readers[vi], img = null;
-                try { img = r ? await r.get(frame) : await v.decoder.getFrame(frame); } catch (e) { img = null; }
-                if (!img) return;
+                var r = readers && readers[vi], img = null, err = null;
+                try { img = r ? await r.get(frame) : await v.decoder.getFrame(frame); } catch (e) { err = e; }
+                if (!img) {
+                    var gone = unreadableVideo(v, views.length > 1 ? cams[vi] : null, frame, err);
+                    if (gone) throw gone;
+                    return;
+                }
                 try {
                     sampleAnimals(img, animals[vi], canvas).forEach(function (vec, ii) {
                         if (vec) { out[ii].push({ camera: cams[vi], vector: vec }); samples++; }

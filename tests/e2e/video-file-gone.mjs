@@ -45,12 +45,19 @@
  *  9. Images embedded in a `.slp`: after a failed read its worker reads nothing more
  *     (HDF5 is stopped mid-call), so the view is blank and says so, also once the file
  *     is back, and never shows a wrong picture. Opening the project again gets them.
+ * 10. It goes during the coat-brightness check Track All ends with on one camera: the check
+ *     ends as failed, saying from about which frame, in the status bar and the Track All
+ *     summary, and no result is kept. A file gone for a second costs the check nothing, and
+ *     a check that fails later leaves the earlier result alone. Before, it said "nothing
+ *     flagged" and was saved as a clean check after reading a third of the video.
+ * 11. The same check on two cameras, one of them gone: it fails too, and names the camera.
  *
  * Needs ffmpeg (libx264); skipped with a note if absent. A few minutes, most of it part
  * 8 waiting for Chromium to give up.
  * Run: node tests/e2e/video-file-gone.mjs   (serves the app with the e2e harness, on a free port)
  */
 import { startServer, launchBrowser } from './lib/harness.mjs';
+import { answerTrackSetup } from './fixtures/track-setup.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -81,11 +88,11 @@ if (ff.status !== 0 || !fs.existsSync(clip)) {
 console.log(`  clip: ${(fs.statSync(clip).size / 1048576).toFixed(0)} MiB, ${FRAMES} frames`);
 
 /** A recording folder in the layout the per-camera loader reads; returns Camera1's video. */
-function writeRecording(name) {
+function writeRecording(name, from = clip) {
     const dir = path.join(tmp, name);
     for (const cam of ['Camera0', 'Camera1']) {
         fs.mkdirSync(path.join(dir, cam), { recursive: true });
-        fs.linkSync(clip, path.join(dir, cam, '0.mp4'));
+        fs.linkSync(from, path.join(dir, cam, '0.mp4'));
     }
     fs.copyFileSync(CALIB, path.join(dir, 'calibration.toml'));
     return { dir, video: path.join(dir, 'Camera1', '0.mp4') };
@@ -743,6 +750,135 @@ try {
             check(JSON.stringify(fresh) === JSON.stringify(healthy), '    every image is back, pixel for pixel', fresh);
             check(await page.evaluate(() => window.__t.AS.state.views[0].decoder.fileUnreadable) === false, '    and nothing is said');
         }
+    });
+
+    // =================================================================
+    // The check needs 60 s of tracking, so parts 10 and 11 have their own, longer clip.
+    const N = 75 * FPS, mice = path.join(tmp, 'mice.mp4');
+    await part('10. The coat-brightness ID-switch check, one camera', async () => {
+        // Two animals, each on its own side, both out of sight from 50 to 52 s.
+        const slp = path.join(tmp, 'mice.slp');
+        const enc = spawnSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi',
+            '-i', `testsrc2=size=640x360:rate=${FPS},noise=alls=30:allf=t`, '-frames:v', String(N),
+            '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '30', '-pix_fmt', 'yuv420p', mice]);
+        check(enc.status === 0, `clip: ${(fs.statSync(mice).size / 1048576).toFixed(0)} MiB, ${N} frames`);
+        const p = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        p.on('pageerror', e => { console.log('  [pageerror]', String(e).slice(0, 300)); fails++; });
+        await answerTrackSetup(p, 2);
+        await p.exposeFunction('__takeAway', (ms) => { hide(mice); if (ms) setTimeout(() => show(mice), ms); });
+        await p.addInitScript(() => {
+            delete window.showOpenFilePicker; delete window.showDirectoryPicker; delete window.showSaveFilePicker;
+            // Only WHEN the file goes is chosen here: at the first read past a third of it. The read then fails by itself.
+            const from = new WeakMap(), S = Blob.prototype.slice, AB = Blob.prototype.arrayBuffer;
+            window.__drop = { armed: false, ms: 0 };   // ms: back after that long; 0: gone for good
+            Blob.prototype.slice = function (a, b, t) { const r = S.call(this, a, b, t); if (this instanceof File) from.set(r, [this, a]); return r; };
+            Blob.prototype.arrayBuffer = async function () {
+                const o = from.get(this);
+                if (window.__drop.armed && o && /\.mp4$/.test(o[0].name) && o[1] >= o[0].size / 3) { window.__drop.armed = false; await window.__takeAway(window.__drop.ms); }
+                return AB.call(this);
+            };
+        });
+        await p.goto(`${ORIGIN}/index.html`);
+        await p.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 120000 });
+        const bytes = await p.evaluate(async ([N, FPS, filename]) => {
+            const SIO = window.SleapIO, T = [[34, 0], [24, -9], [24, 9], [10, 0], [-10, 0], [-34, 0]];
+            const skeleton = new SIO.Skeleton({ name: 'm', nodes: ['Nose', 'Ear_R', 'Ear_L', 'Neck', 'Trunk', 'TTI'], edges: [[0, 3], [3, 4], [4, 5]] });
+            const video = new SIO.Video({ filename }); video.backendMetadata = { shape: [N, 360, 640, 1] };
+            const labeledFrames = [];
+            for (let f = 0; f < N; f++) {
+                if (f >= 50 * FPS && f < 52 * FPS) continue;
+                const t = f / FPS, at = [0, 1].map(a => [(a ? 440 : 200) + 12 * Math.sin(t / 2 + a), 180 + 12 * Math.cos(t / 3 + a)]);
+                labeledFrames.push(new SIO.LabeledFrame({ video, frameIdx: f, instances: at.map(c => new SIO.PredictedInstance({ skeleton, score: 0.9,
+                    points: T.map(q => ({ xy: [c[0] + q[0], c[1] + q[1]], visible: true, complete: true, score: 0.9 })) })) }));
+            }
+            return Array.from(await SIO.saveSlpToBytes(new SIO.Labels({ skeletons: [skeleton], videos: [video], tracks: [], labeledFrames })));
+        }, [N, FPS, mice]);
+        fs.writeFileSync(slp, Buffer.from(bytes));
+        const [labels] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => document.getElementById('menuLoadSlp').click())]);
+        await labels.setFiles(slp);
+        await p.waitForSelector('#videoSelectOverlay', { timeout: 60000 });
+        const [videos] = await Promise.all([p.waitForEvent('filechooser'), p.click('text=Select Video Files')]);
+        await videos.setFiles(mice);
+        await p.waitForFunction((N) => window.__lucid.state.views.length === 1 && window.__lucid.state.totalFrames === N
+            && !(document.getElementById('loadingOverlay') || {}).offsetParent, N, { timeout: 60000 });
+        await p.waitForTimeout(1500);
+        const outcome = () => p.evaluate(() => {
+            const st = window.__lucid.state.session._idSwitch, b = st && st.results.brightness;
+            const row = document.querySelector('#trackSummaryOverlay .track-summary-check[data-cue="brightness"]');
+            const text = document.getElementById('statusText').textContent, at = text.search(/(ID-switch check|Check ID Switches) \(coat brightness\)/);
+            return { kept: b ? { ok: b.ok, crops: b.crops } : null, same: !!b && b === window.__earlier, status: text.slice(Math.max(0, at)), summary: row ? row.textContent : '',
+                     failed: !!row && row.classList.contains('is-failed'), unreadable: window.__lucid.state.views[0].decoder.fileUnreadable };
+        });
+        // Where the check says it stopped: a third of the way into the file is about a third of the way into the video.
+        const stoppedIn = (text) => {
+            const m = /video can't be read from about frame ([\d,]+) on/.exec(text), f = m ? +m[1].replace(/,/g, '') : NaN;
+            return f > N / 5 && f < N / 2;
+        };
+
+        await p.evaluate(() => { window.__drop.armed = true; });
+        await p.click('#tbTrackAll');
+        await p.waitForSelector('#trackSummaryOverlay', { timeout: 180000 });
+        const gone = await outcome();
+        check(fs.existsSync(mice + '.away') && gone.unreadable, 'the video file went away during the check Track All runs', gone);
+        check(/^ID-switch check \(coat brightness\): failed — the video/.test(gone.status) && stoppedIn(gone.status), `the status says it failed, and from where: "${gone.status}"`, gone);
+        check(gone.failed && stoppedIn(gone.summary), `so does the Track All summary: "${gone.summary}"`, gone);
+        check(gone.kept === null, 'and no result is kept (none to save as a clean check)', gone.kept);
+        await p.click('#trackSummaryClose');
+
+        if (fs.existsSync(mice + '.away')) show(mice);
+        await p.waitForFunction(() => !window.__lucid.state.views[0].decoder.fileUnreadable, null, { timeout: 30000 });
+        const fromMenu = async () => {
+            await p.evaluate(() => { document.getElementById('statusText').textContent = ''; document.getElementById('menuCheckBrightnessSwitches').click(); });
+            await p.waitForFunction(() => /^Check ID Switches \(coat brightness\): /.test(document.getElementById('statusText').textContent), null, { timeout: 180000 });
+            return outcome();
+        };
+        // 4 samples a second of two animals over 73 s. Gone for 1 s is inside a read's retries.
+        await p.evaluate(() => { window.__drop = { armed: true, ms: 1000 }; });
+        const back = await fromMenu();
+        const blinked = await p.evaluate(() => !window.__drop.armed);
+        check(blinked && back.kept && back.kept.ok && back.kept.crops > 500, `the file is back, and goes for only a second during the next check: that one reads the whole video (${back.kept && back.kept.crops} samples): "${back.status}"`, back);
+        await p.evaluate(() => { const st = window.__lucid.state.session._idSwitch; window.__earlier = st && st.results.brightness; window.__drop = { armed: true, ms: 0 }; });
+        const again = await fromMenu();
+        check(/: failed — the video/.test(again.status) && stoppedIn(again.status), `it goes away again: "${again.status}"`, again);
+        check(again.same && again.kept.crops === back.kept.crops, 'and the earlier result is still the one kept', again);
+        await p.close();
+        if (fs.existsSync(mice + '.away')) show(mice);
+    });
+
+    // =================================================================
+    await part('11. The coat-brightness ID-switch check, one camera of two gone', async () => {
+        const rec = writeRecording('rec11', mice);
+        const info = await load(rec.dir, false);
+        check(info.views.length === 2 && info.total === N, 'both cameras load', info);
+        // Two identities with 3D, as Track All and Triangulate All leave them, in both views.
+        await page.evaluate(async (N) => {
+            const pd = await import('/pose/pose-data.js'), M = await import('/ui/id-switch-modal.js');
+            const s = window.__t.AS.state.session, T = [[34, 0], [24, -9], [24, 9], [10, 0], [-10, 0], [-34, 0]];
+            s.skeleton = new pd.Skeleton('m', ['Nose', 'Ear_R', 'Ear_L', 'Neck', 'Trunk', 'TTI'], [[0, 3], [3, 4], [4, 5]]);
+            s.addIdentity('id_0'); s.addIdentity('id_1');
+            const ids = s.identities.slice(-2).map(i => i.id);
+            let n = 1;
+            for (let f = 0; f < N; f++) s.instanceGroups.set(f, [0, 1].map(a => {
+                const at = T.map(q => [(a ? 440 : 200) + 12 * Math.sin(f / 60 + a) + q[0], 180 + 12 * Math.cos(f / 90 + a) + q[1]]);
+                const g = new pd.InstanceGroup(n++, ids[a]);
+                g.points3d = Float64Array.from(at.flatMap(q => [q[0], q[1], 0]));
+                for (const cam of ['Camera0', 'Camera1']) g.instances.set(cam, new pd.Instance(at, a, 'predicted', 0.9));
+                return g;
+            }));
+            window.__check = M.runIdSwitchChecks({ brightness: true });
+        }, N);
+        await page.waitForFunction(() => {
+            const m = /Reading coat brightness in 2 views: frame (\d+) of/.exec(document.body.textContent);
+            return m && +m[1] >= 50;
+        }, null, { timeout: 60000 });
+        hide(rec.video);
+        const r = await page.evaluate(async () => {
+            const res = (await window.__check) || {}, st = window.__t.AS.state.session._idSwitch;
+            return { ok: !!(res.brightness && res.brightness.ok), kept: !!(st && st.results.brightness), status: window.__t.status().text };
+        });
+        check(!r.ok && /^Check ID Switches \(coat brightness\): failed — Camera1's video can't be read from about frame [\d,]+ on/.test(r.status),
+            `the check fails and names the camera: "${r.status}"`, r);
+        check(!r.kept, 'no result is kept');
     });
 } finally {
     if (browser) await browser.close().catch(() => {});
