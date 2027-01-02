@@ -15,7 +15,11 @@
  *   5. the other ways to change identities or groups by hand each ask; the same
  *      swap taken back does not;
  *   6. a script's `trackAll()` never stops at the question;
- *   7. a project saved and reopened: it says it cannot tell, once.
+ *   7. a project saved and reopened: it says it cannot tell, once;
+ *   8. one camera (SLEAP's tracker, ui/retrack-warning.js): raw predictions and its
+ *      own result ask nothing, also saved and reopened; a renamed identity and one
+ *      corrected apart from its track are named in its one question, before and
+ *      after a save; a script's `trackAll()` runs.
  *
  * Without the question, Track All replaced a swap over 30 frames and a renamed
  * identity with no word but "Assigned 2 identities", and Cmd+Z had nothing to undo.
@@ -315,6 +319,97 @@ try {
         await page.click('#replaceIdentitiesGo');
         check(await outcome() === 'ran' && await press() === 'ran', 'once replaced, the next run asks nothing');
     }
+
+    console.log('8. one camera');
+    const one = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    one.setDefaultTimeout(20000);
+    one.on('pageerror', e => errs.push('one camera: ' + String(e).slice(0, 300)));
+    await answerTrackSetup(one, 2);
+    await one.goto(`http://localhost:${server.port}/index.html`);
+    await one.waitForFunction(() => window.__lucid && window.__lucid.state && window.SleapIO, null, { timeout: 30000 });
+    await one.evaluate(async (N) => {
+        const pd = await import('/pose/pose-data.js'), AS = await import('/ui/app-state.js');
+        const at = (x, y) => [[45, 0], [25, -11], [25, 11], [0, 0], [-40, 0]].map(([a, b]) => [x + a, y + b]);
+        const cam = new pd.Camera('top', [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [0, 0, 0, 0, 0], [0, 0, 0], [0, 0, 0], [640, 480]);
+        const s = new pd.Session([cam], new pd.Skeleton('m', ['n', 'l', 'r', 'c', 't'], []), ['track_0', 'track_1'], 'one camera');
+        for (let f = 0; f < N; f++) {
+            s.addUnlinkedInstance(f, 'top', new pd.Instance(at(150 + 40 * Math.sin(f / 20), 120), 0, 'predicted', 0.9));
+            s.addUnlinkedInstance(f, 'top', new pd.Instance(at(450 + 40 * Math.cos(f / 25), 350), 1, 'predicted', 0.9));
+        }
+        Object.assign(AS.state, { sessions: [s], activeSessionIdx: 0, session: s, totalFrames: N, currentFrame: 0, views: [], fps: 30 });
+        if (AS.timeline) { AS.timeline.setTotalFrames(N); AS.timeline.setData(s); }
+    }, N);
+    /** Identity names, then which one each track has on frames 11 and 41. */
+    const ids1 = () => one.evaluate(() => {
+        const s = window.__lucid.state.session, cam = s.cameras[0].name;
+        const on = f => [0, 1].map(t => (s.getIdentity(s.getIdentityIdForTrack(cam, t, f)) || { name: '-' }).name).join('|');
+        return s.identities.map(i => i.name).join() + '  ' + on(10) + ' ' + on(40);
+    });
+    /** Press Track All: 'ran' (its summary closed), or what its question lists, answered with Esc or `replace`. */
+    const press1 = async (replace) => {
+        await one.click('#tbTrackAll');
+        await one.waitForSelector(`.retrack-warning-modal, ${MODAL}, #trackSummaryClose`, { timeout: 30000 });
+        if (await one.$(MODAL)) throw new Error('one camera: the several-camera question opened');
+        const said = await one.evaluate(() => { const m = document.querySelector('.retrack-warning-modal');
+            return m && [...m.querySelectorAll('li')].map(e => e.textContent).join('; '); });
+        if (said != null && !replace) { await one.keyboard.press('Escape'); return said; }
+        if (said != null) { await one.click('#retrackWarnOk'); await one.waitForSelector('#trackSummaryClose', { timeout: 30000 }); }
+        await one.click('#trackSummaryClose');
+        return said == null ? 'ran' : said;
+    };
+    const rename1 = async (name) => {
+        await one.evaluate(() => document.getElementById('menuRenameIdentity').click());
+        await one.fill('#renameNameInput', name); await one.click('#renameApply');
+    };
+    const reopen1 = async () => {
+        await one.evaluate(async (N) => {
+            const io = await import('/import-export/file-io.js'), s = window.__lucid.state.session;
+            const v = { name: s.cameras[0].name, videoWidth: 640, videoHeight: 480, frameCount: N };
+            const bytes = await window.SleapIO.saveSlpToBytes(io.buildSlpLabelsAllViews(s, [v], [Object.assign({}, v, { name: v.name + '.mp4', assignedCamera: v.name })]));
+            window.__loaded = null;
+            (await import('/import-export/slp-import.js')).handleLoadSlpFile(new File([bytes], 'one.slp'))
+                .then(() => { window.__loaded = 'ok'; }, e => { window.__loaded = 'ERR ' + (e && e.stack || e); });
+        }, N);
+        for (let i = 0; i < 200 && !await one.evaluate(() => window.__loaded); i++) {
+            if (await one.$('#videoSelectOverlay')) await one.keyboard.press('Escape');
+            await one.waitForTimeout(100);
+        }
+        const loaded = await one.evaluate(() => window.__loaded);
+        if (loaded !== 'ok') throw new Error('one camera: reopening failed: ' + loaded);
+    };
+    const own = 'id_0,id_1  id_0|id_1 id_0|id_1';
+    check(await press1() === 'ran' && await ids1() === own, 'raw predictions: it runs: ' + await ids1());
+    check(await press1() === 'ran', 'its own result: it runs again');
+    await reopen1();
+    check(await ids1() === own && await press1() === 'ran', 'its own result, saved and reopened: it runs');
+    await rename1('resident');
+    const q1 = await press1();
+    check(q1 === 'every identity (resident, id_1), changed by hand once', 'a renamed identity: it asks: ' + q1);
+    check(/^resident,id_1 /.test(await ids1()), 'Esc keeps it: ' + await ids1());
+    await reopen1();
+    const q2 = await press1(true);
+    check(q2 === 'every identity (resident, id_1)', '…also once saved and reopened: ' + q2);
+    check(await ids1() === own && await press1() === 'ran', 'replaced: the tracker\'s identities are back, and the next run asks nothing: ' + await ids1());
+    await one.evaluate(async (N) => {
+        window.__lucid.state.totalFrames = N;                                     // reopened without its video: no frame count, so no frame 31
+        (await import('/pose/initialization.js')).navigateToFrame(30);
+    }, N);
+    await one.waitForTimeout(150);
+    await one.evaluate(() => {                                                    // the identity menu of an ungrouped pose
+        const sel = [...document.querySelectorAll('#infoPanel select')].find(s => [...s.options].some(o => /New Identity/.test(o.textContent)));
+        sel.value = [...sel.options].map(o => o.value).find(v => /^\d+$/.test(v) && v !== sel.value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const apart = 'id_0,id_1  id_0|id_1 id_1|id_0';
+    check(await ids1() === apart, 'precondition: two identities swapped from frame 31, their tracks left alone: ' + await ids1());
+    const q3 = await press1();
+    check(q3 === 'every identity (id_0, id_1), changed by hand once', 'identities corrected apart from their tracks: it asks: ' + q3);
+    await reopen1();
+    const q4 = await press1();
+    check(await ids1() === apart && q4 === 'every identity (id_0, id_1)', '…also once saved and reopened: ' + q4);
+    const script1 = await one.evaluate(async () => (await import('/pose/tracker.js')).trackAll());
+    await one.click('#trackSummaryClose');
+    check(script1.ok && await ids1() === own, 'trackAll() from a script runs to its end, with no question');
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 } catch (e) {
     console.log('  ✗ ' + (e && e.stack || e)); fails++;
