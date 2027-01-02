@@ -1534,7 +1534,7 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
     toSession.isDirty = true;
 
     // 1. Every moved view gets its camera in the destination, then the poses go over, before
-    // any camera leaves the origin below: an identity is keyed by its camera's place in the list.
+    // any camera leaves the origin below: `removeCamera` takes its identities with it.
     viewNames.forEach(function (viewName) {
         if (!toSession.cameras.some(function (c) { return c.name === viewName; })) {
             var origCam = null;

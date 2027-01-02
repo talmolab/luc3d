@@ -1438,11 +1438,17 @@ raw trackIdx) → identityId with **one entry per 2D detection project-wide**
 (~132 MB as string keys on a 2.6M-detection project), so keys are packed into a
 single exact-integer `Number`:
 `frameIdx * 2^23 + camIdx * 2^17 + (trackIdx + 1)` — 30 bits of frame, 6 of
-camera index, 17 of `trackIdx + 1` (so the `-1` untracked sentinel packs as 0),
+camera number, 17 of `trackIdx + 1` (so the `-1` untracked sentinel packs as 0),
 53 total. Codec: `_fimPack`/`_fimUnpack`/`_fimIsPacked` (module-private) plus
-`Session._fimKey`/`_fimDecode`/`_fimCamIdx`. The camera part is its place in
-`session.cameras`, so a camera leaves that list only through `Session.removeCamera`, which
-moves the others' entries up (`tests/test-move-poses.mjs`).
+`Session._fimKey`/`_fimDecode`/`_fimCamIdx`. The camera part is a number the session gives
+a camera NAME the first time it comes up (`_fimCamNames`), never its place in
+`session.cameras`: that list is replaced (Load Calibration), sorted and added to, and a key
+by place then gave each pose another camera's identity in the next save. So any code may
+change the list. An entry of a camera no longer in it stays under that camera's name, for
+when it comes back. `renameCameraInAllData` takes the entries along (an entry the new name
+has for the same frame and track stays), and `removeCamera` drops them, so a camera added
+under that name later starts with none. Tests: `tests/test-frame-identity-map.mjs`,
+`tests/e2e/load-calibration-keeps-identities.mjs`, `tests/test-move-poses.mjs`.
 
 Every read/write goes through `Session` so the layout lives in one place:
 `setFrameIdentity`, `getFrameIdentityValue`, `hasFrameIdentity`,
@@ -1459,8 +1465,8 @@ visit what one scan visits while the stamp holds (the timeline's background buil
 **Do not index
 `frameIdentityMap` directly**; a raw `"frame:cam:track"` string will simply miss.
 
-Tuples that cannot be packed (trackIdx > 131070, or a camera absent from
-`session.cameras`) fall back to the legacy string key rather than silently
+Tuples that cannot be packed (trackIdx > 131070, or a camera past the 64th name the
+session has used) fall back to the legacy string key rather than silently
 losing identities; `_fimDecode` handles both forms.
 
 **Entry format is unchanged.** `exportFrameIdentityEntries()` emits
@@ -3281,16 +3287,16 @@ nodes. DOM-free.
   its group had goes with the group. A pose already in that view there keeps its own.
   `noteHandIdentityChange`, so Track All asks before it replaces them.
 - **The session it left:** a calibrated one keeps the camera and its entries, which are
-  replaced if the video comes back. An uncalibrated one loses the camera, through
-  `Session.removeCamera`, which moves the other cameras' entries up with them.
+  replaced if the video comes back. An uncalibrated one loses the camera and its entries,
+  through `Session.removeCamera`.
 - **Nothing moves into a session whose skeleton has other nodes, or the same in another
   order** (`moveRefusal`), unless the video has no poses.
 - Loaded frames only, as the rest of a move (see `ui/sessions-panes.js`). On a lazy project
   the other frames' poses stay in the origin's store, and with an eager destination Save
   refuses the project (`saveRefusal`), so none is lost (`tests/e2e/move-video-lazy-members.mjs`).
 
-**Exports.** `movePoses(fromSession, toSession, cameraNames)`: both sessions must list the
-cameras when it runs, since an identity is keyed by its camera's place in the list.
+**Exports.** `movePoses(fromSession, toSession, cameraNames)`: the session they leave must
+still list the cameras when it runs, since `removeCamera` takes their identities with it.
 `moveRefusal(fromSession, toSession, cameraNames)` → the reason, or null.
 
 **Imports.** `./pose-data.js`. **Used by.** `ui/sessions-panes.js` (`moveVideosToSession`).
