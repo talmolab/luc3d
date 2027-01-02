@@ -7,7 +7,7 @@
 // is decided here: which input the user is on when two menus are open at once,
 // Esc, and where a dialog opened from a menu gives focus back to.
 
-import { isTextEntryTarget } from './keyboard-target.js?v=8495d5af1804';
+import { isTextEntryTarget } from './keyboard-target.js?v=d269ea9c0018';
 
 // True when a full-window dialog is up over the menu. A dialog need not take focus
 // from the menu (Settings… leaves it on the item that opened it), so the key still

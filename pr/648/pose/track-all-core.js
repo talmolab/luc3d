@@ -20,11 +20,11 @@
  *             pose/detection-filter-stats.js, pose/triangulate-all-core.js, ui/settings.js
  */
 
-import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=8495d5af1804';
-import { InstanceGroup, pooledPoints3d } from './pose-data.js?v=8495d5af1804';
-import { passesDetectionFilter } from './detection-filter-stats.js?v=8495d5af1804';
-import { hasOnlyUncalibratedViews } from './triangulate-all-core.js?v=8495d5af1804';
-import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js?v=8495d5af1804';
+import { CrossViewTracker, Detection, membersPoints3d } from './cross-view-tracker.js?v=d269ea9c0018';
+import { InstanceGroup, pooledPoints3d } from './pose-data.js?v=d269ea9c0018';
+import { passesDetectionFilter } from './detection-filter-stats.js?v=d269ea9c0018';
+import { hasOnlyUncalibratedViews } from './triangulate-all-core.js?v=d269ea9c0018';
+import { getNodeWeightArray, getTrackingThresholds, getTrackingThreshold } from '../ui/settings.js?v=d269ea9c0018';
 
 // User-editable tracking thresholds for the current run (Tracking Wizard),
 // snapshotted at the start of a run. null ⇒ read live defaults.

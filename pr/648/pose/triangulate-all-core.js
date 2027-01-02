@@ -19,10 +19,10 @@
  * ui/settings.js
  */
 
-import { InstanceGroup, UnlinkedInstance, pooledPoints3d, someValidPoint3d, isPoints3dSmoothed } from './pose-data.js?v=8495d5af1804';
-import { triangulateAndReproject, setTriangulationSettingsHooks } from './triangulation-core.js?v=8495d5af1804';
-import { isPlaceholderCamera } from './placeholder-cameras.js?v=8495d5af1804';
-import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js?v=8495d5af1804';
+import { InstanceGroup, UnlinkedInstance, pooledPoints3d, someValidPoint3d, isPoints3dSmoothed } from './pose-data.js?v=d269ea9c0018';
+import { triangulateAndReproject, setTriangulationSettingsHooks } from './triangulation-core.js?v=d269ea9c0018';
+import { isPlaceholderCamera } from './placeholder-cameras.js?v=d269ea9c0018';
+import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js?v=d269ea9c0018';
 
 // The core reads these two settings through hooks (it cannot import ui/settings.js
 // and stay worker-loadable).
@@ -50,7 +50,8 @@ export function triangulationSettingsKey(cameras) {
 
 /**
  * Whether solving this group would make its 3D up: two or more cameras give it 2D, and none of
- * them has a calibration. Every path that writes a group's 3D asks this first.
+ * them has a calibration. Every path that stores an animal's solved 3D asks this first. (Set
+ * environment, ui/ui-wiring.js, does not: its 3D is only shown, never saved.)
  *
  * Cameras with no calibration all stand at the origin (`pose/placeholder-cameras.js`), and lines
  * of sight from one place say nothing about depth. The solve still returns points, near (0,0,0),
