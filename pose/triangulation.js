@@ -74,6 +74,7 @@ import {
     triangulateGroupStep as _triangulateGroupStep, prepareGroupStep as _prepareGroupStep,
     applyGroupStep as _applyGroupStep, framesToTriangulate, dropGroupsDerivedReprojections,
     triangulateFramesEager, findEquivalentPriorGroup, adoptPrior3d, sweepResidentFrames,
+    hasOnlyUncalibratedViews,
 } from './triangulate-all-core.js';
 export { triangulationSettingsKey, ensureGroupsFromIdentities, findEquivalentPriorGroup, adoptPrior3d };
 
@@ -2189,6 +2190,8 @@ export function reTriangulateGroup(instanceGroup) {
     var groupCamNames = instanceGroup.cameraNames;
     var groupCameras = cameras.filter(function (c) { return groupCamNames.indexOf(c.name) >= 0; });
     if (groupCameras.length < 2) return;
+    // The same for a group over the uncalibrated cameras of a session that has calibrated ones.
+    if (hasOnlyUncalibratedViews(instanceGroup, groupCameras)) return;
 
     // Save old reprojections in case re-triangulation fails
     var oldReprojInstances = instanceGroup.reprojectedInstances
@@ -2279,6 +2282,7 @@ export function triangulateCurrentFrame(method) {
     // nothing is measured yet (pose/skeleton-check-run.js).
     const skeletonCheck = skeletonCheckForRun(session);
     let skeletonRepaired = 0;
+    let uncalibrated = 0;   // groups left out: none of their cameras has a calibration
     const frameResults = [];
 
     for (const group of frameGroupsList) {
@@ -2325,6 +2329,8 @@ export function triangulateCurrentFrame(method) {
                 updateTriangulationBadge('needs-triangulation', viewsWithLabels + '/2+ views needed');
                 continue;
             }
+            // A solve would make its 3D up. What it has (read from a file, say) stays.
+            if (hasOnlyUncalibratedViews(group, cameras)) { uncalibrated++; continue; }
 
             // Only use cameras that have instances in this group (assigned views)
             const groupCamNames = group.cameraNames;
@@ -2428,20 +2434,23 @@ export function triangulateCurrentFrame(method) {
     }
 
     var methodLabel = triangulationMethodLabel(method);
+    var leftOut = uncalibrated ? uncalibrated.toLocaleString('en-US') + ' group(s) left out: their cameras have no calibration' : '';
     if (frameResults.length > 0 && frameResults[0].meanError != null) {
         updateTriangulationBadge('triangulated',
             methodLabel + ' • Error: ' + frameResults[0].meanError.toFixed(2) + 'px');
         setStatus('Triangulated frame ' + (frameIdx + 1).toLocaleString('en-US') + ' via ' + methodLabel + ' (' +
             frameResults.length + ' group(s), error: ' +
             frameResults[0].meanError.toFixed(2) + 'px)' +
-            (skeletonRepaired ? '; skeleton check repaired ' + skeletonRepaired + ' group(s)' : ''), 'success');
+            (skeletonRepaired ? '; skeleton check repaired ' + skeletonRepaired + ' group(s)' : '') +
+            (leftOut && '; ' + leftOut), leftOut ? 'warning' : 'success');
     } else if (frameResults.length > 0) {
         updateTriangulationBadge('triangulated', 'Triangulated');
-        setStatus('Triangulated frame ' + (frameIdx + 1).toLocaleString('en-US') + ' (' + frameResults.length + ' group(s))', 'success');
+        setStatus('Triangulated frame ' + (frameIdx + 1).toLocaleString('en-US') + ' (' + frameResults.length + ' group(s))' +
+            (leftOut && '; ' + leftOut), leftOut ? 'warning' : 'success');
     } else {
         updateTriangulationBadge('needs-triangulation', 'No groups triangulated');
-        setStatus('No groups could be triangulated on frame ' + (frameIdx + 1).toLocaleString('en-US') +
-            ' - check that instance groups have labels in 2+ camera views', 'warning');
+        setStatus('No groups could be triangulated on frame ' + (frameIdx + 1).toLocaleString('en-US') + ' - ' +
+            (leftOut || 'check that instance groups have labels in 2+ camera views'), 'warning');
     }
 
     // Update timeline: mark frame only if it has grouped UserInstances,
@@ -2951,7 +2960,7 @@ export async function triangulateAllFrames(method) {
             triangulationMethodLabel(method) + ' (' + swept.groups.toLocaleString() +
             ' groups, avg error: ' + sweptAvg + 'px)' + skeletonCheckNote(sweptCheck) + (reprojOnly ? REPROJ_ONLY_NOTE : ''), 'success');
         console.log('[triangulate-all] windowed sweep done:', swept.frames, 'frames,',
-            swept.groups, 'groups,', swept.skipped, 'groups skipped (<2 usable views), avg error:', sweptAvg);
+            swept.groups, 'groups,', swept.skipped, 'groups skipped (<2 usable views, or none calibrated), avg error:', sweptAvg);
         // The track rows walk every group of the project (~0.2 s on 540k
         // groups): their own task, after the results above have painted.
         if (timeline) {

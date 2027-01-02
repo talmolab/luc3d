@@ -15,11 +15,13 @@
  * reprojection error threshold and the views included in tracking), as
  * pose/triangulation.js did before.
  *
- * Depends on: pose/pose-data.js, pose/triangulation-core.js, ui/settings.js
+ * Depends on: pose/pose-data.js, pose/triangulation-core.js, pose/placeholder-cameras.js,
+ * ui/settings.js
  */
 
 import { InstanceGroup, UnlinkedInstance, pooledPoints3d, someValidPoint3d, isPoints3dSmoothed } from './pose-data.js';
 import { triangulateAndReproject, setTriangulationSettingsHooks } from './triangulation-core.js';
+import { isPlaceholderCamera } from './placeholder-cameras.js';
 import { isCameraTracked, getTrackingThreshold } from '../ui/settings.js';
 
 // The core reads these two settings through hooks (it cannot import ui/settings.js
@@ -44,6 +46,34 @@ export function triangulationSettingsKey(cameras) {
     if (shared) return shared;
     _settingsKeys.set(key, key);
     return key;
+}
+
+/**
+ * Whether solving this group would make its 3D up: two or more cameras give it 2D, and none of
+ * them has a calibration. Every path that stores an animal's solved 3D asks this first. (Set
+ * environment, ui/ui-wiring.js, does not: its 3D is only shown, never saved.)
+ *
+ * Cameras with no calibration all stand at the origin (`pose/placeholder-cameras.js`), and lines
+ * of sight from one place say nothing about depth. The solve still returns points, near (0,0,0),
+ * and the next save writes them. Asked of the group's own cameras, because a session where some
+ * cameras are calibrated can hold a group over others only.
+ *
+ * Never true in a calibrated project: a calibration has at most one all-zero camera, its
+ * reference camera. Only cameras the solve reads count (labelled, and included in tracking).
+ *
+ * @param {InstanceGroup} group
+ * @param {Camera[]} cameras - the session's cameras, or the group's
+ * @returns {boolean}
+ */
+export function hasOnlyUncalibratedViews(group, cameras) {
+    var views = 0;
+    for (var i = 0; i < cameras.length; i++) {
+        var inst = group.getInstance(cameras[i].name);
+        if (!inst || !isCameraTracked(cameras[i].name) || !inst.hasAnyUsablePoint()) continue;
+        if (!isPlaceholderCamera(cameras[i])) return false;
+        views++;
+    }
+    return views >= 2;
 }
 
 /**
@@ -153,8 +183,8 @@ export function ensureGroupsFromIdentities(session, frameIdx) {
  * mismatches, require >=2 views carrying usable 2D, then triangulate.
  *
  * Returns `null` when the group cannot be triangulated (fewer than 2 usable
- * views) — callers must leave such a group's existing `points3d` ALONE rather
- * than clearing it.
+ * views, or none with a calibration: `hasOnlyUncalibratedViews`) — callers must
+ * leave such a group's existing `points3d` ALONE rather than clearing it.
  *
  * `skeletonCheck` (the skeleton check's settings) is optional: without it the
  * solve is the plain one.
@@ -172,10 +202,11 @@ export function triangulateGroupStep(group, cameras, method, skeletonCheck) {
 
 /**
  * The part of `triangulateGroupStep` that must run on the main thread BEFORE
- * the solve: camera-name fix-ups, the >=2-usable-views gate, and the camera
- * list. Also captures `usedCameras` now — it depends only on the instances,
- * not on the solve — so a parallel solve (`pose/triangulation-pool.js`) can
- * apply its result after a lazy window has been released.
+ * the solve: camera-name fix-ups, the gate (>=2 usable views, not all of them
+ * uncalibrated), and the camera list. Also captures `usedCameras` now — it
+ * depends only on the instances, not on the solve — so a parallel solve
+ * (`pose/triangulation-pool.js`) can apply its result after a lazy window has
+ * been released.
  *
  * @returns {{groupCameras: Array, usedCameras: Set<string>, settingsKey: string}|null}
  */
@@ -205,7 +236,7 @@ export function prepareGroupStep(group, cameras) {
         var inst2 = group.getInstance(cameras[cj].name);
         if (inst2 && inst2.hasAnyUsablePoint()) viewsWithLabels++;
     }
-    if (viewsWithLabels < 2) return null;
+    if (viewsWithLabels < 2 || hasOnlyUncalibratedViews(group, cameras)) return null;
 
     var groupCamNames = group.cameraNames;
     var groupCameras = cameras.filter(function (c) { return groupCamNames.indexOf(c.name) >= 0; });
@@ -433,11 +464,23 @@ export function adoptPrior3d(group, prior, method, settingsKey) {
     // either: re-triangulating is how a user undoes the pass.
     if (isPoints3dSmoothed(prior.points3d)) return false;
     if (prior.solveSettings !== settingsKey) return false;
-    group.points3d = prior.points3d;
-    group.triangulationMethod = want;
-    group.solveSettings = settingsKey;
-    if (prior.usedCameras && prior.usedCameras.size) group.usedCameras = prior.usedCameras;
+    keepPrior3d(group, prior);
     return true;
+}
+
+/**
+ * Give `group` the 3D of its identical `prior`, whatever it came from. For a rebuilt group that
+ * nothing can solve (`hasOnlyUncalibratedViews`): a regroup must not cost it 3D read from a file.
+ *
+ * @param {InstanceGroup} group
+ * @param {InstanceGroup|null} prior - `findEquivalentPriorGroup`'s answer
+ */
+export function keepPrior3d(group, prior) {
+    if (!prior) return;
+    group.points3d = prior.points3d;
+    group.triangulationMethod = prior.triangulationMethod;
+    group.solveSettings = prior.solveSettings;
+    if (prior.usedCameras && prior.usedCameras.size) group.usedCameras = prior.usedCameras;
 }
 
 /**
@@ -663,8 +706,12 @@ export function groupFrameByIdentity(session, frameIdx, fg, run) {
         // read `group.points3d`, so the exported file stopped matching what
         // the user had computed and was looking at.
         var prior = findEquivalentPriorGroup(_existing, group);
+        var solvable = true;
         if (adoptPrior3d(group, prior, run.method, run.settingsKey)) {
             run.reused3d++;
+        } else if (hasOnlyUncalibratedViews(group, run.cameras)) {
+            keepPrior3d(group, prior);
+            solvable = false;
         } else {
             // Still `triangulateOnly` (reprojections are recomputed on demand
             // when drawing); that skips the reprojection/error passes, not the
@@ -675,7 +722,7 @@ export function groupFrameByIdentity(session, frameIdx, fg, run) {
         group.markClean();
 
         run.totalGrouped++;
-        run.totalTriangulated++;
+        if (solvable) run.totalTriangulated++;
     }
     return run.solver.throttle();
 }

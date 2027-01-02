@@ -31,13 +31,13 @@ import {
 } from './app-state.js';
 import { Camera, someValidPoint3d, pooledPoints3d } from '../pose/pose-data.js';
 import { movePoses, moveRefusal } from '../pose/move-poses.js';
-import { hasRealCalibration } from '../pose/placeholder-cameras.js';
 import { setPageProject } from './page-title.js';
 import { hydrateFrameMembers2d, releaseFrameMembers2d, dropGroupDerivedReprojections } from '../pose/lazy-residency.js';
 import {
     triangulateAndReproject, getInstanceGroupsForFrame,
     sessionHasCalibration, resolveTriangulationMethod, triangulationSettingsKey,
 } from '../pose/triangulation.js';
+import { hasOnlyUncalibratedViews } from '../pose/triangulate-all-core.js';
 import {
     cellResizeObserver,
     createViewForVideoFile,
@@ -1642,8 +1642,11 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
  * A group never keeps 3D solved with a view it has lost. When its cameras left cannot solve it
  * (fewer than two, no body part that two of them see, or no calibration) it has no 3D from then
  * on. That is `null`, as before it was ever solved, never an array of NaN, which the frame
- * counters and the save read as 3D. 3D the moved view had no part in is never dropped: a group
- * is also re-solved for a mere reprojection in that view, and keeps its 3D when that fails.
+ * counters and the save read as 3D.
+ *
+ * A group with no pose in a moved view keeps its 3D as it is: that view had no part in it. The
+ * view may have shown its reprojection, but only if the frame had been on screen, and a re-solve
+ * would replace 3D read from a file, or smoothed, by another answer.
  *
  * @param {Session} session
  * @param {string[]} viewNames
@@ -1653,22 +1656,26 @@ function moveVideosToSession(viewNames, fromIdx, toIdx) {
 function takeViewsFromGroups(session, viewNames, results) {
     var solved = 0, lost = 0;
     for (var [frameIdx, groups] of session.instanceGroups) {
-        var touched = groups.filter(function (group) {
-            return viewNames.some(function (name) { return group.instances.has(name) || group.reprojectedInstances.has(name); });
-        });
-        if (touched.length === 0) continue;
+        var losing = [];
+        for (var one of groups) {
+            if (viewNames.some(function (name) { return one.instances.has(name); })) losing.push(one);
+            // The view only showed its reprojection. What was derived for the display goes, and is
+            // derived again from the 3D it keeps. An edited group shows its old reprojections until
+            // it is triangulated again, as everywhere (`noteDerivedFrame`, ui/rendering.js).
+            else if (!one.dirty && viewNames.some(function (name) { return one.reprojectedInstances.has(name); })) {
+                dropGroupDerivedReprojections(one, frameIdx, results);
+            }
+        }
+        if (losing.length === 0) continue;
         // The re-solve reads the REMAINING members' 2D. On a lazy project a member of a frame
         // that is not resident is a `_lazy2d` placeholder whose 2D is all-NaN — after a reopen,
         // and since #280 after Track All / Triangulate All too (`releaseFrameMembers2d`) — and
         // placeholders solve to nothing. So hydrate this frame's members from the store, and give
         // the 2D back after, exactly as the image ID-switch check does.
         var hydrated2d = hydrateFrameMembers2d(session, frameIdx) > 0;
-        for (var gi = 0; gi < touched.length; gi++) {
-            var group = touched[gi];
-            var lostView = false;
-            for (var vi = 0; vi < viewNames.length; vi++) {
-                if (group.instances.delete(viewNames[vi])) lostView = true;
-            }
+        for (var gi = 0; gi < losing.length; gi++) {
+            var group = losing[gi];
+            for (var vi = 0; vi < viewNames.length; vi++) group.instances.delete(viewNames[vi]);
             // Whatever happens to its 3D below, the group's derived state — its reprojections,
             // reprojected instances and its entry in this frame's results — described the group
             // WITH the moved view, so it goes. The display fill re-derives it from the new 3D when
@@ -1679,10 +1686,7 @@ function takeViewsFromGroups(session, viewNames, results) {
             dropGroupDerivedReprojections(group, frameIdx, results);
 
             var camerasLeft = session.cameras.filter(function (c) { return group.instances.has(c.name); });
-            // Cameras with no calibration all sit at the origin (pose/placeholder-cameras.js), and
-            // "3D" solved from them is points near (0,0,0) that the next save writes. Asked of the
-            // group's own cameras: a partly calibrated session can leave it two that are not.
-            var canSolve = camerasLeft.length >= 2 && hasRealCalibration({ cameras: camerasLeft });
+            var canSolve = camerasLeft.length >= 2 && !hasOnlyUncalibratedViews(group, camerasLeft);
             // Losing a view genuinely invalidates this group's 3D, so it must be re-solved — but with
             // the SAME method it was solved with (falling back to the user's Settings choice), never a
             // silent DLT. Otherwise moving a view between sessions downgraded every bundle-adjusted
@@ -1696,7 +1700,7 @@ function takeViewsFromGroups(session, viewNames, results) {
                 group.solveSettings = triangulationSettingsKey(session.cameras);
                 group.markClean();
                 solved++;
-            } else if (lostView) {
+            } else {
                 if (someValidPoint3d(group.points3d)) lost++;
                 group.points3d = null;
                 group.usedCameras = null;
