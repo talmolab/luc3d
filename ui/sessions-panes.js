@@ -774,13 +774,7 @@ function populateVideoBrightnessTable() {
         camLabel.textContent = view.name;
 
         // Video file name from videoFiles
-        var videoName = '';
-        for (var vfi = 0; vfi < state.videoFiles.length; vfi++) {
-            if (state.videoFiles[vfi].name === view.name) {
-                videoName = state.videoFiles[vfi].file ? state.videoFiles[vfi].file.name : '';
-                break;
-            }
-        }
+        var videoName = viewFileName(view);
         var vidLabel = document.createElement('span');
         vidLabel.style.cssText = 'color:var(--text-muted,#888);font-size:10px;overflow-x:auto;white-space:nowrap;max-width:120px;';
         vidLabel.textContent = videoName;
@@ -861,13 +855,7 @@ function populateVideoContrastTable() {
         camLabel.style.cssText = 'color:var(--text-primary,#e0e0e0);white-space:nowrap;flex-shrink:0;';
         camLabel.textContent = view.name;
 
-        var videoName = '';
-        for (var vfi = 0; vfi < state.videoFiles.length; vfi++) {
-            if (state.videoFiles[vfi].name === view.name) {
-                videoName = state.videoFiles[vfi].file ? state.videoFiles[vfi].file.name : '';
-                break;
-            }
-        }
+        var videoName = viewFileName(view);
         var vidLabel = document.createElement('span');
         vidLabel.style.cssText = 'color:var(--text-muted,#888);font-size:10px;overflow-x:auto;white-space:nowrap;max-width:120px;';
         vidLabel.textContent = videoName;
@@ -992,13 +980,7 @@ function populateVideoRotationTable() {
         camLabel.style.cssText = 'color:var(--text-primary,#e0e0e0);white-space:nowrap;flex-shrink:0;';
         camLabel.textContent = view.name;
 
-        var videoName = '';
-        for (var vfi = 0; vfi < state.videoFiles.length; vfi++) {
-            if (state.videoFiles[vfi].name === view.name) {
-                videoName = state.videoFiles[vfi].file ? state.videoFiles[vfi].file.name : '';
-                break;
-            }
-        }
+        var videoName = viewFileName(view);
         var vidLabel = document.createElement('span');
         vidLabel.style.cssText = 'color:var(--text-muted,#888);font-size:10px;overflow-x:auto;white-space:nowrap;max-width:120px;';
         vidLabel.textContent = videoName;
@@ -1158,9 +1140,21 @@ export function populateViewStrip() {
             }
         })(state.views[idx]);
     }
+    populateVideoPictureTables();
+}
+
+/** Visibility ▸ Video Brightness, Contrast and Rotation: a row per view, under its name. */
+export function populateVideoPictureTables() {
     populateVideoBrightnessTable();
     populateVideoContrastTable();
     populateVideoRotationTable();
+}
+
+/** The name of a view's video file. Its entry may have another name: a camera's file need not be called after it. */
+function viewFileName(view) {
+    var entry = state.videoFiles.find(function (vf) { return vf.decoder && vf.decoder === view.decoder; })
+        || state.videoFiles.find(function (vf) { return vf.name === view.name; });
+    return entry && entry.file ? entry.file.name : '';
 }
 
 // ============================================

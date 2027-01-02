@@ -133,8 +133,9 @@ import {
 } from '../pose/initialization.js';
 // Pass 3h: populateViewStrip / populateSessionStrip / switchSession moved to sessions-panes.js.
 import {
-    populateViewStrip, populateSessionStrip, switchSession, multiSelectViews,
+    populateViewStrip, populateVideoPictureTables, populateSessionStrip, switchSession, multiSelectViews,
 } from '../ui/sessions-panes.js';
+import { refreshPlanePanel } from '../ui/plane-definition.js';
 // Pass 3e-1: updateSeekbar / fitTimelineToData / onPlaybackStateChange moved to ui-wiring.js.
 import {
     updateSeekbar, fitTimelineToData, onPlaybackStateChange, updateVideoGridDisplay,
@@ -272,6 +273,8 @@ export async function handleLoadCalibration() {
         // Which views are on screen is known by name too: a renamed one counted as not
         // shown, and one not shown is not drawn.
         paneManager.syncDockedViews();
+        populateVideoPictureTables();
+        refreshPlanePanel();
 
         // 2D still under a name this calibration does not have, with no view to
         // rename it through: a plain SLEAP file's cameras are named after their

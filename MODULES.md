@@ -16663,8 +16663,10 @@ final status says the file opened in full and why.
 (a cancelled picker or a file with no cameras marks nothing; nor does one that starts a
 session of its own). **For a view it renames, the session's data goes first, then the
 pane:** the pane builds a new canvas under its new name and takes rotation, brightness and
-contrast from the session. `syncDockedViews` last: `dockedViews` is by view name, and a
-view it does not list is not drawn.
+contrast from the session. Then what lists views by name: `syncDockedViews` (a view
+`dockedViews` does not list is not drawn), the Visibility tables
+(`populateVideoPictureTables`, `ui/sessions-panes.js`) and the Define Planes panel; the
+info panel, the timeline and the Suggestions panel follow with the redraw at its end.
 `tests/e2e/load-calibration-unsaved-and-settings.mjs`.
 
 **`handleLoadCalibration` renames 2D too, with or without a video.** A plain file's
