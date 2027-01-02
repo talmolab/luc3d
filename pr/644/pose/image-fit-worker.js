@@ -16,7 +16,7 @@
  * Imports only pose/id-switch-check.js (and through it pose/pose-data.js),
  * both DOM-free.
  */
-import { fitFeatureView } from './id-switch-check.js?v=80a3b18e7fb5';
+import { fitFeatureView } from './id-switch-check.js?v=2ab0342b8fb9';
 
 self.onmessage = function (ev) {
     var m = ev.data;

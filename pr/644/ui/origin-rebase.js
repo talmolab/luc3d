@@ -92,20 +92,20 @@
 // The confirmation says which of these will happen (`cageWriteNote`). A
 // session without a cage gets the file picker, exactly as before.
 
-import { noteProgress } from './progress-delta.js?v=80a3b18e7fb5';
-import { state, viewport3d } from './app-state.js?v=80a3b18e7fb5';
-import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=80a3b18e7fb5';
-import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=80a3b18e7fb5';
-import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=80a3b18e7fb5';
-import { projectFolderStart } from '../loading/folder-picker-start.js?v=80a3b18e7fb5';
-import { campyCageText } from '../pose/cage-mirrors.js?v=80a3b18e7fb5';
-import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=80a3b18e7fb5';
+import { noteProgress } from './progress-delta.js?v=2ab0342b8fb9';
+import { state, viewport3d } from './app-state.js?v=2ab0342b8fb9';
+import { setStatus, markDirty, quickSave } from '../import-export/save-load.js?v=2ab0342b8fb9';
+import { exportCalibrationTOML, downloadTOML, downloadText } from '../import-export/file-io.js?v=2ab0342b8fb9';
+import { REBASED_CALIBRATION_NAME, REBASED_CAGE_NAME } from '../loading/calibration-pick.js?v=2ab0342b8fb9';
+import { projectFolderStart } from '../loading/folder-picker-start.js?v=2ab0342b8fb9';
+import { campyCageText } from '../pose/cage-mirrors.js?v=2ab0342b8fb9';
+import { countRebaseTargets, subsetRebaseTally, planOriginRebase, applyOriginRebase } from '../pose/origin-rebase.js?v=2ab0342b8fb9';
 // Both circular by design and used only inside function bodies, the same rule
 // the rest of this directory's cycles follow.
-import { originState, renderOriginResult } from './origin-definition.js?v=80a3b18e7fb5';
-import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=80a3b18e7fb5';
-import { drawAllOverlays } from './rendering.js?v=80a3b18e7fb5';
-import { update3DViewport } from '../pose/initialization.js?v=80a3b18e7fb5';
+import { originState, renderOriginResult } from './origin-definition.js?v=2ab0342b8fb9';
+import { planeModel, syncPlanes3D, refreshPlanePanel } from './plane-definition.js?v=2ab0342b8fb9';
+import { drawAllOverlays } from './rendering.js?v=2ab0342b8fb9';
+import { update3DViewport } from '../pose/initialization.js?v=2ab0342b8fb9';
 
 /**
  * @type {WeakMap<Object, FileSystemFileHandle>} Where each session's re-based
